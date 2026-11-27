@@ -1,0 +1,58 @@
+# ---- Build outputs ----
+build/
+cmake-build-*/
+out/
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+compile_commands.json
+
+# ---- CMake FetchContent cache ----
+_deps/
+
+# ---- Flutter / Dart (app/) ----
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/build/
+app/android/.gradle/
+app/android/local.properties
+app/android/**/GeneratedPluginRegistrant.*
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/Flutter/Flutter.framework/
+app/ios/Flutter/Flutter.podspec
+app/web/
+app/lib/core/ffi/bindings.g.dart
+
+# ---- IDE ----
+.vscode/
+.idea/
+*.iml
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- 本地数据 / 用户配置（不入库，参见 design.md §8） ----
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+config.json
+logs/
+covers-cache/
+
+# ---- third_party：vendored 源码本身要入库，但下载用的压缩包不要 ----
+core/third_party/**/*.tar.gz
+core/third_party/**/*.zip
+
+# ---- legacy Python（convert_to_mp3.py 迁移后遗留环境） ----
+legacy/__pycache__/
+legacy/.venv/
+legacy/*.pyc
