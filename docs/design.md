@@ -938,28 +938,36 @@ GET https://api.jamendo.com/v3.0/tracks/
 
 **限速与合规**（对应 requirements.md FR-2.5）：客户端节流 ≤1 req/s、并发 ≤2；UA 固定为 `Yinxia/<app-version> (+<项目主页或联系方式>)`；搜索结果缓存 2 分钟、同关键词 24 小时内不重复请求；界面上每条结果必须展示 `license_ccurl` 对应的许可简称（如 "CC BY-NC-ND"）与指向 `shareurl` 的来源链接。
 
-### 13.3 仓库初始化步骤（从空目录到能跑 M1）
+### 13.3 仓库初始化步骤（已完成，2026-11-27）
 
-```bash
-cd G:\EvolMusic
-git init
-# .gitignore 至少包含：
-#   build/ .dart_tool/ *.db *.db-wal *.db-shm
-#   covers/ logs/ crash/ legacy/__pycache__/ *.pyc
+本节原本是「从空目录到能跑 M1」的操作清单，现在这些步骤**已经执行完毕并提交**，保留下来是为了说明仓库现状。
 
-mkdir app core cli server tools
-mv convert_to_mp3.py legacy/convert_to_mp3.py   # 连同 tests/test_convert.py 一起移
+**已完成**：
 
-# C++ 核心骨架
-#   core/CMakeLists.txt（最小可编译：定义 yx_init/yx_call/yx_shutdown 的空实现）
-#   core/include/yx/ffi.h（第 4.1 节原样抄入）
+- `git init`、`.gitignore`（覆盖构建产物、Flutter/Dart 中间文件、本地数据与配置）
+- 顶层目录 `app/ core/ cli/ server/ tools/ legacy/`
+- `convert_to_mp3.py` 与 `tests/` 移入 `legacy/`
+- `flutter create app --platforms=windows,android --org com.yinxia --project-name yinxia`
+- CMake 四件套（根 / `core/` / `core/tests/` / `cli/`），见 §16
+- `core/include/yx/ffi.h` + `context.h`，`core/src/ffi/{dispatch,ffi_api}.cpp`——`app.info` 走通了完整的 C ABI 链路
+- `core/src/util/{json.h,result.h}`
+- `core/third_party/sqlite/`：SQLite 3.50.4 amalgamation 已 vendor
+- `core/tests/test_ffi.cpp`：4 个用例，`ctest` 全绿
+- `app/lib/core/ffi/core_client.dart` + `app/lib/features/library/data/library_repository.dart`：按 §15 的骨架，`ffigen` 绑定未生成，用 `UnimplementedError` + TODO 标出
+- `core/src/{db,scan,meta,cover,download,transcode,sync}/README.md`：各自指回 §14 的职责说明
 
-# Flutter 骨架
-flutter create app --platforms=windows,android --org com.yinxia --project-name yinxia
-# 清空默认计数器模板，接入 CoreClient 占位（先返回 mock 数据，不急着连 FFI）
-```
+**M1 尚未完成的部分**（这是下一个接手者的起点）：
 
-第一个可验收的里程碑是 M1：App 能启动、显示空状态、`app.info` 调用返回正确的 `{name,version,abi,dataDir,os}`——FFI 链路先打通，再填充业务逻辑。
+| 待办 | 说明 |
+|---|---|
+| vendor TagLib | `core/third_party/taglib/`，§16.5；在此之前 `YINXIA_NO_TAGLIB` 宏生效 |
+| 安装 libcurl | 或 vendor；在此之前 `YINXIA_NO_CURL` 宏生效 |
+| 跑 `ffigen` | 生成 `app/lib/core/ffi/bindings.g.dart`，然后把 §15 的 `CoreClient` 实现填进去 |
+| 接 Android `externalNativeBuild` | `app/android/app/build.gradle` 指向 `core/CMakeLists.txt`，§18.5 |
+| 升级 Flutter | 当前开发机是 3.10.6（2023 年版本），写 UI 前先 `flutter upgrade`，见 §13.4 的注记 |
+| 清空 Flutter 默认模板 | `app/lib/main.dart` 还是计数器 demo，换成空状态页 + `app.info` 调用展示 |
+
+M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用返回正确的 `{name,version,abi,dataDir,os}`。**核心侧的这条链路已经通了**（`ctest` 可证），缺的是 Dart 侧接上真实绑定。
 
 ### 13.4 版本锁定原则（不在本文档写死具体版本号）
 
@@ -977,6 +985,21 @@ flutter create app --platforms=windows,android --org com.yinxia --project-name y
 - CMake：至少支持 `FetchContent` 或 vendored 子模块两种依赖方式之一（已选源码入库，见 §9.2，所以实际门槛很低）。
 
 首次搭建环境的人/模型，装好之后应该把实际版本号回填进本节或各自的 lockfile，而不是留着让下一个人重新纠结。
+
+**已锁定的版本（2026-11-27 实测环境，骨架 commit 时回填）**
+
+| 依赖 | 版本 | 锁定位置 |
+|---|---|---|
+| SQLite amalgamation | 3.50.4 | vendored 源码 + `core/third_party/sqlite/SQLITE_VERSION.txt` |
+| nlohmann/json | v3.12.0 | `core/CMakeLists.txt` 的 `YINXIA_JSON_TAG` |
+| spdlog | v1.17.0 | `core/CMakeLists.txt` 的 `YINXIA_SPDLOG_TAG` |
+| Catch2 | v3.16.1 | `core/tests/CMakeLists.txt` 的 `YINXIA_CATCH2_TAG` |
+| CMake | 3.29.5（要求 ≥ 3.24） | 根 `CMakeLists.txt` 的 `cmake_minimum_required` |
+| 编译器 | MinGW-w64 GCC 15.0.0 | 环境相关，不入仓库 |
+
+仍未锁定（对应模块开工时回填）：Flutter SDK、media_kit、TagLib、libcurl。
+
+> 注意：当前开发机上的 Flutter 是 3.10.6（2023 年的版本，已相当陈旧），`flutter create` 生成的 `app/` 骨架是按这个版本产出的。真正开始写 UI（M2）之前应当先 `flutter upgrade` 到当时的 stable 版本，并重新核对 `app/` 骨架与 `pubspec.yaml`——否则 media_kit / Riverpod 等依赖的较新版本可能装不上。
 
 ---
 
@@ -1250,95 +1273,34 @@ class LibraryRepository {
 
 本节给出可以直接落盘的 `CMakeLists.txt` 骨架，对应 §9.1 的仓库结构（`core/`、`cli/`、`server/`）。具体依赖版本号按 §13.4 的版本锁定原则回填，不在此处写死。
 
+> **这些文件已经落盘并实测通过**（2026-11-27 的骨架 commit）。下面只讲**设计意图与约束**，不再复制文件内容——真实内容以仓库里的 `CMakeLists.txt` 为准，避免文档与代码两边漂移。
+
 ### 16.1 根目录 `CMakeLists.txt`
 
-```cmake
-cmake_minimum_required(VERSION 3.24)
-project(yinxia LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-option(YINXIA_BUILD_TESTS  "构建 core 单元测试"       ON)
-option(YINXIA_BUILD_CLI    "构建 yinxia-convert CLI"  ON)
-option(YINXIA_BUILD_SERVER "构建 yinxiad 服务端二进制" OFF)
-
-add_subdirectory(core)
-if(YINXIA_BUILD_CLI)
-  add_subdirectory(cli)
-endif()
-if(YINXIA_BUILD_SERVER)
-  add_subdirectory(server)
-endif()
-```
-
-`YINXIA_BUILD_SERVER` 默认关闭：桌面/移动端开发机通常不需要编译 P1 的 NAS 服务端，按需开启。
+- `cmake_minimum_required(VERSION 3.24)`，`project(yinxia LANGUAGES C CXX)`——**必须带 `C`**，理由见 §16.7。
+- C++ 标准 20，开 `CMAKE_EXPORT_COMPILE_COMMANDS`（给 clangd 用）。
+- 三个开关：`YINXIA_BUILD_TESTS`（默认 ON）、`YINXIA_BUILD_CLI`（ON）、`YINXIA_BUILD_SERVER`（**默认 OFF**，桌面/移动端开发机通常不需要编译 P1 的 NAS 服务端）。
+- `include(CTest)` 在这里调用，不在 `core/tests/` 里调用，理由见 §16.7。
 
 ### 16.2 `core/CMakeLists.txt`
 
-```cmake
-include(FetchContent)
+依赖分三类处理：
 
-# 版本号按 §13.4 回填，此处只给占位
-FetchContent_Declare(nlohmann_json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG <PIN_ME>)
-FetchContent_Declare(spdlog        GIT_REPOSITORY https://github.com/gabime/spdlog.git  GIT_TAG <PIN_ME>)
-FetchContent_MakeAvailable(nlohmann_json spdlog)
+| 类别 | 依赖 | 方式 |
+|---|---|---|
+| FetchContent 按 tag 锁定 | nlohmann/json、spdlog | tag 提到文件顶部的 `YINXIA_*_TAG` 变量集中管理，升级只改一处 |
+| vendored 源码 | SQLite amalgamation | `add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)`，定义 `SQLITE_THREADSAFE=2 SQLITE_ENABLE_FTS5` |
+| 可选、缺失则降级 | TagLib、libcurl | 见 §16.6 |
 
-find_package(CURL REQUIRED)
+目标结构（这是本文件的核心设计）：先把 `src/*.cpp` 编成 `yinxia_core_obj`（OBJECT 库），再由它派生出 `yinxia_core_static`（给 `cli/` 和 `tests/` 链接，不走 FFI ABI）和 `yinxia_core`（SHARED，Flutter `dart:ffi` 只能加载共享库，这是真正打进 App 的产物）。两个目标共享同一份编译产物，避免重复编译。
 
-# SQLite：amalgamation 源码直接随仓库 vendored，不走 FetchContent（避免构建时网络依赖）
-add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)
-target_include_directories(sqlite3 PUBLIC third_party/sqlite)
-target_compile_definitions(sqlite3 PUBLIC SQLITE_THREADSAFE=2 SQLITE_ENABLE_FTS5)
-
-# TagLib：vendored 非 GPL 分支（见 §9.3 依赖策略），作为子目录引入
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(WITH_ZLIB OFF CACHE BOOL "" FORCE)
-add_subdirectory(third_party/taglib EXCLUDE_FROM_ALL)
-
-file(GLOB_RECURSE YINXIA_CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
-
-# 先编成 OBJECT 库，静态/动态两个目标共享同一份编译产物，避免重复编译
-add_library(yinxia_core_obj OBJECT ${YINXIA_CORE_SOURCES})
-target_include_directories(yinxia_core_obj PUBLIC include)
-target_link_libraries(yinxia_core_obj PUBLIC
-  nlohmann_json::nlohmann_json spdlog::spdlog sqlite3 tag CURL::libcurl)
-
-# 静态库：供 cli/ 与 tests/ 链接（不需要走 FFI ABI）
-add_library(yinxia_core_static STATIC $<TARGET_OBJECTS:yinxia_core_obj>)
-target_link_libraries(yinxia_core_static PUBLIC yinxia_core_obj)
-
-# 动态库：Flutter dart:ffi 只能加载共享库，这是真正打进 App 的产物
-add_library(yinxia_core SHARED $<TARGET_OBJECTS:yinxia_core_obj>)
-target_link_libraries(yinxia_core PUBLIC yinxia_core_obj)
-set_target_properties(yinxia_core PROPERTIES OUTPUT_NAME "yinxia_core")
-
-# Android 交叉编译时，Flutter 的 Gradle 插件通过 externalNativeBuild 调用本文件，
-# 产物会被自动拷进 APK 的 jniLibs；Windows 侧产物由 app/ 的构建脚本拷到可执行文件同目录。
-
-if(YINXIA_BUILD_TESTS)
-  add_subdirectory(tests)
-endif()
-```
+Android 交叉编译时，Flutter 的 Gradle 插件通过 `externalNativeBuild` 调用同一个文件（§18.5），产物会被自动拷进 APK 的 jniLibs；Windows 侧产物由 `app/` 的构建脚本拷到可执行文件同目录。
 
 ### 16.3 `core/tests/CMakeLists.txt`
 
-```cmake
-include(FetchContent)
-FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG <PIN_ME>)
-FetchContent_MakeAvailable(Catch2)
+Catch2 经 FetchContent 按 tag 引入，`file(GLOB_RECURSE ... *.cpp)` 收集全部用例编成 `yinxia_core_tests`，链接 `yinxia_core_static`。`catch_discover_tests` 需要 `DL_PATHS` 参数，理由见 §16.7。
 
-file(GLOB_RECURSE YINXIA_TEST_SOURCES CONFIGURE_DEPENDS *.cpp)
-add_executable(yinxia_core_tests ${YINXIA_TEST_SOURCES})
-target_link_libraries(yinxia_core_tests PRIVATE yinxia_core_static Catch2::Catch2WithMain)
-
-include(CTest)
-include(Catch)
-catch_discover_tests(yinxia_core_tests)
-```
-
-对应 §10 的测试策略：`ctest` 一条命令跑完全部 C++ 单测，以后如果加 CI 可以直接复用这个目标。
+对应 §10 的测试策略：`ctest` 一条命令跑完全部 C++ 单测，以后如果加 CI 可以直接复用这个目标。当前已有 `test_ffi.cpp`，覆盖 M1 验收标准（`yx_init` → `yx_call("app.info")` → `yx_shutdown` 全链路、未知方法的错误信封、非法 `paths_json` 的失败路径）。
 
 ### 16.4 `cli/CMakeLists.txt`（`yinxia-convert`）
 
@@ -1360,12 +1322,43 @@ target_link_libraries(yinxia-convert PRIVATE yinxia_core_static)
 
 `core/third_party/` 下预期有：
 
-| 目录 | 内容 | 获取方式 |
-|---|---|---|
-| `sqlite/` | `sqlite3.c` / `sqlite3.h`（amalgamation） | 从 sqlite.org 下载对应版本的 amalgamation 包，解压放入，不建子模块 |
-| `taglib/` | TagLib 源码（非 GPL 传染分支） | `git submodule add` 或直接 vendor 源码快照 |
+| 目录 | 内容 | 状态 | 获取方式 |
+|---|---|---|---|
+| `sqlite/` | `sqlite3.c` / `sqlite3.h` / `sqlite3ext.h`（amalgamation） | **已 vendor（3.50.4）** | 从 sqlite.org 下载对应版本的 amalgamation 包，解压放入，不建子模块 |
+| `taglib/` | TagLib 源码（非 GPL 传染分支） | 待 vendor | `git submodule add` 或直接 vendor 源码快照 |
 
 两者都不用 FetchContent 在构建时联网拉取，理由一致：**构建环境可能没有网络**（尤其是未来做 CI 或离线打包时），核心的大依赖固定 vendor 进仓库比运行时下载更可靠。`nlohmann_json`、`spdlog`、`Catch2` 相对小且接口稳定，继续用 FetchContent 按 tag 固定版本即可。
+
+> **版本记录文件不要叫 `VERSION`。** `core/third_party/sqlite/` 在 include path 上，而 Windows 文件系统大小写不敏感，一个叫 `VERSION` 的文本文件会被 `#include <version>`（C++20 标准头，`<nlohmann/json.hpp>` 间接包含）抢先命中，导致 `too many decimal points in number` 这种看不出所以然的编译错误。本仓库统一用 `SQLITE_VERSION.txt` 这类带后缀的名字。
+
+### 16.6 可选依赖的降级策略
+
+TagLib（§14.4 标签读写）与 libcurl（§14.6 下载）在对应模块开工前不是必需的。`core/CMakeLists.txt` 对两者都做了「有就链上、没有就定义宏并继续」的处理：
+
+| 依赖 | 缺失时 | 宏 |
+|---|---|---|
+| TagLib | configure 阶段打印提示，跳过 | `YINXIA_NO_TAGLIB` |
+| libcurl | 同上 | `YINXIA_NO_CURL` |
+
+这样骨架在依赖齐备之前也能编译、能跑测试；`meta/`、`download/` 的实现落地时把依赖补齐即可自动生效。实现这两个模块的人需要用上述宏把代码包起来，或者在补齐依赖后把降级分支一并删掉。
+
+### 16.7 已验证的构建命令
+
+以下命令在 Windows + MinGW-w64 (GCC 15) + CMake 3.29 + Ninja 下实测通过：
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+产物：`build/core/libyinxia_core.dll`（Flutter FFI 加载的目标）、`build/core/libyinxia_core_static.a`、`build/cli/yinxia-convert.exe`。
+
+两个踩过的坑，换平台/换工具链时仍可能遇到：
+
+1. **根 `project()` 必须声明 `LANGUAGES C CXX`**。核心自身全是 C++，但 vendored 的 `sqlite3.c` 是 C；只写 `CXX` 会在 generate 阶段报 `CMake can not determine linker language for target: sqlite3`。
+2. **MinGW 下 `catch_discover_tests` 需要 `DL_PATHS`**。它在构建期要运行一次测试 exe 来枚举用例，而该 exe 依赖编译器目录下的 `libstdc++-6.dll` 等运行时库；拿不到会以 `0xc0000139` 失败。把 `${CMAKE_CXX_COMPILER}` 所在目录传给 `DL_PATHS` 即可，该参数同时作用于枚举期和 `ctest` 运行期。
+3. **`enable_testing()` / `include(CTest)` 必须在根 `CMakeLists.txt` 调用**，只在 `core/tests/` 里调用会导致 `ctest` 在顶层构建目录报 `No tests were found!!!`。
 
 ---
 
