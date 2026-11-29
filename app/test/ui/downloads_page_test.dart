@@ -1,0 +1,136 @@
+// §10.2 的 M5 下载队列页用例，对着真 DLL 跑（和 songs_page_test 同一立场：
+// UI 测试假核心等于自证）。两条路各有各的用意：
+//   · 不 configure（start 栅栏关着）→ 任务永远排着，全程不碰网络：
+//     排队/取消/删记录的状态流转；
+//   · configure 放行 + 死端口 URL → 任务失败。取消和失败都是事件驱动 UI
+//     （download.done / download.error），FakeAsync 不泵原生端口消息
+//     （§15.7 陷阱 3）——每个等待循环里先 runAsync 转真实事件循环，再
+//     pump 送帧。
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:yinxia/core/models/download.dart';
+import 'package:yinxia/features/downloads/data/download_repository.dart';
+import 'package:yinxia/features/downloads/providers.dart';
+import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/ui/downloads/downloads_page.dart';
+
+import '../core_test_util.dart';
+
+void main() {
+  group('DownloadsPage',
+      skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
+    const deadUrl = 'http://127.0.0.1:1/never';
+
+    Future<CoreFixture> fixture() async =>
+        CoreFixture.open(registerTeardown: false);
+
+    Future<void> pumpPage(WidgetTester tester, CoreFixture f) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          coreClientProvider.overrideWithValue(f.core),
+          downloadSettingsProvider
+              .overrideWith((ref) async => DownloadSettings(dir: f.sub('Yinxia'))),
+        ],
+        // 页面在 AppShell 里由外层 Scaffold 提供 Material，直接挂测试自己包。
+        child: const MaterialApp(home: Scaffold(body: DownloadsPage())),
+      ));
+      // 不用 pumpAndSettle：跑着的任务在总大小未知时是无限动画的不确定
+      // 进度条（downloads_page 的注释），settle 永远等不到。有界泵几帧。
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    /// 事件驱动的等待循环（§15.7 陷阱 3）：runAsync 转真实事件循环收
+    /// download.done / download.error，pump 送帧重绘。
+    Future<bool> waitFor(WidgetTester tester, Finder finder,
+        {int rounds = 100}) async {
+      for (var i = 0; i < rounds; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+        if (finder.evaluate().isNotEmpty) return true;
+      }
+      return false;
+    }
+
+    testWidgets('空队列给指引文案', (tester) async {
+      final f = await fixture();
+      await pumpPage(tester, f);
+
+      expect(find.text('没有下载任务'), findsOneWidget);
+      expect(find.textContaining('去发现页搜一首歌'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('排队 → 取消 → 删记录，全程不碰网络', (tester) async {
+      // 不 configure：start 栅栏关着，队列不会被放行——这正是这条路能
+      // 离线测状态流转的原因（download_repository_test 的同款思路）。
+      final f = await fixture();
+      final repo = DownloadRepository(f.core);
+      await repo.enqueue(const DownloadRequest(
+        sourceId: 'fake', remoteId: 'r1', url: deadUrl, format: 'mp3',
+        title: '排队之歌', artist: '艺术家甲',
+      ));
+      await repo.enqueue(const DownloadRequest(
+        sourceId: 'fake', remoteId: 'r2', url: deadUrl, format: 'mp3',
+        title: '第二首', artist: '艺术家乙',
+      ));
+      await pumpPage(tester, f);
+
+      expect(find.text('排队之歌'), findsOneWidget);
+      expect(find.text('第二首'), findsOneWidget);
+      expect(find.textContaining('排队中'), findsNWidgets(2));
+
+      // 找「某一行里」的按钮：list 是最近入队在前，别赌顺序。
+      Finder rowOf(String title) => find.ancestor(
+          of: find.text(title), matching: find.byType(ListTile));
+      Finder inRow(String title, Finder icon) =>
+          find.descendant(of: rowOf(title), matching: icon);
+
+      // 取消第一首。pause/resume/cancel/remove 不发事件，页面在操作完成
+      // 后自己失效列表（downloads_page 的 _actions 注释）——pump 就够，
+      // 不用等事件循环。
+      await tester.tap(inRow('排队之歌', find.byIcon(Icons.close)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('已取消'), findsOneWidget);
+      expect(find.textContaining('排队中'), findsOneWidget);
+
+      // 删掉取消的那条记录（文件本来就没有，删记录即删行）。
+      await tester.tap(inRow('排队之歌', find.byIcon(Icons.delete_outline)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('排队之歌'), findsNothing);
+      expect(find.text('第二首'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('失败原因显示在那一行上，可重试', (tester) async {
+      // configure 放行 + 死端口：任务跑起来立刻连不上 → download.error。
+      // httpAvailable 与否这组都成立（no-curl 构建以 unsupported 失败）。
+      final f = await fixture();
+      final repo = DownloadRepository(f.core);
+      await repo.configure(DownloadSettings(dir: f.sub('Yinxia')));
+      await repo.enqueue(const DownloadRequest(
+        sourceId: 'fake', remoteId: 'dead', url: deadUrl, format: 'mp3',
+        title: '连不上的歌', artist: '艺术家',
+      ));
+      await pumpPage(tester, f);
+
+      expect(
+        await waitFor(tester, find.textContaining('失败：')),
+        isTrue,
+        reason: 'download.error 事件回来后失败原因应该上屏',
+      );
+      // 失败行给的是「重试」（canResume），不是「继续」。
+      expect(find.byTooltip('重试'), findsOneWidget);
+      expect(find.byTooltip('继续'), findsNothing);
+
+      await f.finishInBody();
+    });
+  });
+}

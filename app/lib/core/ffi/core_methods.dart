@@ -1,0 +1,132 @@
+// design.md §4.2 方法表的 Dart 侧常量。
+//
+// 存在的理由只有一个：裸字符串方法名散落在业务代码里时，打错一个字母要等到
+// 运行期才报 `method_not_found`，而且只在那条代码路径真被走到的时候报。集中
+// 成常量之后，拼写错误变成编译错误，而且 [kAllMethods] 让测试能把 Dart 这边
+// 的名单和核心 dispatch 表对齐（见 test/core/ffi/core_methods_test.dart）。
+//
+// 这里只列**已经实现**的方法。§4.2 里 sync.* 等核心还没落地，先不写——
+// 写了就等于对调用方承诺它能用。
+abstract final class CoreMethods {
+  // —— app ——
+  static const appInfo = 'app.info';
+
+  // —— library（§4.2 M2）——
+  static const libraryAddRoot = 'library.addRoot';
+  static const libraryRemoveRoot = 'library.removeRoot';
+  static const libraryRoots = 'library.roots';
+  static const libraryStats = 'library.stats';
+  static const libraryTracksGet = 'library.tracks.get';
+  static const libraryTracksQuery = 'library.tracks.query';
+  static const libraryAlbumsQuery = 'library.albums.query';
+  static const libraryArtistsQuery = 'library.artists.query';
+  static const libraryFoldersQuery = 'library.folders.query';
+  static const libraryScanStart = 'library.scan.start';
+  static const libraryScanCancel = 'library.scan.cancel';
+  static const libraryScanStatus = 'library.scan.status';
+
+  // —— cover（§6.2）——
+  static const coverGet = 'cover.get';
+
+  // —— playlist / favorite（§4.2 M4）——
+  static const playlistList = 'playlist.list';
+  static const playlistCreate = 'playlist.create';
+  static const playlistRename = 'playlist.rename';
+  static const playlistDelete = 'playlist.delete';
+  static const playlistItems = 'playlist.items';
+  static const playlistAddItems = 'playlist.addItems';
+  static const playlistRemoveItems = 'playlist.removeItems';
+  static const playlistMoveItem = 'playlist.moveItem';
+  static const favoriteSet = 'favorite.set';
+  static const favoriteList = 'favorite.list';
+
+  // —— history / playstate（§4.2 M3）——
+  static const historyRecord = 'history.record';
+  static const historyList = 'history.list';
+
+  /// `{before?}` -> `{ok, removed}`。§4.2 的表里没有这一行，是实现时补的：
+  /// 没有它，"清空播放历史"就只能让 UI 去删数据库。
+  static const historyClear = 'history.clear';
+
+  static const playstateGet = 'playstate.get';
+  static const playstateSet = 'playstate.set';
+
+  // —— download（§4.2 M5 / §6.5）——
+  static const downloadEnqueue = 'download.enqueue';
+  static const downloadPause = 'download.pause';
+  static const downloadResume = 'download.resume';
+  static const downloadCancel = 'download.cancel';
+  static const downloadRemove = 'download.remove';
+  static const downloadList = 'download.list';
+
+  /// `{dir?, concurrency?, maxBytesPerSecond?, userAgent?}` -> 实际生效的那份
+  /// + `httpAvailable`。§4.2 的表里没有这一行，是实现时补的：落盘目录只有 App
+  /// 知道（平台相关），而核心在被告知之前不敢让队列跑起来——跑了就会落到
+  /// 默认的 `<dataDir>/downloads`。所以这个方法同时是"交设置"和"放行队列"。
+  static const downloadConfigure = 'download.configure';
+
+  // —— transcode（§4.2 M6 / §6.6）——
+  // 核心内部直接调 transcode::run，不再去起 yinxia-convert 子进程，理由见
+  // core/src/transcode/job_manager.h 的开头。命令行那个工具仍然存在，只是
+  // App 这条路不经过它。
+  static const transcodeStart = 'transcode.start';
+  static const transcodeCancel = 'transcode.cancel';
+  static const transcodeList = 'transcode.list';
+
+  /// 核心 dispatch 表应当恰好包含这些方法，不多不少。
+  static const List<String> kAllMethods = [
+    appInfo,
+    libraryAddRoot,
+    libraryRemoveRoot,
+    libraryRoots,
+    libraryStats,
+    libraryTracksGet,
+    libraryTracksQuery,
+    libraryAlbumsQuery,
+    libraryArtistsQuery,
+    libraryFoldersQuery,
+    libraryScanStart,
+    libraryScanCancel,
+    libraryScanStatus,
+    coverGet,
+    playlistList,
+    playlistCreate,
+    playlistRename,
+    playlistDelete,
+    playlistItems,
+    playlistAddItems,
+    playlistRemoveItems,
+    playlistMoveItem,
+    favoriteSet,
+    favoriteList,
+    historyRecord,
+    historyList,
+    historyClear,
+    playstateGet,
+    playstateSet,
+    downloadEnqueue,
+    downloadPause,
+    downloadResume,
+    downloadCancel,
+    downloadRemove,
+    downloadList,
+    downloadConfigure,
+    transcodeStart,
+    transcodeCancel,
+    transcodeList,
+  ];
+}
+
+/// design.md §4.3 的事件 `type`。同样是为了把拼写错误提前到编译期——
+/// 订阅一个名字写错的事件不会报错，只会**永远收不到**，那是最难查的一类 bug。
+abstract final class CoreEvents {
+  static const scanProgress = 'scan.progress';
+  static const scanDone = 'scan.done';
+  static const libraryChanged = 'library.changed';
+  static const downloadProgress = 'download.progress';
+  static const downloadDone = 'download.done';
+  static const downloadError = 'download.error';
+  static const transcodeProgress = 'transcode.progress';
+  static const transcodeDone = 'transcode.done';
+  static const syncStatus = 'sync.status';
+}

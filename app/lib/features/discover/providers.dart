@@ -1,0 +1,190 @@
+// 发现页（§7.2）的 Riverpod 层：曲源怎么造、搜索/浏览状态机。
+//
+// 和 features/library/providers.dart 的分工不同：这一层**不走 FFI**，曲源
+// 是纯 Dart 的 HTTP（§6.4），所以「事件到了自动重查」那套联动在这边没有
+// ——搜索结果不会因为本地库变化而失效。真正跨边界的是下载那一步：
+// SourceTrack → DownloadRequest → download.enqueue（features/downloads）。
+//
+// clientId 的注入点在 [jamendoClientIdProvider]：config.json（§8.2）还没
+// 实现，先从 --dart-define 读，测试里 override musicSourceProvider 整个
+// 换成假 HTTP 的 JamendoSource。
+library;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'data/jamendo_source.dart';
+import 'data/music_source.dart';
+import 'data/source_http.dart';
+import 'data/throttled_http.dart';
+
+/// Jamendo clientId 的注入点。三档来源：
+///   1. 运行时 `--dart-define=YINXIA_JAMENDO_CLIENT_ID=xxx`；
+///   2. config.json `sources.jamendo.clientId`（§8.2，**还没实现**，实现了
+///      就把这里换成读配置的 FutureProvider）；
+///   3. 测试里 override [musicSourceProvider]，顺带把这里绕开。
+///
+/// 空串 = 没配。发现页据此整块不展示（§6.4 的 unconfigured 决策：别等
+/// 用户搜索了才报错）。
+final jamendoClientIdProvider = Provider<String>(
+  (ref) => const String.fromEnvironment('YINXIA_JAMENDO_CLIENT_ID'),
+);
+
+/// 拼进 User-Agent 的版本号（Jamendo 要求 UA 带上）。M9 会把版本号统一
+/// 成一份（app.info / pubspec / yinxia.h 共源），在那之前先给字面量——
+/// 它只影响 UA 字符串，不值得为此把 providers 层改成 async。
+const kYxAppVersion = '0.1.0';
+
+/// v1 唯一曲源。真实现包上 §6.4 的合规层（≤1 req/s、≤2 并发、网络错误
+/// 重试一次）——任何曲源都该被同一套闸门罩住（throttled_http 的文件头）。
+/// 测试 override 这个 provider 换成假 HTTP 的实例。
+final musicSourceProvider = Provider<MusicSource>((ref) {
+  return JamendoSource(
+    http: ThrottledSourceHttpClient(IoSourceHttpClient()),
+    clientId: ref.watch(jamendoClientIdProvider),
+    appVersion: kYxAppVersion,
+  );
+});
+
+/// 发现页的风格标签（§7.2「风格标签」）。Jamendo 的 tag 是英文小写，中文
+/// 只做展示；列表不追求全——八个够把「按风格逛」这个动作立起来，做成
+/// 可配置列表是 P1 的事。null 表示不带 tag（源的默认推荐流）。
+const kDiscoverTags = <(String, String)>[
+  ('electronic', '电子'),
+  ('rock', '摇滚'),
+  ('pop', '流行'),
+  ('jazz', '爵士'),
+  ('classical', '古典'),
+  ('hiphop', '嘻哈'),
+  ('folk', '民谣'),
+  ('soundtrack', '原声'),
+];
+
+// —— 搜索 + 浏览的状态机（歌曲页 TrackQueryController 的同款骨架） ——
+
+/// 「copyWith 传 null = 真的清空」的哨兵值：只有 totalCount 用得上
+/// （browse 的结果总数未知），tag/query 要么永远保持要么整体重建，不走
+/// copyWith 的歧义区。
+const _unset = Object();
+
+/// 发现页查询状态。query 非空 = 搜索模式；为空 = 浏览模式（按 [tag] 逛）。
+class DiscoverQueryState {
+  const DiscoverQueryState({
+    this.query = '',
+    this.tag,
+    this.items = const <SourceTrack>[],
+    this.totalCount,
+    this.loading = false,
+    this.error,
+  });
+
+  final String query;
+
+  /// 浏览模式的风格 tag；null = 源的默认推荐流。
+  final String? tag;
+
+  final List<SourceTrack> items;
+
+  /// 搜索模式才有（Jamendo 的 results_count）；浏览模式不翻页，恒 null。
+  final int? totalCount;
+
+  final bool loading;
+
+  /// SourceException / 网络层异常。加载中/成功时为 null。
+  final Object? error;
+
+  /// 浏览（browse）没有 offset 参数（§13.2 只给了 20 条），永远 false；
+  /// 搜索沿用 SearchPage.hasMore 的判据。
+  bool get hasMore {
+    if (query.trim().isEmpty) return false;
+    if (items.isEmpty) return false;
+    return totalCount == null || items.length < totalCount!;
+  }
+
+  DiscoverQueryState copyWith({
+    String? query,
+    List<SourceTrack>? items,
+    Object? totalCount = _unset,
+    bool? loading,
+    Object? error,
+  }) =>
+      DiscoverQueryState(
+        // query 传 '' 是合法的（退出搜索回浏览），null 才是「保持」。
+        query: query ?? this.query,
+        tag: tag, // 不经 copyWith 修改：切 tag 走整状态重建（setTag）。
+        items: items ?? this.items,
+        totalCount: identical(totalCount, _unset) ? this.totalCount : totalCount as int?,
+        loading: loading ?? this.loading,
+        error: error,
+      );
+}
+
+/// 发现页的查询控制器。`_request` 竞态令牌和 TrackQueryController 一个
+/// 用意：慢的旧响应回来时请求号已变，直接丢弃。
+class DiscoverSearchController extends StateNotifier<DiscoverQueryState> {
+  DiscoverSearchController(this._source) : super(const DiscoverQueryState()) {
+    // 打开页面就有内容可看：默认推荐流先拉一页（browse 不带 tag）。
+    refresh();
+  }
+
+  final MusicSource _source;
+  int _request = 0;
+
+  /// 搜索词。空串/纯空白 = 退出搜索，回到浏览模式（tag 保留，清完搜索词
+  /// 的结果自然回到上一个风格）。防抖在页面做（同歌曲页：Timer 是 UI
+  /// 关心的事）。
+  Future<void> setSearch(String raw) async {
+    final q = raw.trim();
+    if (q == state.query) return;
+    await _load(state.copyWith(query: q));
+  }
+
+  /// 点风格标签：切浏览模式、清掉搜索词。构造整状态而不是 copyWith——
+  /// 搜索结果和浏览结果是两批缓存，换模式就得整页换内容。
+  Future<void> setTag(String? tag) async {
+    if (tag == state.tag && state.query.isEmpty) return;
+    await _load(DiscoverQueryState(tag: tag));
+  }
+
+  /// 滚动到底补一页（仅搜索模式）。
+  Future<void> loadMore() async {
+    if (state.loading || !state.hasMore) return;
+    await _load(state, append: true);
+  }
+
+  /// 全量重查：重试按钮、出错之后回来都走它。
+  Future<void> refresh() => _load(state.copyWith());
+
+  Future<void> _load(DiscoverQueryState next, {bool append = false}) async {
+    final request = ++_request;
+    state = (append ? state : next).copyWith(loading: true, error: null);
+    try {
+      final q = next.query.trim();
+      if (q.isEmpty) {
+        // 浏览模式：browse 没有 offset，append 没意义，等价于整页重查。
+        final items = await _source.browse(tag: next.tag);
+        if (request != _request) return;
+        state = next.copyWith(items: items, totalCount: null, loading: false);
+      } else {
+        final page = await _source.search(
+          q,
+          offset: append ? state.items.length : 0,
+          limit: 20,
+        );
+        if (request != _request) return;
+        state = next.copyWith(
+          items: append ? [...state.items, ...page.items] : page.items,
+          totalCount: page.totalCount,
+          loading: false,
+        );
+      }
+    } on Object catch (e) {
+      if (request != _request) return;
+      state = (append ? state : next).copyWith(loading: false, error: e);
+    }
+  }
+}
+
+final discoverQueryProvider =
+    StateNotifierProvider.autoDispose<DiscoverSearchController, DiscoverQueryState>(
+  (ref) => DiscoverSearchController(ref.watch(musicSourceProvider)),
+);

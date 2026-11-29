@@ -1,0 +1,172 @@
+// §10.2 的 M4 widget 用例：红心收藏 → 我喜欢的、歌曲行 ⋯ 加歌单 →
+// 播放列表 → 详情 → 移除。和 songs_page_test 一样对着**真的**
+// libyinxia_core.dll 跑（不 fake 核心，理由见那个文件的头部注释）。
+//
+// 拖拽排序不在 widget 层测：ReorderableListView 的手势模拟出了名的脆，
+// moveItem 的 before/after 语义在 repositories_test 的
+// 「playlists round-trip through create, add, move and remove」里
+// 已经按数据层验过；这里只管 UI 的接线。
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:yinxia/features/library/data/library_repository.dart';
+import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/features/playback/data/playback_repository.dart';
+import 'package:yinxia/ui/app_shell.dart';
+
+import '../core_test_util.dart';
+
+void main() {
+  group('AppShell / playlist pages',
+      skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
+    // 桌面壳（≥900px）：我喜欢的/播放列表只在 rail 里进（移动端的完整
+    // 导航是 M5 的事），所以这组用例全部跑宽布局。
+    Future<void> pumpWideShell(WidgetTester tester, CoreFixture f) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [coreClientProvider.overrideWithValue(f.core)],
+        child: const MaterialApp(home: AppShell()),
+      ));
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 200),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 1),
+      );
+    }
+
+    Future<CoreFixture> scannedFixture(WidgetTester tester) async {
+      final f = await CoreFixture.open(registerTeardown: false);
+      for (var i = 1; i <= 2; i++) {
+        writeWav(f.sub('music/One/${i.toString().padLeft(2, '0')}.wav'));
+      }
+      final repo = LibraryRepository(f.core);
+      await repo.addRoot(f.sub('music'));
+      await repo.startScan();
+      // FakeAsync 里 fake timer 不走真实时间，不能用 waitForScan；
+      // pump 兼任送帧 + 让真实时间流逝给扫描线程（songs_page_test 同款）。
+      for (var i = 0; i < 400; i++) {
+        final status = await f.core.call('library.scan.status');
+        if (status['running'] != true) break;
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      return f;
+    }
+
+    Future<void> settle(WidgetTester tester) => tester.pumpAndSettle(
+          const Duration(milliseconds: 200),
+          EnginePhase.sendSemanticsUpdate,
+          const Duration(seconds: 1),
+        );
+
+    testWidgets('点红心收藏后，我喜欢的页里出现该曲', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpWideShell(tester, f);
+
+      // 两行各一颗空心红心。点第一颗（收藏）。
+      expect(find.byTooltip('收藏'), findsNWidgets(2));
+      await tester.tap(find.byTooltip('收藏').first);
+      await settle(tester);
+      // 变实心、tooltip 换向（favoriteIdsProvider 失效重查的链路）。
+      expect(find.byTooltip('收藏'), findsOneWidget);
+      expect(find.byTooltip('取消收藏'), findsOneWidget);
+
+      // 从 rail 进「我喜欢的」：那条曲在列表里，空状态消失。
+      await tester.tap(find.text('我喜欢的'));
+      await settle(tester);
+      expect(find.text('还没有收藏'), findsNothing);
+      // 两首几乎同时入库、哪首在第一行不保证，两条标题里命中一条即可。
+      expect(
+        find.text('01').evaluate().isNotEmpty ||
+            find.text('02').evaluate().isNotEmpty,
+        isTrue,
+      );
+
+      await f.finishInBody();
+    });
+
+    testWidgets('从 ⋯ 菜单新建歌单并加入，详情页能移除条目', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpWideShell(tester, f);
+
+      // 第一行的 ⋯ →「加入歌单…」。
+      await tester.tap(find.byIcon(Icons.more_vert).first);
+      await settle(tester);
+      await tester.tap(find.text('加入歌单…'));
+      await settle(tester);
+
+      // 空库还没有歌单：对话框里只有「新建歌单…」一条路。
+      await tester.tap(find.text('新建歌单…'));
+      await settle(tester);
+      // 歌曲页顶上的搜索框也是 TextField：只认对话框里那个。
+      await tester.enterText(
+        find.descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+        '夜跑',
+      );
+      await tester.tap(find.text('确定'));
+      await settle(tester);
+
+      // rail 进「播放列表」：新建的「夜跑」在列表里，点进详情。
+      await tester.tap(find.text('播放列表'));
+      await settle(tester);
+      expect(find.text('夜跑'), findsOneWidget);
+      await tester.tap(find.text('夜跑'));
+      await settle(tester);
+
+      // 详情页：刚加进去的那首在（标题回退到文件名）。
+      expect(find.text('歌单还是空的'), findsNothing);
+      expect(
+        find.text('01').evaluate().isNotEmpty ||
+            find.text('02').evaluate().isNotEmpty,
+        isTrue,
+      );
+
+      // 行尾 ✕ 移除条目 → 回到空状态（removeItems + invalidate 链路）。
+      await tester.tap(find.byIcon(Icons.close));
+      await settle(tester);
+      expect(find.text('歌单还是空的'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('播放过的歌进最近播放，同曲折叠，清空后回空状态', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpWideShell(tester, f);
+
+      // 记三条播放历史：同一首两遍 + 另一首一遍。playedAt 手工指定
+      // （history.record 允许前端覆盖），保证顺序确定、不受秒级抖动影响。
+      final playback = PlaybackRepository(f.core);
+      final page = await LibraryRepository(f.core).queryTracks();
+      expect(page.items.length, 2);
+      final first = page.items[0];
+      final second = page.items[1];
+      await playback.recordPlay(first.id, playedAt: 1000);
+      await playback.recordPlay(second.id, playedAt: 2000);
+      await playback.recordPlay(first.id, playedAt: 3000);
+
+      // rail 进「最近播放」：两行（同曲折叠，不是三条）。
+      await tester.tap(find.text('最近播放'));
+      await settle(tester);
+      expect(find.text('还没有播放记录'), findsNothing);
+      expect(find.byType(ListTile), findsNWidgets(2));
+      // 最近一次是 first（playedAt 3000），折叠后它仍排在最前。
+      expect(find.text(first.title), findsOneWidget);
+      final firstTop = tester.getTopLeft(find.text(first.title)).dy;
+      final secondTop = tester.getTopLeft(find.text(second.title)).dy;
+      expect(firstTop, lessThan(secondTop));
+
+      // 清空：确认对话框 → 回空状态（history.clear + invalidate 链路）。
+      await tester.tap(find.text('清空最近播放'));
+      await settle(tester);
+      await tester.tap(find.text('清空'));
+      await settle(tester);
+      expect(find.text('还没有播放记录'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+  });
+}

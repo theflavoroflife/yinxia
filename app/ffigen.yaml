@@ -1,0 +1,55 @@
+# ffigen 配置：**不参与日常构建**，只用来核对手写的
+# lib/core/ffi/bindings.dart 有没有和 core/include/yx/ffi.h 走偏。
+#
+# 为什么绑定是手写的、为什么还留着这份配置，见 bindings.dart 顶部的注释。
+# 一句话：ABI 是冻结的 5 个符号，不值得让每个贡献者装 LLVM；但偶尔
+# 机器校验一次总比纯靠眼睛强。
+#
+# 用法（需要本机有 LLVM/libclang）：
+#   cd app
+#   dart pub add --dev ffigen        # 平时不在 pubspec 里，别留着拖慢 pub get
+#   dart run ffigen --config ffigen.yaml
+#   diff <(sed -n '/^final class YxCtx/,$p' lib/core/ffi/bindings.g.dart) \
+#        <(sed -n '/^final class YxCtx/,$p' lib/core/ffi/bindings.dart)
+#
+# 输出落在 bindings.g.dart（已 gitignore），不会覆盖手写的那份。
+# 预期 diff：只剩注释和 kExpectedAbiVersion——生成的那份没有文档注释，
+# 也不认得头文件里的 `#define YX_ABI_VERSION`（ffigen 只处理简单的整数宏，
+# 而且会把它放进一个单独的常量里）。符号签名有任何出入都是真问题。
+name: YinxiaCoreBindings
+description: core/include/yx/ffi.h 的机器生成绑定，用于和手写版本对拍。
+output: 'lib/core/ffi/bindings.g.dart'
+
+headers:
+  entry-points:
+    - '../core/include/yx/ffi.h'
+  # 只认我们自己的头文件。不加这条的话，ffi.h 里 #include 的 <stdint.h>
+  # 会把一整套 C 标准库类型别名也生成出来，diff 就没法看了。
+  include-directives:
+    - '**/yx/ffi.h'
+
+# ffi.h 导出的就这 5 个，别把 include 链上的东西捎带进来。
+functions:
+  include:
+    - 'yx_abi_version'
+    - 'yx_init'
+    - 'yx_shutdown'
+    - 'yx_call'
+    - 'yx_string_free'
+
+structs:
+  include:
+    - 'yx_ctx'
+
+typedefs:
+  include:
+    - 'yx_event_fn'
+
+preamble: |
+  // 机器生成，勿手改。这份文件的唯一用途是和 bindings.dart 对拍，
+  // 不参与编译（见 .gitignore）。
+  // ignore_for_file: always_specify_types, camel_case_types, non_constant_identifier_names
+
+comments:
+  style: any
+  length: full

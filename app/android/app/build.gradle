@@ -45,13 +45,50 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId "com.yinxia.yinxia"
+        // design.md §18.5：applicationId 定为 com.yinxia.app（§8.1 的数据目录
+        // /data/data/com.yinxia.app/files 跟着它走）。注意**只改 applicationId 不改
+        // namespace**：Manifest 里 .MainActivity 是相对 namespace 解析的，Kotlin
+        // 源码在 com.yinxia.yinxia 包下，两者必须一致，applicationId 倒是可以不同。
+        applicationId "com.yinxia.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
+        // minSdk 先跟 Flutter 模板走；接 media_kit 时按它的最低要求回填（§18.5：
+        // 不在文档里猜数值）。
         minSdkVersion flutter.minSdkVersion
         targetSdkVersion flutter.targetSdkVersion
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
+
+        // §18.5：核心库不单独维护 Android 那份 CMake，直接指向仓库里的
+        // core/CMakeLists.txt（相对本模块目录）。构建出来就是 libyinxia_core.so，
+        // 打进 APK 的 jniLibs 由 externalNativeBuild 自动接管。
+        // 注意三个开关：
+        //  · TESTS 关——Catch2 走 FetchContent，gradle 构建不该依赖网络，
+        //    而且测试二进制进不了 APK；
+        //  · CLI 关——yinxia-convert 不随 Android 分发（FR-3.11）；
+        //  · CURL 关——libcurl 的 TLS 后端在 Android 上还没定（§16.5 的注记：
+        //    Schannel 是 Windows 的，Android 要另选），定了再打开。
+        //    代价是 Android 构建里下载/在线曲源走 §16.6 的降级分支。
+        // 已知限制：nlohmann_json / spdlog 也是 FetchContent，首次 gradle 构建
+        // 仍需要网络；vendor 进 third_party 是后续事项（同 sqlite/taglib/curl）。
+        externalNativeBuild {
+            cmake {
+                arguments "-DYINXIA_BUILD_TESTS=OFF",
+                          "-DYINXIA_BUILD_CLI=OFF",
+                          "-DYINXIA_WITH_CURL=OFF"
+            }
+        }
+        ndk {
+            // §18.5 的三 ABI。真机 arm64，armeabi-v7a 覆盖老设备，x86_64 给
+            // 模拟器。嫌包大可以只留 arm64-v8a（§9.1 的 v1 建议）。
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../../../core/CMakeLists.txt"
+        }
     }
 
     buildTypes {

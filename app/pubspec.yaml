@@ -19,7 +19,13 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.0.6 <4.0.0'
+  # 下限卡在 3.1.0 而不是 Flutter 3.10.6 自带的 3.0.6：design.md §4.1/§15 要求
+  # 事件回调用 `NativeCallable.listener`，那是 Dart 3.1 才有的 API。3.0 时代只有
+  # `Pointer.fromFunction`，它要求回调在 Dart isolate 自己的线程上同步执行，而
+  # 核心的 scan-worker 线程就会发 scan.progress——在 3.0 上那是直接崩溃，不是
+  # 降级。与其让它在 analyze 阶段报一句难懂的"NativeCallable 未定义"，不如让
+  # `pub get` 一上来就说清楚要升 Flutter（≥3.13，对应 Dart 3.1）。
+  sdk: '>=3.1.0 <4.0.0'
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -31,6 +37,26 @@ dependencies:
   flutter:
     sdk: flutter
 
+  # dart:ffi 的配套工具（Utf8、calloc）。core/ffi 的绑定是手写的（见
+  # lib/core/ffi/bindings.dart 顶部），但字符串编解码和堆分配还是用这个包，
+  # 自己写一遍 toNativeUtf8 没有任何好处。
+  ffi: ^2.1.0
+
+  # §8.1 的数据目录在 Android/macOS 上没有 dart:io 的取法，走这个。
+  # 目前只有 main.dart 用它；正式 UI（§7）接设置页/下载目录时还会用。
+  path_provider: ^2.1.0
+
+  # Flutter 3.47 起 material 组件拆进了这个包（模板已改用它，
+  # flutter/material.dart 标记弃用）。
+  material_ui: ^1.1.0
+
+  # §2 的状态管理选型（Riverpod 2），§15.6：providers.dart 把 Repository
+  # 暴露给 UI，业务代码里不出现裸方法名。锁 2.x 是文档定的版本线。
+  flutter_riverpod: ^2.6.1
+
+  # §7.4 的「添加音乐文件夹」：系统目录选择对话框。桌面端 getDirectoryPath
+  # 各平台都有实现；Android 上走 SAF 也是这个包（M2 先只做桌面）。
+  file_selector: ^1.0.3
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

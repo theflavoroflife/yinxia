@@ -1,0 +1,273 @@
+// §7.2 的歌单详情：条目列表 + 拖拽排序（ReorderableListView →
+// playlist.moveItem 的 before/after 语义，§5.3 分数索引）+ 移除条目。
+// 加曲目从歌曲列表的 ⋯ 菜单进（「加入歌单」）。
+//
+// 拖拽落定后不做本地乐观重排：moveItem 是进程内调用（DLL 本地、毫秒级），
+// invalidate 重查拿到的是核心算好的权威 sortKey 顺序，避免本地序和
+// 解析中的曲目详情两份数据打架。
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/models/playlist.dart';
+import '../../../core/models/track.dart';
+import '../../../features/library/data/library_repository.dart';
+import '../../../features/library/providers.dart';
+import '../../../features/playlist/providers.dart';
+import '../common/views.dart';
+import '../theme/theme.dart';
+
+/// 歌单条目对应的曲目详情（trackRef 的在线条目为 null）。
+/// watch 歌单条目 provider，条目一变（拖拽/移除后 invalidate）曲目跟着重解析。
+final playlistTracksProvider =
+    FutureProvider.autoDispose.family<List<Track?>, String>((ref, id) async {
+  final items = await ref.watch(playlistItemsProvider(id).future);
+  final library = ref.watch(libraryRepositoryProvider);
+  return [
+    for (final item in items)
+      if (item.trackId == null || item.trackId!.isEmpty)
+        null // trackRef 的在线条目（M5 的播放目标）。
+      else
+        await _getTrackOrNull(library, item.trackId!),
+  ];
+});
+
+/// 曲目可能已被移出库（favorite/playlist 不级联）：解析失败按缺席处理。
+Future<Track?> _getTrackOrNull(LibraryRepository library, String id) async {
+  try {
+    return await library.getTrack(id);
+  } on Object {
+    return null;
+  }
+}
+
+class PlaylistDetailPage extends ConsumerWidget {
+  const PlaylistDetailPage({super.key, required this.playlist});
+
+  final Playlist playlist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final items = ref.watch(playlistItemsProvider(playlist.id));
+    return Scaffold(
+      appBar: AppBar(title: Text(playlist.name)),
+      body: AsyncSectionView(
+        async: items,
+        onRetry: () => ref.invalidate(playlistItemsProvider(playlist.id)),
+        data: (context) {
+          if (items.requireValue.isEmpty) return const _EmptyPlaylistView();
+          return Consumer(
+            builder: (context, ref, _) {
+              final tracks = ref.watch(playlistTracksProvider(playlist.id));
+              return AsyncSectionView(
+                async: tracks,
+                onRetry: () => ref.invalidate(playlistTracksProvider(playlist.id)),
+                data: (context) => _PlaylistReorderList(
+                  items: items.requireValue,
+                  tracks: tracks.requireValue,
+                  playlistId: playlist.id,
+                  onReorder: (oldIndex, newIndex) =>
+                      _onReorder(ref, oldIndex, newIndex),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _onReorder(WidgetRef ref, int oldIndex, int newIndex) async {
+    final items = ref.read(playlistItemsProvider(playlist.id)).requireValue;
+    if (oldIndex < 0 || oldIndex >= items.length) return;
+    // onReorderItem 的 newIndex 已按「先移除 oldIndex 再插入」调好（框架
+    // 内部做了 -1），且原地放下不会回调，这里不用再自己调。
+    final insertAt = newIndex;
+    if (insertAt < 0 || insertAt >= items.length) return;
+
+    // 邻居语义（对拖之前的 items 说）：
+    // - 拖到末尾 → after 最后一条；拖到开头 → before 第一条；
+    // - 向下拖 → 落在 items[insertAt] 之后；向上拖 → 之前。
+    String? before, after;
+    if (insertAt == items.length - 1) {
+      after = items.last.id;
+    } else if (insertAt == 0) {
+      before = items.first.id;
+    } else if (oldIndex < insertAt) {
+      after = items[insertAt].id;
+    } else {
+      before = items[insertAt].id;
+    }
+    final moved = items[oldIndex];
+
+    try {
+      await ref.read(playlistRepositoryProvider).moveItem(
+            playlist.id,
+            moved.id,
+            beforeItemId: before,
+            afterItemId: after,
+          );
+    } on Object catch (e) {
+      if (ref.context.mounted) {
+        ScaffoldMessenger.of(ref.context)
+            .showSnackBar(SnackBar(content: Text('挪不动：$e')));
+      }
+      return; // 失败保持原序，不 invalidate（核心没改）。
+    }
+    ref.invalidate(playlistItemsProvider(playlist.id));
+  }
+}
+
+/// 条目行：序号/标题/时长 + 拖拽手柄 + 移除。trackRef 的在线条目显示
+/// 占位标题（试听/下载是 M5 的 UI）。
+class _PlaylistReorderList extends ConsumerWidget {
+  const _PlaylistReorderList({
+    required this.items,
+    required this.tracks,
+    required this.playlistId,
+    required this.onReorder,
+  });
+
+  final List<PlaylistItem> items;
+  final List<Track?> tracks;
+  final String playlistId;
+  final void Function(int, int) onReorder;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ReorderableListView.builder(
+      itemCount: items.length,
+      onReorderItem: onReorder,
+      padding: const EdgeInsets.only(bottom: 24),
+      proxyDecorator: _dragProxy,
+      itemBuilder: (context, i) {
+        final item = items[i];
+        final track = i < tracks.length ? tracks[i] : null;
+        return _PlaylistRow(
+          key: ValueKey(item.id),
+          index: i,
+          item: item,
+          track: track,
+          onRemove: () => _removeItem(context, ref, item),
+        );
+      },
+    );
+  }
+
+  Future<void> _removeItem(
+      BuildContext context, WidgetRef ref, PlaylistItem item) async {
+    final scaffold = ScaffoldMessenger.of(context);
+    try {
+      // itemIds 是条目 id 不是曲目 id（PlaylistRepository 的注释）；
+      // 已被移除的条目返回 0 而不是报错，天然容忍竞态。
+      await ref
+          .read(playlistRepositoryProvider)
+          .removeItems(playlistId, [item.id]);
+    } on Object catch (e) {
+      scaffold.showSnackBar(SnackBar(content: Text('移除失败：$e')));
+      return;
+    }
+    ref.invalidate(playlistItemsProvider(playlistId));
+  }
+
+  // 拖起来的幽灵行：浮起 + 阴影，和静置行区分开。
+  Widget _dragProxy(Widget child, int index, Animation<double> animation) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final theme = Theme.of(context);
+        return Material(
+          color: theme.colorScheme.surfaceContainerHighest,
+          elevation: 4,
+          borderRadius: BorderRadius.circular(8),
+          child: child,
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+class _PlaylistRow extends StatelessWidget {
+  const _PlaylistRow({
+    super.key,
+    required this.index,
+    required this.item,
+    required this.track,
+    required this.onRemove,
+  });
+
+  final int index;
+  final PlaylistItem item;
+  final Track? track;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = track?.title ?? '在线曲目（下载后可播放）';
+    final subtitle = track == null
+        ? '来自在线曲源'
+        : '${track!.displayArtist} · ${formatDuration(track!.durationMs)}';
+    return ListTile(
+      key: key,
+      dense: true,
+      leading: SizedBox(
+        width: 32,
+        child: Center(
+          child: Text('${index + 1}',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: YxColors.textSecondary)),
+        ),
+      ),
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.textSecondary),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // ReorderableListView 自带长按整行拖拽，这是显式手柄。
+          ReorderableDragStartListener(
+            index: index,
+            child: const Icon(Icons.drag_handle),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, size: 20),
+            tooltip: '从歌单移除',
+            onPressed: onRemove,
+          ),
+        ],
+      ),
+      onTap: () {}, // 播放是 M3 的事，先把行做成可点的。
+    );
+  }
+}
+
+class _EmptyPlaylistView extends StatelessWidget {
+  const _EmptyPlaylistView();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.queue_music, size: 56, color: theme.colorScheme.primary),
+          const SizedBox(height: 16),
+          Text('歌单还是空的', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(
+            '去歌曲列表点 ⋯ 选「加入歌单」。',
+            style: theme.textTheme.bodyMedium
+                ?.copyWith(color: YxColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,458 @@
+// §6.6 / §7.2 的「转换格式…」对话框：选格式（FLAC/MP3/AAC）、质量、
+// 输出目录 → 开始 → 进度（transcode.progress 事件）→ 完成
+// （transcode.done 事件）→「打开输出目录」。
+//
+// 入口三个（§6.6）：歌曲行 ⋯ 菜单（单文件）、专辑详情（整专辑的文件
+// 列表）、文件夹树（目录递归）。预设/目录结构/重采样这些高级选项核心
+// 都支持（transcode.md §2.1），对话框 v1 只摆最常见的三样，高级的等
+// 反馈再上——选项越多，用户越不知道选什么（transcode.md §1 的立场）。
+//
+// 事件订阅必须**先于** start（broadcast 流的语义，TranscodeRepository.run
+// 的注释）：fake ffmpeg 毫秒级就能把一个小目录转完，晚订阅会整场错过。
+// _RunTracker 就是干这个的，顺带把事件变成 ChangeNotifier 供对话框刷新。
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/transcode.dart';
+import '../../features/transcode/data/transcode_repository.dart';
+import '../../features/transcode/providers.dart';
+import '../theme/theme.dart';
+
+Future<void> showTranscodeDialog(
+  BuildContext context, {
+  required List<String> inputs,
+  required String title,
+}) {
+  return showDialog<void>(
+    context: context,
+    // 转换一旦开始，误触对话框外面把进度视图关掉就没有再打开的入口了
+    // （没有独立的转码队列页）。关闭统一走按钮。
+    barrierDismissible: false,
+    builder: (context) => _TranscodeDialog(inputs: inputs, title: title),
+  );
+}
+
+class _TranscodeDialog extends ConsumerStatefulWidget {
+  const _TranscodeDialog({required this.inputs, required this.title});
+
+  final List<String> inputs;
+  final String title;
+
+  @override
+  ConsumerState<_TranscodeDialog> createState() => _TranscodeDialogState();
+}
+
+class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
+  TranscodeFormat _format = TranscodeFormat.flac;
+  // 有损质量按格式各有默认（transcode.md §2.1：mp3 320k / aac 256k），
+  // 切格式时跟着换，免得出现「aac + vbr0 一脸困惑」的组合。
+  TranscodeQuality _quality = TranscodeQuality.k320;
+  int _flacLevel = 8;
+  String? _outDir; // null = 核心按输入推导（§2.1）。
+  bool _overwrite = false;
+
+  _RunTracker? _run;
+  String? _startError;
+
+  @override
+  void dispose() {
+    _run?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    final repo = ref.read(transcodeRepositoryProvider);
+    final run = _RunTracker(repo);
+    try {
+      await run.start(TranscodeRequest(
+        inputs: widget.inputs,
+        outDir: _outDir,
+        format: _format,
+        quality: _format == TranscodeFormat.flac ? null : _quality,
+        flacLevel: _format == TranscodeFormat.flac ? _flacLevel : null,
+        // 缺省就是「跳过已存在」，只有勾了覆盖才显式传。
+        overwrite: _overwrite ? true : null,
+        // 设置页（将来）/ 测试（假 ffmpeg）的注入口，null = 自动查找。
+        ffmpeg: ref.read(transcodeFfmpegPathProvider),
+      ));
+    } on Object catch (e) {
+      run.dispose();
+      // 参数被核心拒了（invalid_arg）：留在表单上让人改，别把对话框关了。
+      setState(() => _startError = '$e');
+      return;
+    }
+    setState(() {
+      _run = run;
+      _startError = null;
+    });
+  }
+
+  Future<void> _pickOutDir() async {
+    final path = await getDirectoryPath(confirmButtonText: '选这里');
+    if (path != null) setState(() => _outDir = path);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final run = _run;
+    return AlertDialog(
+      title: Text(run == null ? '转换格式' : '正在转换'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: run == null ? _buildForm(theme) : _RunView(run: run),
+      ),
+      actions: [
+        if (run == null) ...[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: _start,
+            child: const Text('开始转换'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildForm(ThemeData theme) {
+    final inputsLabel = widget.inputs.length == 1
+        ? '1 个文件'
+        : '${widget.inputs.length} 项';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('$inputsLabel · ${widget.title}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: YxColors.textSecondary)),
+        const SizedBox(height: 16),
+        SegmentedButton<TranscodeFormat>(
+          segments: const [
+            ButtonSegment(value: TranscodeFormat.flac, label: Text('FLAC')),
+            ButtonSegment(value: TranscodeFormat.mp3, label: Text('MP3')),
+            ButtonSegment(value: TranscodeFormat.aac, label: Text('AAC')),
+          ],
+          selected: {_format},
+          onSelectionChanged: (sel) => setState(() {
+            _format = sel.first;
+            _quality = switch (_format) {
+              // aac 的默认档是 256k（transcode.md §2.1）。
+              TranscodeFormat.aac => TranscodeQuality.k256,
+              _ => TranscodeQuality.k320,
+            };
+          }),
+        ),
+        const SizedBox(height: 16),
+        if (_format == TranscodeFormat.flac)
+          Row(
+            children: [
+              Text('压缩级别', style: theme.textTheme.bodyMedium),
+              const SizedBox(width: 16),
+              DropdownButton<int>(
+                value: _flacLevel,
+                items: [
+                  for (var l = 0; l <= 8; l++)
+                    DropdownMenuItem(value: l, child: Text('$l')),
+                ],
+                onChanged: (v) =>
+                    setState(() => _flacLevel = v ?? _flacLevel),
+              ),
+            ],
+          )
+        else
+          Row(
+            children: [
+              Text('质量', style: theme.textTheme.bodyMedium),
+              const SizedBox(width: 16),
+              DropdownButton<TranscodeQuality>(
+                value: _quality,
+                items: [
+                  for (final q in TranscodeQuality.values)
+                    DropdownMenuItem(value: q, child: Text(q.wireName)),
+                ],
+                onChanged: (v) => setState(() => _quality = v ?? _quality),
+              ),
+            ],
+          ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _outDir ?? '输出目录：自动推导',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: _outDir == null
+                        ? YxColors.textSecondary
+                        : theme.textTheme.bodySmall?.color),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _pickOutDir,
+              icon: const Icon(Icons.folder_open, size: 18),
+              label: Text(_outDir == null ? '选择…' : '换一个'),
+            ),
+          ],
+        ),
+        CheckboxListTile(
+          value: _overwrite,
+          onChanged: (v) => setState(() => _overwrite = v ?? false),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('覆盖已存在的输出'),
+          subtitle: const Text('不勾时同名文件直接跳过'),
+        ),
+        if (_startError != null) ...[
+          const SizedBox(height: 8),
+          Text(_startError!,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: YxColors.danger)),
+        ],
+      ],
+    );
+  }
+}
+
+/// 任务进度视图：跟 [run] 的状态走。queued（total 还是 0）→ 不确定进度条；
+/// running → processed/total + 当前文件；done 事件一到就切总结。
+class _RunView extends StatelessWidget {
+  const _RunView({required this.run});
+
+  final _RunTracker run;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: run,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final done = run.done;
+        if (done != null) return _SummaryView(done: done);
+        return _ProgressView(run: run, theme: theme);
+      },
+    );
+  }
+}
+
+class _ProgressView extends StatelessWidget {
+  const _ProgressView({required this.run, required this.theme});
+
+  final _RunTracker run;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = run.progress;
+    final total = progress?.total ?? 0;
+    final processed = progress?.done ?? 0;
+    final current = progress?.file ?? '';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // total 要等核心扫完输入目录才有（§6.6）：之前只能显示不确定进度。
+        SizedBox(
+          height: 8,
+          child: total > 0
+              ? LinearProgressIndicator(value: processed / total)
+              : const LinearProgressIndicator(),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          total > 0 ? '已处理 $processed / $total 首' : '正在排队 / 扫描输入…',
+          style: theme.textTheme.bodyMedium,
+        ),
+        if (current.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text('正在转换：$current',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: YxColors.textSecondary)),
+        ],
+        const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => run.cancel(),
+            child: const Text('取消（正在写的文件会写完）'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SummaryView extends StatelessWidget {
+  const _SummaryView({required this.done});
+
+  final TranscodeDone done;
+
+  Future<void> _openOutDir(String dir) async {
+    // explorer 即使成功也返回退出码 1，结果不检查。
+    if (Platform.isWindows) {
+      await Process.run('explorer', [dir]);
+    } else if (Platform.isLinux) {
+      await Process.run('xdg-open', [dir]);
+    } else if (Platform.isMacOS) {
+      await Process.run('open', [dir]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final heading = switch (done.state) {
+      TranscodeJobState.done when done.allSucceeded => '完成',
+      TranscodeJobState.done => '完成（部分文件失败）',
+      TranscodeJobState.cancelled => '已取消',
+      _ => '失败',
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(heading, style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(
+          '成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}'
+          ' · 用时 ${_formatElapsed(done.elapsedMs)}',
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: YxColors.textSecondary),
+        ),
+        if (done.error.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          // 整任务失败的原因（input_error: / ffmpeg_missing: / internal: 前缀）。
+          Text(done.error,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: YxColors.danger)),
+        ],
+        if (done.errors.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          // 逐文件失败最多 100 条（§6.6），对话框里摆前几条意思到了，
+          // 全量清单留给将来的转码队列页。
+          for (final e in done.errors.take(3))
+            Text('${e.file}：${e.message}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: YxColors.danger)),
+          if (done.errors.length > 3)
+            Text('…还有 ${done.errors.length - 3} 个失败没列出来',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: YxColors.textSecondary)),
+        ],
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (done.outDir.isNotEmpty)
+              FilledButton.tonalIcon(
+                onPressed: () => _openOutDir(done.outDir),
+                icon: const Icon(Icons.folder_open, size: 18),
+                label: const Text('打开输出目录'),
+              ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+String _formatElapsed(int ms) {
+  final s = ms ~/ 1000;
+  if (s < 60) return '$s 秒';
+  return '${s ~/ 60} 分 ${s % 60} 秒';
+}
+
+/// 订阅一个转码任务的 progress/done 事件，转成 [ChangeNotifier]。
+///
+/// 两件事非它不可：
+/// 1. **订阅先于 start**——broadcast 流收不到订阅前的事件，而小目录可能
+///    在 `await start()` 返回前就转完了（fake ffmpeg 毫秒级）。start 回来
+///    之前的事件先攒在缓冲里，jobId 到手后回放。
+/// 2. jobId 是 start **之后**才知道的，攒下的事件先记着，等 id 出来再按
+///    它筛（同一个 TranscodeRepository 的流里混着所有任务的事件）。
+class _RunTracker extends ChangeNotifier {
+  _RunTracker(this._repo);
+
+  final TranscodeRepository _repo;
+  StreamSubscription<TranscodeProgress>? _progressSub;
+  StreamSubscription<TranscodeDone>? _doneSub;
+  final _progressBuffer = <TranscodeProgress>[];
+  final _doneBuffer = <TranscodeDone>[];
+
+  String? jobId;
+  TranscodeProgress? progress;
+  TranscodeDone? done;
+
+  Future<void> start(TranscodeRequest request) async {
+    _progressSub = _repo.progress.listen(_onProgress);
+    _doneSub = _repo.done.listen(_onDone);
+    try {
+      jobId = await _repo.start(request);
+    } finally {
+      // invalid_arg 抛出去给调用方（对话框要留在表单上），订阅也到此为止。
+      final p = List.of(_progressBuffer);
+      final d = List.of(_doneBuffer);
+      _progressBuffer.clear();
+      _doneBuffer.clear();
+      for (final e in p) {
+        _onProgress(e);
+      }
+      for (final e in d) {
+        _onDone(e);
+      }
+      notifyListeners();
+    }
+  }
+
+  /// 「不再派发新文件」（§6.6）：调用返回后任务还会 running 一小会儿，
+  /// 结束以 done 事件为准，对话框会自己切到总结。
+  Future<bool> cancel() => _repo.cancel(jobId: jobId);
+
+  void _onProgress(TranscodeProgress e) {
+    if (jobId == null) {
+      _progressBuffer.add(e);
+      return;
+    }
+    if (e.jobId == jobId) {
+      progress = e;
+      notifyListeners();
+    }
+  }
+
+  void _onDone(TranscodeDone e) {
+    if (jobId == null) {
+      _doneBuffer.add(e);
+      return;
+    }
+    if (e.jobId == jobId) {
+      done = e;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _progressSub?.cancel();
+    _doneSub?.cancel();
+    super.dispose();
+  }
+}

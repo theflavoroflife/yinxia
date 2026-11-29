@@ -1,125 +1,157 @@
-import 'package:flutter/material.dart';
+// 入口：把核心拉起来（§8.1 的数据目录 + logDir 两条规矩），然后交给
+// ProviderScope + AppShell（§7）。核心起不来时不闪退，给一个说得清楚的
+// 错误页（§7.4）——截图发回来就能定位。
+//
+// M1 的验收页已经退役：空状态搬进歌曲页（§7.4），app.info 搬进设置页的
+// 「关于」。链路验收不变：起 App → 见空状态 → 设置页里 app.info 四个字段。
+import 'dart:io';
 
-void main() {
-  runApp(const MyApp());
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'core/ffi/core_client.dart';
+import 'core/models/download.dart';
+import 'features/downloads/data/download_repository.dart';
+import 'features/downloads/providers.dart';
+import 'features/library/providers.dart';
+import 'ui/app_shell.dart';
+import 'ui/theme/theme.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 不用 final：两个分支（成功/失败）各赋值一次，分析器不允许 final 二次赋值。
+  CoreClient? core;
+  Object? startupError;
+  // 下载启动配置（§6.5）的结果。失败不致命：本地库全功能不受影响，
+  // 只是下载队列没被放行，下载页会看到任务一直排着。
+  DownloadSettings? downloadSettings;
+  try {
+    final dataDir = await defaultDataDir();
+    core = await CoreClient.init(
+      dataDir: dataDir,
+      logDir: '$dataDir${Platform.pathSeparator}logs',
+    );
+    startupError = null;
+    // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
+    // 文档头）：核心在收到它之前不让队列跑。并发度/限速/UA 这时全用默认，
+    // 设置页改的是 config.json（§8.2）——那是 P1 的事，先把目录定死。
+    downloadSettings = await DownloadRepository(core).configure(
+      DownloadSettings(dir: await defaultDownloadDir()),
+    );
+  } on Object catch (e) {
+    core = null;
+    startupError = e;
+    downloadSettings = null;
+  }
+  runApp(ProviderScope(
+    overrides: [
+      // 核心没起来时干脆不 override：错误页不会碰任何 provider，
+      // 真碰到了 coreClientProvider 自己会给出「谁忘了注入」的说明。
+      if (core != null) coreClientProvider.overrideWithValue(core),
+      // 实际生效的那一份（并发度可能被核心夹断）：设置页读它刷新控件。
+      // FutureProvider 没有 overrideWithValue，用 overrideWith 返回已备好
+      // 的值——和 overrideWithValue 等价，configure 已经在启动期跑完了。
+      if (downloadSettings != null)
+        // 闭包捕获不做 null 提升，外面的 if 它看不见，得自己补 !。
+        downloadSettingsProvider
+            .overrideWith((ref) async => downloadSettings!),
+    ],
+    child: YinxiaApp(startupError: startupError),
+  ));
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+/// §6.5 的下载落盘目录：`Music\Yinxia`。Windows 上挂在用户主目录的
+/// 音乐文件夹下（和资源管理器里的「音乐」同一个位置）；别的平台没有
+/// 这么现成的公共目录约定（Android 的公共 Music 得走 MediaStore，§18），
+/// 先落在应用支持目录里，加成音乐库根之后一样能听。
+Future<String> defaultDownloadDir() async {
+  if (Platform.isWindows) {
+    final home = Platform.environment['USERPROFILE'];
+    if (home != null && home.isNotEmpty) return '$home\\Music\\Yinxia';
+    return 'Music\\Yinxia';
+  }
+  final support = await getApplicationSupportDirectory();
+  return '${support.path}${Platform.pathSeparator}Music'
+      '${Platform.pathSeparator}Yinxia';
+}
 
-  // This widget is the root of your application.
+/// §8.1 的数据目录。目录本身不用提前建——核心那边 `createDirs` 会建。
+Future<String> defaultDataDir() async {
+  if (Platform.isWindows) {
+    final appData = Platform.environment['APPDATA'];
+    if (appData != null && appData.isNotEmpty) {
+      return '$appData\\Yinxia';
+    }
+    // 正常情况下 Windows 总有 APPDATA；真没有（比如某些精简的嵌入式壳），
+    // 用当前目录下的 .yinxia 兜底，别把启动搞挂。
+    return '.yinxia';
+  }
+  // Android：/data/user/0/com.yinxia.app/files（就是 §8.1 写的
+  // /data/data/... 的多用户别名）；macOS：~/Library/Application Support/<…>。
+  // 用 path_provider 而不是拼 /data/data 的字面量：工作资料夹（user 0 之外）
+  // 里那个字面量是错的。
+  return (await getApplicationSupportDirectory()).path;
+}
+
+class YinxiaApp extends StatelessWidget {
+  const YinxiaApp({super.key, this.startupError});
+
+  /// main 里那次 `CoreClient.init` 失败的原因。null = 一切正常。
+  final Object? startupError;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a blue toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-        useMaterial3: true,
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      title: '音匣',
+      theme: buildYxDarkTheme(),
+      home: startupError == null
+          ? const AppShell()
+          : _StartupErrorView(error: startupError!),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+/// 启动期失败的展示。库找不到 / ABI 对不上这类错误用户看不懂，但把原始
+/// 错误带出去（截图发回来）有用；重试需要重启进程，界面给不了。
+class _StartupErrorView extends StatelessWidget {
+  const _StartupErrorView({required this.error});
 
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
-
-  @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
-  }
+  final Object error;
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
+      appBar: AppBar(title: const Text('音匣')),
       body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text(
-              'You have pushed the button this many times:',
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Card(
+            color: theme.colorScheme.errorContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.error_outline,
+                      size: 48, color: theme.colorScheme.error),
+                  const SizedBox(height: 16),
+                  Text('核心没起来', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  Text('$error', style: theme.textTheme.bodySmall),
+                  const SizedBox(height: 16),
+                  Text(
+                    '重启 App 会再试一次；持续失败的话把这个错误截图发回来。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
             ),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
+          ),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ), // This trailing comma makes auto-formatting nicer for build methods.
     );
   }
 }

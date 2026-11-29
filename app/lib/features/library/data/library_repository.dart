@@ -1,23 +1,236 @@
-// design.md §15 的套路：一个 *Repository 包一组 FFI 方法 + 订阅相关事件。
-// PlaylistRepository / DownloadRepository / TranscodeRepository 照此结构建。
+// design.md §15 的套路：一个 *Repository 包一组 FFI 方法 + 订阅相关事件，
+// 业务代码不碰 CoreClient.call，也就不碰裸字符串方法名和裸 Map。
 import '../../../core/ffi/core_client.dart';
+import '../../../core/ffi/core_methods.dart';
+import '../../../core/models/library.dart';
+import '../../../core/models/track.dart';
 
+/// `library.tracks.query` 的排序字段。值必须和 handlers_library.cpp 的
+/// parseSortField 对上——写错了核心会抛 invalid_arg。
+enum TrackSortField {
+  addedAt('addedAt'),
+  title('title'),
+  artist('artist'),
+  album('album'),
+  durationMs('durationMs');
+
+  const TrackSortField(this.wireName);
+  final String wireName;
+}
+
+class TrackSort {
+  const TrackSort({this.field = TrackSortField.addedAt, this.descending = false});
+
+  final TrackSortField field;
+  final bool descending;
+
+  Map<String, dynamic> toJson() => {'field': field.wireName, 'desc': descending};
+}
+
+class TrackFilter {
+  const TrackFilter({this.rootId, this.search, this.album, this.albumArtist, this.artist});
+
+  /// 只看某个 root 下的曲目。
+  final String? rootId;
+
+  /// 在标题/艺术家/专辑上做 LIKE 匹配。注意核心目前**不转义** `%` 和 `_`
+  /// （见 repo_library.cpp 的说明），用户输入里的这两个字符会当通配符。
+  final String? search;
+
+  /// 专辑详情页的精确过滤键（§5.2：专辑身份是 albumArtist+album 组合）。
+  /// 空串是合法值——那是「未知专辑」那一堆；null 才是「不过滤」。
+  final String? album;
+
+  /// 见 [album]。
+  final String? albumArtist;
+
+  /// 艺术家详情页的精确过滤键（与 artists.query 的分组键一致）。
+  final String? artist;
+
+  bool get isEmpty =>
+      rootId == null && search == null && album == null && albumArtist == null && artist == null;
+
+  Map<String, dynamic> toJson() => {
+        if (rootId != null) 'rootId': rootId,
+        if (search != null) 'search': search,
+        if (album != null) 'album': album,
+        if (albumArtist != null) 'albumArtist': albumArtist,
+        if (artist != null) 'artist': artist,
+      };
+}
+
+/// 曲库的读写入口：根目录管理、扫描、查询、封面。
 class LibraryRepository {
   LibraryRepository(this._core);
   final CoreClient _core;
 
-  Future<Map<String, dynamic>> queryTracks({
+  // —— 根目录 ——
+
+  /// 把一个目录纳入曲库，返回 rootId。**不触发扫描**——用户通常要先把几个
+  /// 目录都加上再统一扫一次。重复添加同一路径返回原来的 id。
+  Future<String> addRoot(String path) async {
+    final data = await _core.call(CoreMethods.libraryAddRoot, {'path': path});
+    return data['rootId'] as String;
+  }
+
+  /// 移除一个根目录。[deleteTracks] 为 true 时连带把它下面的曲目打上墓碑，
+  /// 为 false 则只是不再扫描它、曲目留在库里。
+  Future<void> removeRoot(String rootId, {bool deleteTracks = false}) async {
+    await _core.call(CoreMethods.libraryRemoveRoot, {
+      'rootId': rootId,
+      'deleteTracks': deleteTracks,
+    });
+  }
+
+  Future<List<LibraryRoot>> roots() async {
+    final data = await _core.call(CoreMethods.libraryRoots);
+    return [
+      for (final e in (data['items'] as List? ?? const []))
+        if (e is Map<String, dynamic>) LibraryRoot.fromJson(e),
+    ];
+  }
+
+  // —— 查询 ——
+
+  Future<Page<Track>> queryTracks({
+    TrackFilter? filter,
+    TrackSort? sort,
     int offset = 0,
     int limit = 200,
   }) async {
-    return _core.call('library.tracks.query', {
+    final data = await _core.call(CoreMethods.libraryTracksQuery, {
+      if (filter != null && !filter.isEmpty) 'filter': filter.toJson(),
+      if (sort != null) 'sort': sort.toJson(),
       'offset': offset,
       'limit': limit,
     });
-    // TODO（M2）：换成 freezed/json_serializable 生成的 TrackPage.fromJson，
-    // 对应 design.md §15 的完整示例。
+    return Page.fromJson(data, Track.fromJson);
   }
 
-  Stream<Map<String, dynamic>> get scanProgress =>
-      _core.events.where((e) => e.type == 'scan.progress').map((e) => e.payload);
+  /// 取单首曲目。不存在时抛 `CoreException(not_found)`。
+  Future<Track> getTrack(String id) async {
+    final data = await _core.call(CoreMethods.libraryTracksGet, {'id': id});
+    return Track.fromJson(data['track'] as Map<String, dynamic>);
+  }
+
+  Future<Page<Album>> queryAlbums({
+    String? search,
+    int offset = 0,
+    int limit = 200,
+  }) async {
+    final data = await _core.call(CoreMethods.libraryAlbumsQuery, {
+      if (search != null) 'filter': {'search': search},
+      'offset': offset,
+      'limit': limit,
+    });
+    return Page.fromJson(data, Album.fromJson);
+  }
+
+  Future<Page<Artist>> queryArtists({
+    String? search,
+    int offset = 0,
+    int limit = 200,
+  }) async {
+    final data = await _core.call(CoreMethods.libraryArtistsQuery, {
+      if (search != null) 'filter': {'search': search},
+      'offset': offset,
+      'limit': limit,
+    });
+    return Page.fromJson(data, Artist.fromJson);
+  }
+
+  /// 某个 root 的目录树。返回的是根节点，它的 name/path 都是空串。
+  Future<FolderNode> folders(String rootId) async {
+    final data = await _core.call(CoreMethods.libraryFoldersQuery, {'rootId': rootId});
+    return FolderNode.fromJson(data['tree'] as Map<String, dynamic>);
+  }
+
+  /// [rootId] 省略表示统计整个库。
+  Future<LibraryStats> stats({String? rootId}) async {
+    final data = await _core.call(CoreMethods.libraryStats, {
+      if (rootId != null) 'rootId': rootId,
+    });
+    return LibraryStats.fromJson(data);
+  }
+
+  // —— 扫描（§6.1）——
+
+  /// 开始扫描，返回 scanId。[rootIds] 省略表示扫描全部启用的 root。
+  /// 已有扫描在跑时抛 `CoreException(busy)`。
+  Future<String> startScan({List<String>? rootIds}) async {
+    final data = await _core.call(CoreMethods.libraryScanStart, {
+      if (rootIds != null) 'rootIds': rootIds,
+    });
+    return data['scanId'] as String;
+  }
+
+  /// 取消扫描。返回 false 表示"没有东西可取消"——这不是错误：用户点取消
+  /// 和扫描自然结束之间天然有竞态。
+  Future<bool> cancelScan({String? scanId}) async {
+    final data = await _core.call(CoreMethods.libraryScanCancel, {
+      if (scanId != null) 'scanId': scanId,
+    });
+    return data['ok'] == true;
+  }
+
+  Future<ScanStatus> scanStatus() async {
+    return ScanStatus.fromJson(await _core.call(CoreMethods.libraryScanStatus));
+  }
+
+  /// 扫描进度事件（§4.3，核心侧已节流到 250ms 一条）。
+  Stream<Map<String, dynamic>> get scanProgress => _core.events
+      .where((e) => e.type == CoreEvents.scanProgress)
+      .map((e) => e.payload);
+
+  /// 扫描结束事件，每次扫描必发且只发一条。
+  Stream<Map<String, dynamic>> get scanDone =>
+      _core.events.where((e) => e.type == CoreEvents.scanDone).map((e) => e.payload);
+
+  /// 曲库内容变了，列表该刷新了。
+  Stream<String> get libraryChanged => _core.events
+      .where((e) => e.type == CoreEvents.libraryChanged)
+      .map((e) => e.payload['scope'] as String? ?? '');
+
+  // —— 封面（§6.2）——
+
+  /// 取封面文件路径。[px] 只能是 0（原图）/ 160 / 320，别的值会被核心拒掉。
+  ///
+  /// 返回 null 表示**没有可显示的封面**（这首歌没有，同专辑也借不到），
+  /// UI 该上占位图——那是 §6.2 优先级的第四级，核心不管。
+  Future<String?> coverPath(String trackId, {int px = 0}) async {
+    final data = await _core.call(CoreMethods.coverGet, {
+      'trackId': trackId,
+      'px': px,
+    });
+    return data['path'] as String?;
+  }
+
+  /// 按 coverId 直取封面：专辑/曲目聚合（`Album.coverId`、`Track.coverId`）
+  /// 带出来的 sha1 就是这个方法的入参。和 [coverPath] 的差别：不做同专辑
+  /// 借封面（聚合时已经借过了），未知 id / 缓存缺文件一律 null 而非错误。
+  ///
+  /// 专辑网格走这一条：`px: 160` 的缩略图对网格尺寸刚好，也省解码。
+  Future<String?> coverPathById(String coverId, {int px = 0}) async {
+    final data = await _core.call(CoreMethods.coverGet, {
+      'coverId': coverId,
+      'px': px,
+    });
+    return data['path'] as String?;
+  }
+}
+
+/// 曲目的绝对文件路径。[Track.path] 是相对所属 root 的（核心内部自己拼），
+/// 转码（§6.6）这类要把路径递给碰文件系统的入口时，得在这里拼回绝对。
+///
+/// root 已被移除但曲目被保留（removeRoot 的保留分支）时返回原样的相对
+/// 路径——让核心用 `input_error` 把话说清楚，比在这层猜一个路径好。
+String absoluteTrackPath(Track track, List<LibraryRoot> roots) {
+  for (final r in roots) {
+    if (r.id == track.rootId) {
+      // root.path 以 '\' 结尾与否都拼得上：'/' 在 Windows 的文件系统里
+      // 同样是分隔符，核心的 std::filesystem 认。
+      return '${r.path}/${track.path}';
+    }
+  }
+  return track.path;
 }
