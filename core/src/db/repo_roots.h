@@ -1,0 +1,56 @@
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "db/connection.h"
+
+namespace yinxia::db {
+
+// design.md §5.2 roots 表：用户添加的音乐库根目录。
+//
+// 这张表**不写 change_log**：根目录是本机路径（`D:\Music` 在另一台机器上根本
+// 不存在），跨设备同步的是扫出来的 `tracks`，不是路径配置本身。这也是 schema
+// 里它没有 rev / deleted_at 的原因——见 §14.2 的适用范围说明。
+
+struct RootRecord {
+  std::string id;
+  std::string path;
+  bool enabled = true;
+  int64_t addedAt = 0;
+  int64_t trackCount = 0; // 该根下存活（未软删）的曲目数，由 listRoots 填充
+};
+
+// 添加一个根目录，返回新 id（UUIDv7）。
+// path 已存在时**返回已有行的 id**而不是报错：重复添加同一个目录是用户的常见
+// 误操作，等价于"什么都没发生"，没必要让 UI 处理一个 UNIQUE 冲突。
+std::string addRoot(Database& db, std::string_view path, int64_t now);
+
+// 删除一个根目录。roots 行总是被物理删除（"移除根目录"就是这个意思），
+// `deleteTracks` 决定的是**这次删除要不要同步给其他设备**：
+//   - true：先给该根下的曲目打墓碑（rev+1 + change_log delete），再删 roots 行。
+//     本机的 tracks 行会随外键 ON DELETE CASCADE 一并物理消失，但 change_log
+//     里的删除记录留着（那张表不引用 tracks），所以其他设备也会删掉自己的副本；
+//   - false：直接删 roots 行，cascade 清掉本机的 tracks 行，不写 change_log。
+//     语义是"我这台机器不再管理这个目录了"，别的设备保留自己的副本。
+// 之所以不能提供"删根但留着曲目"的选项：`tracks.root_id` 是 NOT NULL 外键，
+// 墓碑行也必须挂在某个 roots 行上才能存在。
+// rootId 不存在时抛 std::runtime_error。
+void removeRoot(Database& db,
+                std::string_view rootId,
+                bool deleteTracks,
+                int64_t now,
+                std::string_view deviceId);
+
+// 启用/停用一个根（停用的根不参与扫描，但曲目保留）。
+void setRootEnabled(Database& db, std::string_view rootId, bool enabled);
+
+std::optional<RootRecord> getRootById(Database& db, std::string_view id);
+std::optional<RootRecord> getRootByPath(Database& db, std::string_view path);
+
+// 按 added_at 升序（先添加的在前）列出全部根，并带上各自的存活曲目数。
+std::vector<RootRecord> listRoots(Database& db);
+
+} // namespace yinxia::db

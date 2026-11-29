@@ -1,9 +1,15 @@
 #include "dispatch.h"
 
 #include <functional>
+#include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 
+#include "handlers_download.h"
+#include "handlers_library.h"
+#include "handlers_playback.h"
+#include "handlers_playlist.h"
+#include "handlers_transcode.h"
 #include "yx/ffi.h"
 
 namespace yinxia::core::ffi {
@@ -20,6 +26,7 @@ Json handleAppInfo(CoreContext& ctx, const Json& /*args*/) {
       {"name", "yinxia"},
       {"abiVersion", YX_ABI_VERSION},
       {"dataDir", ctx.paths.dataDir},
+      {"dbPath", ctx.paths.dbPath},
   };
 }
 
@@ -28,6 +35,44 @@ using Handler = std::function<Json(CoreContext&, const Json&)>;
 const std::unordered_map<std::string, Handler>& methodTable() {
   static const std::unordered_map<std::string, Handler> table = {
       {"app.info", handleAppInfo},
+      {"library.addRoot", handleAddRoot},
+      {"library.removeRoot", handleRemoveRoot},
+      {"library.roots", handleRoots},
+      {"library.stats", handleStats},
+      {"library.tracks.get", handleTracksGet},
+      {"library.tracks.query", handleTracksQuery},
+      {"library.albums.query", handleAlbumsQuery},
+      {"library.artists.query", handleArtistsQuery},
+      {"library.folders.query", handleFoldersQuery},
+      {"library.scan.start", handleScanStart},
+      {"library.scan.cancel", handleScanCancel},
+      {"library.scan.status", handleScanStatus},
+      {"cover.get", handleCoverGet},
+      {"playlist.list", handlePlaylistList},
+      {"playlist.create", handlePlaylistCreate},
+      {"playlist.rename", handlePlaylistRename},
+      {"playlist.delete", handlePlaylistDelete},
+      {"playlist.items", handlePlaylistItems},
+      {"playlist.addItems", handlePlaylistAddItems},
+      {"playlist.removeItems", handlePlaylistRemoveItems},
+      {"playlist.moveItem", handlePlaylistMoveItem},
+      {"favorite.set", handleFavoriteSet},
+      {"favorite.list", handleFavoriteList},
+      {"history.record", handleHistoryRecord},
+      {"history.list", handleHistoryList},
+      {"history.clear", handleHistoryClear},
+      {"playstate.get", handlePlayStateGet},
+      {"playstate.set", handlePlayStateSet},
+      {"download.enqueue", handleDownloadEnqueue},
+      {"download.pause", handleDownloadPause},
+      {"download.resume", handleDownloadResume},
+      {"download.cancel", handleDownloadCancel},
+      {"download.remove", handleDownloadRemove},
+      {"download.list", handleDownloadList},
+      {"download.configure", handleDownloadConfigure},
+      {"transcode.start", handleTranscodeStart},
+      {"transcode.cancel", handleTranscodeCancel},
+      {"transcode.list", handleTranscodeList},
   };
   return table;
 }
@@ -43,6 +88,12 @@ Json dispatch(CoreContext& ctx, std::string_view method, const Json& args) {
     // 的错误码表之间保持同步。
     throw std::runtime_error("method_not_found: " + std::string(method));
   }
+  // §4.5：写事务串行。db-writer/db-reader 线程池落地前，这里先用 context 上的
+  // 一把锁把所有 handler 串起来——yx_call 可能被多个 isolate 并发调到，而
+  // CoreContext 目前只有一条 sqlite 连接，sqlite3_stmt 不能跨线程同时用。
+  // 锁粒度粗（连 app.info 这种不碰库的也要排队），但每次调用都是微秒级，
+  // 等连接池落地后再按读/写分开。
+  std::lock_guard<std::mutex> lock(ctx.dbMutex());
   return it->second(ctx, args);
 }
 

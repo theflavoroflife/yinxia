@@ -1,0 +1,234 @@
+// design.md §4.2 的 download.* 七个方法（六个契约方法 + download.configure）。
+//
+// 这一层没有注入点：yx_init 建出来的 DownloadManager 用的是真实的 HttpClient
+// （没 vendor libcurl 的构建里是 nullptr）。所以这里**一条都不测"下载成功"**
+// ——那是 test_download_manager.cpp 的活。这里只测 FFI 该负责的事：参数校验、
+// JSON 形状、错误码、以及"不碰网络也成立"的那些状态流转。
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+
+#include "download/http_client.h"
+#include "ffi_test_util.h"
+
+using namespace yxtest;
+
+namespace {
+
+// 入队一首不会被真正下载的歌：URL 指向一个不存在的本地端口，就算这个构建
+// 链接了 libcurl，它也只会很快失败，不会产生对外的网络流量。
+std::string enqueueOne(yx_ctx* ctx, const std::string& remoteId = "r1") {
+  auto res = data(ctx, "download.enqueue",
+                  json{{"sourceId", "fake"},
+                       {"remoteId", remoteId},
+                       {"title", "歌名"},
+                       {"artist", "艺术家"},
+                       {"album", "专辑"},
+                       {"url", "http://127.0.0.1:1/never"},
+                       {"format", "mp3"}}
+                      .dump());
+  return res["id"].get<std::string>();
+}
+
+} // namespace
+
+TEST_CASE("download.enqueue validates its arguments", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  const std::string base =
+      json{{"sourceId", "fake"}, {"remoteId", "r"}, {"url", "http://x/a"}, {"format", "mp3"}}
+          .dump();
+
+  SECTION("the four required fields really are required") {
+    for (const char* key : {"sourceId", "remoteId", "url", "format"}) {
+      auto args = json::parse(base);
+      args.erase(key);
+      INFO("缺少 " << key);
+      CHECK(errorCode(ctx.ptr, "download.enqueue", args.dump()) == "invalid_arg");
+    }
+  }
+
+  SECTION("a negative bytesTotal is rejected") {
+    auto args = json::parse(base);
+    args["bytesTotal"] = -1;
+    CHECK(errorCode(ctx.ptr, "download.enqueue", args.dump()) == "invalid_arg");
+  }
+
+  SECTION("a non-string title is rejected rather than coerced") {
+    auto args = json::parse(base);
+    args["title"] = 42;
+    CHECK(errorCode(ctx.ptr, "download.enqueue", args.dump()) == "invalid_arg");
+  }
+
+  SECTION("the optional metadata really is optional") {
+    // 曲源能给多少给多少。标题都没有也要能入队——落盘规则会用 remoteId 兜底。
+    auto res = data(ctx.ptr, "download.enqueue", base);
+    CHECK_FALSE(res["id"].get<std::string>().empty());
+  }
+}
+
+TEST_CASE("download.list returns the documented record shape", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto id = enqueueOne(ctx.ptr);
+
+  auto items = data(ctx.ptr, "download.list")["items"];
+  REQUIRE(items.size() == 1);
+  const auto row = items[0];
+
+  CHECK(row["id"] == id);
+  CHECK(row["sourceId"] == "fake");
+  CHECK(row["remoteId"] == "r1");
+  CHECK(row["title"] == "歌名");
+  CHECK(row["artist"] == "艺术家");
+  CHECK(row["album"] == "专辑");
+  CHECK(row["format"] == "mp3");
+  CHECK(row["bytesDone"] == 0);
+  CHECK(row["createdAt"].is_number_integer());
+  CHECK(row["updatedAt"].is_number_integer());
+
+  // 可选字段落成 null 而不是消失：前端拿到的形状固定，不用逐字段判存在。
+  for (const char* key : {"quality", "bytesTotal", "errorCode", "license", "pageUrl",
+                          "coverUrl", "filePath"}) {
+    INFO(key);
+    CHECK(row.contains(key));
+  }
+  // 没有 Content-Length 时是 null 而不是 0——0 会被进度条算成 0%，而真相是
+  // "不知道总共多大"。
+  CHECK(row["bytesTotal"].is_null());
+}
+
+TEST_CASE("download.list filters and pages", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  for (int i = 0; i < 3; ++i) enqueueOne(ctx.ptr, "r" + std::to_string(i));
+
+  CHECK(data(ctx.ptr, "download.list")["items"].size() == 3);
+  CHECK(data(ctx.ptr, "download.list", json{{"limit", 2}}.dump())["items"].size() == 2);
+  CHECK(data(ctx.ptr, "download.list", json{{"offset", 2}}.dump())["items"].size() == 1);
+
+  // 状态筛选用的是 §4.2 的字符串枚举，不是数字。
+  const auto done =
+      data(ctx.ptr, "download.list", json{{"state", "done"}}.dump())["items"];
+  CHECK(done.empty());
+
+  CHECK(errorCode(ctx.ptr, "download.list", json{{"state", "既不是队列也不是完成"}}.dump()) ==
+        "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "download.list", json{{"limit", 0}}.dump()) == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "download.list", json{{"limit", 10000}}.dump()) == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "download.list", json{{"offset", -1}}.dump()) == "invalid_arg");
+}
+
+TEST_CASE("enqueueing the same track twice reuses the row", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto first = enqueueOne(ctx.ptr, "same");
+  const auto second = enqueueOne(ctx.ptr, "same");
+  CHECK(first == second);
+  CHECK(data(ctx.ptr, "download.list")["items"].size() == 1);
+}
+
+TEST_CASE("pause resume cancel and remove take an id", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  for (const char* method :
+       {"download.pause", "download.resume", "download.cancel", "download.remove"}) {
+    INFO(method);
+    CHECK(errorCode(ctx.ptr, method, "{}") == "invalid_arg");
+    CHECK(errorCode(ctx.ptr, method, json{{"id", ""}}.dump()) == "invalid_arg");
+    // 不存在的 id 是 {ok:false}，不是错误——取消按钮和任务自然结束之间天然
+    // 有竞态，报错会让 UI 弹出一个用户无法理解的框。
+    auto res = data(ctx.ptr, method, json{{"id", "没有这个任务"}}.dump());
+    CHECK(res["ok"] == false);
+  }
+}
+
+TEST_CASE("cancelling a queued download sticks", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto id = enqueueOne(ctx.ptr);
+
+  CHECK(data(ctx.ptr, "download.cancel", json{{"id", id}}.dump())["ok"] == true);
+  auto items = data(ctx.ptr, "download.list")["items"];
+  REQUIRE(items.size() == 1);
+  CHECK(items[0]["state"] == "cancelled");
+
+  // 取消过的可以重新排队。
+  CHECK(data(ctx.ptr, "download.resume", json{{"id", id}}.dump())["ok"] == true);
+  items = data(ctx.ptr, "download.list")["items"];
+  CHECK(items[0]["state"] == "queued");
+}
+
+TEST_CASE("removing a download drops it from the list", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto id = enqueueOne(ctx.ptr);
+  CHECK(data(ctx.ptr, "download.remove", json{{"id", id}}.dump())["ok"] == true);
+  CHECK(data(ctx.ptr, "download.list")["items"].empty());
+}
+
+TEST_CASE("download.configure echoes what was applied", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  const auto target = (dir.path / "Yinxia").string();
+  auto res = data(ctx.ptr, "download.configure",
+                  json{{"dir", target},
+                       {"concurrency", 5},
+                       {"maxBytesPerSecond", 1024},
+                       {"userAgent", "yinxia/test"}}
+                      .dump());
+  CHECK(res["dir"] == target);
+  CHECK(res["concurrency"] == 5);
+  CHECK(res["maxBytesPerSecond"] == 1024);
+  CHECK(res["userAgent"] == "yinxia/test");
+  // 这个构建到底有没有网络能力，设置页据此决定要不要把在线曲源灰掉。
+  CHECK(res["httpAvailable"] == yinxia::download::hasHttpSupport());
+
+  SECTION("out of range concurrency is clamped, not refused") {
+    // 设置页滑块范围变了、或者旧配置里存着别的值时，纠正成合法值比让启动
+    // 失败好（§6.5 的 1–6）。
+    CHECK(data(ctx.ptr, "download.configure", json{{"concurrency", 0}}.dump())["concurrency"] ==
+          1);
+    CHECK(data(ctx.ptr, "download.configure", json{{"concurrency", 99}}.dump())["concurrency"] ==
+          6);
+  }
+
+  SECTION("omitted keys keep their previous value") {
+    auto again = data(ctx.ptr, "download.configure", json{{"concurrency", 2}}.dump());
+    CHECK(again["dir"] == target);
+    CHECK(again["userAgent"] == "yinxia/test");
+    CHECK(again["maxBytesPerSecond"] == 1024);
+  }
+
+  SECTION("a negative rate limit is a parameter error") {
+    CHECK(errorCode(ctx.ptr, "download.configure",
+                    json{{"maxBytesPerSecond", -1}}.dump()) == "invalid_arg");
+  }
+}
+
+TEST_CASE("the download methods are all registered", "[ffi][download]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  for (const char* method :
+       {"download.enqueue", "download.pause", "download.resume", "download.cancel",
+        "download.remove", "download.list", "download.configure"}) {
+    INFO(method);
+    // 没注册的话错误码是 method_not_found；这里只要不是它就说明接上了。
+    auto res = call(ctx.ptr, method, "{}");
+    if (res["ok"] == false) {
+      CHECK(res["error"]["code"] != "method_not_found");
+    }
+  }
+}

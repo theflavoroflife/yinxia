@@ -1,0 +1,140 @@
+#include "handlers_download.h"
+
+#include <stdexcept>
+#include <string>
+
+#include "download/download_manager.h"
+#include "handlers_common.h"
+
+namespace yinxia::core::ffi {
+namespace {
+
+using db::DownloadRecord;
+using db::DownloadState;
+
+Json toJson(const DownloadRecord& r) {
+  return Json{
+      {"id", r.id},
+      {"sourceId", r.sourceId},
+      {"remoteId", r.remoteId},
+      {"title", r.title},
+      {"artist", r.artist},
+      {"album", r.album},
+      {"url", r.url},
+      {"format", r.format},
+      {"quality", optToJson(r.quality)},
+      // 服务器没给 Content-Length 时是 null，不是 0——UI 要据此显示成
+      // 不确定进度条，而 0 会被算成 0%。
+      {"bytesTotal", optToJson(r.bytesTotal)},
+      {"bytesDone", r.bytesDone},
+      {"state", std::string(db::toString(r.state))},
+      {"errorCode", optToJson(r.errorCode)},
+      {"license", optToJson(r.license)},
+      {"pageUrl", optToJson(r.pageUrl)},
+      {"coverUrl", optToJson(r.coverUrl)},
+      {"filePath", optToJson(r.filePath)},
+      {"createdAt", r.createdAt},
+      {"updatedAt", r.updatedAt},
+  };
+}
+
+} // namespace
+
+Json handleDownloadEnqueue(CoreContext& ctx, const Json& args) {
+  db::DownloadRequest req;
+  req.sourceId = requireString(args, "sourceId");
+  req.remoteId = requireString(args, "remoteId");
+  req.url = requireString(args, "url");
+  req.format = requireString(args, "format");
+  // 元数据是可选的：曲源能给多少给多少，给不出来就用落盘规则里的兜底
+  // （"未知艺术家" / "未知专辑" / 用 remoteId 当文件名）。
+  req.title = optString(args, "title").value_or(std::string());
+  req.artist = optString(args, "artist").value_or(std::string());
+  req.album = optString(args, "album").value_or(std::string());
+  req.quality = optString(args, "quality");
+  req.license = optString(args, "license");
+  req.pageUrl = optString(args, "pageUrl");
+  req.coverUrl = optString(args, "coverUrl");
+  if (args.is_object() && args.contains("bytesTotal") && !args["bytesTotal"].is_null()) {
+    const auto total = intOr(args, "bytesTotal", 0);
+    if (total < 0) throw std::runtime_error("invalid_arg: bytesTotal must be >= 0");
+    req.bytesTotal = total;
+  }
+  return Json{{"id", ctx.downloads().enqueue(req)}};
+}
+
+Json handleDownloadPause(CoreContext& ctx, const Json& args) {
+  // 和 library.scan.cancel 一样：按钮和任务自然结束之间天然有竞态，
+  // 对一个已经结束的任务按暂停返回 {ok:false} 而不是报错。
+  return Json{{"ok", ctx.downloads().pause(requireString(args, "id"))}};
+}
+
+Json handleDownloadResume(CoreContext& ctx, const Json& args) {
+  return Json{{"ok", ctx.downloads().resume(requireString(args, "id"))}};
+}
+
+Json handleDownloadCancel(CoreContext& ctx, const Json& args) {
+  return Json{{"ok", ctx.downloads().cancel(requireString(args, "id"))}};
+}
+
+Json handleDownloadRemove(CoreContext& ctx, const Json& args) {
+  return Json{{"ok", ctx.downloads().remove(requireString(args, "id"))}};
+}
+
+Json handleDownloadList(CoreContext& ctx, const Json& args) {
+  int64_t offset = 0;
+  int64_t limit = 0;
+  parsePaging(args, offset, limit);
+
+  std::optional<DownloadState> state;
+  if (auto s = optString(args, "state")) {
+    try {
+      state = db::parseDownloadState(*s);
+    } catch (const std::invalid_argument&) {
+      // 库里存了未知状态是数据损坏（repo_downloads 抛的那种），但**调用方**
+      // 传了未知状态只是参数写错，要分开报。
+      throw std::runtime_error("invalid_arg: unknown download state: " + *s);
+    }
+  }
+
+  Json items = Json::array();
+  for (const auto& row : ctx.downloads().list(state, offset, limit)) {
+    items.push_back(toJson(row));
+  }
+  return Json{{"items", std::move(items)}};
+}
+
+Json handleDownloadConfigure(CoreContext& ctx, const Json& args) {
+  download::Settings settings = ctx.downloads().settings();
+  if (auto dir = optString(args, "dir")) settings.dir = std::filesystem::path(*dir);
+  if (args.is_object() && args.contains("concurrency") && !args["concurrency"].is_null()) {
+    // 超出 1–6 由 configure 自己夹断（§6.5）。这里不报错：设置页滑块的范围
+    // 变了、或者旧配置文件里存着别的值时，把它纠正成合法值比让启动失败好。
+    settings.concurrency = static_cast<int>(intOr(args, "concurrency", settings.concurrency));
+  }
+  if (args.is_object() && args.contains("maxBytesPerSecond") &&
+      !args["maxBytesPerSecond"].is_null()) {
+    const auto bps = intOr(args, "maxBytesPerSecond", 0);
+    if (bps < 0) throw std::runtime_error("invalid_arg: maxBytesPerSecond must be >= 0");
+    settings.maxBytesPerSecond = bps;
+  }
+  if (auto ua = optString(args, "userAgent")) settings.userAgent = *ua;
+
+  ctx.downloads().configure(settings);
+  // 设置应用完了才放队列——上次退出时还排着队的任务到这一刻才知道该往哪儿
+  // 落盘（见 DownloadManager::start 的注释）。
+  ctx.downloads().start();
+
+  const auto applied = ctx.downloads().settings();
+  return Json{
+      {"dir", applied.dir.string()},
+      {"concurrency", applied.concurrency},
+      {"maxBytesPerSecond", applied.maxBytesPerSecond},
+      {"userAgent", applied.userAgent},
+      // 没 vendor libcurl 的构建（§16.6）在这里暴露出来，设置页可以据此把
+      // 在线曲源整块灰掉，而不是等用户点了下载才告诉他不支持。
+      {"httpAvailable", download::hasHttpSupport()},
+  };
+}
+
+} // namespace yinxia::core::ffi

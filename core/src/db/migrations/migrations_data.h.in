@@ -1,0 +1,14 @@
+#pragma once
+
+// 由 CMake 在 configure 阶段从 core/src/db/migrations/*.sql 生成，不要手改本文件
+// （改了也没用，下次 cmake 重新 configure 会覆盖）。唯一真相是对应的 .sql 文件。
+// 用编译期嵌入而不是运行时读文件：core 是要打进 Android/iOS 等平台共享库的，
+// 不能假设 .sql 会随 App 一起分发到一个可预测的文件系统路径（design.md §14.2）。
+
+namespace yinxia::db::embedded {
+
+inline constexpr int kLatestVersion = 1;
+
+inline constexpr const char* kMigration001Init = R"YINXIA_SQL(@YINXIA_MIGRATION_001_SQL@)YINXIA_SQL";
+
+} // namespace yinxia::db::embedded

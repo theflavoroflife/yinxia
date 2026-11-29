@@ -1,7 +1,8 @@
 include(FetchContent)
 
 # 依赖版本在此集中锁定（docs/design.md §13.4）。升级时只改这里，
-# 并同步更新 core/third_party/*/VERSION。
+# 并同步更新 core/third_party/<名字>/ 下的版本说明文件
+# （`SQLITE_VERSION.txt` / `STB_VERSION.txt` / `CURL_VERSION.txt` / taglib 的 `VERSION`）。
 set(YINXIA_JSON_TAG   v3.12.0)
 set(YINXIA_SPDLOG_TAG v1.17.0)
 
@@ -15,43 +16,167 @@ FetchContent_Declare(spdlog
   GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(nlohmann_json spdlog)
 
+# Windows 上让 spdlog 用宽字符文件名。默认它走 `fopen(const char*)`，而那在
+# Windows 上按 ANSI 代码页解释字节——我们传的是 UTF-8，于是中文用户名下的
+# `%APPDATA%\Yinxia\logs` 根本打不开，日志静默消失（§14.8 / §8.1）。
+# PUBLIC：spdlog 自己和所有使用方必须看到同一个 `spdlog::filename_t`，
+# 否则就是 ODR 违背。`util/log.cpp` 按这个宏分支决定传窄串还是宽串。
+if(WIN32)
+  target_compile_definitions(spdlog PUBLIC SPDLOG_WCHAR_FILENAMES)
+endif()
+
 # SQLite：amalgamation 源码随仓库 vendored（third_party/sqlite/，版本见其 VERSION 文件），
 # 不走 FetchContent，避免构建时的网络依赖（design.md §16.5）。
 add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)
 target_include_directories(sqlite3 PUBLIC third_party/sqlite)
 target_compile_definitions(sqlite3 PUBLIC SQLITE_THREADSAFE=2 SQLITE_ENABLE_FTS5)
 
-# ---- 尚未 vendor 的可选依赖 ----
-# TagLib（标签读写，§14.4）与 libcurl（下载，§14.6）在对应模块开工前不是必需的。
-# 这里做成"有就链上、没有就跳过并定义一个宏"，让骨架在依赖齐备之前也能编译通过；
-# meta/ 与 download/ 的实现落地时，把对应依赖补齐即可自动生效。
+# stb：单头文件库，源码随仓库 vendored（third_party/stb/，版本见 STB_VERSION.txt）。
+# 封面解码/缩放/编码（§14.5 cover_cache）。*_IMPLEMENTATION 只在 stb_impl.cpp 里
+# 定义一次，编成独立 target，不和我们自己的源码共享编译选项。
+add_library(stb STATIC third_party/stb/stb_impl.cpp)
+target_include_directories(stb PUBLIC third_party/stb)
+set_property(TARGET stb PROPERTY POSITION_INDEPENDENT_CODE ON)
+
+# db/migrations：把 §5.2 的建表 SQL 在编译期嵌入成 C++ 常量，而不是运行时去读
+# .sql 文件——core 是要打进 Android/iOS 等平台共享库的，不能假设 .sql 会随
+# App 一起分发到一个可预测的文件系统路径。migrations/0xx_*.sql 仍然是唯一
+# 真相（供人读、供 review），这一步只是把它的内容搬进生成的头文件。
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/001_init.sql YINXIA_MIGRATION_001_SQL)
+configure_file(src/db/migrations/migrations_data.h.in generated/db/migrations_data.h @ONLY)
+
+# ---- 可选依赖 ----
+# TagLib（标签读写，§14.4）与 libcurl（下载，§14.6）都已 vendor
+# （third_party/taglib、third_party/curl）。
+# 两者都做成"有就链上、没有就跳过并定义一个宏"，让骨架在依赖齐备之前也能编译通过。
 set(YINXIA_OPTIONAL_LIBS "")
 
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/taglib/CMakeLists.txt)
-  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-  set(WITH_ZLIB OFF CACHE BOOL "" FORCE)
+# §16.6 的降级分支不是写完就不管的：关掉这个开关跑一遍，才能证明
+# YINXIA_NO_TAGLIB 那一支还编得过、测试还全绿。
+option(YINXIA_WITH_TAGLIB "链接 vendored 的 TagLib（关掉则走 §16.6 的降级分支）" ON)
+
+if(YINXIA_WITH_TAGLIB AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/taglib/CMakeLists.txt)
+  # 全部用**普通变量**而不是 CACHE ... FORCE：CMP0077（根 CMakeLists 要求 3.24，
+  # 策略为 NEW）下 option() 会让位于已存在的同名普通变量，于是这些开关只在
+  # TagLib 这棵子树里生效，不会把用户在命令行上设的 cache 值改掉。
+  set(BUILD_SHARED_LIBS OFF)  # libtag 静态链进 yinxia_core，不单独分发一个 dll
+  set(BUILD_BINDINGS    OFF)  # C 绑定（tag_c）用不上
+  set(BUILD_EXAMPLES    OFF)
+  set(WITH_ZLIB         OFF)  # 只影响压缩过的 ID3v2 帧，极罕见，不值得再拖一个依赖
+  set(VISIBILITY_HIDDEN ON)   # TagLib 的符号不要从 yinxia_core.so/.dll 里漏出去
+  # 根 CMakeLists 的 include(CTest) 会把 BUILD_TESTING 置成 ON，TagLib 见了会去找
+  # CppUnit 然后 message(WARNING)。这里用普通变量遮一下，出了这棵子树再撤掉，
+  # 免得把我们自己的 ctest 也关了。
+  set(BUILD_TESTING OFF)
   add_subdirectory(third_party/taglib EXCLUDE_FROM_ALL)
+  unset(BUILD_TESTING)
+  # TagLib 通过 add_subdirectory 引入时，tag 这个 target 只声明了 INSTALL_INTERFACE
+  # 的头文件路径；源码树里头文件又是按 toolkit/ mpeg/ ogg/ 分散放的，上层谁都
+  # include 不到。这里照它自己的 PUBLIC_HEADER 清单，把公开头文件铺成「安装后」
+  # 的扁平布局 <binary>/taglib_include/taglib/*.h，于是 #include <taglib/tstring.h>
+  # 照常可用——将来换成系统装的 TagLib 或 find_package，meta/ 一行都不用改。
+  get_target_property(YINXIA_TAGLIB_HEADERS tag PUBLIC_HEADER)
+  set(YINXIA_TAGLIB_HEADER_PATHS "")
+  foreach(hdr IN LISTS YINXIA_TAGLIB_HEADERS)
+    if(IS_ABSOLUTE ${hdr})
+      list(APPEND YINXIA_TAGLIB_HEADER_PATHS ${hdr}) # 生成出来的 taglib_config.h
+    else()
+      list(APPEND YINXIA_TAGLIB_HEADER_PATHS
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/taglib/taglib/${hdr})
+    endif()
+  endforeach()
+  file(COPY ${YINXIA_TAGLIB_HEADER_PATHS}
+       DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/taglib_include/taglib)
+  # 必须包在 BUILD_INTERFACE 里：tag 是个会被 install(EXPORT) 导出的 target，
+  # 直接往它的 INTERFACE_INCLUDE_DIRECTORIES 塞构建目录路径会让 generate 失败。
+  target_include_directories(tag INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/taglib_include>)
+  # yinxia_core 是 SHARED 的，链进去的静态库必须是 PIC（Windows 上无所谓，
+  # Linux/Android 上不加这句直接链接失败）。
+  set_property(TARGET tag PROPERTY POSITION_INDEPENDENT_CODE ON)
   list(APPEND YINXIA_OPTIONAL_LIBS tag)
 else()
-  message(STATUS "[yinxia] TagLib 未 vendor，meta/ 的标签读写将不可用（见 core/third_party/README.md）")
+  message(STATUS "[yinxia] 不链接 TagLib（未 vendor 或 -DYINXIA_WITH_TAGLIB=OFF），"
+                 "meta/ 的标签读写走降级分支，标题回退到文件名（design.md §16.6）")
   add_compile_definitions(YINXIA_NO_TAGLIB)
 endif()
 
-find_package(CURL QUIET)
-if(CURL_FOUND)
+# libcurl：优先用 vendored 源码（third_party/curl，版本见 CURL_VERSION.txt），
+# 其次系统里装了的（find_package），都没有才走 §16.6 的降级分支。
+option(YINXIA_WITH_CURL "链接 vendored 的 libcurl（关掉则走 §16.6 的降级分支）" ON)
+
+if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMakeLists.txt)
+  # 和 TagLib 同一套规矩：普通变量而不是 CACHE FORCE（CMP0077），开关只在
+  # curl 这棵子树里生效。BUILD_TESTING 同样要遮一下再还原。
+  set(BUILD_SHARED_LIBS OFF)   # 静态链进 yinxia_core，不分发单独的 dll
+  set(BUILD_CURL_EXE OFF)      # curl 命令行工具不编
+  set(CURL_DISABLE_INSTALL ON) # 不 install curl 的任何东西
+  set(ENABLE_MANUAL OFF)       # 手册（docs/ 已裁掉，见其空壳 CMakeLists）
+  set(BUILD_MISC_DOCS OFF)
+  set(BUILD_LIBCURL_DOCS OFF)
+  set(BUILD_EXAMPLES OFF)
+  set(BUILD_TESTING OFF)
+  # curl 的"picky warnings"清单按最新 GCC 写，里面三个开关 GCC 15 还不认识
+  # （-Wleading-whitespace 等， unrecognized option 直接编译失败）。第三方
+  # 代码的警告政策也不该跟我们的绑在一起。
+  set(PICKY_COMPILER OFF)
+  # 协议只留 HTTP(S)：其余的编了也永远走不到，白拖构建时间和符号体积。
+  set(CURL_DISABLE_FTP ON)
+  set(CURL_DISABLE_LDAP ON)    # LDAPS 默认跟随 LDAP
+  set(CURL_DISABLE_TELNET ON)
+  set(CURL_DISABLE_DICT ON)
+  set(CURL_DISABLE_FILE ON)
+  set(CURL_DISABLE_SMTP ON)
+  set(CURL_DISABLE_POP3 ON)
+  set(CURL_DISABLE_IMAP ON)
+  set(CURL_DISABLE_MQTT ON)
+  set(CURL_DISABLE_RTSP ON)
+  set(CURL_DISABLE_TFTP ON)
+  set(CURL_DISABLE_GOPHER ON)
+  # 可选的外部压缩/IDN/SSH 一概不捡：少一个依赖比省那点流量重要——转码前
+  # 下载的本来就是音频文件本体，Content-Encoding 压缩走不了没有实际影响。
+  set(CURL_ZLIB OFF)
+  set(CURL_BROTLI OFF)
+  set(CURL_ZSTD OFF)
+  set(USE_LIBIDN2 OFF)
+  set(CURL_USE_LIBSSH2 OFF)
+  set(CURL_USE_LIBPSL OFF)   # cookie 的公共后缀列表，另一个"默认要找"的可选依赖
+  if(WIN32)
+    # TLS 走系统自带的 Schannel：证书也在系统库里，不拖 OpenSSL，也不需要
+    # 随包分发 CA bundle（§16.6 的降级测试机没装任何 SSL 开发库也照常可用）。
+    set(CURL_USE_SCHANNEL ON)
+    set(CURL_USE_OPENSSL OFF)
+  endif()
+  add_subdirectory(third_party/curl EXCLUDE_FROM_ALL)
+  unset(BUILD_TESTING)
+  # yinxia_core 是 SHARED 的，链进去的静态 curl 必须 PIC（Linux/Android 上
+  # 不加直接链接失败；Windows 上无所谓）。
+  set_property(TARGET libcurl_static PROPERTY POSITION_INDEPENDENT_CODE ON)
+  # curl.h 里 CURL_STATICLIB 不定义时，函数声明全带 dllimport——静态链的
+  # 使用方在 MinGW 上会满屏 undefined reference。curl 的 target 只给自己的
+  # 编译单元定义它，这里补成 INTERFACE 传给我们。
+  if(WIN32)
+    target_compile_definitions(libcurl_static INTERFACE CURL_STATICLIB)
+  endif()
   list(APPEND YINXIA_OPTIONAL_LIBS CURL::libcurl)
 else()
-  message(STATUS "[yinxia] 未找到 libcurl，download/ 与在线曲源将不可用")
-  add_compile_definitions(YINXIA_NO_CURL)
+  find_package(CURL QUIET)
+  if(CURL_FOUND)
+    list(APPEND YINXIA_OPTIONAL_LIBS CURL::libcurl)
+  else()
+    message(STATUS "[yinxia] 未找到 libcurl（未 vendor、系统里也没有），"
+                   "download/ 与在线曲源走降级分支（design.md §16.6）")
+    add_compile_definitions(YINXIA_NO_CURL)
+  endif()
 endif()
 
 file(GLOB_RECURSE YINXIA_CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 
 # 先编成 OBJECT 库，静态/动态两个目标共享同一份编译产物，避免重复编译。
 add_library(yinxia_core_obj OBJECT ${YINXIA_CORE_SOURCES})
-target_include_directories(yinxia_core_obj PUBLIC include src)
+target_include_directories(yinxia_core_obj PUBLIC include src ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(yinxia_core_obj PUBLIC
-  nlohmann_json::nlohmann_json spdlog::spdlog sqlite3 ${YINXIA_OPTIONAL_LIBS})
+  nlohmann_json::nlohmann_json spdlog::spdlog sqlite3 stb ${YINXIA_OPTIONAL_LIBS})
 
 # 静态库：供 cli/ 与 tests/ 链接（不需要走 FFI ABI）。
 add_library(yinxia_core_static STATIC $<TARGET_OBJECTS:yinxia_core_obj>)

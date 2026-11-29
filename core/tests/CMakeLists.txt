@@ -7,9 +7,29 @@ FetchContent_Declare(Catch2
   GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(Catch2)
 
-file(GLOB_RECURSE YINXIA_TEST_SOURCES CONFIGURE_DEPENDS *.cpp)
+file(GLOB YINXIA_TEST_SOURCES CONFIGURE_DEPENDS *.cpp)
 add_executable(yinxia_core_tests ${YINXIA_TEST_SOURCES})
 target_link_libraries(yinxia_core_tests PRIVATE yinxia_core_static Catch2::Catch2WithMain)
+# test_http_client.cpp 自己起本地 HTTP 服务器，直接碰 socket API。
+if(WIN32)
+  target_link_libraries(yinxia_core_tests PRIVATE ws2_32)
+endif()
+
+# 假的 ffmpeg / ffprobe，给 job_runner 的端到端用例用（fake/fake_ffmpeg.cpp 里
+# 有行为约定）。两个目标同源，只是名字不同——ffprobeFor() 靠"同目录下的同名
+# 兄弟"定位 ffprobe，这么编正好把那条规则也验了。
+# 注意上面的 glob 是**非递归**的，所以 fake/ 不会被编进测试可执行文件里
+# （它自带 main，会和 Catch2 的撞上）。
+set(YINXIA_FAKE_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/fakebin")
+foreach(fake_name ffmpeg ffprobe)
+  add_executable(yinxia_fake_${fake_name} fake/fake_ffmpeg.cpp)
+  set_target_properties(yinxia_fake_${fake_name} PROPERTIES
+    OUTPUT_NAME ${fake_name}
+    RUNTIME_OUTPUT_DIRECTORY "${YINXIA_FAKE_BIN_DIR}")
+endforeach()
+add_dependencies(yinxia_core_tests yinxia_fake_ffmpeg yinxia_fake_ffprobe)
+target_compile_definitions(yinxia_core_tests PRIVATE
+  YINXIA_FAKE_FFMPEG="$<TARGET_FILE:yinxia_fake_ffmpeg>")
 
 list(APPEND CMAKE_MODULE_PATH ${Catch2_SOURCE_DIR}/extras)
 include(Catch)

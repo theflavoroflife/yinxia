@@ -1,0 +1,62 @@
+#pragma once
+#include "util/json.h"
+#include "yx/context.h"
+
+namespace yinxia::core::ffi {
+
+// design.md §4.2 的 library.* 方法实现。dispatch.cpp 只负责"名字 -> handler"
+// 的转发，具体的参数解析、repo 调用和 JSON 序列化都落在这里。
+//
+// 约定（对所有 handler 生效）：
+//   - 参数不合法时抛 std::runtime_error("invalid_arg: ...")；
+//   - 资源不存在时抛 std::runtime_error("not_found: ...")；
+//   前缀会被 ffi_api.cpp 的 extractErrorCode 解析成 §4.4 错误码表里的 code。
+
+// {id} -> {track}
+Json handleTracksGet(CoreContext& ctx, const Json& args);
+
+// {filter?:{rootId?,search?}, sort?:{field,desc}, offset?, limit?} -> {total, items:[Track]}
+Json handleTracksQuery(CoreContext& ctx, const Json& args);
+
+// {path} -> {rootId}。已添加过的路径返回原 id（重复添加等价于什么都没发生）。
+Json handleAddRoot(CoreContext& ctx, const Json& args);
+
+// {rootId, deleteTracks?:bool} -> {ok}。deleteTracks 的语义见 db/repo_roots.h。
+Json handleRemoveRoot(CoreContext& ctx, const Json& args);
+
+// — -> {items:[{id,path,enabled,addedAt,count}]}
+Json handleRoots(CoreContext& ctx, const Json& args);
+
+// {rootId?} -> {tracks,albums,artists,durationMs,sizeBytes}
+Json handleStats(CoreContext& ctx, const Json& args);
+
+// {filter?:{search?}, offset?, limit?} -> {total, items:[Album]}
+Json handleAlbumsQuery(CoreContext& ctx, const Json& args);
+
+// {filter?:{search?}, offset?, limit?} -> {total, items:[Artist]}
+Json handleArtistsQuery(CoreContext& ctx, const Json& args);
+
+// {rootId} -> {tree}
+Json handleFoldersQuery(CoreContext& ctx, const Json& args);
+
+// {rootIds?:[]} -> {scanId}。rootIds 省略表示扫描全部 enabled 的 root。
+// 已有扫描在跑时抛 busy；进度通过 scan.progress / scan.done 事件推送（§4.3）。
+Json handleScanStart(CoreContext& ctx, const Json& args);
+
+// {scanId?} -> {ok}。scanId 省略表示取消当前正在跑的那个。
+// 没有任务在跑、或 scanId 对不上，返回 {ok:false}——这不算错误，
+// 前端的"取消"按钮和扫描自然结束之间天然有竞态。
+Json handleScanCancel(CoreContext& ctx, const Json& args);
+
+// — -> {running,total,scanned,currentFile,...}
+Json handleScanStatus(CoreContext& ctx, const Json& args);
+
+// {trackId, px?:0|160|320} -> {path}
+// px 省略或为 0 表示要原图。曲目存在但没有封面不算错误，返回 {"path":null}：
+// 库里大半曲目没封面是常态，让 UI 为此处理一个异常分支不合理。
+// 自己没有封面时按 §6.2 的第三级借同专辑其他曲目的（第四级占位图是 UI 的事）。
+// 请求缩略图而缓存里只有原图时（比如解码失败的 webp）回落到原图——调用方
+// 拿到的永远是"能显示的那一张"，尺寸只是建议。
+Json handleCoverGet(CoreContext& ctx, const Json& args);
+
+} // namespace yinxia::core::ffi

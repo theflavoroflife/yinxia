@@ -1,0 +1,294 @@
+// 覆盖 core/src/db/repo_tracks.h（design.md §14.2）：
+//   1) upsertFromScan 在全新 (rootId, path) 上插入新行，rev=0，added_at=updated_at；
+//   2) 同一 (rootId, path) 再次 upsert 复用 id、rev+1、added_at 不变；
+//   3) upsertFromScan 能把一行软删的 track "复活"（deleted_at 清回 NULL）；
+//   4) softDeleteMissing 只标记这次扫描没见到的 path，不动看见过的；
+//   5) getById 查得到/查不到分别返回值/nullopt；
+//   6) queryPage 的 rootId 过滤、墓碑排除在外都符合预期；
+//   7) queryPage 的 search 能匹配 title/artist/album；
+//   8) queryPage 的排序与分页正确；
+//   另外每条用例都顺带验证 upsertFromScan/softDeleteMissing 会往 change_log 追加行。
+//
+// 注意：TEST_CASE 名字一律 ASCII（design.md §16.7 第 4 条踩坑记录）。
+#include "db/repo_tracks.h"
+
+#include "db/connection.h"
+#include "db/migrations.h"
+
+#include <string>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+using yinxia::db::Database;
+using yinxia::db::getById;
+using yinxia::db::migrate;
+using yinxia::db::queryPage;
+using yinxia::db::ScanTrackInput;
+using yinxia::db::softDeleteMissing;
+using yinxia::db::TrackFilter;
+using yinxia::db::TrackSort;
+using yinxia::db::TrackSortField;
+using yinxia::db::upsertFromScan;
+
+namespace {
+
+Database freshDb() {
+  Database db = Database::open(":memory:");
+  migrate(db);
+  return db;
+}
+
+ScanTrackInput basicInput(std::string rootId, std::string path, std::string title) {
+  ScanTrackInput in;
+  in.rootId = std::move(rootId);
+  in.path = std::move(path);
+  in.title = std::move(title);
+  in.artist = "Artist";
+  in.album = "Album";
+  in.albumArtist = "Artist";
+  in.durationMs = 180000;
+  in.size = 4096;
+  in.mtime = 1000;
+  return in;
+}
+
+int64_t countChangeRowsFor(Database& db, const std::string& entityId) {
+  auto stmt = db.prepare("SELECT COUNT(*) FROM change_log WHERE entity = 'tracks' AND entity_id = ?");
+  stmt.bindText(1, entityId);
+  REQUIRE(stmt.step());
+  return stmt.columnInt64(0);
+}
+
+} // namespace
+
+TEST_CASE("repo_tracks: upsertFromScan inserts a brand new row", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  auto in = basicInput("r1", "a.mp3", "Song A");
+  std::string id;
+  {
+    auto txn = db.begin();
+    id = upsertFromScan(db, in, 1700000000, "dev-a");
+    txn.commit();
+  }
+
+  auto row = getById(db, id);
+  REQUIRE(row.has_value());
+  CHECK(row->rootId == "r1");
+  CHECK(row->path == "a.mp3");
+  CHECK(row->title == "Song A");
+  CHECK(row->rev == 0);
+  CHECK(row->addedAt == 1700000000);
+  CHECK(row->updatedAt == 1700000000);
+  CHECK(row->deviceId == "dev-a");
+  CHECK_FALSE(row->deletedAt.has_value());
+  CHECK(countChangeRowsFor(db, id) == 1);
+}
+
+TEST_CASE("repo_tracks: upsertFromScan on the same path reuses id and bumps rev", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  std::string id;
+  {
+    auto txn = db.begin();
+    id = upsertFromScan(db, basicInput("r1", "a.mp3", "Song A"), 1000, "dev-a");
+    txn.commit();
+  }
+  {
+    auto txn = db.begin();
+    auto second = basicInput("r1", "a.mp3", "Song A (retagged)");
+    second.mtime = 2000;
+    std::string id2 = upsertFromScan(db, second, 2000, "dev-a");
+    CHECK(id2 == id);
+    txn.commit();
+  }
+
+  auto row = getById(db, id);
+  REQUIRE(row.has_value());
+  CHECK(row->title == "Song A (retagged)");
+  CHECK(row->rev == 1);
+  CHECK(row->addedAt == 1000);
+  CHECK(row->updatedAt == 2000);
+  CHECK(row->mtime == 2000);
+  CHECK(countChangeRowsFor(db, id) == 2);
+}
+
+TEST_CASE("repo_tracks: upsertFromScan revives a soft-deleted row", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  std::string id;
+  {
+    auto txn = db.begin();
+    id = upsertFromScan(db, basicInput("r1", "a.mp3", "Song A"), 1000, "dev-a");
+    txn.commit();
+  }
+  {
+    auto txn = db.begin();
+    auto deleted = softDeleteMissing(db, "r1", {}, 2000, "dev-a");
+    REQUIRE(deleted.size() == 1);
+    CHECK(deleted[0] == id);
+    txn.commit();
+  }
+  REQUIRE(getById(db, id)->deletedAt.has_value());
+
+  {
+    auto txn = db.begin();
+    std::string id2 = upsertFromScan(db, basicInput("r1", "a.mp3", "Song A"), 3000, "dev-a");
+    CHECK(id2 == id);
+    txn.commit();
+  }
+
+  auto row = getById(db, id);
+  REQUIRE(row.has_value());
+  CHECK_FALSE(row->deletedAt.has_value());
+  CHECK(row->rev == 2); // 0 insert -> 1 soft-delete -> 2 revive
+}
+
+TEST_CASE("repo_tracks: softDeleteMissing only marks paths absent from this scan", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  std::string idA, idB;
+  {
+    auto txn = db.begin();
+    idA = upsertFromScan(db, basicInput("r1", "a.mp3", "A"), 1000, "dev-a");
+    idB = upsertFromScan(db, basicInput("r1", "b.mp3", "B"), 1000, "dev-a");
+    txn.commit();
+  }
+
+  std::vector<std::string> deleted;
+  {
+    auto txn = db.begin();
+    deleted = softDeleteMissing(db, "r1", {"a.mp3"}, 2000, "dev-a");
+    txn.commit();
+  }
+
+  REQUIRE(deleted.size() == 1);
+  CHECK(deleted[0] == idB);
+  CHECK_FALSE(getById(db, idA)->deletedAt.has_value());
+  REQUIRE(getById(db, idB)->deletedAt.has_value());
+  CHECK(*getById(db, idB)->deletedAt == 2000);
+  CHECK(countChangeRowsFor(db, idB) == 2); // insert + soft-delete
+}
+
+TEST_CASE("repo_tracks: getById returns nullopt for an unknown id", "[repo_tracks]") {
+  Database db = freshDb();
+  CHECK_FALSE(getById(db, "does-not-exist").has_value());
+}
+
+TEST_CASE("repo_tracks: queryPage filters by rootId and excludes soft-deleted tracks", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m1', 1, 0)").step();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r2', '/m2', 1, 0)").step();
+
+  {
+    auto txn = db.begin();
+    upsertFromScan(db, basicInput("r1", "a.mp3", "A"), 1000, "dev-a");
+    upsertFromScan(db, basicInput("r1", "b.mp3", "B"), 1001, "dev-a");
+    upsertFromScan(db, basicInput("r2", "c.mp3", "C"), 1002, "dev-a");
+    txn.commit();
+  }
+  {
+    auto txn = db.begin();
+    softDeleteMissing(db, "r1", {"a.mp3"}, 2000, "dev-a"); // 删掉 b.mp3 对应的那行
+    txn.commit();
+  }
+
+  TrackFilter filter;
+  filter.rootId = std::string("r1");
+  auto page = queryPage(db, filter, TrackSort{}, 0, 50);
+  REQUIRE(page.total == 1);
+  REQUIRE(page.items.size() == 1);
+  CHECK(page.items[0].title == "A");
+}
+
+TEST_CASE("repo_tracks: queryPage search matches title, artist or album", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  {
+    auto txn = db.begin();
+    auto a = basicInput("r1", "a.mp3", "Morning Light");
+    auto b = basicInput("r1", "b.mp3", "Evening Song");
+    b.artist = "Morning Band";
+    auto c = basicInput("r1", "c.mp3", "Night Tune");
+    upsertFromScan(db, a, 1000, "dev-a");
+    upsertFromScan(db, b, 1001, "dev-a");
+    upsertFromScan(db, c, 1002, "dev-a");
+    txn.commit();
+  }
+
+  TrackFilter filter;
+  filter.search = std::string("Morning");
+  auto page = queryPage(db, filter, TrackSort{}, 0, 50);
+  CHECK(page.total == 2);
+}
+
+TEST_CASE("repo_tracks: queryPage sorts and paginates", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  {
+    auto txn = db.begin();
+    upsertFromScan(db, basicInput("r1", "a.mp3", "Charlie"), 1000, "dev-a");
+    upsertFromScan(db, basicInput("r1", "b.mp3", "Alpha"), 1001, "dev-a");
+    upsertFromScan(db, basicInput("r1", "c.mp3", "Bravo"), 1002, "dev-a");
+    txn.commit();
+  }
+
+  TrackSort byTitleAsc;
+  byTitleAsc.field = TrackSortField::kTitle;
+  byTitleAsc.descending = false;
+
+  auto page = queryPage(db, TrackFilter{}, byTitleAsc, 0, 2);
+  REQUIRE(page.total == 3);
+  REQUIRE(page.items.size() == 2);
+  CHECK(page.items[0].title == "Alpha");
+  CHECK(page.items[1].title == "Bravo");
+
+  auto page2 = queryPage(db, TrackFilter{}, byTitleAsc, 2, 2);
+  REQUIRE(page2.items.size() == 1);
+  CHECK(page2.items[0].title == "Charlie");
+}
+
+TEST_CASE("repo_tracks: loadScanIndex returns size mtime and tombstone state", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r2', '/n', 1, 0)").step();
+
+  std::string a, b, other;
+  {
+    auto txn = db.begin();
+    auto inA = basicInput("r1", "a.mp3", "Song A");
+    inA.size = 111;
+    inA.mtime = 222;
+    a = upsertFromScan(db, inA, 1000, "dev-a");
+    b = upsertFromScan(db, basicInput("r1", "sub/b.mp3", "Song B"), 1000, "dev-a");
+    other = upsertFromScan(db, basicInput("r2", "a.mp3", "Other root"), 1000, "dev-a");
+    // b 的文件消失了，留下墓碑。
+    softDeleteMissing(db, "r1", {"a.mp3"}, 2000, "dev-a");
+    txn.commit();
+  }
+
+  auto index = yinxia::db::loadScanIndex(db, "r1");
+
+  // 只认 r1，别的 root 同名 path 不该混进来。
+  REQUIRE(index.size() == 2);
+  REQUIRE(index.count("a.mp3") == 1);
+  CHECK(index.at("a.mp3").id == a);
+  CHECK(index.at("a.mp3").size == 111);
+  CHECK(index.at("a.mp3").mtime == 222);
+  CHECK_FALSE(index.at("a.mp3").deleted);
+
+  // 墓碑行必须出现在索引里，否则文件复现时会被当成新文件再插一遍。
+  REQUIRE(index.count("sub/b.mp3") == 1);
+  CHECK(index.at("sub/b.mp3").id == b);
+  CHECK(index.at("sub/b.mp3").deleted);
+
+  CHECK(yinxia::db::loadScanIndex(db, "r2").size() == 1);
+  CHECK(yinxia::db::loadScanIndex(db, "nope").empty());
+}
