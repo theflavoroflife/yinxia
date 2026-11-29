@@ -1,5 +1,8 @@
 # ---- Build outputs ----
 build/
+# 验证降级分支要开第二个构建目录（见 design.md §16.6 的 -DYINXIA_WITH_TAGLIB=OFF），
+# 锚在仓库根上，免得把别处叫 build-xxx 的源码目录一起忽略掉。
+/build-*/
 cmake-build-*/
 out/
 *.o
@@ -30,6 +33,11 @@ app/ios/Flutter/Flutter.podspec
 app/web/
 app/lib/core/ffi/bindings.g.dart
 
+# ---- 本地工具链 / 临时校验包（scripts/dart_check.sh 自己会重建） ----
+# dart-sdk 是下载来的 standalone SDK（200MB+），harness 是脚本生成的镜像包，
+# 两者都可以从零重建，不入库。
+.tooling/
+
 # ---- IDE ----
 .vscode/
 .idea/
@@ -45,6 +53,7 @@ Thumbs.db
 *.db-shm
 *.sqlite
 config.json
+*.log
 logs/
 covers-cache/
 

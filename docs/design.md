@@ -65,7 +65,7 @@
 | 下载 | libcurl | Range 续传、代理、限速 |
 | JSON | nlohmann/json | 跨 FFI 的唯一数据格式 |
 | 日志 | spdlog（轮转文件） | 核心侧；Dart 侧用 `logging` |
-| 转码 | `yinxia-convert` 独立进程 | 与核心共享转码实现库，NDJSON 回传进度 |
+| 转码 | 核心进程内的 `transcode::run()`；`yinxia-convert` 是同一份实现的命令行外壳 | App 走 FFI（§6.6），命令行走 NDJSON（`transcode.md` §3） |
 | 服务模式 | `yinxiad`（Linux 静态链接）+ Flutter Web 静态资源 | P1 |
 
 ### 2.2 为什么是「Flutter UI + C++ 核心」
@@ -107,7 +107,8 @@
    └───────────────────────────────────────────────────┘
 
 独立进程：
-  yinxia-convert  ← 本地转码（NDJSON 进度）
+  yinxia-convert  ← 命令行转码（NDJSON 进度）。注意 **App 不起这个进程**，
+                    它和核心共用 transcode/ 那份实现，App 侧直接进程内调（§6.6）
   yinxiad         ← NAS 服务模式（HTTP + 同步 + Web UI，P1）
 ```
 
@@ -140,7 +141,9 @@ extern "C" {
 typedef struct yx_ctx yx_ctx;
 
 /* 事件回调可能在核心的任意线程被调用。
-   Dart 侧必须用 NativeCallable.listener，不能直接操作 UI。 */
+   Dart 侧必须用 NativeCallable.listener，不能直接操作 UI。
+
+   所有权：event_json 归回调所有，用完必须 yx_string_free。 */
 typedef void (*yx_event_fn)(const char* event_json, void* user_data);
 
 int32_t yx_abi_version(void);
@@ -171,15 +174,24 @@ void yx_string_free(char* s);
 - **不跨 FFI 抛异常**：C++ 内部异常在边界处全部捕获并转成 `{"ok":false}`。
 - **不做结构体按值传递**：避免 ABI 对齐与版本兼容问题。
 - **只增不改**：方法名与 JSON 字段只追加；删除或改语义必须提升 `YX_ABI_VERSION` 主版本，启动时握手失败直接提示升级。
-- `ffigen` 由该头文件生成 `lib/core/ffi/bindings.dart`，手写一层 `CoreClient` 提供类型安全的 Dart API。
+- **内存所有权**：`yx_call` 的返回值、`yx_init` 的 `*err`、**以及 `yx_event_fn` 的 `event_json`** 全部归调用方，用 `yx_string_free` 释放。`event_json` 这一条是本文档 v0.2 的修正——原先按"借用，回调返回即失效"写，而 Dart 侧的 `NativeCallable.listener` 必然是异步的（调用被 post 回 Dart 事件循环，跑起来时核心的栈帧早就没了），借用语义在那里是一个只是**碰巧**大多数时候能工作的 use-after-free。回归用例见 `core/tests/test_event_bus.cpp` 的 `event json outlives the dispatch call`。
+- Dart 侧的绑定 `lib/core/ffi/bindings.dart` 是**手写**的，不是 `ffigen` 生成的——理由与机器对拍的办法见 §15.1。上面一层 `CoreClient` 提供类型安全的 Dart API。
 
 ### 4.2 方法表
 
 参数与返回值均为 JSON 对象；下表只列关键字段。
 
+> M1–M4 共 **29 个方法**，截至 2026-11-28 全部已实现并注册在 `core/src/ffi/dispatch.cpp` 里；2026-11-29 又补上了 M6 的 `transcode.start` / `cancel` / `list` 三个和 M5 的 `download.*` 七个，**共 39 个**。P1 的 `sync.*` 还只是契约。Dart 侧的方法名常量在 `app/lib/core/ffi/core_methods.dart`，`app/test/core/ffi/core_methods_test.dart` 会逐个调过去验证两边没有漂移——改了这张表就去改那个常量表，否则用例会红。
+>
+> `history.record` 返回的 `id` 是 **int**（`play_history` 的自增 rowid），不是别处那种 UUID 字符串；理由见 §5.1。
+>
+> `download.configure` 不在原契约里，是实现 §6.5 时补的，它同时承担两件事：把落盘目录等设置交给核心，以及**放行下载队列**。核心在收到它之前不会让任何任务跑起来——跑了就会落进默认的 `<dataDir>/downloads` 而不是用户设的目录（见 `DownloadManager::start`）。所以 App 启动时必须调一次，哪怕参数全省略。返回里的 `httpAvailable` 是这个构建有没有链接 libcurl（§16.6），设置页据此决定要不要把在线曲源整块灰掉。
+>
+> `library.tracks.query` 的 `filter`（2026-11-29 为详情页扩展）：除 `rootId` / `search`（LIKE 子串）外，还有精确键 `albumArtist` + `album`（§5.2 的专辑身份组合）和 `artist`（与 `artists.query` 的分组键一致）。三个精确键各自独立生效、可与 search 叠加；**空串是合法值**（「未知专辑/未知艺术家」那一堆），「没给键」和「给了空串」语义不同——走的是 optional 语义而不是非空校验。
+
 | 方法 | 参数 | 返回 | 阶段 |
 |---|---|---|---|
-| `app.info` | — | `{name,version,abi,dataDir,os}` | M1 |
+| `app.info` | — | `{name,abiVersion,dataDir,dbPath}` | M1 |
 | `library.addRoot` | `{path}` | `{rootId}` | M2 |
 | `library.removeRoot` | `{rootId, deleteTracks:bool}` | `{ok}` | M2 |
 | `library.roots` | — | `{items:[{id,path,enabled,count}]}` | M2 |
@@ -192,7 +204,7 @@ void yx_string_free(char* s);
 | `library.albums.query` | `{filter?,offset,limit}` | `{total,items:[Album]}` | M2 |
 | `library.artists.query` | `{filter?,offset,limit}` | `{total,items:[Artist]}` | M2 |
 | `library.folders.query` | `{rootId}` | `{tree}` | M2 |
-| `cover.get` | `{trackId,px:160\|320\|0}` | `{path}` | M2 |
+| `cover.get` | `{trackId \| coverId, px?:160\|320\|0}` | `{path}`（没封面时 `path:null`） | M2 |
 | `playlist.list` | — | `{items:[Playlist]}` | M4 |
 | `playlist.create` | `{name}` | `{id}` | M4 |
 | `playlist.rename` | `{id,name}` | `{ok}` | M4 |
@@ -203,16 +215,18 @@ void yx_string_free(char* s);
 | `playlist.moveItem` | `{id,itemId,beforeItemId?,afterItemId?}` | `{sortKey}` | M4 |
 | `favorite.set` | `{trackId,value}` | `{ok}` | M4 |
 | `favorite.list` | `{offset,limit}` | `{items:[TrackRef]}` | M4 |
-| `history.record` | `{trackId,playedAt,positionMs}` | `{ok}` | M3 |
+| `history.record` | `{trackId,playedAt?,positionMs}` | `{ok,id}` | M3 |
 | `history.list` | `{offset,limit}` | `{items:[TrackRef]}` | M3 |
+| `history.clear` | `{before?}` | `{ok,removed}` | M3 |
 | `playstate.get` | `{trackId}` | `{positionMs,updatedAt}` | M3 |
 | `playstate.set` | `{trackId,positionMs}` | `{ok}` | M3 |
-| `download.enqueue` | `{sourceId,remoteId,url,format,quality,meta}` | `{id}` | M5 |
+| `download.enqueue` | `{sourceId,remoteId,url,format,title?,artist?,album?,quality?,bytesTotal?,license?,pageUrl?,coverUrl?}` | `{id}` | M5 |
 | `download.pause` / `resume` / `cancel` / `remove` | `{id}` | `{ok}` | M5 |
-| `download.list` | — | `{items:[Download]}` | M5 |
-| `transcode.start` | `{inputs:[],format,quality,preset,outDir}` | `{jobId}` | M6 |
-| `transcode.cancel` | `{jobId}` | `{ok}` | M6 |
-| `transcode.list` | — | `{items:[TranscodeJob]}` | M6 |
+| `download.list` | `{state?,offset?,limit?}` | `{items:[Download]}` | M5 |
+| `download.configure` | `{dir?,concurrency?,maxBytesPerSecond?,userAgent?}` | `{dir,concurrency,maxBytesPerSecond,userAgent,httpAvailable}` | M5 |
+| `transcode.start` | `{inputs:[],format?,quality?,preset?,structure?,outDir?,flacLevel?,sampleRate?,bitDepth?,jobs?,overwrite?,dryRun?,ffmpeg?}` | `{jobId}` | M6 |
+| `transcode.cancel` | `{jobId?}`（省略 = 取消正在跑的那个） | `{ok}` | M6 |
+| `transcode.list` | `{jobId?}`（给了就只返回这一个） | `{items:[TranscodeJob]}` | M6 |
 | `sync.status` | — | `{enabled,server,cursor,lastPullAt}` | P1 |
 | `sync.pull` / `sync.push` | `{cursor?,changes?}` | `{changes,cursor}` | P1 |
 | `sync.pair` | `{code,server,deviceName}` | `{token,fingerprint}` | P1 |
@@ -226,18 +240,20 @@ void yx_string_free(char* s);
 {"type":"scan.done","scanId":"...","added":12,"updated":3,"removed":1,"skipped":0,"elapsedMs":8421}
 {"type":"library.changed","scope":"tracks"}
 {"type":"download.progress","id":"...","bytes":1048576,"total":9437184,"bps":524288}
-{"type":"download.done","id":"...","trackId":"...","path":"..."}
+{"type":"download.done","id":"...","state":"done","trackId":"...","path":"..."}
 {"type":"download.error","id":"...","code":"network","message":"..."}
 {"type":"transcode.progress","jobId":"...","done":3,"total":10,"file":"01.flac"}
-{"type":"transcode.done","jobId":"...","summary":{"done":9,"skipped":1,"failed":0}}
+{"type":"transcode.done","jobId":"...","state":"done","summary":{"done":9,"skipped":1,"failed":0,"total":10,"elapsedMs":42100},"outDir":"D:/Music/Album_flac","errors":[]}
 {"type":"sync.status","state":"idle|catching-up|offline","cursor":42}
 ```
 
 事件发送规则：
 
 - 同类进度事件 **节流到 250ms 一次**，避免高频 JSON 解析拖慢 Dart 侧。
-- `scan.done` / `download.done` / `transcode.done` 必发且只发一次。
+- `scan.done` / `download.done` / `transcode.done` 必发且只发一次。`transcode.done` 包括失败和取消——它的 `state` 才是结局，收到它就表示这个 `jobId` 不会再有任何事件了。
+- `download.*` 的三条事件分工：成功和**取消**都发 `download.done`（用 `state` 区分，取消时 `path` 是空串），失败发 `download.error`，而**暂停什么都不发**——暂停的任务随时可能继续，发一条 done 会让 UI 把那一行收起来。`download.done` 里的 `trackId` 为空串表示文件落在了所有音乐库根之外，那不是错误（§6.5）；非空时核心还会另发一条 `library.changed`。
 - 事件顺序仅在单任务内保证；跨任务不保证。
+- **这条 JSON 的内存归回调所有**，用完要 `yx_string_free`（见 §4.1 的所有权一节）。Dart 侧由 `CoreClient` 的 `onEvent` 在 `finally` 里统一释放，使用方拿到的是已经解码好的 `CoreEvent`，不碰指针。
 
 ### 4.4 错误码
 
@@ -253,8 +269,11 @@ void yx_string_free(char* s);
 | `network` | 网络失败（下载、同步） |
 | `no_space` | 磁盘空间不足 |
 | `internal` | 未分类内部错误（附日志 id） |
+| `method_not_found` | `method` 不在 §4.2 的表里。**不是业务错误**，而是 Dart 与核心版本不配套的信号——UI 不该为它写分支，直接上报日志 |
 
 Dart 侧统一映射为 `CoreException(code, message)`；UI 只处理 `no_space` / `network` / `unsupported` 三类可见提示，其余上报日志。
+
+`code` 在 Dart 侧是 `String` 而不是 enum：核心加一个新码的时候，老版本 UI 必须还能把它原样显示和上报，而不是在解码阶段就抛。常量集中在 `CoreErrorCodes`（`app/lib/core/ffi/core_client.dart`）。
 
 ### 4.5 线程与 isolate 模型
 
@@ -269,8 +288,8 @@ C++ 线程：
   db-writer ×1      ← 所有写事务串行
   db-reader ×2      ← 只读连接，WAL 并发
   scan-worker ×N    ← N = min(4, CPU)，解析标签/封面
-  download ×3       ← 默认并发 3，可配置
-  transcode ×1      ← 进程监管，实际并行由 CLI `-j` 控制
+  download ×6       ← 线程数固定开到并发上限，真正的并发度是 claimLocked 里的闸门（默认 3，可配置 1–6）
+  transcode ×1      ← 任务队列（串行），单任务内部的 ffmpeg 并行由 `--jobs` 控制
   sync ×1           ← P1
 ```
 
@@ -278,7 +297,8 @@ C++ 线程：
 
 - `CoreClient` 内所有调用串行化；需要并发的（如查询 + 扫描）由核心内部线程池处理，FFI 调用本身很快返回。
 - 大结果集（≥500 条）由核心分页写入临时文件，返回文件路径，Dart 侧 `File.readAsString` 后解析——避免单次 JSON 过大。默认页大小 200，通常不触发。
-- 关闭顺序：`scan.cancel` → 等待任务 → `download.pause all` → `yx_shutdown`。
+- 关闭顺序：`scan.cancel` → 等待任务 → `download.pause all` → `yx_shutdown`。落地在 `~CoreContext` 里是 `scanner_.reset(); transcodeJobs_.reset(); downloads_.reset();`——三者的析构各自 join 自己的后台线程，而下载是最后一个，因为前两者结束时还会写库，而写库要走 `downloads_` 还活着时才有意义的那条路径。`DownloadManager` 的析构按"暂停"收尾：`.part` 留着，下次启动 `restore()` 把遗留的 `running` 翻成 `paused`，用户点继续就断点续传。
+- **全局锁序是 `ctx.dbMutex()` → `DownloadManager::mutex_`**，由 `dispatch.cpp` 定死（它在调任何 handler 之前就握着 dbMutex，handler 再往下拿模块自己的锁）。下载 worker 认领任务时也只能按这个顺序拿，反过来就是必然死锁；真正传输的那一段两把锁都不持有，只在写进度时短暂地拿一下。同理 `configure()` 不能重建线程池——它是从 handler 里被调到的，那时 dbMutex 已在手，而被 join 的 worker 正等着同一把锁。
 
 ---
 
@@ -295,6 +315,8 @@ C++ 线程：
 | `play_history` | 自增 | 追加写，不同步删除 |
 | `downloads` | UUIDv7 | 在线曲目下载记录 |
 | `change_log` | 自增 `seq` | 同步流水（v1 只写不读） |
+
+**id 的类型在 FFI 上是可见的**：`play_history` 和 `change_log` 用自增整数，因为它们**只在本机追加、从不参与同步**，不需要一个能跨设备唯一的 id；其余业务表用 UUIDv7 字符串。所以 `history.record` / `history.list` 下发的 `id` 是 JSON number，别的方法的 `id` 是 JSON string，Dart 侧的 `HistoryEntry.id` 相应地是 `int`。（这一条被写进文档是因为它踩过一次：Dart 侧按 `String` 读，容错的 `asString` 悄悄兜底成空串，直到 `recordPlay` 的硬转型才炸出来。）
 
 **跨端身份**：`tracks.id` 是本机 UUID，换设备后不同。同步用户数据（收藏 / 歌单）时按以下优先级匹配曲目：
 
@@ -497,7 +519,8 @@ commit（单写线程）
 - 加密容器：`.mflac .mgg .qmc* .ncm` 命中即计入 `skipped_encrypted`，扫描结束提示一次，不读取文件内容。
 - 标题兜底顺序：`TITLE` → 文件名（去扩展名、去前导 `01.` / `01 -`）→ 相对路径。
 - 无标签文件：入库但标 `needs_meta`（`meta` 表记 root 级计数，不阻塞 UI）。
-- 删除：文件不存在 → `deleted_at` 打墓碑 + 清理封面引用；`library.removeRoot(deleteTracks=true)` 才物理删除。
+- 删除：文件不存在 → `deleted_at` 打墓碑 + 清理封面引用；`library.removeRoot` 才物理删除行。
+  - 补充（2026-11-28 实现时确认）：`tracks.root_id` 是 `NOT NULL` + `ON DELETE CASCADE`，所以删掉 `roots` 行时本机的 `tracks` 行必然跟着消失——"删根但留着曲目"在 schema 层面做不到。因此 `deleteTracks` 的实际含义是**这次删除要不要同步给其他设备**：`true` 先给曲目打墓碑（rev+1 + `change_log` delete）再删根，`change_log` 不引用 `tracks`，记录得以留下并同步出去；`false` 直接删根，别的设备保留自己的副本。
 - 符号链接默认不跟随（防环）；设置项可开。
 - 长路径：Windows 超过 260 字符时自动加 `\\?\` 前缀。
 - 取消：每个文件检查一次原子标志；取消后已完成部分保留，下次继续。
@@ -508,7 +531,7 @@ commit（单写线程）
 
 - TagLib 覆盖 ID3v1/v2、Vorbis Comment、MP4、APE、WAV INFO。
 - **乱码修复**：标签字节按 UTF-8 解码失败 → 依次尝试 GB18030 / GBK；再检测「UTF-8 被当 Latin-1」的 mojibake 特征（`Ã¤` 之类连续模式）并回转。结果写库，启动时不重复猜。
-- **封面优先级**：内嵌（front cover）→ 同目录 `cover.*` / `folder.*` / `album.*` → 同专辑其他曲目 → 占位图。
+- **封面优先级**：内嵌（front cover）→ 同目录 `cover.*` / `folder.*` / `album.*` → 同专辑其他曲目 → 占位图。前两级在扫描时决议并写进 `tracks.cover_id`（§14.5），第三级在 `cover.get` 读的时候兜（`db::findAlbumCoverId`）——放在读这一侧是因为"同专辑谁有封面"会随后续扫描变化，扫描时回填的话先扫到的那几首会永远停在"没有封面"。第四级（占位图）是 UI 的事。
 - 封面缓存：`covers/orig/<sha1前2>/<sha1>.jpg|png` + 缩略图 `covers/160/…`、`covers/320/…`；同一封面跨曲目按 `cover_id` 去重。
 - 封面读取上限：超过 4000×4000 的图解码时缩到 1600 长边再存，避免内存暴涨。
 - 显式不做：写回标签（P2）、在线补全元数据（非目标）。
@@ -530,6 +553,8 @@ Idle ──play(track)──> Loading ──ready──> Playing ──pause─�
 - 错误：解码失败 → SnackBar「无法播放 <标题>（格式不支持），可右键转换为 MP3」→ 自动下一首。
 - 无缝播放 / 淡入淡出：P2，media_kit 的 gapless 能力需按平台验证后再承诺。
 
+> **落地注（2026-11-29）**：上面「队列规则 / 随机 / 3 秒规则」三条是纯逻辑，已先于 PlayerService 落地在 `app/lib/playback/playback_queue.dart`（`PlaybackQueue` + `PlayMode`）：四种模式的 next/previous（`next({auto})` 区分自然播完与手动 ⏭，单曲循环只拦前者）、洗牌序列保存且当前曲置首位（切模式不打断、previous 原路回退）、`requestPrevious(positionMs)` 裁定 3 秒规则、首曲 previous 在循环模式环绕。13 条用例（`app/test/playback/playback_queue_test.dart`）。剩下的状态机、进度/音量持久化、MediaSession 归 PlayerService（M3，media_kit 就位后）。
+
 ### 6.4 在线曲源（Dart 侧）
 
 ```dart
@@ -550,6 +575,17 @@ abstract class MusicSource {
 - 试听：直接流式给 media_kit（不落盘）；可选 30s 预览。
 - 失败降级：网络错误显示「曲源暂不可用」并保留本地库功能；配额/429 显示「今日额度用尽」。
 
+> 落地（2026-11-29，`app/lib/features/discover/data/`）。v1 的 `JamendoSource` 及其周边四个文件：`music_source.dart`（§6.4 的接口与模型 + `ccLicenseShortName`）、`source_http.dart`（只有一个 GET 的注入式 HTTP 抽象，`IoSourceHttpClient` 走 dart:io）、`throttled_http.dart`（合规层：间距 ≤1 req/s、并发 ≤2、网络错误/5xx 重试 1 次指数退避、4xx 含 429 不重试）、`jamendo_source.dart`（参数拼装 + §13.2 字段映射 + 缓存 + 错误翻译）。实现时定下的几条规则：
+>
+> - **模型住在 feature 里而不是 `core/models`**：那边是"跨 FFI 边界的 DTO"（§15.5），`SourceTrack`/`SearchPage` 从没进过核心——只有最终下载那一步把 `SourceTrack` 变成 `DownloadRequest`（downloads 那边已有）才跨边界。`§9.1` 树里原先画的 `app/lib/online\` 也因此作废，实际在 `features/discover/data/`。
+> - **合规层是传输层的包装而不是曲源里的代码**（`ThrottledSourceHttpClient` 包住任意 `SourceHttpClient`）：P1 接 Internet Archive / Musopen 时换的是 `MusicSource` 实现，闸门照旧罩着。时间与睡眠注入（假时钟），限速在用例里是断言出来的，不是真睡。
+> - **§6.4 的两个缓存数（2 分钟 / 24h）有冲突**：既然同关键词 24h 内不许重复请求，2 分钟的条目就永远等不到被刷新。落地的取舍：**搜索页缓存 24h**（直接满足"不重复请求"）、**浏览缓存 2 分钟**；两个 TTL 都是构造参数，嫌长改参数就行。关键词大小写不敏感（`Rock`/`rock` 同一个缓存键）；offset 不同是不同的键；**失败的响应不进缓存**。
+> - **错误码闭集合**（`SourceException.code`）：`network`（连不上/超时/非 200——对用户都是「曲源暂不可用」）、`quota`（429→「今日额度用尽」）、`badResponse`（坏 JSON / `headers.status != success` / 无 results 数组——多半是 Jamendo 改了 API）、`notDownloadable`（§13.2 的置灰场景）、`unconfigured`（clientId 没配，发现页整块不展示而不是等搜索报错）。
+> - **`headers.status` 按 200-with-error-body 处理**：Jamendo 把失败状态放在 body 的 `headers` 里（比如 clientId 无效），HTTP 状态码仍是 200——归 `badResponse` 而不是 `network`，结构还是对的，是"这次请求的内容"不对。
+> - **许可简称是从 `license_ccurl` 的 URL 推的**（`ccLicenseShortName`：`…/licenses/by-nc-nd/3.0/` → `CC BY-NC-ND 3.0`，`…/publicdomain/zero/1.0/` → `CC0 1.0`），认不出来**原样返回整条 URL**：FR-2.2 要求必须展示，宁可长也不空白。放在 `music_source.dart` 是因为 CC URL 形态是所有曲源共用的。
+> - **`QualityTier` 对 Jamendo 只是标签**：它的 `audiodownload` 只有 mp3 一档（`audioformat` 只影响试听流码率），`resolveDownload` 永远回 mp3；真有无损可选的源才需要按 tier 换 URL。`SearchPage.hasMore` 空页一律 false（totalCount 是请求前算的，可能过期），总数未知时乐观 true。
+> - **用例零真实流量**：`http` 注入假实现（`test/features/discover/`），45 条纯逻辑用例，`scripts/dart_check.sh` 全绿（§15.7）。真网络的验收留给 M5 的联调。
+
 ### 6.5 下载器（核心，libcurl）
 
 - 队列持久化在 `downloads` 表；启动时恢复 `running` → `paused`。
@@ -561,13 +597,49 @@ abstract class MusicSource {
 - 完成后：TagLib 写入完整标签 + 内嵌封面；写可选 sidecar `<文件名>.license.json`（许可、作者、源链接）；入库并 `added_at`。
 - 存储配额：可设上限，超限按「最近最少播放」提示清理，不自动删（个人自用，避免误删）。
 
+> 落地（2026-11-29，`core/src/download/`）。`http_client` 封装 libcurl 的一次 GET（可注入，测试用 `core/tests/fake_http.h` 顶替，所以整组用例**一个字节的真实网络流量都不产生**）；`download_task` 是"一个任务怎么下"（续传、限速、校验、原子 rename）；`download_manager` 是"一堆任务怎么被调度"。和上面这张表的差异，以及实现时才暴露出来的几条规则：
+>
+> - **落盘文件名没有 `<NN> - ` 前缀**：`downloads` 表里没有 `track_no` 列，曲源 API 给的元数据里本来也常常没有音轨号。实际是 `<根>/<Artist>/<Album>/<Title>.<ext>`，标题为空时退回 `remoteId`，艺术家/专辑为空时退回「未知艺术家」/「未知专辑」。等 schema 补上 `track_no` 再加前缀。
+> - **队列有一道 `start()` 栅栏**：`openDatabase()` 只调 `restore()`（把遗留的 `running` 翻成 `paused`），**不放行队列**。放行是 `download.configure` 的事——落盘目录是 App 算好传进来的，在那之前跑起来的任务会落进 `<dataDir>/downloads`。栅栏之前 `enqueue` / `resume` 照常受理，任务就在列表里排着。
+> - **sidecar 是在完整文件名后面追加**（`a.mp3.license.json`），不是换扩展名——同目录下共存的 `a.mp3` 和 `a.flac` 换扩展名会共用一个 sidecar。没有 `license` 也没有 `pageUrl` 时不写空壳。
+> - **暂停会多收一块数据**：停止标志是在下一次 `onData` 里才被看到的，那一块已经收下来了，写盘比丢掉它合算（丢了还得重下）。所以"下到 2000 字节时按暂停"实际停在 2500。
+> - **暂停和取消的唯一区别在磁盘上**：暂停留着 `.part`，取消删掉它。于是"取消过的任务重新排队"等于从头下。`remove` 落在正在跑的任务上时只置标志，删库那一步交给 worker 收尾——现在就删会让 worker 去 UPDATE 一行已经不存在的记录。
+> - **「下载即入库」是尽力而为**：落点不在任何已登记的音乐库根之下时 `trackId` 是空串，文件照样留着。那不是错误，用户随时可以把下载目录加成根。入库会带上 `sourceId` / `remoteId`，UI 才能显示「来自 Jamendo」并跳回原页面。
+> - **标签写回（2026-11-29 补上）**：落盘之后、入库之前调 `meta::writeTags`（§14.4），把曲源给的标题/艺术家/专辑写进文件，并在需要时去取 `coverUrl` 内嵌成封面。顺序不能反——`importToLibrary` 读的就是文件里的标签。四条规则：①**只补文件里缺的那几项**（`overwriteExisting=false`）：服务器上那个 mp3 的标签是上传者本人写的，通常比 API 的摘要字段更细（作曲、录音年份、音轨号），只有在它什么都没有时才轮到曲源元数据补位；②文件里**已经有内嵌封面就根本不去发那次请求**——API 给的多半只是列表缩略图，而文件里那张通常是完整尺寸的；③下回来的封面按**魔数**判格式，认不出来就当没有（失效的 CDN 返回一页 HTML 很常见，塞进 APIC 只会让播放器显示一个破图标），并且有 2MB 的上限——那是要**额外**走一次网络的，比 `cover::kMaxCoverBytes`（32MB，本地文件的上限）严得多；④写标签失败**不把任务标成失败**：文件本身是完整的，音乐照样能听，把只读/被占用升级成一次下载失败，用户只会重下一遍再失败一次。副作用是**落盘文件不再和服务器发来的字节逐字节相同**（多了一段 ID3v2），`test_download_manager.cpp` 里那两条验内容的用例因此改成"正文原样落在盘上"。SHA-256 校验在 `download_task` 里实现了，但 `downloads` 表没有存摘要的列，队列这条路从不填它——曲源真开始给摘要时补一列即可。配额整块没做（`quota.h` 那一条从 §14.6 的文件表里去掉了）。
+> - 没 vendor libcurl 的构建（§16.6）里队列照常受理入队和增删改查，但每个任务一开跑就以 `unsupported` 失败并发 `download.error`——比让 `download.enqueue` 直接报错好：下载列表里仍然看得见这首歌和失败原因，而不是一个没有上下文的弹窗。`download.configure` 的 `httpAvailable` 把这件事提前告诉设置页。
+
 ### 6.6 转码集成
 
-- 核心的 `transcode` 模块监管子进程 `yinxia-convert --json`，解析 NDJSON 转成事件。
-- 查找顺序：`config.transcodePath` → 与可执行文件同目录 → `PATH`。
+- **核心进程内直接调 `transcode::run()`，不起 `yinxia-convert` 子进程。**这一条和本文档早先的设计（监管子进程 + 解析它的 NDJSON）相反，改的理由是：转码实现本来就在核心里（§14.7 的 `transcode/` 就是被 cli 和核心共用的那一份），再去起一个子进程等于把结构化事件序列化成文本、过一遍管道、再解析回来，中间还多出一类「找不到 `yinxia-convert`」的部署故障。ffmpeg 无论哪条路都是子进程，所以崩溃隔离并没有变差。`yinxia-convert` 作为独立命令行工具继续存在，只是 App 这条路不经过它。
+- 任务队列 `transcode::JobManager`（挂在 `CoreContext` 上，见 `core/src/transcode/job_manager.h`）：**任务之间串行**，单个任务内部靠 `--jobs` 并行。同时转两个任务只会互相抢 CPU，总时间不会变短，反而让每个任务的进度都停滞。
+- `transcode.start` 的 JSON 入参会被**拼回一行命令行再交给 `parseArgs`**（`handlers_transcode.cpp`），而不是另写一份字段赋值——取值范围校验、`--overwrite` 与 `--skip-existing` 互斥、预设展开后显式选项仍然压过预设……这些规则十几条，抄第二遍就等于埋下「终端里能转、App 里报错」。
+- 事件：`transcode.progress` 节流 250ms（§4.3），`transcode.done` 每个任务必发且只发一次——**成功、失败、取消都走这一条**，Dart 侧只要监听它就能把 UI 从「转换中」切回去，用 `state` 区分结局。
+- `transcode.cancel` 的语义是「不再派发新文件」，不是「杀掉正在写的那个」：半路杀死 ffmpeg 只会多留一个 `.part` 要清理，而等它结束最多几秒。没轮到的文件既不算 `done` 也不算 `skipped`，否则「跳过」会同时表示「已存在」和「没轮到」。
 - UI：歌曲/专辑/文件夹右键「转换格式…」→ 选格式（FLAC/MP3/AAC）、质量、输出目录 → 队列 → 进度 → 完成后「打开输出目录」。
-- 与 `transcode.md` 的契约一一对应；退出码 1（部分失败）不算任务失败，汇总展示。
-- 中文/空格/长路径由 CLI 负责，App 侧只传原始路径。
+- 与 `transcode.md` 的契约一一对应；退出码 1（部分失败）不算任务失败（`state` 仍是 `done`），逐文件的原因放在 `errors[]` 里汇总展示；退出码 3/4（输入路径不存在、找不到 ffmpeg）才是 `state=failed`。
+- ffmpeg 的查找顺序由 `transcode.md` §6 定义（`--ffmpeg` → 同目录 → `PATH`）；App 侧可以通过 `transcode.start` 的 `ffmpeg` 入参指定。
+- 中文/空格/长路径由 `transcode/` 负责，App 侧只传原始路径。
+
+`transcode.list` 返回的 `TranscodeJob`（字段全部必有，没值时是空串/0，省得前端逐字段判存在）：
+
+```json
+{
+  "jobId": "0193...",
+  "state": "queued | running | done | cancelled | failed",
+  "format": "flac", "quality": "320k", "preset": "", "outDir": "D:/Music/Album_flac",
+  "total": 12, "done": 9, "skipped": 1, "failed": 1,
+  "currentFile": "10.flac",
+  "createdAt": 1764300000000, "startedAt": 1764300000120, "finishedAt": 0,
+  "error": "",
+  "errors": [{"file": "07.mflac", "code": "drm_protected", "message": "..."}]
+}
+```
+
+- `total` 要等扫完输入目录才知道，所以 `queued` 状态下是 0；`outDir` 同理，没显式给的时候要等 `job` 事件回填（§2.1 从输入推导）。
+- `error` 是**整个任务**失败的原因（`input_error:` / `ffmpeg_missing:` / `internal:` 前缀），`errors[]` 是逐文件的，最多留 100 条——一次转 2000 首全失败的时候，把 2000 条原因塞进一个 JSON 返回值对谁都没好处。
+- 结束的任务最多留 50 个，再多就从旧到新丢弃。
+
+
 
 ### 6.7 同步 L1（P1，v1 预留）
 
@@ -704,13 +776,21 @@ abstract class MusicSource {
 │  ├─ 160\<xx>\<sha1>.jpg
 │  └─ 320\<xx>\<sha1>.jpg
 ├─ logs\
-│  └─ yinxia-YYYYMMDD.log   # 保留 5 个 × 2 MB
+│  └─ yinxia.log             # 轮转：yinxia.1.log … yinxia.5.log，每个 2 MB
 └─ crash\
 
 Android:
   /data/data/com.yinxia.app/files/  (库、配置、缓存)
   可选导出：/storage/emulated/0/Music/Yinxia/
 ```
+
+> 日志文件名是 `yinxia.log` + 按大小轮转出来的 `yinxia.N.log`，不是原计划的
+> `yinxia-YYYYMMDD.log`：按日期切分没法保证"总共只占 10MB"，而扫一万首歌的
+> 那一天能写出几百兆。时间戳每一行里都有，文件名里那个日期并不值得用磁盘上限去换。
+> 理由与接口见 §14.8。
+>
+> **核心默认不写日志**：`yx_init` 的 `paths_json` 里给了 `logDir` 才装。App 启动时
+> 按上面的布局传 `<dataDir>/logs`；`ctest` 不传，于是测试进程里一个日志文件都不产生。
 
 ### 8.2 配置
 
@@ -730,7 +810,7 @@ Android:
     "quotaBytes": null
   },
   "transcode": {
-    "path": "",
+    "ffmpeg": "",
     "format": "mp3",
     "quality": "320k",
     "jobs": 4
@@ -743,6 +823,7 @@ Android:
 
 - 写入用「临时文件 + rename」，避免断电损坏。
 - 未知字段保留（前向兼容）；缺失字段用默认值补齐后回写。
+- `transcode.ffmpeg` 原来叫 `transcode.path`，指的是 `yinxia-convert` 的位置；§6.6 改成进程内调用之后不再需要它，这一项现在指 **ffmpeg 可执行文件**，空 = 按 `transcode.md` §6 自动查找。配置里的这几项只是「转换格式…」对话框的默认值，真正生效的是 `transcode.start` 的入参。
 - 敏感项（同步 token）不写 JSON，放系统钥匙串（Windows Credential Manager / Android Keystore / iOS Keychain）。
 
 ---
@@ -756,12 +837,24 @@ G:\EvolMusic\
 ├─ app\                      # Flutter
 │  ├─ lib\
 │  │  ├─ main.dart
-│  │  ├─ core\ffi\           # ffigen 生成 + CoreClient
-│  │  ├─ features\{library,player,discover,downloads,playlists,settings,sync}\
-│  │  ├─ playback\           # media_kit 封装、队列、audio_service
-│  │  ├─ online\             # MusicSource, JamendoSource
-│  │  └─ ui\theme\
+│  │  ├─ core\ffi\           # 手写绑定 + CoreClient（§15）
+│  │  ├─ core\models\        # FFI 边界的 DTO（§15.5）
+│  │  ├─ features\           # 实际已建：library / playback / playlist / transcode /
+│  │  │                      #   downloads / discover / settings（settings 只有
+│  │  │                      #   app.info 的 provider；player/sync 未建）
+│  │  ├─ playback\           # 队列规则（playback_queue.dart，已建，见 §6.3
+│  │  │                      #   的落地注）；media_kit 封装、audio_service
+│  │  │                      #   仍属 M3 未建
+│  │  └─ ui\                 # §7 的正式 UI：app_shell / theme / common /
+│  │                         #   library\{songs,albums,artists,folders}_page +
+│  │                         #   {album,artist}_detail_page / settings_page /
+│  │                         #   playlist\{playlists,favorites,playlist_detail,
+│  │                         #   add_to_playlist_dialog,recent}_page（M4，见 §11）/
+│  │                         #   transcode\transcode_dialog（M6，见 §11）/
+#   discover\discover_page + downloads\downloads_page
+（M5，见 §11）
 │  ├─ test\
+│  ├─ ffigen.yaml            # 只用于和手写绑定对拍，不参与构建（§15.1）
 │  └─ pubspec.yaml
 ├─ core\                     # C++20
 │  ├─ include\yx\ffi.h
@@ -774,6 +867,8 @@ G:\EvolMusic\
 ├─ server\                   # yinxiad + Web 静态资源（P1）
 ├─ docs\
 ├─ legacy\convert_to_mp3.py  # 参考实现（从仓库根移入）
+├─ scripts\                  # 开发期校验脚本（dart_check.sh，见 §15.7）
+├─ .tooling\                 # 本机工具链与临时校验包，已 gitignore，脚本自会重建
 └─ tools\                    # 构建脚本、图标、打包
 ```
 
@@ -792,10 +887,11 @@ cmake --build build/core --config Release -j
 
 ```bash
 cd app
-flutter pub get
-dart run ffigen            # 由 ffi.h 重新生成绑定
+flutter pub get            # 需要 Flutter >= 3.13 / Dart >= 3.1，理由见 §15.7
 flutter build windows --release
 ```
+
+绑定是手写的，**没有代码生成这一步**（§15.1）。Flutter 还没升上去的机器上，`bash scripts/dart_check.sh` 可以在不装 Flutter 的情况下 analyze + test 这一层。
 
 **依赖策略**
 
@@ -820,9 +916,9 @@ flutter build windows --release
 ### 9.3 开发约定
 
 - C++20；`clang-format`；核心内用返回码/`Result<T>`，异常只在最外层捕获。
-- Dart：`flutter_lints` + `analysis_options.yaml`；模型用 `freezed`；禁止在 `build()` 里做 IO。
-- 提交前：`cmake --build` 零警告（`-Wall -Wextra`）、`flutter analyze` 零 issue、相关测试通过。
-- 仓库当前不是 git 仓库，开工前先 `git init`，加入 `.gitignore`（`build/`、`.dart_tool/`、`*.db`、`covers/`、`logs/`、`legacy/__pycache__/`）。
+- Dart：`flutter_lints` + `analysis_options.yaml`；禁止在 `build()` 里做 IO。FFI 边界的模型**手写**，不用 `freezed`（理由见 §15.5）；UI 状态类将来要不要用 freezed 是另一个问题，到时候再定。
+- 提交前：`cmake --build` 零警告（`-Wall -Wextra`）、`ctest` 全绿、`flutter analyze` 零 issue（Flutter 没升上去就跑 `bash scripts/dart_check.sh`）、相关测试通过。改过 `meta/` 或 `cover/` 的话顺手跑一次降级构建（§16.6）。
+- 仓库当前不是 git 仓库，开工前先 `git init`，加入 `.gitignore`（`build/`、`.dart_tool/`、`*.db`、`covers/`、`logs/`、`legacy/__pycache__/`）。（已完成，见 §13.3。）
 - 日志中禁止出现完整文件路径以外的个人数据；不上传任何统计数据。
 
 ---
@@ -839,10 +935,19 @@ flutter build windows --release
 
 ### 10.2 Dart
 
-- **队列/播放模式**：四种模式的 next/previous、随机可回退、首曲 previous 环绕、3 秒规则。
-- **Provider**：`LibraryRepository`、`PlayerService`、`JamendoSource`（用录制的 JSON 固定样本）。
-- **Widget**：空状态、列表行、播放栏、下载队列；`golden` 仅用于关键页面，避免维护成本。
-- **契约**：`CoreClient` 的 JSON 编解码与错误映射；FFI 层用 fake core 实现。
+- **队列/播放模式**：四种模式的 next/previous、随机可回退、首曲 previous 环绕、3 秒规则。**已落地**（2026-11-29，`app/test/playback/playback_queue_test.dart`，13 条，纯逻辑不碰 DLL）：`PlaybackQueue` 在 `lib/playback/playback_queue.dart`，§6.3 的队列规则全在这一层——`next({auto})` 区分自然播完与手动 ⏭（单曲循环只拦前者）、shuffle 保存序列所以 previous 原路回退、`requestPrevious(positionMs)` 裁定 3 秒规则。PlayerService（M3）拿它驱动 media_kit，不再各自实现一遍规则。
+- **Provider**：`PlayerService`、`JamendoSource`（用录制的 JSON 固定样本）。
+- **Widget**：空状态、列表行、播放栏、下载队列；`golden` 仅用于关键页面，避免维护成本。**已落地的第一批**（2026-11-29，`app/test/ui/songs_page_test.dart` + `app/test/widget_test.dart`）：空状态、扫描后的列表行、表头排序往返，对着真 DLL + 临时目录跑（同下面「契约」一节的立场）；外加 main.dart 启动错误分支两条。**M4 的第二批**（2026-11-29，`app/test/ui/playlist_pages_test.dart`）：点红心 → 「我喜欢的」出现该曲、⋯ 菜单新建歌单 → 详情 → 移除条目、播放历史（同一首两遍）→ 折叠成一行且最近在前 → 清空回空状态，同样对真 DLL；拖拽排序不在 widget 层测（手势模拟脆，moveItem 的邻居语义在 `repositories_test` 的数据层用例里验）。**M6 的一条**（2026-11-29，`app/test/ui/transcode_dialog_test.dart`）：转换对话框表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 构建树里的假 ffmpeg（`transcodeFfmpegPathProvider` 注入）；等 `transcode.done` 事件用 §15.7 陷阱 3 的 `runAsync` 模式——FakeAsync 不泵原生端口消息，纯 `pump` 等不到事件。**M5 的第三批**（2026-11-29，`app/test/ui/discover_page_test.dart` + `app/test/ui/downloads_page_test.dart`，共 8 条）：发现页——推荐流渲染（标题/许可简称/试听灰占位/不可下载置灰）、搜索换结果 + 清空回推荐流（缓存命中不再发请求）、风格标签切换、clientId 没配整块不展示，前四条挂假 HTTP 不加载 DLL（曲源层本来不过 FFI，§6.4）；点下载那条对真 DLL：resolveDownload → enqueue → snackbar，队列里查回 sourceId/remoteId/许可。下载队列页——空队列指引、排队 → 取消 → 删记录（不 configure，start 栅栏关着，全程不碰网络；pause/resume/cancel/remove 不发事件，页面操作后自己 invalidate）、configure 放行 + 死端口 → 失败原因上屏 + 「重试」按钮（等 `download.error` 事件用 §15.7 陷阱 3 的 runAsync 模式）。播放栏的 widget 用例等 M3 的 UI。
+- **契约**：`CoreClient` 的 JSON 编解码与错误映射。
+
+关于最后一条：v0.1 写的是「FFI 层用 fake core 实现」，实现时**没有建 fake**，分成了两类用例：
+
+- **纯逻辑**（`core_envelope_test.dart`、`models_test.dart`、`download_models_test.dart`，共 41 条）不碰 `dart:ffi`，信封拆解和模型映射本来就是纯函数，在任何机器上都能跑。`features/discover/` 的在线曲源层再加 45 条同类（§6.4 落地说明：那一层不过 FFI）。
+- **端到端**（`core_client_test.dart`、`core_methods_test.dart`、`repositories_test.dart`、`download_repository_test.dart`、`transcode_repository_test.dart`，共 54 条）直接加载**真的** `libyinxia_core.dll`，在临时目录上建真库、写真 WAV、扫真目录。
+
+不做 fake 的理由：这一层的全部风险都在「Dart 的理解和 C++ 的实现是否一致」上——指针所有权、错误码字符串、字段类型、事件时序。fake 是按 Dart 的理解写的，它只会把这些分歧一起复制一遍，然后全绿。`history.record` 的 id 类型（§5.1）就是一个 fake 必然测不出来的例子。代价是没构建过核心的机器上这些用例会整组跳过（跳过理由里写了怎么让它们跑起来）。
+
+验证入口见 §15.7 的 `scripts/dart_check.sh`。
 
 ### 10.3 跨层
 
@@ -869,6 +974,10 @@ flutter build windows --release
 | P1 | iOS、多曲源、同步（yinxiad）、NAS 服务模式、Walkman 预设 | 按需求第 7/8 章验收 | M9 |
 
 > 顺序原则：先把「库 + 播放」打磨到位，再加在线与下载；同步只预留 schema，不提前实现。
+
+**进度（2026-11-29）**：M0 ✅；M1 的核心侧 ✅（CMake、`yx_init/yx_call`、FFI 打通、Dart 接入层、按需日志——`util/log` 的轮转文件日志已落地，`yx_init` 传 `logDir` 即启用，配置那一半仍留在 Dart 侧 §8.2，见 §14/§15），`app.info` 已经能从 Dart 调通；Flutter 已升到 3.50.1，`flutter analyze` 零 issue、`flutter test` 172 条全绿，M1 代码侧完结，只差开「开发者模式」后 `flutter run -d windows` 的盖章（§13.3）；M2 的核心侧 ✅（扫描、标签、封面、SQLite、三种视图、搜索、增量全部实现并有用例），**UI 第一版也已落地**——§7.1 壳（桌面导航栏 + 移动端底部 Tab）、§7.3 深色主题 token、歌曲/专辑/艺术家/文件夹/设置五页、providers 联动（`library.changed` → 自动刷新）、§7.4 空状态 + 侧边栏扫描进度，**专辑网格也已接真封面**（2026-11-29 给 `cover.get` 补了 coverId 分支，`Album.coverId` 直取 160px 缩略图，`albumCoverProvider` 按 id family 化，取不到落 §6.2 第四级占位图）；M2 UI 还欠的：无——**M2 的 UI 收尾完成**（2026-11-29：`library.tracks.query` 的 filter 补了专辑/艺术家精确键，专辑详情页大头图 + 曲目表、艺术家详情页按专辑分组的曲目列表都已落地）；M3 的核心侧只做了播放历史与断点（播放器本身在 Dart 侧）；M3 的**队列/播放模式规则已先行落地**（§6.3 落地注：`PlaybackQueue` 纯 Dart + 13 条用例），缺的只剩 media_kit 封装、播放栏与状态恢复；**M4 的核心侧 ✅（收藏、歌单、分数索引排序），UI 也已落地**（2026-11-29：我喜欢的页、歌单列表页、歌单详情页（`ReorderableListView` 拖拽 → `playlist.moveItem` 的 before/after 邻居语义）、歌曲页红心列 + ⋯ 菜单「加入歌单」对话框，壳的 rail/导航已接；`favorite.*`/`playlist.*` 不发事件，UI 改完显式 invalidate（`features/playlist/providers.dart` 文件头有落地注）；widget 级端到端 2 条：红心 → 我喜欢的、⋯ → 新建歌单 → 详情 → 移除）；**M4 的「最近播放」页也已落地**（2026-11-29：`features/playback/providers.dart` 的 `recentPlaysProvider` 读 `history.list`（倒序）+ 逐条 `tracks.get`，同曲折叠是展示层决策（核心只追加不去重，`repo_history` 注释里明确留给 UI），已移出库的条目跳过；`ui/playlist/recent_page.dart` 列出曲目 + 最近播放时间（当年省年份），「清空」走 `history.clear` + 显式 invalidate（`history.*` 同样不发事件）；widget 端到端 1 条：同一首记两遍 + 另一首一遍 → 折成两行且最近的在前 → 清空回空状态）；**M6 的 UI 也已落地**（2026-11-29：`ui/transcode/transcode_dialog.dart` 转换对话框——格式（FLAC/MP3/AAC 分段选择）/质量（有损按格式换默认档）/FLAC 级别/输出目录（file_selector）/覆盖开关，开始后进度（LinearProgressIndicator + 当前文件）、完成总结（成功/跳过/失败/用时 + 逐文件失败前几条）、「打开输出目录」（explorer/xdg-open/open）；`_RunTracker` 保证订阅先于 start（broadcast 流 + fake ffmpeg 毫秒级完成的竞态，缓冲回放）；三个入口都接了：歌曲行 ⋯ 菜单（单文件）、专辑详情 AppBar（整专辑文件列表）、文件夹树行（目录递归，rootPath + 相对 path 拼绝对）；`Track.path` 是相对 root 的，新增 `absoluteTrackPath` helper 统一拼回绝对；`transcodeFfmpegPathProvider` 是 ffmpeg 路径的注入口（§6.6 允许 App 指定，生产留给设置页，测试注假 ffmpeg）；widget 端到端 1 条：表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 假 ffmpeg，等 done 事件用 §15.7 陷阱 3 的 runAsync 模式）；**M6 的非 UI 部分 ✅**——`yinxia-convert` 按 `docs/transcode.md` 全量实现（§14.7），`transcode.start` / `cancel` / `list` 三个 FFI 方法也已经接上（§6.6 改成了进程内调用，不再监管子进程），Dart 侧有 `TranscodeRepository`（§15.6）；**M5 的下载器部分 ✅**——队列持久化、并发闸门、断点续传、暂停/取消/删除、落盘后写标签与入库、许可 sidecar 全部实现（§14.6 / §6.5 的落地说明），七个 `download.*` FFI 方法与 `DownloadRepository` 都已接上；M5 验收里的「文件带标签封面」这一条由 `meta/tag_writer`（§14.4）兑现：落盘后把曲源元数据补进文件缺的字段，没有内嵌封面时顺带把 `coverUrl` 那张下回来嵌进去。曲源的数据层已落地——`JamendoSource` + 限速/缓存/许可展示的整层（§6.4 落地说明），libcurl 已 vendor（§16.5），下载链路在完整构建里走真 curl，无网络的降级构建才会 `unsupported`（§16.6）；**M5 的 UI 也已落地**（2026-11-29：发现页 `ui/discover/discover_page.dart`——搜索框（300ms 防抖）+ 风格标签条（`kDiscoverTags` 八个）+ 结果行（封面缩略图 / 艺术家·专辑·时长·许可简称副标题 / 「查看来源」开系统浏览器 / 试听按钮灰占位等 M3 / 下载按钮按 `canDownload` 置灰并提示仅可试听）；搜索/浏览状态机在 `features/discover/providers.dart` 的 `DiscoverSearchController`（竞态令牌 + browse 无 offset 不翻页），clientId 注入点是 `jamendoClientIdProvider`（--dart-define，config.json §8.2 落地后换它）；下载队列页 `ui/downloads/downloads_page.dart`——订阅 download.progress/done/error 三个事件流 → invalidate `downloadsProvider` 重查（§15.7 陷阱 3 的 runAsync 模式），行内状态文案 + 进度条（总大小未知上不确定的那种）+ 速度（事件里的 bps）+ 失败原因（列表只有机器码，人话从 error 事件攒）+ 暂停/继续/取消/重试/删记录（这四个不发事件，操作后自己 invalidate，`downloads_page` 的 _actions 注释）；`main.dart` 启动期 `download.configure`（§6.5 的 start 栅栏，落盘目录 Windows `%USERPROFILE%\Music\Yinxia`），实际生效的设置经 `downloadSettingsProvider` 注入给设置页；壳的 rail 接了「发现」「下载」（§7.1 顺序）。M5 剩下的：试听（等 M3 media_kit）、移动端导航重构（发现/音乐库/播放列表/我的）、config.json（§8.2）。
+
+> 也就是说 **M1–M4 全部完成且端到端可用（核心 + 数据 + UI），M6 整块完成（CLI + FFI + 转码对话框 + 三个入口），M5 除试听外也整块完成（下载链路 + 曲源层 + 发现页 + 下载队列页 + 启动 configure），M3 的队列/播放模式规则（纯 Dart）已打通（172 条 Dart 用例里含 UI 端到端）**。接下来依次是：M3 播放（media_kit + 播放栏 + 快捷键 + 发现页试听按钮接线，队列规则已就位）、M5 收尾（移动端导航重构、config.json §8.2）。
 
 ---
 
@@ -938,6 +1047,8 @@ GET https://api.jamendo.com/v3.0/tracks/
 
 **限速与合规**（对应 requirements.md FR-2.5）：客户端节流 ≤1 req/s、并发 ≤2；UA 固定为 `Yinxia/<app-version> (+<项目主页或联系方式>)`；搜索结果缓存 2 分钟、同关键词 24 小时内不重复请求；界面上每条结果必须展示 `license_ccurl` 对应的许可简称（如 "CC BY-NC-ND"）与指向 `shareurl` 的来源链接。
 
+> 落地（2026-11-29）：`JamendoSource` 见 `app/lib/features/discover/data/jamendo_source.dart`，字段映射按上表写死在 `_parseTrack` 里；两个缓存数的冲突怎么取舍、`headers.status` 非 success 怎么归类，见 §6.4 的落地说明。用假 HTTP 顶替后 45 条用例零真实流量。**真接 Jamendo 联调时**若字段名对不上（上表自认是"起点不是最终真源"），改 `_parseTrack` 和本表一起改。
+
 ### 13.3 仓库初始化步骤（已完成，2026-11-27）
 
 本节原本是「从空目录到能跑 M1」的操作清单，现在这些步骤**已经执行完毕并提交**，保留下来是为了说明仓库现状。
@@ -951,23 +1062,29 @@ GET https://api.jamendo.com/v3.0/tracks/
 - CMake 四件套（根 / `core/` / `core/tests/` / `cli/`），见 §16
 - `core/include/yx/ffi.h` + `context.h`，`core/src/ffi/{dispatch,ffi_api}.cpp`——`app.info` 走通了完整的 C ABI 链路
 - `core/src/util/{json.h,result.h}`
+- `core/src/util/log.{h,cpp}`：spdlog 的轮转文件日志（§8.1 的 5×2MB），**按需装**——`yx_init` 的 `paths_json` 给了 `logDir` 才写盘（§14.8）
+- `core/src/util/paths.{h,cpp}`：Windows 长路径三件套——`\\?\` 前缀（`win32Extended`）、走原生 `FindFirstFileW` 的目录枚举（`listDirectory`，libstdc++ 的 `directory_iterator` 在超长前缀路径上会**静默枚举 CWD**）、`createDirs`（`create_directories` 对前缀路径死循环）。核心全部文件系统调用点与三个枚举点（walker / 封面 sidecar / 转码输入收集）已接入（§14.8）
 - `core/third_party/sqlite/`：SQLite 3.50.4 amalgamation 已 vendor
-- `core/tests/test_ffi.cpp`：4 个用例，`ctest` 全绿
-- `app/lib/core/ffi/core_client.dart` + `app/lib/features/library/data/library_repository.dart`：按 §15 的骨架，`ffigen` 绑定未生成，用 `UnimplementedError` + TODO 标出
+- `core/third_party/taglib/`：TagLib v2.3.2 源码快照已 vendor（§16.5），`meta/` 读写的都是真标签（扫描读 `tag_reader`，下载完成后写 `tag_writer`）
+- `core/third_party/stb/`：stb_image / stb_image_write / stb_image_resize2 已 vendor（§16.5），`cover/` 的缩略图走它们
+- `tools/gen_gb18030_table/`：`core/src/meta/gb18030_table.inc` 的生成器（一次性工具，产物已提交，构建不依赖它；见 §14.4）
+- `core/third_party/curl/`：libcurl 8.23.0 源码快照已 vendor（§16.5；Windows 上 TLS 走 Schannel，无 OpenSSL），`test_http_client.cpp` 用本地 HTTP 服务器覆盖了真链路（§14.6）
+- `core/tests/`：491 个用例，`ctest` 全绿（§14.2 有分层明细）
+- `app/lib/core/ffi/`：手写绑定 + `CoreClient` + 事件流，39 个方法全部接上；Dart 侧 172 条用例（§15；含 `features/discover/` 的在线曲源层 45 条、UI widget 用例 5 条、队列/播放模式 13 条）
+- `app/lib/features/discover/data/`：§6.4 的 `MusicSource` 抽象 + `JamendoSource`（限速/缓存/许可展示，45 条用例零真实流量，见 §6.4 落地说明）
+- `app/lib/main.dart` + `app/test/widget_test.dart`：计数器模板换成了 M1 验收页（空状态卡 + `app.info` 展示 + 启动错误卡）；`pubspec.yaml` 加了 `path_provider`。语法层过了解析（`dart format`），`flutter run` 验证待 Flutter 升级
+- `cli/main.cpp` + `core/src/transcode/`：`yinxia-convert` 已可用，退出码与 NDJSON 事件流按 `docs/transcode.md` 落地（§14.7）
 - `core/src/{db,scan,meta,cover,download,transcode,sync}/README.md`：各自指回 §14 的职责说明
 
 **M1 尚未完成的部分**（这是下一个接手者的起点）：
 
 | 待办 | 说明 |
 |---|---|
-| vendor TagLib | `core/third_party/taglib/`，§16.5；在此之前 `YINXIA_NO_TAGLIB` 宏生效 |
-| 安装 libcurl | 或 vendor；在此之前 `YINXIA_NO_CURL` 宏生效 |
-| 跑 `ffigen` | 生成 `app/lib/core/ffi/bindings.g.dart`，然后把 §15 的 `CoreClient` 实现填进去 |
-| 接 Android `externalNativeBuild` | `app/android/app/build.gradle` 指向 `core/CMakeLists.txt`，§18.5 |
-| 升级 Flutter | 当前开发机是 3.10.6（2023 年版本），写 UI 前先 `flutter upgrade`，见 §13.4 的注记 |
-| 清空 Flutter 默认模板 | `app/lib/main.dart` 还是计数器 demo，换成空状态页 + `app.info` 调用展示 |
+| `flutter run -d windows` 盖章 | Flutter 已升到 3.50.1（2026-11-29），`flutter analyze` / `flutter test`（164 条）全绿。唯一挡路的是 Windows 插件构建要求**符号链接支持**：系统要开「开发者模式」（设置 → 隐私和安全性 → 开发者选项），开完再 `flutter build windows --debug` + 启动 exe 验收 |
 
-M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用返回正确的 `{name,version,abi,dataDir,os}`。**核心侧的这条链路已经通了**（`ctest` 可证），缺的是 Dart 侧接上真实绑定。
+（原来列在这里的「跑 `ffigen`」已经做完，但做法和计划的不一样：绑定是手写的，理由见 §15.1。「接 Android `externalNativeBuild`」也做完了（§18.5 落地说明），但它没在本机验证过——机器上没有 Android SDK/NDK，真跑一次 `flutter build apk` 算这条的收尾。「清空 Flutter 默认模板」同样做完了：`main.dart` 换成了正式 UI 的入口（ProviderScope + AppShell，M1 验收页的空状态/app.info 分别搬进了歌曲页和设置页），`widget_test.dart` 跟着重写。）
+
+M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用返回正确的 `{name,abiVersion,dataDir,dbPath}`。**核心侧、Dart 接入层、UI 三条链路都通了**（`ctest` 491 条、Dart 侧 164 条可证，`flutter test` 直接跑，不再依赖 §15.7 的脚本）。代码层面 M1 的待办只剩上表那一个环境动作。
 
 ### 13.4 版本锁定原则（不在本文档写死具体版本号）
 
@@ -991,15 +1108,25 @@ M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用�
 | 依赖 | 版本 | 锁定位置 |
 |---|---|---|
 | SQLite amalgamation | 3.50.4 | vendored 源码 + `core/third_party/sqlite/SQLITE_VERSION.txt` |
+| TagLib | v2.3.2（+ utfcpp 子模块快照） | vendored 源码 + `core/third_party/taglib/VERSION` |
+| libcurl | 8.23.0 | vendored 源码 + `core/third_party/curl/CURL_VERSION.txt`（裁剪与开关见 §16.5） |
+| stb_image / stb_image_write | v2.34 / v1.19 | vendored 源码 + `core/third_party/stb/STB_VERSION.txt` |
+| stb_image_resize2 | v2.51 | 同上（注意它已从 stb 主仓库拆到 `nothings/stb_image_resize`） |
 | nlohmann/json | v3.12.0 | `core/CMakeLists.txt` 的 `YINXIA_JSON_TAG` |
-| spdlog | v1.17.0 | `core/CMakeLists.txt` 的 `YINXIA_SPDLOG_TAG` |
+| spdlog | v1.17.0 | `core/CMakeLists.txt` 的 `YINXIA_SPDLOG_TAG`（Windows 上额外加 `SPDLOG_WCHAR_FILENAMES`，理由见 §14.8） |
 | Catch2 | v3.16.1 | `core/tests/CMakeLists.txt` 的 `YINXIA_CATCH2_TAG` |
 | CMake | 3.29.5（要求 ≥ 3.24） | 根 `CMakeLists.txt` 的 `cmake_minimum_required` |
 | 编译器 | MinGW-w64 GCC 15.0.0 | 环境相关，不入仓库 |
+| Flutter SDK | 3.50.1（stable，2026-11-29 升级） | 环境相关，不入仓库；`app/pubspec.yaml` 的 `environment.sdk` 为 `>=3.1.0 <4.0.0` |
+| flutter_riverpod | 2.6.1 | `app/pubspec.yaml`（§2 选的 Riverpod 2 版本线；3.x 出了但没跟） |
+| material_ui | 1.11.1 | `app/pubspec.yaml`（Flutter 3.47 起 material 拆出来的包，见 §15.7 的注记） |
+| file_selector / path_provider | 1.0.3 / 2.1.x | `app/pubspec.yaml`（目录选择 / 应用数据目录） |
 
-仍未锁定（对应模块开工时回填）：Flutter SDK、media_kit、TagLib、libcurl。
+仍未锁定（对应模块开工时回填）：media_kit。
 
-> 注意：当前开发机上的 Flutter 是 3.10.6（2023 年的版本，已相当陈旧），`flutter create` 生成的 `app/` 骨架是按这个版本产出的。真正开始写 UI（M2）之前应当先 `flutter upgrade` 到当时的 stable 版本，并重新核对 `app/` 骨架与 `pubspec.yaml`——否则 media_kit / Riverpod 等依赖的较新版本可能装不上。
+> TagLib 的许可硬约束（见上）在 v2.3.2 上是满足的：它是 LGPLv2.1 / MPL-1.1 双许可，我们取 MPL 那一支，静态链进闭源二进制没有传染问题；`COPYING.MPL` 随快照一起入库。
+
+> Flutter 升级（3.10.6 → 3.50.1）附带的两个必知变化：一是 **material 拆包**——`package:flutter/material.dart` 弃用，新代码 import `package:material_ui/material_ui.dart`，且 pubspec 必须加 `material_ui` 依赖，否则 analyze 报一大片 undefined-name；二是本机 `flutter test` 跑加载 DLL 的用例时 PATH 里要有 MinGW 的 bin 目录（libstdc++-6.dll 等），`PATH="/c/mingw64/bin:$PATH" flutter test`。
 
 ---
 
@@ -1016,6 +1143,32 @@ M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用�
 | `context.h/.cpp` | `CoreContext`：持有 db 连接池、线程池、EventBus、路径配置；生命周期等于一个 `yx_ctx` | `struct CoreContext { Database db; ThreadPools pools; EventBus events; Paths paths; };` |
 | `event_bus.h/.cpp` | 把内部事件（扫描进度等）序列化成 JSON 并调用 `yx_event_fn`；按 (type, taskId) 做 250ms 节流 | `void emit(std::string_view type, Json payload);` |
 
+**实现进度（2026-11-28）**：
+
+| 文件 | 状态 |
+|---|---|
+| `ffi_api.cpp` | ✅ 已实现。`yx_init` 解析 `paths_json`（`dataDir` 必填，`dbPath` 可显式覆盖、测试可传 `":memory:"`，`logDir`/`logLevel` 可选、不给就完全不写日志，见 §14.8），建目录 → 开库 → 跑 migration → 取/生成 `device_id`，任一步失败就让整个 `yx_init` 失败（一个连不上库的 ctx 没有任何方法能正常工作）。`extractErrorCode` 拿到 `"前缀: 正文"` 的前缀后要**命中 §4.4 码表才算数**——`db/` 层抛的 `"repo_playlists: ..."` 和标准库异常是同样的形状，不过滤就会把实现细节当错误码漏给前端，认不出来的一律归 `internal`；失败的调用会顺手记一条 warn（成功的不记）。`yx_shutdown` 先析构 ctx（后台线程可能还在写日志）再卸日志 |
+| `dispatch.h/.cpp` | ✅ 已实现。只做"名字 → handler"转发，不写业务逻辑；调用 handler 前统一加 `CoreContext` 上的一把互斥锁（§4.5 的 db-writer/db-reader 线程池落地前的过渡方案：`yx_call` 可能被多个 isolate 并发调到，而目前只有一条 sqlite 连接，`sqlite3_stmt` 不能跨线程同时用） |
+| `context.h/.cpp` | ✅ 已实现（连接 + `device_id` + 一把锁；线程池/EventBus 待后续模块）。`context.h` 属于对外公开的 `core/include/yx/`，所以只前向声明 `db::Database`、用 `unique_ptr` 持有，构造/析构 out-of-line 放在 `src/ffi/context.cpp`——否则内部实现路径会泄露给所有使用方。`nowMs()` 是全核心唯一的"现在"来源：`db/` 层的写函数都要求调用方传 `now`，那个"调用方"就是 handler |
+| `handlers_common.h` | ✅ 已实现。各 handler 共用的参数解析（`requireString`/`optString`/`intOr`/`boolOr`/`requireStringArray`/`parsePaging`）与 `optional<T> → JSON null` 的序列化约定。可选字段即使为空也出现在结果里（值为 `null`），前端拿到的记录形状固定，不用逐字段 `containsKey` |
+| `handlers_library.cpp` | ✅ §4.2 的 `library.*` 全部方法：`addRoot`（重复路径返回原 id）/`removeRoot`/`roots`/`stats`/`tracks.get`/`tracks.query`/`albums.query`/`artists.query`/`folders.query`。分页接口的 `total` 与 `items` 共用同一套 WHERE，保证两者不打架（2026-11-29 给 filter 补的专辑/艺术家精确键同样走这套 WHERE/bind，语义见 §4.2 的注）；`addRoot` 只登记路径、不触发扫描（扫描是 `library.scan.start` 的事，分开才能先加几个目录再统一扫一次）。`scan.start/cancel/status` 三个方法只是 `scan::Scanner` 的薄包装：`start` 在当前线程（`dispatch` 已持有 `dbMutex`）内把 rootIds 解析完就把活甩给后台线程，立刻返回 `scanId`；`cancel` 找不到对应任务时返回 `{ok:false}` 而不是报错——前端的取消按钮和扫描自然结束之间天然有竞态。`cover.get` 也落在这个文件里（它按 trackId 或 coverId 查，跟 `library.*` 是同一类读操作；**coverId 分支是 2026-11-29 为专辑网格补的**——`Album.coverId` 是组内 `MAX(cover_id)`，借封面在聚合时已经发生，直取不再做第三级兜底，未知 id / 缓存缺文件同曲目分支一样返回 `path:null`）：`px` 只认 0/160/320，别的值直接 `invalid_arg` 而不是悄悄挑最近的一档；**"这首歌没有封面"返回 `{"path":null}` 而不是 `not_found`**——库里大半曲目没封面是常态，为此让 UI 处理一个异常分支不合理；缩略图不在缓存里（webp 解不开、或上次写到一半被打断）时回落到原图，调用方拿到的永远是"能显示的那一张"，`px` 只是建议 |
+| `handlers_playlist.cpp` | ✅ `playlist.list/create/rename/delete/items/addItems/removeItems/moveItem` + `favorite.set/list`。`sort_key` 全部在这一层用 `fractional_index` 算好再传给 repo；批量操作要么全成要么全不成（异常触发 `Transaction` 析构回滚，不会留下删了一半的歌单）；对"改不存在的行"先查一次转成语义正确的 `not_found` |
+| `handlers_playback.cpp` | ✅ `history.record/list/clear` + `playstate.get/set`。`playstate.get` 对没播过的曲目返回 `{positionMs:0, updatedAt:null}` 而不是 `not_found`——"没记录"本就等价于"从头播"，用 `null` 的 `updatedAt` 区分"真的播过且停在 0" |
+| `handlers_download.cpp` | ✅ §4.2 的 `download.*` 七个方法。`enqueue` 只强制 `sourceId`/`remoteId`/`url`/`format` 四项，元数据能给多少给多少（§6.5 的落盘规则有兜底）；`pause`/`resume`/`cancel`/`remove` 对不认识的 id 一律 `{ok:false}` 而不是 `not_found`——按钮和任务自然结束之间天然有竞态；`list` 的 `state` 传了个认不出的字符串是 `invalid_arg`，而库里**存着**认不出的状态是 `db_error`（数据损坏），两者要分开报；`configure` 把设置合并进现有的那一份（省略的键保持原值），并在应用完之后调 `DownloadManager::start()` 放行队列，返回里带 `httpAvailable` |
+| `event_bus.h/.cpp` | ✅ 已实现。节流键是 `(type, taskId)`，所以两次并发任务的 `*.progress` 不会互相压制；`emit()`（必发事件）除了无视节流，还会清掉该 taskId 的全部节流记录——一是防止下一个同 id 的任务被上一轮时间戳压住，二是这些条目不清理会随任务数无限增长。清理比较的是 `""+taskId` 整个后缀而不是裸 taskId，否则 taskId 为空的全局事件（`library.changed`）会把所有任务的窗口一起清空。回调在**锁外**调用：它会一路走到 Dart 侧，持锁期间阻塞会让所有发事件的线程互相卡死 |
+
+`c_string.h/.cpp` 单独存在是因为**分配器必须和 `yx_string_free` 配对**：后者就是 `std::free`，所以 `dupCString` 只能用 `std::malloc`，不能用 `new[]`。`ffi_api.cpp` 和 `event_bus.cpp` 共用它。
+
+FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚手架 + 事件收集器 `EventSink`）、`test_ffi.cpp` 8 条（ABI 版本、`app.info`、建库、`:memory:`、参数错误、未知方法、`device_id` 跨重开稳定）、`test_ffi_library.cpp` 13 条、`test_ffi_playlist.cpp` 15 条、`test_ffi_scan.cpp` 16 条（真的建文件、真的扫进库、真的收事件；其中 3 条用 `audio_fixture.h` 造出带真标签的合法 WAV，跑的是 TagLib 那条真分支）、`test_ffi_cover.cpp` 9 条（扫一遍带封面的目录再把缓存路径取回来，含缩略图缺失回落、缓存被清空、同专辑借封面、参数校验）、`test_event_bus.cpp` 11 条（含 `event json outlives the dispatch call`：把拿到的指针攒着、**回调返回之后**再解析，复现 Dart `NativeCallable.listener` 的真实时序，钉住 §4.1 的所有权契约）、`test_ffi_download.cpp` 9 条。
+
+`test_ffi_download.cpp` 里**一条都不测"下载成功"**：`yx_init` 建出来的 `DownloadManager` 拿的是真实的 `HttpClient`，这一层没有注入点。它只测 FFI 该负责的事——参数校验、JSON 形状、错误码，以及"不碰网络也成立"的那些状态流转（入队、按 id 查、取消一个还排着队的任务、`configure` 的回显与夹断）。队列本身的行为由 `test_download_manager.cpp` 用假 HTTP 覆盖（§14.6）。
+
+§4.2 的 M1–M4 方法表到此已全部实现（含 `cover.get` 和不在原表里的 `history.clear`，共 **29 个方法**；M6 的三个 `transcode.*` 和 M5 的七个 `download.*` 在 2026-11-29 补上，合计 **39 个**），TagLib 也已 vendor（§16.5），扫描链路读的是真标签、在 `readTags` 末尾顺手修掉 GBK 乱码（§14.4 `encoding_fix`），并且在 `parse_pool` 里顺手提取封面写进 `tracks.cover_id`（§14.5）。
+
+① **Dart 侧接入层**（原计划的 `ffigen` + `CoreClient`）已完成，见 §15——绑定改成了手写，39 个方法全部接上，95 个 Dart 用例（本机 Flutter 太旧，还没跑过，见 §15.7）。③ **`transcode/` 与 `yinxia-convert`** 已完成，见 §14.7——八个文件、124 条用例，CLI 的退出码与 NDJSON 事件流按 `docs/transcode.md` §2.3/§3 落地，§9.1 的 `transcode.start` / `transcode.cancel` / `transcode.list` 三个 FFI 方法（M6）也已接上（**改成了进程内直接调 `transcode::run()`，不再监管 `yinxia-convert` 子进程**，理由见 §6.6）。⑥ **M5 的下载器**也已完成，见 §14.6 与 §6.5 的落地说明——三个文件、40 条用例，全部走可注入的假 HTTP，所以在没有 libcurl 的本机上照样跑得起来。核心侧的方法数因此到 **39 个**。下一步按收益排：② 安装/vendor libcurl，解开 `YINXIA_NO_CURL`（注意真实的 libcurl 代码路径目前没有任何自动化覆盖，见 §16.6）；④ 替换掉 `app/lib/main.dart` 的 Flutter 计数器模板，按 §7.2 建页面（M5 的下载页和 M6 的「转换格式…」对话框也在这一层，核心已经不缺东西了）；⑤ Android `externalNativeBuild`（§18）。§6.2 封面优先级的第四级（占位图）留给 UI，核心这边不做。
+
+> **前置依赖**：④ 需要先把本机 Flutter 从 3.10.6 升上去。§15.7 说明了为什么 ≥3.13 是硬要求，以及在那之前怎么用 `scripts/dart_check.sh` 验证这一层。
+
 ### 14.2 `db/`
 
 | 文件 | 职责 | 关键函数/类 |
@@ -1031,6 +1184,28 @@ M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用�
 | `repo_changelog.h/.cpp` | 统一追加 change_log；P1 同步直接读这张表 | `void append(entity, entityId, op, rev, deviceId, payload);` |
 
 > 约定：**每个写操作必须在同一事务里同时写业务表和 change_log**，否则 v1 预埋的同步字段会漏记。repo_* 不自行提交事务，事务边界由调用方（ffi handler）统一控制。
+>
+> 适用范围（2026-11-28 确认）：上述约定只覆盖会跨设备同步的业务表——`tracks` / `playlists` / `playlist_items` / `favorites`。`play_history` / `play_state` / `downloads` 属于**本机运行状态**，不写 `change_log`：播放历史跨设备合并的价值低而冲突成本高（同一首歌在两台设备各播一次是否去重、按什么窗口），"上次播放位置"和下载进度更是天然的单设备语义——另一台设备既没有那个临时文件、也接不上这次 HTTP 连接。真正需要同步的是下载完成后落进 `tracks` 的那一行，那条路径由 `repo_tracks` 负责。这也是 §5.2 里这三张表没有 `rev` / `deleted_at` 字段的原因。
+
+**实现进度（2026-11-29）**：当前 `ctest` 总计 **491/491** 全绿。按 Catch2 标签看：`[transcode]` 124 条、`[ffi]` 86 条、`[download]` 54 条、`[cover]` 53 条、`[meta]` 46 条、`[scan]` 35 条、`[util]` 40 条、`db/` 的各 `repo_*` 加 `connection`/`migrations`/`fractional_index` 合计 87 条（标签有重叠——`transcode.*` 的 12 条同时算在 `[transcode]` 和 `[ffi]` 里，`download.*` 的 9 条同时算在 `[download]` 和 `[ffi]` 里，下载完写标签的那几条同时算在 `[download]`、`[meta]`、`[cover]` 里，所以这几个数加起来大于 491；明细见下表与 §14.1/§14.3/§14.4/§14.5/§14.6/§14.7/§14.8）。两个降级构建同样全绿：关 TagLib（`-DYINXIA_WITH_TAGLIB=OFF`）是 **455/455**，差的 34 条是真的要读写标签才有意义的那些（§16.6）；关 libcurl（`-DYINXIA_WITH_CURL=OFF`）是 **483/483**，差的 6 条是本地 HTTP 服务器上的真链路用例（换成 1 条"空构建返回 nullptr"，§14.6）。另有 Dart 侧 140 条，见 §15 与 §10.2。
+
+| 文件 | 状态 |
+|---|---|
+| `fractional_index.h/.cpp` | ✅ 已实现（`core/src/db/`），`core/tests/test_fractional_index.cpp` 8 条用例覆盖基本语义、非法参数、1000 次随机插入的顺序/长度不变式性质测试 |
+| `connection.h/.cpp` | ✅ 已实现（`Database`/`Statement`/`Transaction` RAII 封装；`open()` 设置 `PRAGMA journal_mode=WAL`/`busy_timeout=5000`/`foreign_keys=ON`；`Transaction` 用 BEGIN IMMEDIATE，析构时未 commit 自动 ROLLBACK），`core/tests/test_connection.cpp` 5 条用例覆盖增删查改、NULL 绑定、事务未提交自动回滚、提交后持久化、外键约束生效 |
+| `migrations.h/.cpp` + `migrations/001_init.sql` | ✅ 已实现（§5.2 的建表语句经 CMake `configure_file` 嵌入成 `generated/db/migrations_data.h`；`migrate()` 按 `PRAGMA user_version` 顺序执行，库版本比本构建内置的最新版本还新时拒绝启动），`core/tests/test_migrations.cpp` 4 条用例覆盖全新库迁移、幂等重跑、targetVersion 不降级、库版本过新时拒绝 |
+| `repo_changelog.h/.cpp` | ✅ 已实现（`append()` 只负责写一行 `change_log`，不开启/提交事务——由调用方把它和业务表的写入包进同一个 `Transaction`；`rev`/`updatedAt` 都由调用方传入，内部不取"现在"，保持可测试），`core/tests/test_repo_changelog.cpp` 5 条用例覆盖字段写入、`ChangeOp` 到 TEXT 的映射、payload 为空/JSON 往返、未提交随事务回滚、多条追加的 seq 顺序 |
+| `repo_tracks.h/.cpp` | ✅ 已实现（`upsertFromScan` 按 (root_id, path) 复用/新建一行，旧行复用原 id 且 rev+1、顺带把 deleted_at 清回 NULL；`softDeleteMissing` 把这次扫描没见到的 path 打墓碑；`getById`/`queryPage` 给 FFI 的 `library.tracks.get`/`library.tracks.query` 预留了现成实现，`queryPage` 的 search 目前是朴素 LIKE 子串匹配，FTS5 留作后续）。两个写操作都在内部调用 `repo_changelog::append`，`core/tests/test_repo_tracks.cpp` 8 条用例覆盖新建/复用/复活、墓碑范围、按 id 查找、过滤+排序+分页 |
+| `repo_playlists.h/.cpp` | ✅ 已实现（歌单与歌单项的增删改查，`sort_key` 一律由调用方传入——不在内部用 `fractional_index` 反推排序位置；`renamePlaylist`/`movePlaylist`/`deletePlaylist`/`removeItem`/`moveItem` 查不到对应 id 时抛 `std::runtime_error`；`addItem` 的 `trackId`/`trackRef` 两者都为空时抛 `std::invalid_argument`；`deletePlaylist` 软删歌单本身、不级联软删 `playlist_items`），`core/tests/test_repo_playlists.cpp` 9 条用例覆盖增删改查、未知 id 报错、软删不级联、排序与过滤 |
+| `repo_favorites.h/.cpp` | ✅ 已实现（`favorites` 以 `track_id` 为主键，所以 `addFavorite` 用"先查后插/改"而不是 `INSERT OR REPLACE`——需要拿到旧 `rev` 才能 +1；重新收藏一条之前取消过的曲目会刷新 `added_at`，因为收藏列表按 `added_at DESC` 排序，用户期待"刚收藏的"排在最前，这点和 `repo_tracks` 保留原 `added_at` 的取舍不同，已在头文件注释里写明原因），`core/tests/test_repo_favorites.cpp` 7 条用例覆盖新增、重复收藏、取消后重新收藏刷新时间、未知 id 报错、`isFavorite` 语义、列表排序与过滤 |
+| `repo_history.h/.cpp` | ✅ 已实现（`play_history` 只追加不去重——"最近播放"要不要折叠同一首歌是展示策略，不在 repo 层提前定死；`listHistory` 按 `played_at DESC, id DESC` 排保证同毫秒内顺序稳定；`clearHistory(before)` 返回实际删除行数，支持"只保留最近 N 天"。`play_state` 每曲一行、无 rev，所以直接用 `INSERT ... ON CONFLICT DO UPDATE` 而不是先查后写；`clearPlayState` 对不存在的行是 no-op——"没有记录"本就等价于"位置为 0"，不算调用方的逻辑错误），`core/tests/test_repo_history.cpp` 7 条用例 |
+| `repo_downloads.h/.cpp` | ✅ 已实现（`enqueue` 处理 `UNIQUE(source_id, remote_id)` 冲突：已 `done` 的任务原样返回旧 id 不重下，其余状态复用旧行并重置为 `queued`、换上新 url——曲源的下载链接常带时效签名，旧的多半已失效；`updateProgress` 的 `bytesTotal` 传空表示"保持原值"，而 `setState` 的 `errorCode` 传空表示"清空"，两者语义不同已在头文件写明；`getDownloadById` 带前缀是为了避开 `repo_tracks::getById` 的同参不同返回类型冲突），`core/tests/test_repo_downloads.cpp` 10 条用例 |
+
+`db/` 层至此全部完成，并在设计表之外补了三个文件：
+
+- `repo_meta.h/.cpp`：`meta` 表的 key-value 读写与 `ensureDeviceId()`。`device_id` 必须跨进程稳定，否则 `change_log` 里会出现一堆"幽灵设备"；放在 `meta` 表里同时满足"跨进程稳定"和"跟库走而不是跟机器走"——用户把 `dataDir` 整个拷到另一台机器，那是同一个设备的延续。`core/tests/test_repo_meta.cpp` 4 条用例。
+- `repo_roots.h/.cpp`：`roots` 表（同样不写 `change_log`——`D:\Music` 在另一台机器上根本不存在，要同步的是扫出来的 `tracks` 而不是路径配置）。`addRoot` 对已存在的路径返回原 id 而不是报 UNIQUE 冲突（重复添加同一个目录是常见误操作，等价于什么都没发生）；`removeRoot` 的 `deleteTracks` 语义见 §6.1 的补充说明；`listRoots` 用一次 LEFT JOIN 带出各根的存活曲目数，不做"列表里每行再查一次"。`core/tests/test_repo_roots.cpp` 7 条用例。
+- `repo_library.h/.cpp`：`library.stats` / `albums.query` / `artists.query` / `folders.query` 背后的跨行聚合。和 `repo_tracks` 分开是因为两类查询的演进节奏不同（聚合将来可能要加物化缓存，行级 CRUD 不会）。专辑的唯一键是 `(album_artist, album)`，SQL 里用 `album_artist || char(31) || album` 拼出来去重；目录树在内存里建而不是在 SQL 里拼前缀（SQLite 没有现成的路径函数，`rtrim` 那套写法难读），一个根下的 path 量级就是曲目数，1 万首几百 KB 可接受。`FolderNode::trackCount` 只算**直接**挂在该层的曲目——要总数可以把子树加起来，反过来从累计值拆不回"这一层有多少"。另有 `findAlbumCoverId()`，为 §6.2 封面优先级的第三级（自己没封面就借同专辑其他曲目的）服务：`(album_artist, album)` **都为空时直接返回 nullopt**——那不是一张专辑，而是"所有没标签的歌"这一大堆，随便挑一张挂上去会让几百首不相干的曲目共用同一张图；结果按 `path` 取第一条，保证同一张专辑每次问到的都是同一张，否则 UI 上封面会随查询顺序抖动。`core/tests/test_repo_library.cpp` 12 条用例。
 
 ### 14.3 `scan/`
 
@@ -1041,14 +1216,42 @@ M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用�
 | `diff.h/.cpp` | 把某 root 下 (path,size,mtime) 读入内存 hash map，与文件系统枚举结果做差集，得出新增/变更/删除三个列表 |
 | `parse_pool.h/.cpp` | 线程池包装，把 meta::parseFile 分发给 N 个 worker，结果汇总回单一队列交给 db 写线程 |
 
+**实现进度（2026-11-28）**：四个文件全部落地，`scan/` 层共 33 条用例（`test_walker.cpp` 14 + `test_diff.cpp` 7 + `test_parse_pool.cpp` 12），加上 `test_ffi_scan.cpp` 的 16 条端到端用例。
+
+| 文件 | 状态 |
+|---|---|
+| `walker.h/.cpp` | ✅ 已实现。用显式栈而不是 `recursive_directory_iterator`：要按文件名排序（结果可测）、要能整棵子树跳过、相对路径自己拼比每次 `lexically_relative` 便宜。目录名以 `.` 开头或命中 `$RECYCLE.BIN`/`System Volume Information`/`__MACOSX`/`lost+found` 的整棵跳过，跳过的子树**不计入** `skippedOther`（那个计数只给"看过但不要"的文件）。加密后缀按前缀认（`qmc*`/`mflac*`/`mgg*`/`ncm`），省得每出一个新变种就回来改名单。`resolvePath()` 负责在 Windows 上加 `\\?\` 前缀，并把相对路径里的 `/` 换成 `\`——带前缀的路径 Win32 **不做**正斜杠翻译，不换就直接打不开 |
+| `diff.h/.cpp` | ✅ 已实现，纯函数（索引由调用方用 `db::loadScanIndex` 一次读好），所以能脱离 sqlite 单测。三种结果：`kAdded`/`kModified`/`kRevived`。墓碑行即便 size/mtime 和当初完全一致也要重新 parse——墓碑期间封面缓存可能已经被清掉了。`seenPaths` 含未变文件，直接喂给 `softDeleteMissing`；**walk 被取消时这个集合是残缺的，不能拿去打墓碑**，否则会把没扫到的曲目全删掉 |
+| `parse_pool.h/.cpp` | ✅ 已实现。线程在构造时起好、整次扫描复用（一万首的规模下按批建线程的开销不可忽略），worker 数取 CPU 核数并钳到 `[1,8]`——再多只是在同一块盘上抢 IO。每批同步等待而不是全异步队列：commit 阶段每 200 条一个事务，顺序写入才能让 `scan.progress` 的计数单调。结果数组与输入等长，被取消时未处理的位置留 `nullopt`（已经开工的那条会跑完，不留半成品）；单个文件解析失败退化成"无标签"而不是让整批失败。封面（§6.2 前两级）也在这里顺手取：和标签解析同一批、同一个 worker，结果直接填进 `BuildResult.input.coverId`，随同一次 `upsertFromScan` 落库；同目录的 sidecar 封面有一层 memo，细节和它的取舍见 §14.5 |
+| `scanner.h/.cpp` | ✅ 已实现。线程模型是这一块最容易踩的地方：`start()` 由 handler 调用，此时 `dispatch` 已经持有 `CoreContext::dbMutex`，所以 `start()` 内部**不能**再锁它（非递归 mutex，再锁就是死锁）；真正的扫描跑在 Scanner 自己的线程上，walk/parse 全程不持锁，只有 `loadScanIndex` 和每 200 条一次的 commit 才去抢锁，一次几万首的扫描因此不会把 UI 查询堵死。`CoreContext` 里 `scanner_` 必须是最后一个成员且在析构函数里显式 `reset()`——它的析构会 join 后台线程，而那个线程可能正拿着 `db_` / `covers_` 在干活。单个 root 失败（盘拔了）不拖垮其他 root，错误汇总进 `scan.done`。复活的行算 `updated` 不算 `added`（行还是原来那一行，歌单引用不能断） |
+
+事件：`scan.progress` 走 250ms 节流，`scan.done` 必发且只发一次——取消和失败也走同一条路，用 `state` 字段（`done`/`cancelled`/`failed`）区分结局，Dart 侧只要监听一个事件就能把 UI 从"扫描中"切回去。有实际入库变化时额外发一条 `library.changed`。
+
 ### 14.4 `meta/`
 
 | 文件 | 职责 |
 |---|---|
 | `tag_reader.h/.cpp` | 包一层 TagLib，统一输出内部 RawTags 结构（不关心具体标签格式） |
+| `tag_writer.h/.cpp` | 反方向：把曲源给的元数据 + 封面写回文件（§6.5 下载完成后那一步） |
 | `encoding_fix.h/.cpp` | GBK/GB18030 回转 + mojibake 启发式检测 |
 | `title_fallback.h/.cpp` | 标题缺失时的兜底规则（§6.1） |
 | `track_builder.h/.cpp` | RawTags + stat 信息 → Track 的组装与校验（时长/码率合法性） |
+
+**实现进度（2026-11-29）**：TagLib 已 vendor（v2.3.2，见 §16.5），`meta/` 五个文件全部落地，共 46 条用例。
+
+| 文件 | 状态 |
+|---|---|
+| `tag_reader.h/.cpp` | ✅ 已实现。上层只认内部的 `RawTags`，不 include 任何 TagLib 头文件，所以 `YINXIA_NO_TAGLIB` 的降级分支一并保留着——没有 TagLib 的构建环境里整条扫描链路照样编译、照样跑（标题走文件名兜底）。统一走 `PropertyMap` 而不是 `Tag`：后者没有 `ALBUMARTIST`/`DISCNUMBER`，而 `PropertyMap` 的键名在 ID3v2/Vorbis/MP4/APE 之间是归一化过的。`optional` 为空 = 文件里没这一项；空字符串 = 有标签但内容为空，区分开才能让 `needs_meta` 的判断准。`"3/12"` 取前半截、`"2003-05-01"` 只取年份。**注意 TagLib 的 `isValid()` 比想象中宽松**：一个全是垃圾字节的 `.mp3` 照样被 `MPEG::File` 收下，只是标签空、时长 0——对扫描链路来说结论一样（入库 + 计入 `needs_meta`），不会让整批失败 |
+| `tag_writer.h/.cpp` | ✅ 已实现（12 条用例）。和 `tag_reader` 对称：只认内部的 `TagEdit`，`YINXIA_NO_TAGLIB` 时 `writeTags` 恒返回 `Unsupported`（**不是 `Failed`**——下载链路要能照常走完）。三条规则值得记下来：①`optional` 的三种状态都有意义——`nullopt` = 不动、非空串 = 写成它、**空串 = 把这一项删掉**；②默认 `overwriteExisting=false`，**只补文件里缺的那几项**，理由见 §6.5；③"一项都不用改"返回 `Unchanged` 并且**完全不碰文件**——TagLib 的 `save()` 会重写整个文件，一张专辑十几次无谓的重写在机械硬盘上是看得见的。封面走 TagLib 2.x 的 `complexProperties("PICTURE")`，和 `cover_extractor` 读的是同一套归一化接口，所以不挑容器；`setComplexProperties` 返回 false（容器放不下图）不算失败，文字标签该写还是写 |
+| `title_fallback.h/.cpp` | ✅ 已实现。音轨号前缀只认 1~3 位数字：四位数更可能是年份（`1984 Song` 原样保留）。**纯空格分隔时额外收紧到恰好两位数**，否则 `100 Years` 会被削成 `Years`；带 `.`/`-`/`_` 分隔符时没有这个歧义。剥完变空就说明它本身就是标题（`01` → `01`） |
+| `track_builder.h/.cpp` | ✅ 已实现。`albumArtist` 缺失时回落到 `artist`——不然同一张专辑会按空字符串聚成一堆，`library.albums.query` 的分组（`album_artist \|\| album`）就废了。明显不合理的值直接丢（负数或 >24h 的时长、非正的码率/采样率/声道），宁可显示"未知"也不把垃圾写进库。`needsMeta` 由它产出，`scanner` 按 root 汇总进 `meta` 表的 `needs_meta:<rootId>` |
+| `encoding_fix.h/.cpp` | ✅ 已实现。乱码的来源只有一个：ID3v2.3 的文本帧只允许 ISO-8859-1 和 UTF-16，而 2000 年代的国产软件往 Latin-1 帧里直接塞 GBK 字节，TagLib 按规范逐字节解成 U+0080..U+00FF。所以还原的第一步对两种变体是共用的——把码点倒回字节（**全部 ≤ 0xFF** 才继续，真中文/日文/emoji 在这一步就被挡掉），再问这堆字节是 UTF-8 还是 GBK。判定原则是**宁可不修，不要修坏**：误判一次把正确的 `Mötörhead` 变成汉字，漏修一次只是维持现状。因此 GBK 这一支设了四道 guard，每一道都对着一个具体反例：①每个高位字节都必须被一个合法双字节序列吃掉（尾部截断、`0x80` 开头一律否）；②解出来的码点不能落在 GBK 造字区（PUA，真实标签不可能有，出现就说明判断本身错了）；③至少两个汉字——`ação` 的 `ç+ã` 恰好是一个合法 GBK 对，只认一个就会把它改写；④至少一个 GB2312 基本区的字（两字节都 ≥ 0xA1）——`Björk` 的 `(0xF6,'r')` 是合法的扩展区序列，但基本区一个都没有。UTF-8-in-Latin-1 那一支（`Ã¤` 系列）条件可以松得多，UTF-8 自校验性强，西欧文字凑巧连成合法多字节序列的概率极低。整组标签**逐字段独立判定**：同一个文件"专辑名英文、曲名 GBK"很常见，绑在一起判会互相拖累。调用点在 `readTags` 末尾、`hasTags` 之后——修不修都不改变"有没有标签"这个结论，且修的结果随扫描一次性写库，之后不再重复猜 |
+
+测试侧有个专门的 `core/tests/audio_fixture.h`：手写 44 字节 WAV 头 + 一段静音造出**真的能被 TagLib 认出来**的音频文件，再用 TagLib 自己把标签写进去。这样不用往仓库里塞二进制 fixture，`test_tag_reader.cpp` / `test_tag_writer.cpp` / `test_ffi_scan.cpp` 就都能跑真分支（UTF-8 中文标签的端到端往返也在里面）。`test_download_manager.cpp` 里凡是要验标签写回的用例也都靠它——落盘的要是一串 `'A'`，`FileRef` 直接 `isNull`，那几条就只是在测"写不进去的时候不炸"。
+
+GB18030 的双字节区（= GBK 全集）解码表是**自带的**，不调任何平台编码 API：Android NDK 既没有 iconv 也没有 `MultiByteToWideChar`，而且三端必须修出字节级完全一致的结果，否则同一个库在手机和 PC 上曲名会不一样。表由 `tools/gen_gb18030_table/` 生成（Windows-only，走 `MultiByteToWideChar(54936, MB_ERR_INVALID_CHARS, ...)` 枚举 lead `0x81..0xFE` × trail `0x40..0xFE`），产物 `core/src/meta/gb18030_table.inc` 提交进仓库——**构建时不跑生成器**，只有要升级映射表才需要重跑。表的布局是 `index = (lead - 0x81) * 190 + trailIndex(trail)`，`trailIndex` 把 `0x40..0x7E` 映到 0..62、`0x80..0xFE` 映到 63..189，23940 个槽位全部有映射。`.cpp` 里有 `static_assert` 盯着表的形状，改错了编译期就炸。GB18030 的四字节序列一律不认：会产生这种乱码的年代，写标签的软件只会 GBK，多认一种编码就多一份误判风险。
+
+> 已知限制：`walker` 记的 `mtime` 只到**秒**（FAT/exFAT 的时间戳粒度本来就是 2 秒），而 ID3v2 标签区有 padding，改几个字符文件大小常常一字节不变。于是"同一秒内改标签"对 size+mtime 的 diff 是隐形的，要等下次有其他变化才会被发现。真实世界里标签编辑器不会这么快，但自动化测试会，所以 `test_ffi_scan.cpp` 的改标签用例显式把 `mtime` 推后两秒。彻底解决要引入内容哈希，成本远大于收益，暂不做。
 
 ### 14.5 `cover/`
 
@@ -1057,33 +1260,160 @@ M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用�
 | `cover_extractor.h/.cpp` | 从音频文件取内嵌图；找不到时按优先级找同目录图片 |
 | `cover_cache.h/.cpp` | sha1 去重、落盘到分级缓存目录、生成缩略图（stb_image + stb_image_resize2，单头文件库，直接入库） |
 
+**实现进度（2026-11-28）**：两个文件都已落地并**已接进扫描链路**，共 30 条用例（`cover_extractor` 17 + `cover_cache` 13），另有 5 条在 `test_parse_pool.cpp`、9 条在 `test_ffi_cover.cpp`、4 条在 `test_repo_library.cpp`（同专辑借封面）。
+
+| 文件 | 状态 |
+|---|---|
+| `cover_extractor.h/.cpp` | ✅ 已实现。只负责 §6.2 优先级的**前两级**（内嵌 → 同目录 `cover.*`/`folder.*`/`album.*`）；后两级（同专辑其他曲目 → 占位图）要查库、要知道"同专辑"是谁，属于 scan/ 和 handler 的职责，塞进来会把一个纯函数模块变成要连数据库的东西。内嵌图走 TagLib 2.x 的 `complexProperties("PICTURE")`——它把 ID3v2 APIC、FLAC 的 `METADATA_BLOCK_PICTURE`、MP4 的 `covr`、APE 的 Cover Art 全归一化成同一个 `VariantMap`，不用再按容器写五份代码，这是 vendor 2.3.2 而不是 1.x 的直接好处。多张图时优先 `pictureType == "Front Cover"`，没有就取第一张（写标签的软件经常把类型留空或写错，有图总比没图好）。**格式一律按魔数判，不信标签里声明的 `mimeType`**：真实世界里 `image/jpg`、`JPG`、空字符串、甚至写着 png 实际是 jpeg 的都有。同目录找图是**列一次目录再比对**而不是逐个 `exists()`：一是 Linux 大小写敏感，`exists("folder.jpg")` 找不到 `Folder.PNG`；二是一个目录几十首歌，列一次比每首 stat 十二次便宜。认不出格式的一律当没有封面——`cover.jpg` 其实是个 HTML 错误页，下载封面时相当常见 |
+| `cover_cache.h/.cpp` | ✅ 已实现。`cover_id` = **原始字节**的 sha1，也就是 `tracks.cover_id`；同一张封面被一百首歌引用只存一份，这是这一层存在的主要理由。布局 `covers/{orig,160,320}/<sha1 前 2 位>/<sha1>.<ext>`，分两级是因为几千张封面平铺在一个目录里在 Windows 和老文件系统上都会明显变慢。`put()` 幂等：已存在就直接返回路径，不重复解码编码（扫描一张专辑会连着调十几次）；原图在而缩略图缺（上次写到一半被杀进程）会补。落盘一律**临时文件 + rename**，否则断电会留下"存在但是半张"的缓存文件，`contains()` 说有、UI 加载却失败，比没有还糟；Windows 上两个 worker 同时 rename 到同一目标会失败，此时目标已存在就当成功（内容寻址的前提下，别人写的和我要写的是同一份字节）。缩略图一律存 JPEG（q=85）：320×320 的 PNG 往往比同尺寸 JPEG 大五到十倍，几千张封面差出来就是几百 MB；代价是透明区域会变成它底下的 RGB 值，相册封面基本没有有意义的 alpha，可以接受。等比缩放，**不裁切也不补边**，少数不方的封面让 UI 自己决定怎么摆——缓存层替它裁了就没法反悔。原图比缩略图还小时不放大。**解码失败不算失败**：原图照存、只是没有缩略图，webp 走的就是这一支（stb 不支持 webp，但原图交给 UI 一样能显示）。`locate()` 会校验 `cover_id` 的形状（40 位小写十六进制），否则 FFI 层把用户给的字符串直接传进来时，`"../../.."` 这种 id 会把路径拼到缓存目录外面去 |
+
+安全边界：喂给 `stb_image` 的是**不可信输入**——用户音乐文件里的内嵌图、同目录随便一张图片，而 stb 自己的 README 写明"安全 bug 公开讨论、修复可能很慢，不接受这个风险就别用"。三道防线：①`cover_extractor` 先按魔数判格式，认不出的根本不交给解码器；②`kMaxCoverBytes`（32MB）挡住巨大的输入；③解码**前**先用 `stbi_info` 读图片头问尺寸，超过 `kMaxDecodePixels`（8000×8000）直接不解——图片头里的尺寸同样是不可信输入，一个 100KB 的 PNG 可以声称自己是 30000×30000，解出来就是 3.6GB，stb 不会替我们拦。另外 `stb_impl.cpp` 里只开 JPEG/PNG/BMP/GIF 四个解码器（`STBI_ONLY_*`），关掉 PSD/TGA/HDR/PIC/PNM 不是为了省那几 KB，是少一个解析器就少一类洞。
+
+测试侧有 `core/tests/image_fixture.h`：手写一个最小 PNG 编码器（PNG 允许 deflate 用"存储"块，所以不依赖 zlib），造出**真的能被解码器读懂**的图。光拿几个魔数字节充数的话，`cover_extractor` 那一侧测得过去，到 `cover_cache` 要真解码缩略图就穿帮了。`audio_fixture.h` 里对应加了 `embedPicture()`，走的是 TagLib 的 `setComplexProperties`，和读的那一侧是同一套归一化接口，所以不挑容器格式。缩略图尺寸的断言不用 stb 去解，而是自己读 JPEG 的 SOF 段——否则就是拿被测代码验被测代码。
+
+**接入扫描链路（2026-11-28）**：封面提取挂在 `scan::ParsePool::parseOne` 里，和标签解析同一批、同一个 worker 线程——它是纯 CPU+IO 的活，理应并行；更重要的是必须在 commit 之前算完，`tracks.cover_id` 和曲目本身是同一次 `upsertFromScan`，分两趟写就要多一次全表更新和多一轮 `change_log`。缓存实例挂在 `CoreContext::covers()` 上（根目录 `<dataDir>/covers`，在 `openDatabase()` 里一并建好，和库同生共死），`paths.dataDir` 为空时（只给了 `dbPath` 的测试场景）**返回 nullptr**，扫描照常跑、只是不写 `cover_id`，所以每个调用方都要判空。
+
+一个性能上的取舍：`ParsePool` 为同目录的 **sidecar** 封面做了一层 memo（目录路径 → `cover_id`）。一张专辑十几首歌共用一个 `cover.jpg`，每首都去枚举一遍目录再读几 MB 图片的话，这件事会主导整次扫描的耗时（§6.1 的"1 万首 90 秒"）。memo 只活在一次扫描的范围内，单独一把锁，并且**允许两个 worker 同时撞上同一个目录各算一遍**——结果只取决于目录内容，两边算出来必然相同，为省这点重复工作去持锁做 IO 反而会把所有 worker 串起来。内嵌图**不能**这样缓存：同一目录下不同曲目完全可以带不同的内嵌封面（合辑、单曲集）。
+
+> 已知成本：`extractEmbedded` 会把音频文件**再打开一次**（`meta::readTags` 刚开过一次），一次扫描因此多一轮 IO + 标签解析。要消掉它就得让 `readTags` 顺手把图片字节带出来，那会让 `RawTags` 背上几 MB 的 payload、并让 `meta/` 依赖 `cover/`，是个明显更大的改动。等 §6.1 的性能目标真被这件事卡住、有实测数据了再动，不在没有数据之前先优化。
+
 ### 14.6 `download/`
 
+> **已落盘并实测通过**（2026-11-29）。§4.2 的 `download.*` 七个 FFI 方法已接上，
+> 由 `ctest` 的 54 条 `[download]` 用例覆盖（其中 9 条是 `[ffi][download]`，
+> 7 条验的是落盘后的标签/封面写回，要 TagLib 才跑；7 条 `[download][http]`
+> 走的是**真 libcurl**——`test_http_client.cpp` 在测试进程里起一个本地
+> HTTP 服务器（127.0.0.1 随机端口，select 驱动的 accept 循环），覆盖 GET、
+> 404-is-a-response、重定向只交最终头、206/Range、服务端不认 Range、
+> onData 拒收中止为 cancelled、连接拒绝映射 `network`。不碰外网。这一组
+> 是 vendor libcurl（§16.5）之后按新代码标准补上的——此前真链路零覆盖）。
+> 实现与 §6.5 的差异列在那一节的落地说明里。
+
 | 文件 | 职责 |
 |---|---|
-| `download_manager.h/.cpp` | 队列状态机、并发槽位调度，响应 download.* FFI 调用 |
-| `http_client.h/.cpp` | libcurl easy handle 封装，Range 续传、限速 |
-| `download_task.h/.cpp` | 单任务生命周期：写临时文件 → 校验 → 原子改名 → 回调 track_builder 入库 |
-| `quota.h/.cpp` | 存储配额检查、最近最少播放排序，只产出建议清理列表，不自动删 |
+| `download_manager.h/.cpp` | 队列状态机、并发闸门、暂停/恢复/取消、落盘后写标签与入库，响应 download.* FFI 调用。锁序见 §4.5 |
+| `http_client.h/.cpp` | libcurl easy handle 封装，Range 续传、限速。抽成接口是为了能在测试里换掉（`core/tests/fake_http.h`）；没 vendor libcurl 时 `makeCurlHttpClient()` 返回 `nullptr` |
+| `download_task.h/.cpp` | 单任务生命周期：写临时文件 → 校验 → 原子改名。**不碰数据库**，入库是 manager 的事 |
 
-### 14.7 `transcode/`（被 cli/ 与核心共用的实现放这里，cli/ 只做入口与参数解析）
+封面是 manager 用**同一个** `HttpClient` 去取的（同一份限速和 UA 设置），不另开一条网络路径——`download/` 之外没有任何地方会发 HTTP 请求，在线曲源的搜索走的是 Dart 侧的 `dio`（§6.4）。
+
+配额（原计划的 `quota.h/.cpp`）没有实现，所以不在表里。它是 §6.5 里唯一一条「只产出建议、不自动删」的功能，做不做不影响下载本身。
+
+### 14.7 `transcode/`（被 cli/ 与核心共用的实现放这里，cli/ 只做进程入口与退出码映射）
+
+> **已落盘并实测通过**（2026-11-29）。`yinxia-convert` 的 §2 命令行、§3 NDJSON、
+> §5 行为细节、§2.3 退出码全部实现，§4.2 的 `transcode.*` 三个 FFI 方法也已接上，
+> 由 `ctest` 的 124 条 `[transcode]` 用例覆盖（其中 12 条是 `[ffi][transcode]`）。
 
 | 文件 | 职责 |
 |---|---|
-| `encode_flac.h/.cpp` / `encode_mp3.h/.cpp` / `encode_aac.h/.cpp` | 调 ffmpeg（经 process_launcher 起子进程，而非直接链接 libavcodec，降低许可与构建复杂度） |
-| `job_runner.h/.cpp` | §6.6 的任务编排：收集输入、判断源已是目标格式则复制、并行度控制、NDJSON 逐行输出 |
-| `ndjson_writer.h/.cpp` | 按 transcode.md §3 的字段约定序列化每一行事件 |
+| `options.h/.cpp` | §2.1 选项解析、§2.2 预设展开、取值范围校验。**不在 cli/ 里**，因为 `transcode.start`（§9.1，JSON 入参）必须和 argv 解析出完全一样的 `Options` |
+| `plan.h/.cpp` | 输入递归展开、§2.1 输出目录推导、两种目录结构、重名 ` (2)`、DRM 判定、「已存在就跳过」「已是目标格式就复制」 |
+| `encode.h/.cpp` | 把一次转换翻译成一条 ffmpeg argv；采样率/位深的解析规则；ffmpeg 查找 |
+| `probe.h/.cpp` | 调 ffprobe 拿编解码、采样率、封面流、artist/album 标签 |
+| `process.h/.cpp` | `CreateProcessW` / `fork+execv` 起子进程，分别收 stdout 与 stderr |
+| `job_runner.h/.cpp` | §6.6 的任务编排：并行探测 → 串行规划 → 并行执行 → 事件与退出码。`RunHooks` 给进程内调用方两个口子：`cancelled()`（每取一个文件前问一次）和 `onEvent(Json)`（和 NDJSON 完全同一组对象） |
+| `ndjson_writer.h/.cpp` | 按 transcode.md §3 的字段约定序列化每一行事件。事件的**构造**在 `events::` 命名空间里，和「往流上写」分开——同一组事件有两个消费者（NDJSON 和 `transcode.*`），分开才不会漂移 |
+| `job_manager.h/.cpp` | §6.6 的任务队列：`transcode.start/cancel/list` 背后的那个对象。挂在 `CoreContext` 上，一条懒启动的后台线程串行跑任务，把 `RunHooks` 的事件翻成 `transcode.progress` / `transcode.done`。**它不碰数据库**，所以那条线程从不去抢 `dbMutex` |
+
+**分层的理由**：除了 `process`/`probe`/`job_runner` 这三个，其余全是纯函数。
+于是「位深写错」「少一个 `-map`」「重名编号不稳」这类**整批文件一起错、而且
+听不出来**的 bug 可以在没有 ffmpeg 的机器上被单测钉死。原设计里按输出格式切
+`encode_flac` / `encode_mp3` / `encode_aac` 三个文件，实际写出来三者共用的部分
+（`-map`、`-map_metadata`、降采样、封面）比不同的部分多得多，合成一个 `encode.cpp`
+反而看得清。
+
+**几个落地时才暴露出来的决定**：
+
+- **先写 `xxx.part` 再改名。** §5 承诺「可安全中断后重跑」，而直接写目标路径的话，
+  中途 Ctrl-C 会留下一个"存在但是半截"的文件——重跑时它会被当成已完成跳过，
+  用户永远拿不到完整的那一份。附带代价：ffmpeg 不能再靠扩展名猜容器了
+  （`a.flac.part` 它不认），所以 `buildEncodeArgs` 对三种格式都显式写 `-f`。
+- **并行探测 → 串行规划 → 并行执行**。规划阶段必须串行，否则重名的 ` (2)` 编号
+  取决于线程调度，两次跑出来的文件名就不一样了。探测放在执行之前还有一个
+  副作用好处：§3 的 `job` 事件第一条就要 `total`，而它只有在输入全部展开后才算得出来。
+- **`--dry-run` 在事件流里发的是 `skip`（reason `dry_run`）。** §3 的 `type` 是闭集合，
+  没有"计划"这一种；硬塞一条 `done` 会让消费者以为文件已经在那儿了。
+  给人看的那一路不受这个约束，照常打印 `源 → 目标` 和完整的 ffmpeg 命令行。
+- **有损源 + 默认 FLAC 输出 = 直接复制。** §1 写的是「不默认转 FLAC……只做直接复制
+  或转 MP3」，两种都合规；取"复制"是因为用户要的是把这批歌搬过去，把一个 128k 的
+  mp3 膨胀成五倍大的 FLAC 既占地方又骗人。要统一成 MP3 的话显式写 `-f mp3`。
+- **`--dry-run` 也要求 ffmpeg 存在（否则退出码 4）。** 预览的意义在于和真跑一致，
+  而"复制还是重编码"这个决定依赖 ffprobe 的探测结果；拿不到就只能给出一份会骗人的预览。
+- **`NameRegistry` 只管本次任务内部的重名**，磁盘上已有的文件归 skip/overwrite 策略管。
+  两者混在一起的话，`--overwrite` 重跑会把每个文件都写成 ` (2)`，一次翻一倍。
+
+**`--structure` 的读法**：§5 开头那句「递归保留目录结构」和 §2.1 里 `flat` 是默认值
+有张力。按 §2.1 的枚举实现：`flat` = 全部平铺到输出目录（冲突加 ` (2)`），
+`artist-album` = `<艺术家>/<专辑>/<文件名>`，没有第三种。标签取不到时落到
+`未知艺术家/未知专辑`，而不是让这个文件失败——用户一眼就能看出哪些需要补标签。
+艺术家优先取 `album_artist`：合辑里每首歌的 `artist` 都不一样，按它建目录会把
+一张专辑拆成十几个文件夹。
+
+**测试用的假 ffmpeg**：`core/tests/fake/fake_ffmpeg.cpp` 同源编译成 `ffmpeg` 和
+`ffprobe` 两个可执行文件放进构建树。探测模式下它把输入文件的内容原样吐出来，
+于是一条用例只要把一段 ffprobe JSON 写进"音频文件"里，就能凭空造出"96kHz 的
+有损源"这种现实中很难凑的组合；编码模式下输入路径里带 `fail` 就模拟一次解码失败。
+这让 §7 的验收标准 2/3/5（失败隔离、中断重跑、DRM）在没装 ffmpeg 的机器上也能
+每次构建都验一遍。真正验不了的只剩"转出来的声音对不对"，那本来就是人工验收。
 
 ### 14.8 `util/`
 
 | 文件 | 职责 |
 |---|---|
 | `json.h` | nlohmann::json 的别名与常用转换辅助 |
-| `log.h/.cpp` | spdlog 初始化、轮转策略（5×2MB，对应 §8.1） |
+| `log.h/.cpp` | spdlog 初始化、轮转策略（5×2MB，对应 §8.1）、运行期调级别、日志文件路径（M7 的「日志导出」要用） |
 | `sha256.h/.cpp`、`sha1.h/.cpp` | content_id 与封面去重用 |
 | `uuidv7.h/.cpp` | 实体主键生成 |
-| `paths.h/.cpp` | 跨平台数据目录解析、Windows 扩展长路径前缀处理（路径超过 260 字符时按 Windows API 要求追加前缀） |
+| `fs_name.h/.cpp` | 把标题/艺术家/专辑这类任意字符串变成一个安全的**单个**路径组件（`sanitizeComponent`），以及重名时的 ` (2)` 递增（`uniquePath`）。下载（§6.5）和转码（§2.1 的重名规则）共用这一份 |
+| `paths.h/.cpp` | Windows 扩展长路径前缀（`\\?\`）、靠得住的单层目录枚举 `listDirectory`（libstdc++ 的 `directory_iterator` 对超长前缀路径会**静默枚举当前工作目录**，扫描/封面/转码的枚举必须绕开它）、`createDirs`（绕开 `create_directories` 对前缀路径的死循环）。`fs_name` 管单段长度，这里管整条 |
 | `result.h` | 模板化的 Result 类型或等价错误传递类型，核心内部用它代替裸异常跨层传播，只在 ffi 边界转 JSON |
+
+**实现进度（2026-11-29）**：`json.h` / `result.h` / `uuidv7` / `sha1` / `sha256` / `fs_name` / `log` / `paths` 已实现。数据目录解析最终没有做在核心里——由 Dart 侧算好经 `yx_init` 的 `paths_json` 传进来（§4.2），`paths` 实际交付的是 Windows 长路径三件套，全部接进了核心的文件系统调用点。
+
+`log` 有两条立场性的决定。
+
+一是 **spdlog 不出现在 `log.h` 里**，和 `tag_reader` 藏 TagLib、`http_client` 藏 libcurl 是同一个理由：日志调用散落在每个模块里，让第三方头文件跟着扩散到整棵依赖树，将来换实现就是一次全仓改动。代价是接口只收 `string_view` 而不是 fmt 的格式化串，调用方自己拼字符串——日志不在热路径上，这点开销无所谓。顺带堵掉一类事故：消息显式走 spdlog 的 `string_view` 重载，**绝不会被当成格式串**，否则一个带 `{}` 的文件名（`《某曲》{Live}.flac` 并不罕见）就能让 fmt 在日志里抛异常。
+
+二是 **没调用过 `initLogging()` 时所有日志函数都是空操作**。核心是被 `yx_init` 装进别人进程里的一个库，不该在没人要求的情况下擅自往谁的磁盘上写文件。具体表现为 `yx_init` 的 `paths_json` 多了两个可选键：`logDir`（§8.1 的 `<dataDir>/logs`，App 启动时传）和 `logLevel`（`trace`/`debug`/`info`/`warn`/`error`/`off`，大小写不敏感，认不出来就退回 `info`——配置里写错一个词不该让核心起不来）。**不给 `logDir` 就整个不写盘**，这正是 `ctest` 的几百个用例保持安静的办法：默认按 `dataDir` 推出路径的话，每个用例的临时目录里都会留下一个打开的文件句柄，Windows 上那些目录随后删不掉。`initLogging`/`shutdownLogging` 按调用次数配对，所以一个进程里开两个 `yx_ctx` 时，第一个 `yx_shutdown` 不会把另一个的日志掐掉。
+
+轮转**按文件大小**而不是 §8.1 画的 `yinxia-YYYYMMDD.log`：按日期切分没法保证"总共只占 10MB"，而扫一万首歌的那一天能写出几百兆。保住磁盘上限比保住文件名里那个日期重要，时间戳每一行里都有。实际文件是 `logs/yinxia.log`，轮转出来的是 `yinxia.1.log`…`yinxia.5.log`。每条消息都 flush：日志量低，而日志最有价值的时刻恰恰是进程没能正常退出的时候。
+
+Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt`）。默认它走 `fopen(const char*)`，而那在 Windows 上按 ANSI 代码页解释字节——我们传的是 UTF-8，于是**中文用户名**的 `%APPDATA%\Yinxia\logs` 根本打不开，日志会静默消失。这是那种"开发机上永远复现不了、目标用户里却很常见"的问题。打开文件失败时 `initLogging` 返回 false 而不抛异常：为了记日志让核心起不来是本末倒置。
+
+目前接上日志的地方：`yx_call` 的失败分支（§4.4 的错误码 + 方法名 + 原始消息；成功的不记——`library.tracks.query` 在滚动列表时每秒好几次，记下来只会把有用的行冲走）、`yx_init` 成功时的一行启动信息、以及 `download/` 里三处"失败但不该让任务失败"的分支（标签写回、许可 sidecar、任务本身的 `io_error`/`network`）。`test_log.cpp` 11 条 + `test_ffi.cpp` 里 2 条端到端（给了 `logDir` 就有文件、没给就连 `logs/` 目录都不建、`yx_shutdown` 必须把句柄还回去否则临时目录删不掉）。
+
+`sha256` 和 `sha1` 一样是自己实现的，理由相同（不为一个几十行的算法拖一个平台相关依赖）。它只在下载的**可选**校验上用——曲源给了摘要才验，给不出来就只比 `Content-Length`。
+
+`fs_name` 有四条值得单独说的规则。
+
+一是**一律按 Windows 的保留字符来**，即使在 Linux 上也一样：那边只有 `/` 非法，但两边产出的目录名不一致的话，同步（§6.7）回来的路径就对不上了。顺带砍掉结尾的点和空格——Windows 上那种文件能创建，但之后打不开也删不掉。
+
+二是**单段 200 字节的上限**（`kMaxComponentBytes`）。硬限制是文件系统给的：ext4 是 255 **字节**，NTFS 是 255 个 UTF-16 码元；取更严的字节口径，再给调用方留出余量——`sanitizeComponent` 的结果后面还要接 `"." + format`、`uniquePath` 还可能再加一个 ` (9999)`。超了不是名字难看，是 `open` 直接 ENAMETOOLONG，整首歌落不了盘。**截断点保证落在 UTF-8 字符边界上**：一个汉字三字节、200 不是 3 的倍数，一刀切必然切在字中间，产出的非法 UTF-8 会一路传染到 `tracks.path` 和 §4.1 的 JSON 序列化，比"名字太长"难查得多。截完还要再跑一遍边缘修剪，否则砍断的位置正好露出一个点时，第一条规则就白做了。注意这**管不了整条路径的长度**：Windows 不开长路径时整条限 260 字符，而 `<根>/<艺术家>/<专辑>/<标题>.flac` 四段很容易超过——那由 `paths` 的扩展长路径前缀兜底（§14.8）。
+
+三是 **DOS 设备名的规避**：`CON`/`PRN`/`AUX`/`NUL`/`COM0–9`/`LPT0–9` 在 Windows 上任何目录里都不能用，`fopen("CON","w")` 写的是控制台而不是文件。两个容易漏的细节：扩展名不解围（Windows 只看第一个点之前那一截，`CON.mp3` 同样是设备），尾随空格也被忽略。处理方式是在设备名那一截末尾插一个 `_`（`Con.Man` → `Con_.Man`，而不是 `Con.Man_`——后者等于把扩展名也改了），用户还认得出这是哪首歌。这一步放在截断**之后**做：`CONcerto…` 砍短了也可能正好变成 `CON`。
+
+四是 `uniquePath` 有一个**无法消除的 TOCTOU**：返回之后、真正创建之前别的进程可能抢先建出同名文件。下载器用它选临时文件的最终去向，而最后一步是 `rename`——真撞上了任务会标成 `io_error`，不会悄悄覆盖掉别人的文件。
+
+以上由 `test_fs_name.cpp` 的 12 条用例覆盖，边界全部钉在"会在真机上炸"的那几个点上：200/201 字节、66 个汉字放得下第 67 个放不下、截断点正好是一个点、以及 `COM1` 是设备而 `COM10` 不是。
+
+`paths` 是被三个 libstdc++（MinGW-w64，GCC 15）的实际行为逼出来的设计，先把实测结论摆出来——这三个都是"测试全绿但真机上静默出错"的类型：
+
+1. **`fs::directory_iterator` 对超过约 260 个 UTF-16 码元的 `\\?\` 前缀路径，不报错也不失败，而是静默枚举当前工作目录的条目**。实测同一棵 5 层 ×60 字符的树：路径 ≤232 时枚举正确，≥293 时返回的是 CWD（构建目录）的 23 条，且 `error_code` 报"操作成功完成"。这是最阴的一个：扫描深层库目录时不是"看不见文件"，是"把 cwd 的文件当目录内容"（好在拼出来的完整路径后续 stat 会失败，深层文件表现为静默跳过而不是收进错误数据）。原生 `FindFirstFileW` 用同样的前缀路径到 415 码元都完全正常。
+2. **`fs::create_directories` 对前缀路径死循环**：它按 parent_path 递归，而 libstdc++ 对前缀形式的分解不收敛。
+3. **`fs::remove_all` 对树里含 >260 路径的树死循环**，哪怕树根本身是短的——它递归到超长那层时 directory_iterator 报错，它的处理不收敛（生产代码本来就没有 remove_all 调用点，这条只坑测试清理）。
+
+另有两个分解层的怪癖：libstdc++ 把任何 `\\` 开头的原生路径（UNC、`\\?\`、`\\.\`）解析成空 root_name + root_directory，于是 `is_relative()` 对它们返回 **true**——相对性判断只对盘符路径做；`lexically_normal()` 会把 UNC 根的双反斜杠吃掉一个（`\\srv` 变 `\srv`），所以 UNC 永远不做词法规整。
+
+于是 `paths.h` 的公开面就是三个函数，前缀形式**只拿去喂文件系统调用**（ofstream / rename / TagLib 的 FileRef），不落库、不进错误消息、不回传给 Dart——库和 UI 里存的永远是普通形式，前缀是每次进 syscall 时现场算的：
+
+- **`win32Extended(p)`**：阈值版（文件操作用）。超过 `kLongPathThreshold = 240` 个 UTF-16 码元的绝对路径加 `\\?\` 前缀，UNC 改写成 `\\?\UNC\server\share\...`；相对路径与已带前缀的设备命名空间原样返回。长度按码元不按字节——那正是 MAX_PATH 的口径，130 个汉字不该被误判成超长。240 而不是 260 是给调用方留的余量：同目录还要拼 `.part`、` (2)`、`.tmp<counter>`。加前缀前先 `lexically_normal() + make_preferred()`：内核对带前缀的路径不做任何规范化，正斜杠和 `..` 会原样进内核（UNC 例外，理由见上）。单文件操作（open / stat / rename / remove / copy_file）在前缀形式上**任何长度都可靠**，坏的不是"前缀"而是上面那三个会自己递归/枚举的接口。
+- **`listDirectory(dir, ec)`**：单层目录枚举，Windows 上直接走 `FindFirstFileW`。返回 `DirEntry{name, isDirectory, isSymlink}`：`name` 是纯文件名，`dir / name` 拼出来自然是普通形式（前缀不外漏）；`isSymlink` 按重解析点判定，junction 也算——对扫描器更安全，跟着 junction 走可能绕进环。`FindFirstFileW` 会吐出 `.` 和 `..`，必须拦掉：调用方拿 `..` 去拼"目录 / 名字"会得到父目录，按目录递归就是往上一层删。顺序是系统给的（NTFS B+ 树序），要稳定序调用方自己 sort。失败写 `ec`，失败前已拿到的条目仍返回。非 Windows 平台用 `fs::directory_iterator`（那边没这些坑）。
+- **`createDirs(dir, ec)`**：语义对齐 `fs::create_directories`；超长时按反斜杠边界逐层 `create_directory`（单层在前缀形式上是好的），根段（`\\?\C:` 或 `\\?\UNC\server\share`）不 mkdir。
+
+接入点：`download_task` 的临时文件打开/收尾 rename/remove、`download_manager` 的临时清理和许可 sidecar、`cover_cache` 的原子写、`cover_extractor` 与 `tag_reader`/`tag_writer` 的 TagLib FileRef（TagLib 2.3 的文件层就是 `CreateFileW`，前缀原样通过，它自己超长时还会加前缀）、`transcode` 的 plan/job_runner、`fs_name::uniquePath` 的 `exists` 探测。三个枚举点（`walker` 的目录遍历、`cover_extractor::findSidecar`、`transcode::collectInputs` 原来的 `recursive_directory_iterator`）全部改成 `listDirectory` 驱动的显式栈。`test_paths.cpp` 10 条用例：形式类（相对/空/短路径透传、阈值按码元计、前缀后的正斜杠与点段、设备命名空间透传、UNC 只在超长时转）、`listDirectory` 对深前缀路径**列对目录自己的内容**（回归那条 bug 的正主）且目录不存在时必须报错、深路径上建/写/读/rename/remove 的完整往返、TagLib 经长路径读写标签。`test_paths` 自身的清理也走 `listDirectory` 递归——`remove_all` 碰上残留的超长树就挂。
+
+`sha1` 是自己实现的（几十行），不链 OpenSSL/CryptoAPI——核心要原样编进 Android/iOS，多拖一个平台相关依赖不值当。它**只用于内容寻址**（封面 `cover_id`，将来还有 `tracks.content_id`），抗碰撞强度不进入威胁模型：能构造碰撞的人也只能让自己的两张封面共用一个缓存文件。真要换 SHA-256，走一次迁移、把 `cover_id` 带上算法前缀即可。用例的期望值全部取自 RFC 3174 的测试向量和 `sha1sum` 的独立输出，不是从自己的实现里抄的；55/56/64 字节三个长度专门盯着补位块那条最容易写错的分支。
 
 ### 14.9 `sync/`（P1，v1 阶段只建空壳，不实现网络部分）
 
@@ -1094,178 +1424,124 @@ M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用�
 
 ---
 
-## 15. `CoreClient`（Dart 侧）骨架
+## 15. Dart 侧的核心接入层
 
-`dart run ffigen` 会生成 `lib/core/ffi/bindings.g.dart`（原始 dart:ffi 符号）。`CoreClient` 是手写的一层，业务代码只应该依赖 `CoreClient`，不直接碰生成的绑定。
+> **已落盘并实测通过**（2026-11-29）。本节和 §16 一样只讲**设计意图与约束**，不复制文件内容——真实内容以 `app/lib/core/` 和 `app/lib/features/*/data/` 为准，避免文档和代码两边漂移。
+> 本节描述的全部代码由 `flutter test` 验证（Flutter 3.50.1）：**172 个用例全绿，0 跳过**（67 条对真的 `libyinxia_core.dll` 跑端到端——56 条数据层 + 11 条 UI widget，105 条不加载 DLL——99 条纯逻辑（其中 45 条属于 `features/discover/` 的在线曲源层、13 条属于 `lib/playback/playback_queue.dart` 的队列/播放模式规则，这两层不过 FFI，见 §6.4 与 §6.3 的落地说明）、4 条发现页 widget（假 HTTP，同样不碰 DLL）+ 2 条 main.dart 启动错误分支的 widget 用例）。
 
-```dart
-// lib/core/ffi/core_client.dart
-import 'dart:async';
-import 'dart:convert';
-import 'dart:ffi' as ffi;
-import 'package:ffi/ffi.dart';
+分层是固定的四层，上层只许依赖下层：
 
-import 'bindings.g.dart' as native;
-
-/// 核心返回的统一错误，对应 design.md §4.4 的错误码表。
-class CoreException implements Exception {
-  final String code;
-  final String message;
-  CoreException(this.code, this.message);
-  @override
-  String toString() => 'CoreException(' + code + '): ' + message;
-}
-
-/// 单条核心事件（见 design.md §4.3）。
-class CoreEvent {
-  final String type;
-  final Map<String, dynamic> payload;
-  CoreEvent(this.type, this.payload);
-}
-
-/// 所有业务代码访问核心的唯一入口：内部把对 native yx_call 的访问
-/// 串行化，并把事件回调转成一个可被多处订阅的 broadcast Stream。
-class CoreClient {
-  CoreClient._(this._ctx, this._bindings, this._callable);
-
-  final ffi.Pointer<native.yx_ctx> _ctx;
-  final native.YinxiaCoreBindings _bindings;
-  final ffi.NativeCallable<native.yx_event_fnFunction> _callable;
-  final _eventsController = StreamController<CoreEvent>.broadcast();
-  Stream<CoreEvent> get events => _eventsController.stream;
-
-  static Future<CoreClient> init({required String dataDir}) async {
-    final lib = _openLibrary();
-    final bindings = native.YinxiaCoreBindings(lib);
-
-    // 事件回调必须用 NativeCallable.listener：核心可能从任意线程调用，
-    // listener 保证回调被安全 post 回当前 isolate 的事件循环，
-    // 不能用普通的 fromFunction（那个要求在调用线程同步执行）。
-    late final ffi.NativeCallable<native.yx_event_fnFunction> callable;
-    void onEvent(ffi.Pointer<ffi.Char> jsonPtr, ffi.Pointer<ffi.Void> userData) {
-      final raw = jsonPtr.cast<Utf8>().toDartString();
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final type = decoded['type'] as String;
-      _eventsController.add(CoreEvent(type, decoded));
-    }
-    callable = ffi.NativeCallable<native.yx_event_fnFunction>.listener(onEvent);
-
-    final pathsJson = jsonEncode({'dataDir': dataDir});
-    final pathsPtr = pathsJson.toNativeUtf8();
-    final errPtr = calloc<ffi.Pointer<ffi.Char>>();
-    try {
-      final ctx = bindings.yx_init(
-        pathsPtr.cast(),
-        callable.nativeFunction,
-        ffi.nullptr,
-        errPtr,
-      );
-      if (ctx == ffi.nullptr) {
-        final err = errPtr.value == ffi.nullptr
-            ? 'unknown init error'
-            : errPtr.value.cast<Utf8>().toDartString();
-        callable.close();
-        throw CoreException('init_failed', err);
-      }
-      return CoreClient._(ctx, bindings, callable);
-    } finally {
-      calloc.free(pathsPtr);
-      calloc.free(errPtr);
-    }
-  }
-
-  /// 唯一调用入口；同一时刻只有一个 yx_call 在执行，
-  /// 避免 Dart 侧并发调用（核心内部自己做多线程，不需要上层并发）。
-  Future<Map<String, dynamic>> call(
-    String method,
-    Map<String, dynamic> args,
-  ) {
-    return _serialized(() {
-      final methodPtr = method.toNativeUtf8();
-      final argsPtr = jsonEncode(args).toNativeUtf8();
-      try {
-        final resultPtr = _bindings.yx_call(_ctx, methodPtr.cast(), argsPtr.cast());
-        if (resultPtr == ffi.nullptr) {
-          throw CoreException('oom', 'yx_call returned null');
-        }
-        try {
-          final raw = resultPtr.cast<Utf8>().toDartString();
-          final decoded = jsonDecode(raw) as Map<String, dynamic>;
-          if (decoded['ok'] == true) {
-            return (decoded['data'] as Map<String, dynamic>?) ?? {};
-          }
-          final error = decoded['error'] as Map<String, dynamic>;
-          throw CoreException(error['code'] as String, error['message'] as String);
-        } finally {
-          _bindings.yx_string_free(resultPtr.cast());
-        }
-      } finally {
-        calloc.free(methodPtr);
-        calloc.free(argsPtr);
-      }
-    });
-  }
-
-  // 简单的串行队列：保证同一时间只有一个 call() 在执行 native 调用。
-  Future<void> _lock = Future.value();
-  Future<T> _serialized<T>(FutureOr<T> Function() body) {
-    final previous = _lock;
-    final completer = Completer<T>();
-    _lock = previous.then((_) async {
-      try {
-        completer.complete(await body());
-      } catch (e, st) {
-        completer.completeError(e, st);
-      }
-    });
-    return completer.future;
-  }
-
-  Future<void> dispose() async {
-    _bindings.yx_shutdown(_ctx);
-    _callable.close();
-    await _eventsController.close();
-  }
-
-  static ffi.DynamicLibrary _openLibrary() {
-    // TODO（M1）：按平台 dlopen 对应库。
-    // Windows：加载 yinxia_core.dll
-    // Android：加载 libyinxia_core.so（随 APK 自动打包，见 §9.2）
-    throw UnimplementedError('implement per-platform library loading in M1');
-  }
-}
+```
+features/*/data/*Repository   ← 业务代码只碰这一层
+        ↓
+core/models/*                 ← 把 Map<String,dynamic> 收成类型
+        ↓
+core/ffi/CoreClient           ← 串行化 + 信封拆解 + 事件流 + 生命周期
+        ↓
+core/ffi/bindings.dart        ← dart:ffi 原始符号（5 个）
 ```
 
-**按领域再包一层 Repository**，避免业务代码里散落裸字符串方法名：
+### 15.1 `bindings.dart` 是手写的，不是 ffigen 生成的
 
-```dart
-// lib/features/library/data/library_repository.dart
-class LibraryRepository {
-  LibraryRepository(this._core);
-  final CoreClient _core;
+本文档 v0.1 写的是「`dart run ffigen` 生成 `bindings.g.dart`」。实现时改成了手写，理由：
 
-  Future<TrackPage> queryTracks({
-    TrackFilter? filter,
-    TrackSort? sort,
-    int offset = 0,
-    int limit = 200,
-  }) async {
-    final res = await _core.call('library.tracks.query', {
-      if (filter != null) 'filter': filter.toJson(),
-      if (sort != null) 'sort': sort.toJson(),
-      'offset': offset,
-      'limit': limit,
-    });
-    return TrackPage.fromJson(res); // freezed / json_serializable 生成的模型
-  }
+- §4.1 的 ABI 是**冻结**的——一共 5 个导出符号、1 个函数指针 typedef、1 个 opaque struct，头文件自己就写明「新增能力一律通过 `yx_call` 的 method 字符串扩展，不新增导出符号」。它不会随功能增长而变化，所以「自动跟随头文件」这个 ffigen 的核心价值在这里基本为零。
+- ffigen 需要本机装 LLVM/libclang。为了 ~40 行绑定，让每个贡献者和每个 CI 节点都背一个几百 MB 的本机依赖，不划算（这台开发机上就没有，这也是最初发现问题的原因）。
 
-  Stream<ScanProgress> get scanProgress => _core.events
-      .where((e) => e.type == 'scan.progress')
-      .map((e) => ScanProgress.fromJson(e.payload));
-}
-```
+代价是绑定和 `yx/ffi.h` 之间靠人工保持一致。缓解办法：仓库里留着 `app/ffigen.yaml`，装上 LLVM 之后跑一遍就能和手写版本对拍，类名与成员名是**照 ffigen 的默认命名写的**，为的就是让那个 diff 干净。生成产物 `bindings.g.dart` 已 gitignore，不参与编译。
 
-这是每个 M2+ 功能都要补的套路：**一个 `*Repository` 包一组 FFI 方法 + 订阅相关事件**，`features/*/providers.dart` 里用 Riverpod 把它暴露给 UI。`PlaylistRepository`、`DownloadRepository`、`TranscodeRepository` 都照这个结构直接建。
+符号在 `YinxiaCoreBindings` 的构造函数里**一次性全部解析**：少一个符号就立刻抛 `ArgumentError`，而不是等第一次调用才炸——那时候堆栈里只剩 UI 代码，根本看不出是库版本不对。
+
+### 15.2 `library_loader.dart` — 找到那个 .so/.dll
+
+`openCoreLibrary({String? overridePath})`：
+
+- 环境变量 `YINXIA_CORE_LIB` 或显式传参指定的路径**永不回退**。指错了就该报错，静默 fallback 到另一个库是更糟的结果。
+- 否则按「裸名字（交给系统搜索路径）→ `../build/core` → `../build-notaglib/core`」的顺序试。
+- Windows 上**两个名字都要试**：`yinxia_core.dll`（MSVC）和 `libyinxia_core.dll`（MinGW 会加 `lib` 前缀）。
+- iOS 走 `DynamicLibrary.process()`（静态链进可执行文件）。
+- 全试完还没有就抛 `CoreLibraryNotFound`，异常里**列出试过的每一条路径**。
+
+> 实测坑：`DynamicLibrary.open` 底下是 Win32 `LoadLibrary`，它不认 MSYS 风格的 `/g/EvolMusic/...` 路径，脚本里传路径必须先 `cygpath -w`。另一个坑是 MinGW 产物依赖 `libstdc++-6.dll` 等运行时，机器上若存在**多份** MinGW（例如 Git for Windows 自带的那份排在 PATH 更前面），`LoadLibrary` 会找到文件却找不到符号，报的是 127 而不是 126，看起来像「库坏了」。第三个坑更阴：脚本靠 `CMakeCache.txt` 里的 `CMAKE_CXX_COMPILER` 找对那套运行时，但 cache 里那条记录的类型不固定（自探测是 `FILEPATH`，命令行 `-DCMAKE_CXX_COMPILER=` 指定过是 `UNINITIALIZED`），只匹配一种时脚本静默找不到运行时、对真 DLL 的几十条用例整组跳过——跳过理由看着还像「没构建」，2026-11-29 才被发现（那组跳过里还藏着一个真 bug：Dart 侧 `limit: 1000` 超了核心 `[1, 500]` 的上限，用例真跑起来立刻炸出来）。三者都在 `scripts/dart_check.sh` 里处理掉了。
+
+### 15.3 `CoreClient` — 唯一的核心入口
+
+`CoreClient.init({required String dataDir, String? dbPath, String? libraryPath, String? logDir, String? logLevel})`：
+
+1. 打开库、解析符号；
+2. **先查 ABI**：`yx_abi_version() != kExpectedAbiVersion` 直接抛 `CoreException(unsupported)`。握手失败要在任何业务调用之前发生（§4.1 的「只增不改」靠的就是这一步）。
+3. 建 `NativeCallable<YxEventFn>.listener`。**必须是 `.listener`，不能是 `Pointer.fromFunction`**：§4.1 说了回调可能从核心任意工作线程触发，而 `fromFunction` 要求回调在调用线程上同步执行——从 scan-worker 线程调过去是**崩溃**，不是降级。
+4. `yx_init` 失败时，`*err` 要用 `yxStringFree` 还回去再抛。
+
+`logDir` / `logLevel` 只在给了的时候才塞进 `paths_json`，**这一层不替调用方兜底成 `<dataDir>/logs`**：要不要在用户磁盘上留文件是 App 的决定（§8.1 / §14.8）。
+
+事件回调里做三件事：解码、校验 `type` 确实是 String、`events.add`；**`finally` 里无条件 `yxStringFree`**（§4.3 的所有权）。解码失败不吞——转成 stream 上的 error，否则事件悄悄消失是最难查的一类 bug。
+
+`call(method, [args])`：
+
+- 跑在一个 `Future` 串行队列里，同一时刻只有一个 `yx_call` 在执行。核心内部自己有线程池（§4.5），上层并发没有收益，只会放大指针生命周期的出错面。
+- **一个调用抛异常不能把队列卡死**——有专门的用例钉这件事。
+- `dispose` 之后再调 `call` 抛 `StateError` 而不是去碰已经 free 的 `ctx`。
+- 释放返回指针放在 `finally`，**在**解析信封之前就已安排好。
+
+信封拆解单独放在 `core_envelope.dart` 的 `unwrapEnvelope(String)` 里，**不依赖 dart:ffi**，所以可以在任何机器上纯逻辑测试。它对畸形输入一律兜底成 `CoreException(internal)` 而不是让 `jsonDecode` 的 `FormatException` 漏到 UI：`ok:true` 但 `data` 缺失/为 null/不是 map → 当成 `{}`；`ok:false` 但没有 error 对象 → `internal`；`code` 不是字符串 → `internal`，但 message 照样保留。
+
+`dispose({scanDrainTimeout})` 按 §4.5 的关闭顺序来：先 `_cancelRunningScan`（查状态 → 取消 → 每 20ms 轮询直到超时）→ `yxShutdown` → `_callable.close()` → `_events.close()`。**幂等**：重复 dispose 不能二次 `yx_shutdown`，那是 double free。
+
+> 本文档 v0.1 的 §15 代码示例有个编译不过的地方：静态方法 `init` 里引用了实例字段 `_eventsController`。实现里改成了在 `init` 内部建局部的 `StreamController` 再传进构造函数。
+
+### 15.4 方法名与事件名是常量，不是裸字符串
+
+`core_methods.dart` 里的 `CoreMethods`（39 个）和 `CoreEvents`（9 个）集中声明。价值在于**捕捉漂移**：核心改了个方法名、或者加了个新方法，光看代码不会发现 Dart 这边还停在旧名字上——直到某个按钮点下去才报 `method_not_found`。`core_methods_test.dart` 把 `kAllMethods` 逐个调过去，把所有返回 `method_not_found` 的收集起来一次性报告（空参数多半得到 `invalid_arg`，那同样证明方法名被认出来了）；反向用例确认核心不是对什么名字都说 ok。
+
+### 15.5 模型也是手写的，不用 freezed / json_serializable
+
+v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」。实现时没用，理由：这些类是**纯粹的 FFI 边界 DTO**，没有 `copyWith`/union/模式匹配的需求，而 build_runner 会给每次改动加一轮代码生成，还要把生成物的入库策略也定下来。手写加起来约 600 行，读起来和 `trackToJson` 一一对应，更好核对。
+
+关键约定在 `core/models/json.dart`：`asInt` / `asString` / `asList` 等转换函数对**类型不符一律走兜底值而不是抛**——一个字段的类型对不上不该让整页曲目加载失败；真正该拦的版本不一致问题由 §15.3 的 ABI 检查负责。
+
+> 这个宽容也有代价：`history.record` 的 `id` 实际是 int，Dart 侧一开始按 String 读，`asString` 悄悄兜底成了空串，一直到 `recordPlay` 的硬转型才炸出来。所以 §5.1 现在明确写了哪些表的 id 是整数。
+
+### 15.6 Repository 层
+
+**一个 `*Repository` 包一组 FFI 方法 + 订阅相关事件**，业务代码里不出现裸字符串方法名。`features/*/providers.dart` 里用 Riverpod 把它暴露给 UI。
+
+| 文件 | 覆盖的方法 | 事件流 |
+|---|---|---|
+| `features/library/data/library_repository.dart` | `library.*`（addRoot/removeRoot/roots/scan.start/cancel/status/stats/tracks.query/tracks.get/albums.query/artists.query/folders.query）+ `cover.get`（trackId 与 coverId 两分支；`TrackFilter` 含专辑/艺术家精确键，见 §4.2 注） | `scanProgress` / `scanDone` / `libraryChanged` |` |
+| `features/playlist/data/playlist_repository.dart` | `playlist.*` + `favorite.*` | —（这组方法不发事件：`features/playlist/providers.dart` 文件头有落地注，UI 改完显式 invalidate） |
+| `features/playback/data/playback_repository.dart` | `history.*` + `playstate.*` | — |
+| `features/transcode/data/transcode_repository.dart` | `transcode.start` / `cancel` / `list` | `progress` / `done` |
+| `features/downloads/data/download_repository.dart` | `download.enqueue` / `pause` / `resume` / `cancel` / `remove` / `list` / `configure` | `progress` / `done` / `errors` |
+
+`TrackSortField` 是 enum，但带一个 `wireName`，和核心 `parseSortField` 认的字符串一一对应——排序字段是闭集合，适合 enum；错误码（§4.4）是开集合，所以反过来用 String。`TranscodeFormat` / `Quality` / `Structure` / `Preset` 同理；但 `TranscodeJob.format` 这类**回显**字段仍然是 String，核心哪天多支持一种格式，旧版 App 不该因为认不出来就崩在 `fromJson` 里。
+
+`TranscodeRepository.run()` 是「排一个任务并等它结束」的便利方法。它存在的唯一理由是**订阅必须先于 start**：`events` 是 broadcast 流，订阅之前发生的事件收不到，而一个小目录可能在 `await start()` 返回之前就转完了。让每个调用方自己记得这个顺序，早晚会有人写出偶发挂死的代码。UI 上通常不用它——转换对话框（`ui/transcode/transcode_dialog.dart`，已落地）要的是过程中的进度，它内部的 `_RunTracker` 自己做了同一套「先订阅 + 缓冲回放」，因为同一个竞态对 UI 同样成立。ffmpeg 的路径通过 `features/transcode/providers.dart` 的 `transcodeFfmpegPathProvider` 注入（§6.6 的 ffmpeg 入参；null = 自动查找，设置页/测试的注入口）。
+
+`DownloadRepository` 按同样的结构建，`run()` 也在（理由一样：一个立刻失败的任务，`download.error` 很可能在 `await enqueue()` 返回之前就发出来了）。两处不同：
+
+- 它多订阅一条 `download.error`，任务失败时 `run()` 抛 **`DownloadFailure`** 而不是 `CoreException`。两者在 UI 上的处理完全不同——`CoreException` 是"这次调用本身失败了"，多半是 bug；`DownloadFailure` 是调用成功了、**任务**失败了，该给用户一个"重试"按钮。
+- **暂停不算结局**，`run()` 会一直等到超时。暂停是用户的决定，谁按的谁知道该怎么办，这一层替他决定只会猜错。
+
+`DownloadTask.progress` 和 `DownloadProgress.fraction` 在总大小未知时返回 **null 而不是 0.0**：前者让 UI 画不确定进度条，后者会让进度条停在最左边装死。核心那边"未知"有两种写法——`download.list` 里是 JSON `null`，`download.progress` 事件里是 `-1`（那一侧是个 `int64_t`）——模型负责把它们统一掉。`get`/`active` 要拉全表，`limit` 用 **500**：核心对 `download.list` 的合法区间是 [1, 500]，传再大会被 `invalid_arg` 拒掉（这条就是 2026-11-29 从一组被静默跳过的用例里炸出来的，见 §15.2 的第三个坑）。
+
+M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/providers.dart` 的 `musicSourceProvider` 把 `JamendoSource` 包在 `ThrottledSourceHttpClient`（§6.4 合规层）里暴露给 UI，`DiscoverSearchController` 是歌曲页 `TrackQueryController` 的同款骨架（竞态令牌 + copyWith 状态机），browse 没有 offset 所以翻页判据在搜索模式才有效；`features/downloads/providers.dart` 只放仓库 provider 和 `downloadsProvider`（FutureProvider，事件到了 invalidate 重查）——**事件订阅刻意放在页面层而不是 provider 里**（文件头的取舍）：没页面看着的下载没人刷新是无所谓的，队列真相在 `downloads` 表里，重开一次 `list()` 拿全量。两处坑：**pause/resume/cancel/remove 不发事件**（和 `favorite.*` 同款问题），下载页的操作按钮在 await 之后自己 invalidate，别等一个永远不来的事件；**排队中的行不能画不确定进度条**——无限动画会让 `pumpAndSettle` 系的用例挂死（转码对话框那条的教训反过来用），进度条只在 running 时画。
+
+### 15.7 工具链要求与 `scripts/dart_check.sh`
+
+`NativeCallable`（§15.3 的第 3 步）是 **Dart 3.1** 才有的 API，对应 **Flutter ≥ 3.13**。`app/pubspec.yaml` 的 `environment.sdk` 因此写死 `>=3.1.0 <4.0.0`：版本不够时 `pub get` 会给出一句话就能看懂的失败，比让 `analyze` 报一堆「NativeCallable 未定义」强。
+
+**Flutter 已于 2026-11-29 升到 3.50.1**（Dart 3.50），`flutter analyze` 零 issue、`flutter test` 172 条全绿。`scripts/dart_check.sh` 由此**功成身退**（它自己的文档里就写了「Flutter 升到 ≥3.13 之后这个脚本就可以删掉」）——先留着当参考，第一次正式提交时删掉即可。两个升级后才知道的坑：
+
+- **material 拆包**：`package:flutter/material.dart` 弃用（还能用，但 analyze 会唠叨），新写法是 `package:material_ui/material_ui.dart` + pubspec 里的 `material_ui` 依赖。本仓库全部 Dart 文件已切到新 import。
+- **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
+- **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。
+
+**testWidgets + 真 CoreClient 的三个 FakeAsync 陷阱**（2026-11-29 排查过，`CoreFixture.open` 的注释里有完整机制）：
+
+1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
+2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描要循环「`call` 查状态 + `tester.pump(50ms)`」——pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。
+3. **`NativeCallable.listener` 的事件不 pump**（2026-11-29 写转码对话框用例时踩到）。核心的 progress/done 事件经原生端口消息回到 Dart isolate，FakeAsync 只管 timer 和微任务，**端口消息要真实事件循环转一圈才送达**——`tester.pump` 一百次也等不到。要收事件的用例得在每个循环里 `await tester.runAsync(() => Future.delayed(50ms))` 让真实循环转起来，再 `pump` 送帧。此前所有 widget 用例都走「轮询查状态 + 手动 invalidate」，没踩过这条；M5 下载页 / M3 播放栏这类靠事件驱动 UI 的用例都得用这个模式。
 
 ---
 
@@ -1325,22 +1601,55 @@ target_link_libraries(yinxia-convert PRIVATE yinxia_core_static)
 | 目录 | 内容 | 状态 | 获取方式 |
 |---|---|---|---|
 | `sqlite/` | `sqlite3.c` / `sqlite3.h` / `sqlite3ext.h`（amalgamation） | **已 vendor（3.50.4）** | 从 sqlite.org 下载对应版本的 amalgamation 包，解压放入，不建子模块 |
-| `taglib/` | TagLib 源码（非 GPL 传染分支） | 待 vendor | `git submodule add` 或直接 vendor 源码快照 |
+| `taglib/` | TagLib 源码（取 MPL 许可分支）+ `3rdparty/utfcpp` | **已 vendor（v2.3.2）** | `git clone --depth 1 --branch <tag> --recurse-submodules`，然后按下述裁剪规则处理，不留子模块 |
+| `curl/` | libcurl 源码（release tarball 解压裁剪后 ~10MB） | **已 vendor（8.23.0）** | 从 curl.se 下载 release tarball 解压，裁剪规则记在 `CURL_VERSION.txt` |
+| `stb/` | `stb_image.h` / `stb_image_write.h` / `stb_image_resize2.h` + 我们自己写的 `stb_impl.cpp` | **已 vendor（v2.34 / v1.19 / v2.51）** | `curl` 直接抓三个头文件，命令记在 `STB_VERSION.txt` 里 |
+
+TagLib 的快照怎么来、怎么裁，记在 `core/third_party/taglib/VERSION` 里（上游 commit、utfcpp commit、删掉了什么）。三件事值得单独说明：
+
+- **删掉上游的 `tests/`**（3MB 二进制素材）和 `.gitignore`/`.github/` 等 VCS 元数据。后者尤其重要：TagLib 自己的 `.gitignore` 里有一条 `.*`，原样留着会在本仓库里继续生效，把 `third_party/taglib` 下的点文件全部悄悄忽略掉。
+- **开关全部用普通变量而不是 `CACHE ... FORCE`**。根 `CMakeLists.txt` 要求 CMake ≥ 3.24，`CMP0077` 为 NEW，于是 `option()` 会让位于已存在的同名普通变量——这样 `BUILD_SHARED_LIBS`/`WITH_ZLIB`/`BUILD_BINDINGS` 这些开关只在 TagLib 那棵子树里生效，不会把用户命令行上设的 cache 值改掉。`BUILD_TESTING` 要额外在 `add_subdirectory` 之后 `unset()` 还原——根目录的 `include(CTest)` 把它置成了 ON，不遮住的话 TagLib 会去找 CppUnit 然后 `message(WARNING)`。
+- **头文件布局要自己铺一遍**。`tag` 这个 target 只声明了 `INSTALL_INTERFACE` 的头文件路径，而源码树里头文件是按 `toolkit/`、`mpeg/`、`ogg/` 分散放的，走 `add_subdirectory` 引进来谁都 include 不到。`core/CMakeLists.txt` 照它自己的 `PUBLIC_HEADER` 清单，把公开头文件复制成「安装后」的扁平布局 `<binary>/taglib_include/taglib/*.h`，于是 `#include <taglib/tstring.h>` 照常可用，将来换成系统装的 TagLib 或 `find_package` 时 `meta/` 一行都不用改。这条 include 路径必须包在 `$<BUILD_INTERFACE:...>` 里——`tag` 是个会被 `install(EXPORT)` 导出的 target，直接塞构建目录路径会让 generate 阶段直接失败。
 
 两者都不用 FetchContent 在构建时联网拉取，理由一致：**构建环境可能没有网络**（尤其是未来做 CI 或离线打包时），核心的大依赖固定 vendor 进仓库比运行时下载更可靠。`nlohmann_json`、`spdlog`、`Catch2` 相对小且接口稳定，继续用 FetchContent 按 tag 固定版本即可。
 
-> **版本记录文件不要叫 `VERSION`。** `core/third_party/sqlite/` 在 include path 上，而 Windows 文件系统大小写不敏感，一个叫 `VERSION` 的文本文件会被 `#include <version>`（C++20 标准头，`<nlohmann/json.hpp>` 间接包含）抢先命中，导致 `too many decimal points in number` 这种看不出所以然的编译错误。本仓库统一用 `SQLITE_VERSION.txt` 这类带后缀的名字。
+curl 的快照（release tarball 天生不带 VCS 元数据，省掉 TagLib 那个 `.gitignore` 坑）裁掉 `tests/`、`docs/`、`projects/` 和 Autotools 全家（`configure*` / `Makefile*` / `m4/` 等，只走 CMake），`docs/` 留一个空壳 `CMakeLists.txt`——根 CMakeLists 在**装了 Perl 的机器上**（Git 自带）会无条件 `add_subdirectory(docs)`，目录整个没了 configure 就失败。构建侧五条踩出来的规则：
+
+- **别名是 `CURL::libcurl` 不是 `curl::libcurl`**。curl 的根 `project()` 写的是大写 `CURL`，`lib/CMakeLists.txt` 里 `add_library(${PROJECT_NAME}::${LIB_NAME} ALIAS ...)` 照抄了它；小写拼法 generate 阶段直接报 target not found。
+- **`PICKY_COMPILER` 必须关**。curl 8.23 的警告清单按最新 GCC 写，`-Wleading-whitespace=spaces` 等三个开关 GCC 15 还不认识，`gcc` 对不认识的 `-W` 选项是**硬错误**。第三方代码的警告政策也不该和我们的绑在一起。
+- **`CURL_USE_LIBPSL` 必须显式关**。它默认 ON 且"找不到 libpsl"是 **FATAL** 而不是降级——这台机器没装，configure 直接断。
+- **静态链的消费方需要 `CURL_STATICLIB`**。curl 的 static target 只给自己的编译单元加这个定义；不传给使用方的话 `curl.h` 里的函数声明全带 dllimport，MinGW 上链接满屏 undefined reference。`core/CMakeLists.txt` 给 `libcurl_static` 补了一条 `INTERFACE` 定义。
+- 协议只留 HTTP(S)（`CURL_DISABLE_FTP/LDAP/TELNET/DICT/FILE/SMTP/POP3/IMAP/MQTT/RTSP/TFTP/GOPHER`），可选外部依赖（zlib/brotli/zstd/libidn2/libssh2/libpsl）一概不捡；Windows 上 TLS 走 **Schannel**（`CURL_USE_SCHANNEL`）——证书在系统库里，不拖 OpenSSL、不随包分发 CA bundle。非 Windows 平台留 curl 自己的默认探测（有 OpenSSL 就用，没有就无 TLS），Android 那一支等 §18.5 真接上时再定。
+
+stb 那边有两个坑：**`stb_image_resize2.h` 已经从 stb 主仓库拆到 `nothings/stb_image_resize` 了**（主仓库里只剩 `deprecated/` 下的旧副本），照着主仓库的路径抓会 404 或抓到过期版本；另外三个头文件是**单头文件库**，`*_IMPLEMENTATION` 必须恰好在一个翻译单元里定义，我们把它放在 `third_party/stb/stb_impl.cpp` 并编成独立的 `stb` target——核心自己的源码将来要开 `-Wall -Wextra`，六十多万行第三方代码的警告不该混进来。`stb_impl.cpp` 里只开 JPEG/PNG/BMP/GIF 四个解码器，理由见 §14.5 的安全边界。
+
+> **版本记录文件不要叫 `VERSION`。** `core/third_party/sqlite/` 和 `core/third_party/stb/` 都在 include path 上，而 Windows 文件系统大小写不敏感，一个叫 `VERSION` 的文本文件会被 `#include <version>`（C++20 标准头，`<nlohmann/json.hpp>` 间接包含）抢先命中，导致 `too many decimal points in number` 这种看不出所以然的编译错误。本仓库统一用 `SQLITE_VERSION.txt` / `STB_VERSION.txt` 这类带后缀的名字。`taglib/` 不在 include path 上（它的头文件被复制到了 `<binary>/taglib_include/`），所以那一个可以叫 `VERSION`。
 
 ### 16.6 可选依赖的降级策略
 
-TagLib（§14.4 标签读写）与 libcurl（§14.6 下载）在对应模块开工前不是必需的。`core/CMakeLists.txt` 对两者都做了「有就链上、没有就定义宏并继续」的处理：
+TagLib（§14.4 标签读写）和 libcurl（§14.6 下载）都已 vendor。`core/CMakeLists.txt` 对两者都做了「vendored 源码在就链上、不在就（libcurl 再看一眼系统装的）定义宏并继续」的处理：
 
-| 依赖 | 缺失时 | 宏 |
-|---|---|---|
-| TagLib | configure 阶段打印提示，跳过 | `YINXIA_NO_TAGLIB` |
-| libcurl | 同上 | `YINXIA_NO_CURL` |
+| 依赖 | 缺失时 | 宏 | 现状 |
+|---|---|---|---|
+| TagLib | configure 阶段打印提示，跳过 | `YINXIA_NO_TAGLIB` | 已 vendor，正常路径下不会触发 |
+| libcurl | 同上（先找 vendored，再 `find_package`） | `YINXIA_NO_CURL` | 已 vendor（8.23.0，§16.5），正常路径下不会触发 |
 
-这样骨架在依赖齐备之前也能编译、能跑测试；`meta/`、`download/` 的实现落地时把依赖补齐即可自动生效。实现这两个模块的人需要用上述宏把代码包起来，或者在补齐依赖后把降级分支一并删掉。
+这样骨架在依赖齐备之前也能编译、能跑测试。**TagLib 的降级分支即便在 vendor 之后也保留着**：`tag_reader.h` 对外只暴露内部的 `RawTags`，`YINXIA_NO_TAGLIB` 下 `readTags` 恒返回 `nullopt`、`tagReadingAvailable()` 返回 false，整条扫描链路退化成"文件名兜底"而不是报错——这让"拿到仓库但不想编 3MB 第三方源码"的人仍然能跑起核心。写回那一侧同理：`tagWritingAvailable()` 返回 false，`writeTags()` 恒返回 `Unsupported`（**不是 `Failed`**），于是下载链路照常走完，只是落盘的文件保持服务器给的原样。`cover_extractor` 同理：`extractEmbedded()` 退化成恒 `nullopt`，但**同目录找图那一半照常工作**（列目录找 `cover.*` 根本不需要 TagLib），于是降级构建里封面功能是"只少了内嵌图"而不是整个没有。测试也跟着分叉（`test_tag_reader.cpp` / `test_tag_writer.cpp` / `test_cover_extractor.cpp` 用 `#ifndef YINXIA_NO_TAGLIB` 把真标签用例圈起来）。
+
+`YINXIA_NO_CURL` 走的是同一套路数，但降级的位置更靠外一层：`http_client.h` 只暴露一个 `HttpClient` 接口和一个工厂 `makeCurlHttpClient()`，缺 libcurl 时工厂返回 `nullptr`，`hasHttpSupport()` 返回 false。`DownloadManager` 拿到 `nullptr` 之后**照常受理入队和增删改查**，只是每个任务一开跑就以 `unsupported` 失败并发一条 `download.error`——比让 `download.enqueue` 直接报错好：下载列表里仍然看得见这首歌和失败原因，而不是一个没有上下文的弹窗。`download.configure` 的返回里带 `httpAvailable`，设置页据此把在线曲源整块灰掉。
+
+因为传输层是个可注入的接口，`[download]` 里走 `fake_http.h` 的那些用例在两种构建下都跑——和 libcurl 在不在无关。真 libcurl 那一侧原先零覆盖，vendor 之后按"新代码"补上了：`test_http_client.cpp` 在测试进程里起本地 HTTP 服务器（§14.6），7 条真链路用例只在链上 libcurl 的构建里跑，降级构建里换成 1 条"工厂返回 nullptr + `hasHttpSupport()` 为 false"。
+
+降级分支写完就没人跑 = 迟早烂掉，所以 `core/CMakeLists.txt` 上有 `YINXIA_WITH_TAGLIB` / `YINXIA_WITH_CURL` 两个开关专门用来验证它们：
+
+```bash
+cmake -S . -B build-notaglib -G Ninja -DYINXIA_WITH_TAGLIB=OFF
+cmake --build build-notaglib && ctest --test-dir build-notaglib
+cmake -S . -B build-nocurl -G Ninja -DYINXIA_WITH_CURL=OFF
+cmake --build build-nocurl && ctest --test-dir build-nocurl
+```
+
+2026-11-29 实测：`build-notaglib` 455/455 全绿（比完整构建的 491 少 36 条，正是被 `#ifndef` 圈掉的那些：`meta/tag_reader` 9 条真标签用例 + `cover/` 6 条内嵌封面用例 + 接进扫描链路后新增的 2 条内嵌封面用例（`test_parse_pool.cpp` / `test_ffi_cover.cpp` 各 1 条）+ `meta/tag_writer` 10 条（12 条里有 2 条两边都跑：降级分支本身，以及"文件不存在时不抛异常"）+ `test_download_manager.cpp` 里验标签写回的 6 条（7 条真分支用例换成降级构建里的 1 条"没有 TagLib 也照样下完，只是没标签"）+ `test_paths.cpp` 里"TagLib 经长路径读写标签"的 1 条。`encoding_fix` 的 12 条、`cover_cache` 的 13 条、同目录找图那几条都不在 `#ifndef` 里面——它们只吃字节，跟 TagLib 在不在无关——所以两边都跑。`[transcode]` 的 124 条也全在，它只调外部 ffmpeg 进程，跟 TagLib 无关。`[download]` 的其余用例同样全在：那组用例走的是注入的假 HTTP，而落盘后的"写标签 + 入库"两步在降级构建里分别变成空操作和空标签，断言盯的是 `sourceId`/`remoteId` 有没有跟着曲目走，不依赖标签内容。`[http]` 的 7 条也全在——那个构建里 curl 是链着的。**降级构建里封面功能只瘸一半**：内嵌图取不出来、也写不进去，同目录的 `cover.*` 照样找得到、照样进缓存、`cover.get` 照样返回路径）。`build-nocurl` 483/483 全绿（少 6 条：真 libcurl 的 7 条换成 1 条 nullptr 用例；"without an http client…"那条改成显式 `setHttpClient(nullptr)`，两种构建下都验的是 manager 的同一分支）。改动 `meta/`、`cover/` 或 `download/` 之后应当顺手跑一次。`build-*/` 已经在 `.gitignore` 里，开第三个构建目录不会弄脏 `git status`。
 
 ### 16.7 已验证的构建命令
 
@@ -1354,11 +1663,12 @@ ctest --test-dir build --output-on-failure
 
 产物：`build/core/libyinxia_core.dll`（Flutter FFI 加载的目标）、`build/core/libyinxia_core_static.a`、`build/cli/yinxia-convert.exe`。
 
-两个踩过的坑，换平台/换工具链时仍可能遇到：
+四个踩过的坑，换平台/换工具链时仍可能遇到：
 
 1. **根 `project()` 必须声明 `LANGUAGES C CXX`**。核心自身全是 C++，但 vendored 的 `sqlite3.c` 是 C；只写 `CXX` 会在 generate 阶段报 `CMake can not determine linker language for target: sqlite3`。
 2. **MinGW 下 `catch_discover_tests` 需要 `DL_PATHS`**。它在构建期要运行一次测试 exe 来枚举用例，而该 exe 依赖编译器目录下的 `libstdc++-6.dll` 等运行时库；拿不到会以 `0xc0000139` 失败。把 `${CMAKE_CXX_COMPILER}` 所在目录传给 `DL_PATHS` 即可，该参数同时作用于枚举期和 `ctest` 运行期。
 3. **`enable_testing()` / `include(CTest)` 必须在根 `CMakeLists.txt` 调用**，只在 `core/tests/` 里调用会导致 `ctest` 在顶层构建目录报 `No tests were found!!!`。
+4. **`TEST_CASE` 名字必须是 ASCII**，不能用中文。`catch_discover_tests` 在构建期要跑一次测试 exe 把用例名抓出来再生成 ctest 过滤条件，这一步在 Windows/MinGW 下经过非 UTF-8 的控制台代码页往返，中文名会被转成乱码；二进制里的真实名字和生成的过滤条件对不上，表现为「单独跑测试 exe 一切正常，但 `ctest` 报 `No tests ran`」。中文可以照常用在 `SECTION`/注释里，只是 `TEST_CASE` 的第一个参数（名字）要避开非 ASCII 字符。
 
 ---
 
@@ -1477,6 +1787,7 @@ Android Scoped Storage 下第三方音乐文件分两类来源，都不一定能
 | `util/file_accessor.h` | 定义接口 `IFileAccessor`（open/size/析构），两个实现：`PosixFileAccessor`（桌面端默认，按路径 fopen）与 `FdFileAccessor`（Android 默认，基于已打开的 fd，dup() 一份避免被上层意外关闭） |
 | `scan/walker.cpp` | 桌面路径走 Posix 递归枚举；Android 不自己 walk 目录，而是接收 Dart/Kotlin 枚举好的清单（见 18.4 的 `library.scanManifest`） |
 | `meta/tag_reader.cpp` | 给 TagLib 自定义一个基于 `IFileAccessor` 的 IOStream 实现，替代其默认按路径打开的 FileStream |
+| `meta/tag_writer.cpp` | **不用改**：写回只发生在下载落盘之后（§6.5），而下载目录是 App 自己选的、有真实路径的目录，不经 SAF。真要支持"编辑 SAF 里某首歌的标签"才需要可写的 accessor（TagLib 的 IOStream 要同时实现 insert/removeBlock），那是另一个功能，不在 §18 范围里 |
 | `cover/cover_extractor.cpp` | 同理，通过 accessor 读字节流 |
 
 ### 18.4 Dart/Kotlin 平台通道骨架
@@ -1488,6 +1799,14 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 ### 18.5 Gradle 侧骨架要点
 
 `app/android/app/build.gradle.kts` 中：`applicationId` 设为 `com.yinxia.app`；`externalNativeBuild.cmake.path` 指向 `../../../core/CMakeLists.txt`（与 §16.2 的核心 CMake 脚本共用，不为 Android 单独维护一份）；`ndk.abiFilters` 覆盖 `arm64-v8a` / `armeabi-v7a` / `x86_64`；`minSdk` 的具体数值待开发到这一步时按 media_kit 与 FFI 插件的最低要求查官方文档回填，本节不猜测。
+
+> 落地（2026-11-29，`app/android/app/build.gradle`）。本机的 Flutter 3.10.6 模板生成的是 **Groovy** 的 `build.gradle` 而不是 `.kts`（上面那段按新模板写的；等 Flutter 升级重新生成骨架时如果要换成 kts，把这几块搬过去即可）。实际写入的几条，以及模板没写、实现时补上的规矩：
+>
+> - `applicationId` 改成 `com.yinxia.app`，但 **`namespace` 保持 `com.yinxia.yinxia` 不动**：Manifest 里 `.MainActivity` 按相对名解析，Kotlin 源码也在那个包下，两者动了就崩；applicationId 与 namespace 本来就允许不同。
+> - `externalNativeBuild` 的 cmake `arguments` 传了三个开关：`-DYINXIA_BUILD_TESTS=OFF`（Catch2 走 FetchContent，gradle 构建不该依赖网络）、`-DYINXIA_BUILD_CLI=OFF`（FR-3.11：转码只在 PC）、`-DYINXIA_WITH_CURL=OFF`（**Android 的 curl TLS 后端未定**——Schannel 是 Windows 专属，定了再开；在那之前 Android 构建里下载走 §16.6 的降级分支，`download.configure` 的 `httpAvailable` 会让 UI 提前知道）。
+> - `minSdkVersion` 暂时跟 `flutter.minSdkVersion` 走，接 media_kit 时按其官方最低要求回填（上面"不猜测"的立场不变，这里只是先给个能跑的默认值）。
+> - 已知限制：nlohmann_json / spdlog 仍是 FetchContent，**首次 gradle 构建需要网络**；后续如果要严格离线构建，把它们 vendor 进 `core/third_party/`（同 sqlite/taglib/curl 的待遇）即可，`core/CMakeLists.txt` 已经预留了这条路。
+> - 这一步**没在本机验证过**（机器上没有 Android SDK/NDK），语法按 AGP 的 Groovy DSL 标准写法落的；第一次真跑 `flutter build apk` 时若有小毛病，改的是构建脚本的边角，不动架构。
 
 ### 18.6 权限清单
 
