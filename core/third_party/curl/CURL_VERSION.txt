@@ -1,0 +1,4 @@
+libcurl 8.23.0 vendored
+上游: https://curl.se/download/curl-8.23.0.tar.xz (release tarball, 不含 VCS 元数据)
+裁剪: 删掉 tests/ docs/ projects/ 与 Autotools 那套(configure*/Makefile* 等)——只走 CMake;
+      构建开关见 core/CMakeLists.txt 的 vendored curl 段(Schannel TLS, HTTP 相关协议)

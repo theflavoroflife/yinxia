@@ -1,0 +1,11 @@
+taglib v2.3.2 (deadc2990767dfbda0701e0ab35fdeea653db08f)
+3rdparty/utfcpp (2d8e20b22dcb3e9b3c4f52103182ebda949c6089)
+
+来源：https://github.com/taglib/taglib
+按 design.md §16.5 以源码快照形式 vendor（已去掉 .git），不用 FetchContent 联网拉取。
+许可：LGPLv2.1 / MPL-1.1 双许可，取 MPL 分支以允许静态链接进闭源二进制（§16.5）。
+
+快照裁剪（升级时照样处理，保证结果可复现）：
+- 删掉 tests/：3MB 的二进制测试素材，我们把 BUILD_TESTING 关了，一次都不会编。
+- 删掉 .git/、.gitignore、.github/、.astylerc、.editorconfig：上游那份 .gitignore 里有
+  一条 `.*`，留着会让它在本仓库里接着生效，把 third_party/taglib 下的点文件全部忽略掉。

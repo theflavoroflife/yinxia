@@ -1,0 +1,35 @@
+stb 单头文件库（公有领域 / MIT 双许可，二选一）。
+
+| 文件 | 版本 | 上游 | 快照 commit |
+|---|---|---|---|
+| `stb_image.h` | v2.34 | https://github.com/nothings/stb | `6b5799bae8a1fe3792691ef4b72ae26434c3e799` |
+| `stb_image_write.h` | v1.19 | 同上 | 同上 |
+| `stb_image_resize2.h` | v2.51 | https://github.com/nothings/stb_image_resize | `a4f303e34a92d1410d510cbe85a1781ce4b8c9fd` |
+
+注意 `stb_image_resize2.h` **已经从 stb 主仓库拆出去了**（主仓库里只剩 `deprecated/`
+下的旧副本），升级时别照着主仓库的路径抓。
+
+## 升级方法
+
+```bash
+curl -sSL -o core/third_party/stb/stb_image.h \
+  https://raw.githubusercontent.com/nothings/stb/master/stb_image.h
+curl -sSL -o core/third_party/stb/stb_image_write.h \
+  https://raw.githubusercontent.com/nothings/stb/master/stb_image_write.h
+curl -sSL -o core/third_party/stb/stb_image_resize2.h \
+  https://raw.githubusercontent.com/nothings/stb_image_resize/master/stb_image_resize2.h
+```
+
+抓完把上表的版本号和 commit 一起更新。三个文件都是**原样**拷贝，没有任何本地修改——
+有修改的话必须在这里列清楚，否则下次升级会被静默覆盖掉。
+
+## 安全提示
+
+stb 的 README 自己写着：安全相关的 bug 在公开 issue 里讨论，修复可能要等很久；
+不能接受这个风险的项目不要用。我们喂给 `stb_image` 的正是**不可信输入**——用户音乐
+文件里的内嵌图、同目录随便一张图片。缓解措施有两条，都在 `cover/` 里：
+
+1. `cover_extractor` 先按魔数判格式，认不出来的根本不交给解码器；
+2. `kMaxCoverBytes`（32MB）和解码后的像素上限一起挡住"解压炸弹"式的图。
+
+真出了远程利用级别的洞，影响面也限于"用户自己往音乐库里放了恶意文件"，不是网络面。
