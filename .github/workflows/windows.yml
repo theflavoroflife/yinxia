@@ -122,16 +122,35 @@ jobs:
           if (-not (Test-Path $exe)) { throw '安装后找不到 yinxia.exe' }
           if (-not (Test-Path (Join-Path $target 'data\flutter_assets'))) { throw 'flutter data 没进安装目录' }
 
-          $p = Start-Process -PassThru -FilePath $exe
+          # 子进程的 stdout/stderr 落文件：runner 是非交互会话，Flutter 起不来
+          # 只能从这两份里看（引擎日志全在 stderr）。
+          $out = "$env:TEMP\yinxia-smoke-out.txt"
+          $err = "$env:TEMP\yinxia-smoke-err.txt"
+          $p = Start-Process -PassThru -FilePath $exe -WorkingDirectory $target `
+            -RedirectStandardOutput $out -RedirectStandardError $err
           Start-Sleep -Seconds 10
-          if ($p.HasExited) { throw "启动后立刻退出：$($p.ExitCode)" }
+          if ($p.HasExited) {
+            "--- stderr ---"; Get-Content $err -ErrorAction SilentlyContinue
+            throw "启动后立刻退出：$($p.ExitCode)"
+          }
           # §8.1：日志在 <dataDir>\logs\yinxia.log，dataDir 是 %APPDATA%\Yinxia。
           # 别写成 %APPDATA%\Yinxia\yinxia.log——2026-11-30 第二次跑 CI 就是
           # 路径少一层 logs\，进程明明活着却报「核心日志没写出」。
-          $log = "$env:APPDATA\Yinxia\logs\yinxia.log"
+          $dataDir = "$env:APPDATA\Yinxia"
+          $log = Join-Path $dataDir 'logs\yinxia.log'
           $deadline = (Get-Date).AddSeconds(20)
           while ((-not (Test-Path $log)) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
-          if (-not (Test-Path $log)) { throw "核心日志没写出：$log" }
+          if (-not (Test-Path $log)) {
+            # 把现场抖出来：数据目录在不在（不在 = Dart main 根本没跑，方向找
+            # 引擎/会话；在 = 只是日志没写出来，方向找核心的 logDir）。
+            "dataDir=$dataDir exists=$(Test-Path $dataDir)"
+            "step session=$([System.Diagnostics.Process]::GetCurrentProcess().SessionId) alive=$(-not $p.HasExited)"
+            try { "child session=$($p.SessionId) window=[$($p.MainWindowTitle)]" } catch { "child session 取不到：$_" }
+            Get-ChildItem $dataDir -Recurse -Force -ErrorAction SilentlyContinue | Select-Object FullName, Length
+            "--- stdout ---"; Get-Content $out -ErrorAction SilentlyContinue
+            "--- stderr ---"; Get-Content $err -ErrorAction SilentlyContinue
+            throw "核心日志没写出：$log"
+          }
           Get-Content $log -Tail 5
           Stop-Process -Id $p.Id -Force
           Start-Sleep -Seconds 2
