@@ -1,0 +1,10 @@
+Mbed TLS 3.6.8 (LTS) vendored
+上游: https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+     (release tarball，生成文件已在包里，构建不需要 Python/Perl)
+裁剪: 只留 include/（mbedtls/ psa/）、library/*.c *.h、LICENSE。
+      上游的 CMake / framework / tests / programs / docs / 3rdparty 全删——
+      我们只在 Android 上用它给 libcurl 当 TLS 后端（Windows 走 Schannel），
+      target 在 core/CMakeLists.txt 里自己声明（yx_mbedtls），默认配置之外
+      只加了 yx_mbedtls_config.h 里那几行（线程安全）。
+      默认配置不开 everest / p256-m，所以 3rdparty/ 用不到。
+升级: 下新的 3.6.x tarball，照上面重做一遍快照；yx_mbedtls_config.h 不动。

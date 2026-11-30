@@ -162,6 +162,37 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
     # 随包分发 CA bundle（§16.6 的降级测试机没装任何 SSL 开发库也照常可用）。
     set(CURL_USE_SCHANNEL ON)
     set(CURL_USE_OPENSSL OFF)
+  elseif(ANDROID)
+    # Android（§18.9）：NDK 里没有能链的 TLS 库（系统的 BoringSSL 不对 App
+    # 公开），vendored Mbed TLS 3.6 LTS 编成静态库给 curl 当后端。证书用
+    # 系统的 CA 目录，运行时在 http_client.cpp 里按 CURLOPT_CAPATH 指过去。
+    # 只取 library/*.c 自己声明 target，不走它上游那套 CMake（要 framework/
+    # 子模块和 Python）。
+    file(GLOB _yx_mbedtls_sources CONFIGURE_DEPENDS
+         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library/*.c)
+    add_library(yx_mbedtls STATIC ${_yx_mbedtls_sources})
+    target_include_directories(yx_mbedtls
+      PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+              ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls
+      PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library)
+    # PUBLIC：配置决定结构体布局，curl 那边必须看到同一份（线程支持）。
+    target_compile_definitions(yx_mbedtls PUBLIC
+      "MBEDTLS_USER_CONFIG_FILE=\"yx_mbedtls_config.h\"")
+    set_property(TARGET yx_mbedtls PROPERTY POSITION_INDEPENDENT_CODE ON)
+    set(CURL_USE_MBEDTLS ON)
+    set(CURL_USE_OPENSSL OFF)
+    # curl 的 FindMbedTLS：四个变量预先给定就不去搜，库名直接写 target 名。
+    set(MBEDTLS_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+        CACHE PATH "vendored Mbed TLS" FORCE)
+    set(MBEDTLS_LIBRARY yx_mbedtls CACHE STRING "vendored Mbed TLS" FORCE)
+    set(MBEDX509_LIBRARY yx_mbedtls CACHE STRING "vendored Mbed TLS" FORCE)
+    set(MBEDCRYPTO_LIBRARY yx_mbedtls CACHE STRING "vendored Mbed TLS" FORCE)
+    # 它随后会拿 CURL::mbedtls 去 try_compile 探 DES（只给 NTLM 用），项目内
+    # 的 target 进不了 try_compile。我们不要 NTLM，直接预填「没有」。
+    set(HAVE_MBEDTLS_DES_CRYPT_ECB 0)
+    # CURL_CA_BUNDLE / CURL_CA_PATH 别碰：交叉编译时 curl 本来就不探测，
+    # 留空正好（运行时指 CAPATH，见上）。设成普通变量 none 反而会被当成
+    # 文件名编进去（CMP0126 NEW 下它挺过了 curl 的 unset CACHE，踩过）。
   endif()
   add_subdirectory(third_party/curl EXCLUDE_FROM_ALL)
   unset(BUILD_TESTING)

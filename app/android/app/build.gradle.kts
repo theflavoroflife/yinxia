@@ -30,14 +30,14 @@ android {
         // 产物 libyinxia_core.so 由 externalNativeBuild 打进 APK。
         //  · TESTS 关——Catch2 走 FetchContent，测试二进制也进不了 APK；
         //  · CLI 关——yinxia-convert 不随 Android 分发（FR-3.11）；
-        //  · CURL 关——Android 的 TLS 后端未定（Schannel 是 Windows 的），
-        //    在那之前下载/在线曲源走 §16.6 的降级分支。
+        //  · CURL 开——TLS 后端是 vendored Mbed TLS（§18.9，Windows 才是
+        //    Schannel），下载/在线曲源和桌面同一套。
         externalNativeBuild {
             cmake {
                 arguments += listOf(
                     "-DYINXIA_BUILD_TESTS=OFF",
                     "-DYINXIA_BUILD_CLI=OFF",
-                    "-DYINXIA_WITH_CURL=OFF",
+                    "-DYINXIA_WITH_CURL=ON",
                 )
             }
         }

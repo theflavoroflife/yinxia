@@ -8,6 +8,11 @@
 #include <curl/curl.h>
 
 #include <mutex>
+
+#ifdef __ANDROID__
+#include <filesystem>
+#include <system_error>
+#endif
 #endif
 
 namespace yinxia::download {
@@ -22,6 +27,24 @@ void ensureGlobalInit() {
   static std::once_flag once;
   std::call_once(once, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
 }
+
+#ifdef __ANDROID__
+// Android 没有 CA bundle 文件，系统信任的根证书是一个目录、一证一文件
+// （OpenSSL 的 <hash>.0 命名，Mbed TLS 的 parse_path 照样认）。14 起可随
+// Conscrypt 模块更新的那份在 /apex 下，旧系统只有 /system 那份（design.md
+// §18.9）。用户自己装的证书不认——和大多数 App 的默认行为一致。
+const char* androidCaPath() {
+  static const std::string path = [] {
+    for (const char* dir : {"/apex/com.android.conscrypt/cacerts",
+                            "/system/etc/security/cacerts"}) {
+      std::error_code ec;
+      if (std::filesystem::is_directory(dir, ec)) return std::string(dir);
+    }
+    return std::string();
+  }();
+  return path.empty() ? nullptr : path.c_str();
+}
+#endif
 
 // 一次 fetch 的可变状态，挂在 write 回调的 userdata 上。
 struct Transfer {
@@ -117,6 +140,9 @@ class CurlHttpClient final : public HttpClient {
     // 多线程里必须关信号：curl 默认用 SIGALRM 做 DNS 超时，在工作线程上触发
     // 会把信号送到任意线程，表现是进程莫名其妙地挂掉。
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+#ifdef __ANDROID__
+    if (const char* ca = androidCaPath()) curl_easy_setopt(curl, CURLOPT_CAPATH, ca);
+#endif
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS,
                      static_cast<long>(request.connectTimeoutMs));
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT,
