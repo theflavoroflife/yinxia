@@ -36,8 +36,7 @@ class _FoldersPageState extends ConsumerState<FoldersPage> {
           );
         }
         // 只有一个 root 就不用让用户选了。
-        final rootId = (_rootId != null &&
-                list.any((r) => r.id == _rootId))
+        final rootId = (_rootId != null && list.any((r) => r.id == _rootId))
             ? _rootId!
             : list.first.id;
         final tree = ref.watch(foldersProvider(rootId));
@@ -46,7 +45,9 @@ class _FoldersPageState extends ConsumerState<FoldersPage> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: _RootSelector(roots: list, selected: rootId,
+              child: _RootSelector(
+                  roots: list,
+                  selected: rootId,
                   onSelect: (id) => setState(() => _rootId = id)),
             ),
             Expanded(
@@ -68,7 +69,8 @@ class _FoldersPageState extends ConsumerState<FoldersPage> {
 }
 
 class _RootSelector extends StatelessWidget {
-  const _RootSelector({required this.roots, required this.selected, required this.onSelect});
+  const _RootSelector(
+      {required this.roots, required this.selected, required this.onSelect});
 
   final List<LibraryRoot> roots;
   final String selected;
@@ -105,16 +107,16 @@ class _FolderTreeView extends StatelessWidget {
   Widget build(BuildContext context) {
     if (root.children.isEmpty) {
       return const Center(
-        child: Text('这个目录下没有子目录',
-            style: TextStyle(color: YxColors.textSecondary)),
+        child:
+            Text('这个目录下没有子目录', style: TextStyle(color: YxColors.textSecondary)),
       );
     }
     return ListView.builder(
       // 顶层不用缩进，子层由 _FolderNode 自己逐级加。
       padding: const EdgeInsets.only(bottom: 24),
       itemCount: root.children.length,
-      itemBuilder: (context, i) => _FolderNode(
-          node: root.children[i], depth: 0, rootPath: rootPath),
+      itemBuilder: (context, i) =>
+          _FolderNode(node: root.children[i], depth: 0, rootPath: rootPath),
     );
   }
 }
@@ -182,15 +184,16 @@ class _FolderNodeState extends State<_FolderNode> {
                       ?.copyWith(color: YxColors.textSecondary),
                 ),
                 // §6.6 的目录入口：整目录递归转码（含子目录）。
-                IconButton(
-                  icon: const Icon(Icons.output, size: 18),
-                  tooltip: '转换这个文件夹…',
-                  onPressed: () => showTranscodeDialog(
-                    context,
-                    inputs: ['${widget.rootPath}/${widget.node.path}'],
-                    title: widget.node.name,
+                if (transcodeAvailable)
+                  IconButton(
+                    icon: const Icon(Icons.output, size: 18),
+                    tooltip: '转换这个文件夹…',
+                    onPressed: () => showTranscodeDialog(
+                      context,
+                      inputs: ['${widget.rootPath}/${widget.node.path}'],
+                      title: widget.node.name,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -198,7 +201,9 @@ class _FolderNodeState extends State<_FolderNode> {
         if (_expanded)
           for (final child in widget.node.children)
             _FolderNode(
-                node: child, depth: widget.depth + 1, rootPath: widget.rootPath),
+                node: child,
+                depth: widget.depth + 1,
+                rootPath: widget.rootPath),
       ],
     );
   }

@@ -43,11 +43,12 @@ class AlbumDetailPage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(album.album.isEmpty ? '未知专辑' : album.album),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.output),
-            tooltip: '转换格式…',
-            onPressed: transcodeAll,
-          ),
+          if (transcodeAvailable)
+            IconButton(
+              icon: const Icon(Icons.output),
+              tooltip: '转换格式…',
+              onPressed: transcodeAll,
+            ),
         ],
       ),
       body: AsyncSectionView(

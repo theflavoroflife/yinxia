@@ -141,5 +141,25 @@ void main() {
 
       await f.finishInBody();
     });
+
+    testWidgets('手机竖屏：专辑网格卡片不溢出（之前溢出 67px）', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400); // 400×800 逻辑
+      addTearDown(tester.view.reset);
+      final f = await scannedFixture(tester);
+      await pumpShell(tester, f);
+
+      await tester.tap(find.text('专辑'));
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 200),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 1),
+      );
+      // RenderFlex 溢出会作为 FlutterError 让用例直接失败；这里再确认
+      // 卡片真的画出来了（不是空网格侥幸过关）。
+      expect(find.textContaining('2 首'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await f.finishInBody();
+    });
   });
 }

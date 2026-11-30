@@ -6,6 +6,8 @@
 // 注意：config.json 的 AppConfig 是**可变对象**，appConfigProvider 是值
 // provider——改它不会触发任何重建。所以下面这几张卡都是 StatefulWidget：
 // 改完 setState 自刷，持久化（save）顺带做掉。
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,6 +22,7 @@ import '../../../platform/desktop_host.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import '../transcode/transcode_dialog.dart' show transcodeAvailable;
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -40,8 +43,7 @@ class SettingsPage extends ConsumerWidget {
                 onRetry: () => ref.invalidate(libraryRootsProvider),
                 data: (context) => Column(
                   children: [
-                    for (final root in roots.requireValue)
-                      _RootRow(root: root),
+                    for (final root in roots.requireValue) _RootRow(root: root),
                     if (roots.requireValue.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(16),
@@ -76,12 +78,17 @@ class SettingsPage extends ConsumerWidget {
         const _SectionTitle('音质档位'),
         const _QualityTierCard(),
         const SizedBox(height: 24),
-        const _SectionTitle('转码'),
-        const _TranscodeCard(),
-        const SizedBox(height: 24),
-        const _SectionTitle('桌面'),
-        const _DesktopCard(),
-        const SizedBox(height: 24),
+        // 转码只在 PC（FR-3.11）；托盘只有桌面有。手机上整节不出。
+        if (transcodeAvailable) ...[
+          const _SectionTitle('转码'),
+          const _TranscodeCard(),
+          const SizedBox(height: 24),
+        ],
+        if (!Platform.isAndroid && !Platform.isIOS) ...[
+          const _SectionTitle('桌面'),
+          const _DesktopCard(),
+          const SizedBox(height: 24),
+        ],
         const _SectionTitle('日志'),
         const _LogCard(),
         const SizedBox(height: 24),
@@ -186,8 +193,8 @@ class _SourceCard extends ConsumerStatefulWidget {
 }
 
 class _SourceCardState extends ConsumerState<_SourceCard> {
-  late final TextEditingController _clientId = TextEditingController(
-      text: ref.read(appConfigProvider).jamendoClientId);
+  late final TextEditingController _clientId =
+      TextEditingController(text: ref.read(appConfigProvider).jamendoClientId);
 
   @override
   void dispose() {
@@ -304,8 +311,8 @@ class _TranscodeCard extends ConsumerStatefulWidget {
 }
 
 class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
-  late final TextEditingController _ffmpeg = TextEditingController(
-      text: ref.read(appConfigProvider).transcodeFfmpeg);
+  late final TextEditingController _ffmpeg =
+      TextEditingController(text: ref.read(appConfigProvider).transcodeFfmpeg);
 
   @override
   void dispose() {
@@ -381,8 +388,7 @@ class _LogCard extends ConsumerWidget {
           orElse: () => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('运行日志与崩溃记录',
-                  style: Theme.of(context).textTheme.bodyMedium),
+              Text('运行日志与崩溃记录', style: Theme.of(context).textTheme.bodyMedium),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: null,
@@ -411,8 +417,9 @@ class _LogCard extends ConsumerWidget {
         OutlinedButton.icon(
           // 选目录 → exportLogs → SnackBar：和启动崩溃提示（§7.4）共用
           // exportDiagnostics（ui/common/actions.dart）。
-          onPressed:
-              dataDir.isEmpty ? null : () => exportDiagnostics(context, dataDir),
+          onPressed: dataDir.isEmpty
+              ? null
+              : () => exportDiagnostics(context, dataDir),
           icon: const Icon(Icons.save_alt_outlined),
           label: const Text('导出日志…'),
         ),
@@ -442,8 +449,7 @@ class _RootRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return ListTile(
       leading: const Icon(Icons.folder_outlined),
-      title: Text(root.path,
-          maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(root.path, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         root.enabled ? '${root.trackCount} 首' : '已停用 · ${root.trackCount} 首',
         style: const TextStyle(color: YxColors.textSecondary),
@@ -467,7 +473,8 @@ class _RootRow extends ConsumerWidget {
           '删除曲目：连同它下面的 ${root.trackCount} 首一起移除。',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.pop(context), child: const Text('取消')),
           TextButton(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('保留曲目'),

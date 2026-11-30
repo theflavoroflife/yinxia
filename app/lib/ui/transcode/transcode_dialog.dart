@@ -23,6 +23,11 @@ import '../../features/transcode/data/transcode_repository.dart';
 import '../../features/transcode/providers.dart';
 import '../theme/theme.dart';
 
+/// 这个平台有没有转码（FR-3.11：转码只在 PC，Android 构建里也不带
+/// ffmpeg / yinxia-convert）。为 false 时各入口（行菜单、专辑页、文件夹页、
+/// 设置页的转码卡）一律不显示，而不是点了才报错。
+final bool transcodeAvailable = !(Platform.isAndroid || Platform.isIOS);
+
 Future<void> showTranscodeDialog(
   BuildContext context, {
   required List<String> inputs,

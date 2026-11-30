@@ -30,12 +30,15 @@ class AlbumsPage extends ConsumerWidget {
               padding: const EdgeInsets.all(16),
               sliver: SliverGrid(
                 // 160–220px 的自适应：按可用宽度和期望 180px 算列数，
-                // 列宽被 clamp 在这个区间里。
+                // 列宽被 clamp 在这个区间里。格子比宽高（0.78）留出
+                // 封面 ≈ 正方形 + 两行字；封面是 Expanded，字号放大时
+                // 它让出高度而不是把卡片撑爆（之前 1.05 + 正方形封面
+                // 在手机上溢出 67px）。
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 220,
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
-                  childAspectRatio: 1.05,
+                  childAspectRatio: 0.78,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, i) => _AlbumCard(album: page.items[i]),
@@ -65,12 +68,9 @@ class _AlbumCard extends ConsumerWidget {
           builder: (_) => AlbumDetailPage(album: album),
         )),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            AspectRatio(
-              aspectRatio: 1,
-              child: _AlbumCover(coverId: album.coverId),
-            ),
+            Expanded(child: _AlbumCover(coverId: album.coverId)),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
               child: Column(

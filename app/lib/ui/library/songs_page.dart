@@ -453,9 +453,10 @@ class _RowMenu extends ConsumerWidget {
       child: PopupMenuButton<String>(
         icon: const Icon(Icons.more_vert, size: 18),
         tooltip: '更多',
-        itemBuilder: (context) => const [
-          PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
-          PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
+        itemBuilder: (context) => [
+          const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
+          if (transcodeAvailable)
+            const PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
         ],
         onSelected: (action) async {
           if (action == 'playlist') {
