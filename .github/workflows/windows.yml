@@ -1,0 +1,102 @@
+# Windows 构建 + 测试 + 出包（design.md §9.2 落地注的本机步骤原样搬上来）。
+#  · push 到 main / 提 PR：跑全部 C++ / Dart 用例，产出可运行的 Release 包（Artifacts 里下载）；
+#  · 推 v* 标签（git tag v0.1.0 && git push origin v0.1.0）：另外把包打成 zip 挂到 GitHub Release。
+# 工具链和开发机一致：MSYS2 UCRT64 的 GCC 编核心（dll 导入 UCRT，§9.2），Flutter 用 runner 自带的 MSVC。
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# 同一分支连推几次只跑最后一次，省排队。
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write   # 只有打 tag 建 Release 用得到
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 MinGW 工具链（MSYS2 UCRT64）
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            git
+
+      # build/：Debug + 单测，和开发机的 build/ 同一个形态。
+      - name: 核心单测（ctest）
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build -j 4
+          ctest --test-dir build -j 4 --output-on-failure
+
+      # build-release/：打进包的那个 dll（Release、去符号、运行时静态链）。
+      - name: 核心 Release dll
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
+          cmake --build build-release -j 4
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: flutter pub get / analyze
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+
+      # YINXIA_CORE_LIB 显式指到 Debug dll：找不到就直接报错，而不是让端到端
+      # 用例按 coreLibraryAvailable 静默整组跳过。假 ffmpeg（fakebin）按这个
+      # 路径推出来，它是动态链 libstdc++ 的，所以 PATH 要垫上 ucrt64/bin。
+      - name: Dart 用例（flutter test）
+        working-directory: app
+        env:
+          YINXIA_CORE_LIB: ${{ github.workspace }}\build\core\libyinxia_core.dll
+        run: |
+          $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+          flutter test
+
+      - name: flutter build windows --release
+        working-directory: app
+        run: flutter build windows --release
+
+      - name: 上传 Release 包
+        uses: actions/upload-artifact@v4
+        with:
+          name: yinxia-windows-x64
+          path: app/build/windows/x64/runner/Release/
+          if-no-files-found: error
+
+      - name: 打 zip（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          Compress-Archive -Path app/build/windows/x64/runner/Release/* `
+            -DestinationPath yinxia-windows-x64-${{ github.ref_name }}.zip
+
+      - name: 发布 GitHub Release（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: yinxia-windows-x64-${{ github.ref_name }}.zip
