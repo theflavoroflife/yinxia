@@ -341,7 +341,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 移动端（<900px，§7.1）：底部 4 Tab，内容见 _mobileBody()。
     // 窄屏（§7.1）：播放栏（MiniPlayer）压在底部 Tab 上面。
     return _withShortcuts(Scaffold(
-      body: body,
+      // 手机上内容从状态栏下面开始（不然标题压在时间/信号上）；底部由
+      // PlayerBar / NavigationBar 自己处理手势条。
+      body: SafeArea(bottom: false, child: body),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [const PlayerBar(), _mobileNavBar()],

@@ -59,14 +59,17 @@ class _SongsPageState extends ConsumerState<SongsPage> {
       return const _AddFirstFolderView();
     }
 
+    final narrow = MediaQuery.of(context).size.width < songsTableMinWidth;
     return Column(
       children: [
         _SearchBar(
           controller: _search,
           focusNode: ref.watch(searchFocusProvider),
           onChanged: _onSearchChanged,
+          // 窄屏两行式没有列可对齐，表头换成搜索框旁的排序菜单。
+          trailing: narrow ? _SortMenu(sort: query.sort) : null,
         ),
-        _TableHeader(sort: query.sort),
+        if (!narrow) _TableHeader(sort: query.sort),
         if (query.error != null)
           Expanded(
               child: ErrorView(
@@ -91,10 +94,12 @@ class _SearchBar extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.onChanged,
+    this.trailing,
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
+  final Widget? trailing;
 
   /// 壳的 Ctrl+F 聚焦用（ui/common/search_focus.dart）。
   final FocusNode focusNode;
@@ -128,8 +133,54 @@ class _SearchBar extends StatelessWidget {
               ),
             ),
           ),
+          if (trailing != null) ...[const SizedBox(width: 4), trailing!],
         ],
       ),
+    );
+  }
+}
+
+/// 表格（表头 + 一行一档）的最小宽度；更窄用两行式 + 排序菜单。
+const songsTableMinWidth = 720.0;
+
+/// 窄屏的排序：和表头同一套 setSort（同字段再选一次切升降序）。
+class _SortMenu extends ConsumerWidget {
+  const _SortMenu({required this.sort});
+
+  final TrackSort sort;
+
+  static const _labels = {
+    TrackSortField.title: '标题',
+    TrackSortField.artist: '艺术家',
+    TrackSortField.album: '专辑',
+    TrackSortField.durationMs: '时长',
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return PopupMenuButton<TrackSortField>(
+      tooltip: '排序',
+      icon: const Icon(Icons.sort),
+      onSelected: (f) => ref.read(trackQueryProvider.notifier).setSort(f),
+      itemBuilder: (_) => [
+        for (final e in _labels.entries)
+          PopupMenuItem(
+            value: e.key,
+            child: Row(
+              children: [
+                Expanded(child: Text(e.value)),
+                if (sort.field == e.key)
+                  Icon(
+                      sort.descending
+                          ? Icons.arrow_downward
+                          : Icons.arrow_upward,
+                      size: 16,
+                      color: primary),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -227,7 +278,7 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 720;
+    final wide = MediaQuery.of(context).size.width >= songsTableMinWidth;
     return Scrollbar(
       controller: _scroll,
       child: ListView.builder(
@@ -334,7 +385,10 @@ class _TrackTile extends ConsumerWidget {
       dense: true,
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        '${track.displayArtist} · ${formatDuration(track.durationMs)}',
+        // 没标签的歌艺术家是空的：别留个孤零零的「 · 0:20」。
+        [track.displayArtist, formatDuration(track.durationMs)]
+            .where((s) => s.isNotEmpty)
+            .join(' · '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style:

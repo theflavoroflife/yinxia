@@ -108,5 +108,38 @@ void main() {
 
       await f.finishInBody();
     });
+
+    testWidgets('手机竖屏：不出桌面表头，排序走搜索框旁的菜单', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400); // 400×800 逻辑
+      addTearDown(tester.view.reset);
+      final f = await scannedFixture(tester);
+      await pumpShell(tester, f);
+
+      expect(find.text('格式'), findsNothing);
+      expect(find.text('01'), findsOneWidget);
+
+      double topOf(String text) => tester.getTopLeft(find.text(text)).dy;
+      Future<void> sortBy(String label) async {
+        await tester.tap(find.byTooltip('排序'));
+        await tester.pumpAndSettle(
+          const Duration(milliseconds: 100),
+          EnginePhase.sendSemanticsUpdate,
+          const Duration(seconds: 1),
+        );
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle(
+          const Duration(milliseconds: 200),
+          EnginePhase.sendSemanticsUpdate,
+          const Duration(seconds: 1),
+        );
+      }
+
+      await sortBy('标题');
+      expect(topOf('01'), lessThan(topOf('02')));
+      await sortBy('标题');
+      expect(topOf('02'), lessThan(topOf('01')));
+
+      await f.finishInBody();
+    });
   });
 }

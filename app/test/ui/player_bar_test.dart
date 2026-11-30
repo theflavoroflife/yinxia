@@ -168,4 +168,54 @@ void main() {
     // 播放栏还在（MiniPlayer 常驻），标题回退 id 的 'a' 又可见。
     expect(find.text('a'), findsOneWidget);
   });
+
+  group('手机竖屏（<600）的两行式 MiniPlayer', () {
+    void phone(WidgetTester tester) {
+      // 默认 devicePixelRatio 3：1200×2400 物理 = 400×800 逻辑。
+      tester.view.physicalSize = const Size(1200, 2400);
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('标题看得见；只留 ▶ ⏭ 队列，进度是细条不是滑块', (tester) async {
+      phone(tester);
+      final player = playablePlayer();
+      await pumpBar(tester, player);
+      await player.service.playQueue(['a', 'b']);
+      await tester.pump();
+      player.backend.tick(50000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('a'), findsOneWidget);
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(find.byIcon(Icons.skip_next), findsOneWidget);
+      expect(find.byIcon(Icons.queue_music), findsOneWidget);
+      expect(find.byIcon(Icons.skip_previous), findsNothing);
+      expect(find.byType(Slider), findsNothing);
+      final bar = tester.widget<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator));
+      expect(bar.value, closeTo(50000 / 200000, 1e-9));
+
+      await tester.tap(find.byTooltip('下一首'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(player.service.currentId, 'b');
+    });
+
+    testWidgets('点栏进全屏播放页；空闲时点了不动', (tester) async {
+      phone(tester);
+      final player = playablePlayer();
+      await pumpBar(tester, player);
+      await tester.tap(find.text('没有在播的曲目'));
+      await tester.pump();
+      expect(find.byType(PlayerPage), findsNothing);
+
+      await player.service.playQueue(['a']);
+      await tester.pump();
+      await tester.tap(find.text('a'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(PlayerPage), findsOneWidget);
+    });
+  });
 }
