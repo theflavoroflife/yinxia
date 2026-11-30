@@ -135,4 +135,50 @@ void main() {
       expect(text, contains('render boom'));
     });
   });
+
+  group('previousCrashes / acknowledgeCrashes（§7.4 启动检测）', () {
+    Directory plant(String crashDir, List<String> names) {
+      final d = Directory(p(dir.path, crashDir))..createSync();
+      for (final n in names) {
+        File(p(d.path, n)).writeAsStringSync('boom');
+      }
+      return d;
+    }
+
+    test('没见过的 flutter-*.txt 报出来；别的文件和空目录不报', () {
+      final d = plant('crash-a', [
+        'flutter-20261129-235959-01.txt',
+        'flutter-20261130-101010-02.txt',
+        'notes.txt', // 不是崩溃记录，不触发提示。
+      ]);
+      expect(previousCrashes(d.path),
+          ['flutter-20261129-235959-01.txt', 'flutter-20261130-101010-02.txt']);
+      // 目录不存在 → 空表（启动路径常见形态）。
+      expect(previousCrashes(p(dir.path, 'nope')), isEmpty);
+    });
+
+    test('记账后不再报；新文件进来只报新的', () {
+      final d = plant('crash-b', ['flutter-20261130-101010-01.txt']);
+      acknowledgeCrashes(d.path, previousCrashes(d.path));
+      expect(previousCrashes(d.path), isEmpty);
+
+      // 下次会话又崩了一份：只报这一份。
+      File(p(d.path, 'flutter-20261130-202020-01.txt'))
+          .writeAsStringSync('again');
+      expect(
+          previousCrashes(d.path), ['flutter-20261130-202020-01.txt']);
+      acknowledgeCrashes(d.path, previousCrashes(d.path));
+      expect(previousCrashes(d.path), isEmpty);
+    });
+
+    test('记账对坏路径/空名单不抛（启动路径不能炸）', () {
+      // crash 目录路径上压个文件：writeAsStringSync 会抛，得吃掉。
+      File(p(dir.path, 'blocked')).writeAsStringSync('i am a file');
+      acknowledgeCrashes(p(dir.path, 'blocked'), ['flutter-x.txt']);
+      // 空名单是显式 no-op。
+      acknowledgeCrashes(p(dir.path, 'nope'), const []);
+      // 顺带：探不出来也当没有。
+      expect(previousCrashes(p(dir.path, 'blocked')), isEmpty);
+    });
+  });
 }

@@ -9,6 +9,11 @@
 //
 // exportLogs 是纯文件搬运：logs\ 的 yinxia.log / yinxia.N.log 拷到目标
 // 根，crash\ 的记录拷到目标 crash\ 子目录。不碰 FFI。
+//
+// previousCrashes / acknowledgeCrashes 是 §7.4「提示导出日志」的启动
+// 检测：上次会话留下的崩溃记录（crash\ 里新出现的 flutter-*.txt）换
+// 一次「导出还是忽略」的引导。记账在 crash\.seen（一行一个文件名），
+// 导出和忽略都算「看过」——不然每次启动都弹，烦死人。
 library;
 
 import 'dart:io';
@@ -135,6 +140,55 @@ List<File> _files(String dir, bool Function(String name) match) {
       .whereType<File>()
       .where((f) => match(_baseName(f.path)))
       .toList();
+}
+
+/// 上次会话留下的崩溃记录（启动检测用）：crash\ 里没在 .seen 记过账的
+/// flutter-*.txt 文件名，字典序。空表 = 不弹。只认文件名不读内容——
+/// 提示只需要个数，读内容是导出之后的事。
+///
+/// 全程不抛：探不出来（目录不存在/没权限）就当没有，启动路径不能炸。
+List<String> previousCrashes(String crashDir) {
+  try {
+    final d = Directory(crashDir);
+    if (!d.existsSync()) return const [];
+    final seen = _seenNames(crashDir);
+    final names = _files(crashDir, (name) => name.startsWith('flutter-'))
+        .map((f) => _baseName(f.path))
+        .where((name) => !seen.contains(name))
+        .toList()
+      ..sort();
+    return names;
+  } on Object {
+    return const [];
+  }
+}
+
+/// 弹过提示了（导出/忽略都算）：把 [names] 记进 crash\.seen，下次启动
+/// 不再弹。同步小写、绝不抛——记不上账的代价只是下次多弹一遍。
+void acknowledgeCrashes(String crashDir, List<String> names) {
+  if (names.isEmpty) return;
+  try {
+    final f = File('$crashDir${Platform.pathSeparator}.seen');
+    final prev = f.existsSync() ? f.readAsStringSync() : '';
+    f.writeAsStringSync(
+        prev.isEmpty ? names.join('\n') : '$prev\n${names.join('\n')}');
+  } on Object {
+    // 见方法注释：宁可重复提示也不在启动路径上炸。
+  }
+}
+
+Set<String> _seenNames(String crashDir) {
+  try {
+    final f = File('$crashDir${Platform.pathSeparator}.seen');
+    if (!f.existsSync()) return const {};
+    return f
+        .readAsStringSync()
+        .split('\n')
+        .where((line) => line.isNotEmpty)
+        .toSet();
+  } on Object {
+    return const {};
+  }
 }
 
 /// listSync 给的是平台分隔符的路径，拷贝目标是我们自己拼的——两种

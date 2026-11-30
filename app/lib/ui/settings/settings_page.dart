@@ -6,9 +6,6 @@
 // 注意：config.json 的 AppConfig 是**可变对象**，appConfigProvider 是值
 // provider——改它不会触发任何重建。所以下面这几张卡都是 StatefulWidget：
 // 改完 setState 自刷，持久化（save）顺带做掉。
-import 'dart:io';
-
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,7 +14,6 @@ import '../../../core/models/library.dart';
 import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
-import '../../../features/settings/diagnostics.dart';
 import '../../../features/settings/providers.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
@@ -369,30 +365,15 @@ class _LogCard extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
+          // 选目录 → exportLogs → SnackBar：和启动崩溃提示（§7.4）共用
+          // exportDiagnostics（ui/common/actions.dart）。
           onPressed:
-              dataDir.isEmpty ? null : () => _export(context, dataDir),
+              dataDir.isEmpty ? null : () => exportDiagnostics(context, dataDir),
           icon: const Icon(Icons.save_alt_outlined),
           label: const Text('导出日志…'),
         ),
       ],
     );
-  }
-
-  Future<void> _export(BuildContext context, String dataDir) async {
-    final dest = await getDirectoryPath(confirmButtonText: '导出到这里');
-    if (dest == null) return; // 用户取消。
-    final sep = Platform.pathSeparator;
-    final files = await exportLogs(
-      logsDir: '$dataDir${sep}logs',
-      crashDir: '$dataDir${sep}crash',
-      destDir: dest,
-    );
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(files.isEmpty
-          ? '还没有可导出的日志文件。'
-          : '已导出 ${files.length} 个文件到「$dest」。'),
-    ));
   }
 }
 

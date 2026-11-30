@@ -18,6 +18,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/providers.dart';
+import '../features/settings/diagnostics.dart';
+import '../features/settings/providers.dart' show appInfoProvider;
 import '../playback/player_providers.dart';
 import 'common/actions.dart';
 import 'common/search_focus.dart';
@@ -79,6 +81,66 @@ class _AppShellState extends ConsumerState<AppShell> {
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(message)));
     });
+    // §7.4「提示导出日志」的启动检测：上次会话留了崩溃记录 → 引导导出。
+    // listenManual 而不是 read(.future)：appInfoProvider 是 autoDispose，
+    // 没人监听的话算完就拆，future 可能等不到结果。
+    ref.listenManual<AsyncValue<Map<String, dynamic>>>(
+      appInfoProvider,
+      (previous, next) {
+        // 核心没起来（app.info 失败）时静默跳过——设置页的日志卡还在。
+        next.maybeWhen(data: _onAppInfo, orElse: () {});
+      },
+    );
+  }
+
+  /// appInfo 回话了：有没提示过的崩溃记录就弹。dataDir 从核心来（main
+  /// 传给它的就是真目录，§8.1），不自己再猜一遍。
+  void _onAppInfo(Map<String, dynamic> info) {
+    final dataDir = info['dataDir']?.toString() ?? '';
+    if (dataDir.isEmpty) return;
+    final names =
+        previousCrashes('$dataDir${Platform.pathSeparator}crash');
+    if (names.isEmpty) return;
+    // appInfo 是异步到的（晚于首帧也常见）：弹窗别跟 build 抢帧。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showCrashPrompt(dataDir, names);
+    });
+  }
+
+  /// 「上次似乎异常退出了」引导（§7.4）。两个按钮都先记账再干活：看过
+  /// 这个提示就算处理过了（选目录时取消也一样）——文件本身还在
+  /// crash\ 里，设置页想导随时还能导。
+  void _showCrashPrompt(String dataDir, List<String> names) {
+    final crashDir = '$dataDir${Platform.pathSeparator}crash';
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('上次似乎异常退出了'),
+        content: Text(
+          '留有 ${names.length} 份崩溃记录。遇到问题的话，导出发回来能帮着排障；'
+          '不需要就忽略。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              acknowledgeCrashes(crashDir, names);
+              Navigator.pop(dialogContext);
+            },
+            child: const Text('知道了'),
+          ),
+          FilledButton.tonal(
+            onPressed: () async {
+              acknowledgeCrashes(crashDir, names);
+              Navigator.pop(dialogContext);
+              // 弹窗先关再导：SnackBar 在弹窗底下看着糟；context 用壳的
+              // （dialog 的 context 关了就 unmounted）。
+              await exportDiagnostics(context, dataDir);
+            },
+            child: const Text('导出日志…'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
