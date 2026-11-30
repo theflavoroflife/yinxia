@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- StorageBridge.shareFiles：导出日志走系统分享面板。只开放
+     <filesDir>/log-export/ 这一个暂存目录，别的私有文件一律拿不到 URI。 -->
+<paths>
+    <files-path name="log-export" path="log-export/" />
+</paths>

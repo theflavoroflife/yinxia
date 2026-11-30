@@ -77,7 +77,9 @@ class _AlbumCard extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    album.album,
+                    // 没专辑标签的散曲聚成一张空名专辑：和详情页一样叫
+                    // 「未知专辑」，别留一行空白。
+                    album.album.isEmpty ? '未知专辑' : album.album,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium,

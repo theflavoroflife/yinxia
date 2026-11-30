@@ -29,7 +29,8 @@ void main() {
 
   test('有权限、选到本机目录：拿真实路径', () async {
     answer(picked: {
-      'uri': 'content://com.android.externalstorage.documents/tree/primary%3AMusic',
+      'uri':
+          'content://com.android.externalstorage.documents/tree/primary%3AMusic',
       'path': '/storage/emulated/0/Music',
     });
     final r = await AndroidStorage().pickMusicFolder();
@@ -48,13 +49,35 @@ void main() {
 
   test('选择器里点返回：取消', () async {
     answer();
-    expect(await AndroidStorage().pickMusicFolder(), isA<FolderPickCancelled>());
+    expect(
+        await AndroidStorage().pickMusicFolder(), isA<FolderPickCancelled>());
   });
 
   test('选到云盘之类还原不出路径的：拒绝并说明', () async {
-    answer(picked: {'uri': 'content://com.google.android.apps.docs/tree/x', 'path': null});
+    answer(picked: {
+      'uri': 'content://com.google.android.apps.docs/tree/x',
+      'path': null
+    });
     final r = await AndroidStorage().pickMusicFolder();
     expect(r, isA<FolderPickRejected>());
     expect((r as FolderPickRejected).message, contains('SD 卡'));
+  });
+
+  test('shareFiles：路径表和标题原样交给原生（导出日志）', () async {
+    Object? args;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      args = call.arguments;
+      return true;
+    });
+    await AndroidStorage().shareFiles(
+        ['/f/log-export/yinxia.log', '/f/log-export/crash/a.txt'],
+        title: '音匣日志');
+    expect(calls, ['shareFiles']);
+    expect(args, {
+      'paths': ['/f/log-export/yinxia.log', '/f/log-export/crash/a.txt'],
+      'title': '音匣日志',
+    });
   });
 }

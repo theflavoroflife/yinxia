@@ -4,6 +4,7 @@
 //                             path 是 SAF 树 URI 还原出的真实路径，还原不了
 //                             （U 盘、云盘等非本机存储的提供者）时为 null
 //   requestAudioPermission  → bool
+//   shareFiles              → bool（导出日志走系统分享面板）
 // 拿到真实路径 + 音频读取权限后，核心按桌面那一套 walk / 读标签，mpv 按路径
 // 播——不需要 content:// 那条 fd 路线。
 library;
@@ -47,8 +48,8 @@ class AndroidStorage {
       return const FolderPickRejected('没有读取音频的权限，音匣读不到这个文件夹里的歌。'
           '可以到系统设置 → 应用 → 音匣 → 权限里打开「音乐和音频」。');
     }
-    final picked = await _channel
-        .invokeMapMethod<String, Object?>('pickMusicFolder');
+    final picked =
+        await _channel.invokeMapMethod<String, Object?>('pickMusicFolder');
     if (picked == null) return const FolderPickCancelled();
     final path = picked['path'];
     if (path is! String || path.isEmpty) {
@@ -56,6 +57,13 @@ class AndroidStorage {
     }
     return FolderPicked(path);
   }
+
+  /// 把 [paths]（必须在 `<filesDir>/log-export/` 下，share_paths.xml）交给
+  /// 系统分享面板。面板弹出来就算成功——用户最后发没发出去 App 不知道。
+  Future<void> shareFiles(List<String> paths, {required String title}) =>
+      _channel
+          .invokeMethod<bool>('shareFiles', {'paths': paths, 'title': title});
 }
 
-final androidStorageProvider = Provider<AndroidStorage>((_) => AndroidStorage());
+final androidStorageProvider =
+    Provider<AndroidStorage>((_) => AndroidStorage());

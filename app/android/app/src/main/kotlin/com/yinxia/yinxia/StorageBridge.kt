@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -26,6 +27,8 @@ import java.io.File
  * 通道 yinxia/storage：
  *  · pickMusicFolder → null（用户取消）| {"uri": String, "path": String?}
  *  · requestAudioPermission → Boolean（已有或刚授予）
+ *  · shareFiles(paths: List<String>, title: String) → Boolean：把 <filesDir>/log-export
+ *    下的文件交给系统分享面板（导出日志，§7.2）。目录外的路径报 bad_path。
  */
 class StorageBridge(private val activity: Activity, messenger: BinaryMessenger) :
     MethodChannel.MethodCallHandler {
@@ -46,6 +49,7 @@ class StorageBridge(private val activity: Activity, messenger: BinaryMessenger) 
         when (call.method) {
             "pickMusicFolder" -> pickMusicFolder(result)
             "requestAudioPermission" -> requestAudioPermission(result)
+            "shareFiles" -> shareFiles(call, result)
             else -> result.notImplemented()
         }
     }
@@ -84,6 +88,43 @@ class StorageBridge(private val activity: Activity, messenger: BinaryMessenger) 
         }
         pendingPermission = result
         activity.requestPermissions(arrayOf(permission), REQUEST_PERMISSION)
+    }
+
+    private fun shareFiles(call: MethodCall, result: MethodChannel.Result) {
+        val paths = call.argument<List<String>>("paths").orEmpty()
+        val title = call.argument<String>("title") ?: ""
+        if (paths.isEmpty()) {
+            result.error("bad_args", "no files to share", null)
+            return
+        }
+        val authority = "${activity.packageName}.fileprovider"
+        val uris = ArrayList<Uri>()
+        try {
+            for (p in paths) uris.add(FileProvider.getUriForFile(activity, authority, File(p)))
+        } catch (e: IllegalArgumentException) {
+            // 不在 share_paths.xml 开放的 log-export/ 下面。
+            result.error("bad_path", e.message, null)
+            return
+        }
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        }
+        intent.type = "text/plain"
+        intent.putExtra(Intent.EXTRA_SUBJECT, title)
+        // 读授权跟着 ClipData 走：只靠 EXTRA_STREAM 的话，部分接收方
+        // （选择器转一手之后）拿不到授权。
+        val clip = android.content.ClipData.newRawUri(title, uris[0])
+        for (i in 1 until uris.size) clip.addItem(android.content.ClipData.Item(uris[i]))
+        intent.clipData = clip
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            activity.startActivity(Intent.createChooser(intent, title))
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("unavailable", "no share target: ${e.message}", null)
+        }
     }
 
     /** MainActivity.onActivityResult 转进来；不是我们的请求返回 false。 */

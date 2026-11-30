@@ -18,8 +18,7 @@ import '../../platform/android_storage.dart';
 Future<void> addMusicFolder(BuildContext context, WidgetRef ref) async {
   void say(String text) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(text)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
     }
   }
 
@@ -55,6 +54,7 @@ Future<void> addMusicFolder(BuildContext context, WidgetRef ref) async {
 /// 用户取消静默返回。返回实际拷出的文件数——调用方想引导后续动作
 /// （比如「还没日志可导」换个说法）时用得上，不想用就忽略。
 Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
+  if (Platform.isAndroid) return _shareDiagnostics(context, dataDir);
   final dest = await getDirectoryPath(confirmButtonText: '导出到这里');
   if (dest == null) return 0; // 用户取消。
   final sep = Platform.pathSeparator;
@@ -65,10 +65,43 @@ Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
   );
   if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(files.isEmpty
-          ? '还没有可导出的日志文件。'
-          : '已导出 ${files.length} 个文件到「$dest」。'),
+      content: Text(
+          files.isEmpty ? '还没有可导出的日志文件。' : '已导出 ${files.length} 个文件到「$dest」。'),
     ));
+  }
+  return files.length;
+}
+
+/// Android 版的导出：手机上没有「选个目录拷过去」，日志在 App 私有目录里
+/// 用户也够不着。先拷进 `<dataDir>/log-export`（每次清空重来，FileProvider
+/// 只开放这一个目录，见 res/xml/share_paths.xml），再弹系统分享面板——
+/// 发微信、发邮件、存网盘都由用户挑。
+Future<int> _shareDiagnostics(BuildContext context, String dataDir) async {
+  final staging = Directory('$dataDir/log-export');
+  if (staging.existsSync()) staging.deleteSync(recursive: true);
+  final files = await exportLogs(
+    logsDir: '$dataDir/logs',
+    crashDir: '$dataDir/crash',
+    destDir: staging.path,
+  );
+  if (files.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('还没有可导出的日志文件。')));
+    }
+    return 0;
+  }
+  try {
+    await AndroidStorage().shareFiles(
+      [for (final f in files) '${staging.path}/$f'],
+      title: '音匣日志',
+    );
+  } on PlatformException catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('分享不出去：${e.message ?? e.code}')));
+    }
+    return 0;
   }
   return files.length;
 }
