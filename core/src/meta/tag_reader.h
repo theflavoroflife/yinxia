@@ -43,4 +43,11 @@ bool tagReadingAvailable();
 // 注意这个函数会被 parse_pool 的多个 worker 并发调用，必须保持无状态。
 std::optional<RawTags> readTags(const std::filesystem::path& file);
 
+// 内嵌歌词（§6.2 歌词的第二来源）：ID3v2 的 USLT、Vorbis/APE 的 LYRICS、
+// MP4 的 ©lyr——TagLib 的 PropertyMap 都归一到 "LYRICS"（ID3 带描述的是
+// "LYRICS:<描述>"）。内容可能本身就是 LRC 格式，解析交给 meta/lyrics。
+// 不随扫描入库：歌词只在播放页打开时按需读一次。
+// 没有 / 读不出 / TagLib 不可用都返回 nullopt。
+std::optional<std::string> readEmbeddedLyrics(const std::filesystem::path& file);
+
 } // namespace yinxia::meta

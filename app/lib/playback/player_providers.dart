@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/providers.dart';
+import '../core/models/lyrics.dart';
 import '../core/models/track.dart';
 import '../features/library/data/library_repository.dart';
 import '../features/library/providers.dart';
@@ -82,6 +83,13 @@ final queueTrackProvider =
   } on Object {
     return null;
   }
+});
+
+/// 播放页的歌词（§6.2）。按 trackId 缓存在 provider 里：播放页开着时
+/// 进度 tick 不会重查，关页（autoDispose）再开才重新读文件。
+final lyricsProvider =
+    FutureProvider.autoDispose.family<Lyrics, String>((ref, trackId) {
+  return ref.watch(libraryRepositoryProvider).lyrics(trackId);
 });
 
 /// 列表页点行播放的共用入口（§6.3 队列规则：整个视图顺序入队，从

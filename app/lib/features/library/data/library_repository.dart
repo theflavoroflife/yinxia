@@ -3,6 +3,7 @@
 import '../../../core/ffi/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/library.dart';
+import '../../../core/models/lyrics.dart';
 import '../../../core/models/track.dart';
 
 /// `library.tracks.query` 的排序字段。值必须和 handlers_library.cpp 的
@@ -216,6 +217,16 @@ class LibraryRepository {
       'px': px,
     });
     return data['path'] as String?;
+  }
+
+  // —— 歌词（§6.2）——
+
+  /// 同名 .lrc 优先、其次内嵌。没有歌词返回 [Lyrics.isEmpty] 的结果而不是
+  /// 抛错；曲目不存在才抛 `CoreException(not_found)`。核心不缓存，每次都
+  /// 重新读文件——用户改了 .lrc，重开播放页就能看到。
+  Future<Lyrics> lyrics(String trackId) async {
+    final data = await _core.call(CoreMethods.lyricsGet, {'trackId': trackId});
+    return Lyrics.fromJson(data);
   }
 }
 

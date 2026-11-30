@@ -48,6 +48,7 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"library.scan.cancel", handleScanCancel},
       {"library.scan.status", handleScanStatus},
       {"cover.get", handleCoverGet},
+      {"lyrics.get", handleLyricsGet},
       {"playlist.list", handlePlaylistList},
       {"playlist.create", handlePlaylistCreate},
       {"playlist.rename", handlePlaylistRename},

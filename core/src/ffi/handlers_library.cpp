@@ -10,7 +10,9 @@
 #include "db/repo_roots.h"
 #include "db/repo_tracks.h"
 #include "handlers_common.h"
+#include "meta/lyrics.h"
 #include "scan/scanner.h"
+#include "scan/walker.h"
 
 namespace yinxia::core::ffi {
 namespace {
@@ -356,6 +358,31 @@ Json handleCoverGet(CoreContext& ctx, const Json& args) {
     return Json{{"path", nullptr}};
   }
   return Json{{"path", path->string()}};
+}
+
+Json handleLyricsGet(CoreContext& ctx, const Json& args) {
+  const auto trackId = requireString(args, "trackId");
+  auto& db = ctx.db();
+  auto track = db::getById(db, trackId);
+  if (!track) {
+    throw std::runtime_error("not_found: track " + trackId);
+  }
+  // 「没有歌词」是常态而不是错误：root 已被移除（保留曲目的那条分支）、
+  // 文件不在了、两种来源都没有，统统回 source:null + 空行表。
+  Json result{{"source", nullptr}, {"synced", false}, {"lines", Json::array()}};
+  auto root = db::getRootById(db, track->rootId);
+  if (!root) return result;
+
+  auto loaded = meta::loadLyrics(scan::resolvePath(root->path, track->path));
+  if (!loaded) return result;
+  Json lines = Json::array();
+  for (const auto& line : loaded->lyrics.lines) {
+    lines.push_back(Json{{"timeMs", optToJson(line.timeMs)}, {"text", line.text}});
+  }
+  result["source"] = loaded->source;
+  result["synced"] = loaded->lyrics.synced;
+  result["lines"] = std::move(lines);
+  return result;
 }
 
 } // namespace yinxia::core::ffi

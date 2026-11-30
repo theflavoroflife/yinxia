@@ -181,7 +181,7 @@ void yx_string_free(char* s);
 
 参数与返回值均为 JSON 对象；下表只列关键字段。
 
-> M1–M4 共 **29 个方法**，截至 2026-11-28 全部已实现并注册在 `core/src/ffi/dispatch.cpp` 里；2026-11-29 又补上了 M6 的 `transcode.start` / `cancel` / `list` 三个和 M5 的 `download.*` 七个，2026-11-30 再补 §7.2 的 `download.removeAlbum`，**共 40 个**。P1 的 `sync.*` 还只是契约。Dart 侧的方法名常量在 `app/lib/core/ffi/core_methods.dart`，`app/test/core/ffi/core_methods_test.dart` 会逐个调过去验证两边没有漂移——改了这张表就去改那个常量表，否则用例会红。
+> M1–M4 共 **29 个方法**，截至 2026-11-28 全部已实现并注册在 `core/src/ffi/dispatch.cpp` 里；2026-11-29 又补上了 M6 的 `transcode.start` / `cancel` / `list` 三个和 M5 的 `download.*` 七个，2026-11-30 再补 §7.2 的 `download.removeAlbum` 和 M7 歌词的 `lyrics.get`（§6.2），**共 41 个**。P1 的 `sync.*` 还只是契约。Dart 侧的方法名常量在 `app/lib/core/ffi/core_methods.dart`，`app/test/core/ffi/core_methods_test.dart` 会逐个调过去验证两边没有漂移——改了这张表就去改那个常量表，否则用例会红。
 >
 > `history.record` 返回的 `id` 是 **int**（`play_history` 的自增 rowid），不是别处那种 UUID 字符串；理由见 §5.1。
 >
@@ -205,6 +205,7 @@ void yx_string_free(char* s);
 | `library.artists.query` | `{filter?,offset,limit}` | `{total,items:[Artist]}` | M2 |
 | `library.folders.query` | `{rootId}` | `{tree}` | M2 |
 | `cover.get` | `{trackId \| coverId, px?:160\|320\|0}` | `{path}`（没封面时 `path:null`） | M2 |
+| `lyrics.get` | `{trackId}` | `{source:"sidecar"\|"embedded"\|null, synced, lines:[{timeMs\|null,text}]}`（没歌词时 `source:null`、`lines` 为空） | M7 |
 | `playlist.list` | — | `{items:[Playlist]}` | M4 |
 | `playlist.create` | `{name}` | `{id}` | M4 |
 | `playlist.rename` | `{id,name}` | `{ok}` | M4 |
@@ -536,6 +537,10 @@ commit（单写线程）
 - 封面缓存：`covers/orig/<sha1前2>/<sha1>.jpg|png` + 缩略图 `covers/160/…`、`covers/320/…`；同一封面跨曲目按 `cover_id` 去重。
 - 封面读取上限：超过 4000×4000 的图解码时缩到 1600 长边再存，避免内存暴涨。
 - 显式不做：写回标签（P2）、在线补全元数据（非目标）。
+- **歌词**（M7，§13.1：只做本地，不做在线抓取）：同目录同名 `.lrc`（`a.flac` → `a.lrc`；大小写敏感的文件系统上再试 `.LRC`）优先，其次内嵌（TagLib PropertyMap 的 `LYRICS` / `UNSYNCEDLYRICS` / `LYRICS:<描述>`，即 ID3v2 USLT、Vorbis LYRICS、MP4 ©lyr、APE）。找到了却一行都解不出（空文件、只有标签）当作没有、看下一级。
+  - `.lrc` 编码：BOM（UTF-8 / UTF-16LE / UTF-16BE）优先；无 BOM 时合法 UTF-8 原样用，否则按 GBK 宽松解（坏字节换 U+FFFD 继续，GB18030 四字节序列整体换一个 U+FFFD）——`meta::decodeTextBytes`。不认 Big5 / Shift-JIS。内嵌歌词走标签那套 `fixMojibake`。超过 1 MiB 的 `.lrc` 不读。
+  - 解析（`meta::parseLrc`，核心做、Dart 只收行表）：行首一个或多个 `[mm:ss]` / `[mm:ss.x~xxx]` / `[mm:ss:xx]`（分钟最多 3 位），多个时间戳展开成多行；`[offset:±ms]` 整体平移（正数提前，LRC 惯例，结果不小于 0）；其余 `[字母:…]` ID 标签丢掉；时间戳之后的方括号是正文（`[00:10.00][合唱]…`）；增强型逐字时间 `<mm:ss.xx>` 去掉。至少一行带时间戳就是同步歌词——按时间**稳定**排序（同一时刻的原文 + 译文保持文件先后），无时间戳的行丢掉；空正文保留（间奏）。一行时间戳都没有时整段当纯文本，去掉首尾空行。
+  - 读取时机：`lyrics.get` 每次现读文件，不入库、不缓存——用户改了 `.lrc` 重开播放页就能看到；播放页这一侧由 `lyricsProvider`（autoDispose.family）按 trackId 持有，进度 tick 不重查。
 
 ### 6.3 播放（Dart 侧）
 
@@ -704,7 +709,7 @@ abstract class MusicSource {
 移动端（<900px）：
 
 - 底部 4 个 Tab：发现 / 音乐库 / 播放列表 / 我的。
-- 播放页独立全屏（封面 + 歌词占位 + 控制），底部常驻 MiniPlayer。
+- 播放页独立全屏（封面 + 歌词 + 控制），底部常驻 MiniPlayer。
 - 列表用 `ListView.builder` + `itemExtent`，保证 60fps。
 
 > **落地注（2026-11-30，M5 收尾）**：移动端导航已按上面落地
@@ -715,9 +720,21 @@ abstract class MusicSource {
 > 宽窄各持各的分区状态，拖窗跨 900px 来回切不串台。默认 Tab 是音乐库
 > （本地曲库是主场景，和桌面落在歌曲页一致）。播放页
 > （`ui/playback/player_page.dart`）：封面 320 档（`albumDetailCoverProvider`，
-> 方形、min(屏宽−48, 360)）、歌名/歌手、进度、模式/⏮▶⏭/队列、歌词占位
-> （「歌词（后续版本）」）；从播放栏点封面或标题进去，返回键/返回手势
+> 方形、min(屏宽−48, 360)）、歌名/歌手、进度、模式/⏮▶⏭/队列、歌词
+> （原为「歌词（后续版本）」占位，M7 落地见下）；从播放栏点封面或标题进去，返回键/返回手势
 > 回栏——播放栏就是常驻 MiniPlayer，桌面点封面同样能进。
+>
+> **落地注（2026-11-30，M7 歌词）**：数据来源与解析见 §6.2「歌词」。播放页布局按
+> 宽度分两档（720，和歌曲页/专辑详情同一条线）：宽屏左栏封面 + 控制、右栏歌词；窄屏
+> 封面和歌词共用那块方形区域，点封面或控制行末的歌词按钮切换（`player_page.dart`）。
+> 歌词区 `ui/playback/lyrics_view.dart`：同步歌词当前句（`activeLyricRange`：最后一个
+> `timeMs ≤ 进度` 的行，同一时刻的几行一起亮）加粗变主色并滚到视口正中
+> （`RenderAbstractViewport.getOffsetToReveal(box, 0.5)`，首次跳、之后 300ms 动画；
+> 行用 Column + GlobalKey 而非懒构建列表——离得远的行没有 RenderObject 就滚不过去，
+> 一首歌几十上百行全建无负担）；用户拖动后 3 秒内不自动跟随（只比时间戳，不起
+> Timer——每次进度 tick 都会重建，暂停期一过自然滚回）；点某一句 seek 到它。前奏
+> 阶段不亮、停在第一行。纯文本歌词静态居中展示并注明「不随播放滚动」；没有歌词
+> 提示放同名 `.lrc`；在线试听单独一句「在线试听没有歌词」。
 
 ### 7.2 页面清单
 
@@ -1097,9 +1114,9 @@ flutter build windows --release
 
 > 顺序原则：先把「库 + 播放」打磨到位，再加在线与下载；同步只预留 schema，不提前实现。
 
-**进度（2026-11-30）**：M0 ✅；M1 的核心侧 ✅（CMake、`yx_init/yx_call`、FFI 打通、Dart 接入层、按需日志——`util/log` 的轮转文件日志已落地，`yx_init` 传 `logDir` 即启用，配置那一半仍留在 Dart 侧 §8.2，见 §14/§15），`app.info` 已经能从 Dart 调通；Flutter 已升到 3.50.1，`flutter analyze` 零 issue、`flutter test` 250 条全绿，M1 代码侧完结，只差开「开发者模式」后 `flutter run -d windows` 的盖章（§13.3）；M2 的核心侧 ✅（扫描、标签、封面、SQLite、三种视图、搜索、增量全部实现并有用例），**UI 第一版也已落地**——§7.1 壳（桌面导航栏 + 移动端底部 Tab）、§7.3 深色主题 token、歌曲/专辑/艺术家/文件夹/设置五页、providers 联动（`library.changed` → 自动刷新）、§7.4 空状态 + 侧边栏扫描进度，**专辑网格也已接真封面**（2026-11-29 给 `cover.get` 补了 coverId 分支，`Album.coverId` 直取 160px 缩略图，`albumCoverProvider` 按 id family 化，取不到落 §6.2 第四级占位图）；M2 UI 还欠的：无——**M2 的 UI 收尾完成**（2026-11-29：`library.tracks.query` 的 filter 补了专辑/艺术家精确键，专辑详情页大头图 + 曲目表、艺术家详情页按专辑分组的曲目列表都已落地）；M3 的核心侧只做了播放历史与断点（播放器本身在 Dart 侧）；**M3 已整块落地**（2026-11-29：`lib/playback/audio_backend.dart` 把 media_kit 关在 `AudioBackend` 抽象后面，`MediaKitAudioBackend` 是唯一真实现、测试用假后端（立场注见 §6.3）；`lib/playback/player_service.dart` 的状态机（Idle/Loading/Playing/Paused/Error）拿 `PlaybackQueue` 驱动，进度 5s 节流 + 切歌/暂停/退出即写，音量线性存储 + 播放器侧 v² 映射，open 失败（抛 / errors 流两种形态——后者是 media_kit 真行为）→ 通知 + 自动下一首、连环失败循环跳到底，`playStream` 是 §6.4 试听入口；`lib/config/app_config.dart` 落了 §8.2 的最小字段（version/volume/playMode/lastSession，未知键透传保留、写盘 tmp+rename、坏文件给默认值），`main.dart` 启动期 `MediaKit.ensureInitialized` + `AppConfig.load` + override + `restoreSession`（停在断点不自动播）；`lib/playback/player_providers.dart` 拼装真后端 + 三个持久化回调（recordPlay 后 invalidate 最近播放——history 不发事件）+ `playTrackList` 共用入口；`ui/playback/player_bar.dart` §7.1 播放栏（封面 160 档/标题/⏮▶⏭/四态模式循环按钮/可拖进度/桌面音量拖完才写 config/队列面板点行跳曲），桌面挂在内容列末端、窄屏压在底部 Tab 上，notices 提示流在壳里接 SnackBar；桌面快捷键（空格 toggle、Ctrl+←/→ 切歌，CallbackShortcuts + autofocus，输入框有焦点时按键先被输入框吃掉）；点行播放接了六个列表——歌曲页（表格式行 + 窄屏两行式）、专辑详情、艺术家详情、我喜欢的、最近播放、歌单详情（在线占位条目不可点，本地条目按视图序入队）；发现页试听按钮接通 `playStream`；16 条状态机 + 5 条播放栏 + 1 条试听用例见 §10.2）；**M4 的核心侧 ✅（收藏、歌单、分数索引排序），UI 也已落地**（2026-11-29：我喜欢的页、歌单列表页、歌单详情页（`ReorderableListView` 拖拽 → `playlist.moveItem` 的 before/after 邻居语义）、歌曲页红心列 + ⋯ 菜单「加入歌单」对话框，壳的 rail/导航已接；`favorite.*`/`playlist.*` 不发事件，UI 改完显式 invalidate（`features/playlist/providers.dart` 文件头有落地注）；widget 级端到端 2 条：红心 → 我喜欢的、⋯ → 新建歌单 → 详情 → 移除）；**M4 的「最近播放」页也已落地**（2026-11-29：`features/playback/providers.dart` 的 `recentPlaysProvider` 读 `history.list`（倒序）+ 逐条 `tracks.get`，同曲折叠是展示层决策（核心只追加不去重，`repo_history` 注释里明确留给 UI），已移出库的条目跳过；`ui/playlist/recent_page.dart` 列出曲目 + 最近播放时间（当年省年份），「清空」走 `history.clear` + 显式 invalidate（`history.*` 同样不发事件）；widget 端到端 1 条：同一首记两遍 + 另一首一遍 → 折成两行且最近的在前 → 清空回空状态）；**M6 的 UI 也已落地**（2026-11-29：`ui/transcode/transcode_dialog.dart` 转换对话框——格式（FLAC/MP3/AAC 分段选择）/质量（有损按格式换默认档）/FLAC 级别/输出目录（file_selector）/覆盖开关，开始后进度（LinearProgressIndicator + 当前文件）、完成总结（成功/跳过/失败/用时 + 逐文件失败前几条）、「打开输出目录」（explorer/xdg-open/open）；`_RunTracker` 保证订阅先于 start（broadcast 流 + fake ffmpeg 毫秒级完成的竞态，缓冲回放）；三个入口都接了：歌曲行 ⋯ 菜单（单文件）、专辑详情 AppBar（整专辑文件列表）、文件夹树行（目录递归，rootPath + 相对 path 拼绝对）；`Track.path` 是相对 root 的，新增 `absoluteTrackPath` helper 统一拼回绝对；`transcodeFfmpegPathProvider` 是 ffmpeg 路径的注入口（§6.6 允许 App 指定，生产留给设置页，测试注假 ffmpeg）；widget 端到端 1 条：表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 假 ffmpeg，等 done 事件用 §15.7 陷阱 3 的 runAsync 模式）；**M6 的非 UI 部分 ✅**——`yinxia-convert` 按 `docs/transcode.md` 全量实现（§14.7），`transcode.start` / `cancel` / `list` 三个 FFI 方法也已经接上（§6.6 改成了进程内调用，不再监管子进程），Dart 侧有 `TranscodeRepository`（§15.6）；**M5 的下载器部分 ✅**——队列持久化、并发闸门、断点续传、暂停/取消/删除、落盘后写标签与入库、许可 sidecar 全部实现（§14.6 / §6.5 的落地说明），七个 `download.*` FFI 方法与 `DownloadRepository` 都已接上；M5 验收里的「文件带标签封面」这一条由 `meta/tag_writer`（§14.4）兑现：落盘后把曲源元数据补进文件缺的字段，没有内嵌封面时顺带把 `coverUrl` 那张下回来嵌进去。曲源的数据层已落地——`JamendoSource` + 限速/缓存/许可展示的整层（§6.4 落地说明），libcurl 已 vendor（§16.5），下载链路在完整构建里走真 curl，无网络的降级构建才会 `unsupported`（§16.6）；**M5 的 UI 也已落地**（2026-11-29：发现页 `ui/discover/discover_page.dart`——搜索框（300ms 防抖）+ 风格标签条（`kDiscoverTags` 八个）+ 结果行（封面缩略图 / 艺术家·专辑·时长·许可简称副标题 / 「查看来源」开系统浏览器 / 试听按钮灰占位等 M3 / 下载按钮按 `canDownload` 置灰并提示仅可试听）；搜索/浏览状态机在 `features/discover/providers.dart` 的 `DiscoverSearchController`（竞态令牌 + browse 无 offset 不翻页），clientId 注入点是 `jamendoClientIdProvider`（M5 收尾后按 §8.2 落地注取 `--dart-define` 盖板 > config.json）；下载队列页 `ui/downloads/downloads_page.dart`——订阅 download.progress/done/error 三个事件流 → invalidate `downloadsProvider` 重查（§15.7 陷阱 3 的 runAsync 模式），行内状态文案 + 进度条（总大小未知上不确定的那种）+ 速度（事件里的 bps）+ 失败原因（列表只有机器码，人话从 error 事件攒）+ 暂停/继续/取消/重试/删记录（这四个不发事件，操作后自己 invalidate，`downloads_page` 的 _actions 注释）；`main.dart` 启动期 `download.configure`（§6.5 的 start 栅栏，落盘目录 Windows `%USERPROFILE%\Music\Yinxia`），实际生效的设置经 `downloadSettingsProvider` 注入给设置页；壳的 rail 接了「发现」「下载」（§7.1 顺序）。**M5 收尾也已落地**（2026-11-30：移动端导航重构——§7.1 落地注，窄屏四 Tab + 音乐库 ChoiceChip 子分区 + 我的落地页，宽屏 rail 与移动端状态互不干扰；全屏播放页 `ui/playback/player_page.dart`，点播放栏封面/标题进入；config.json §8.2 其余字段全量接线——§8.2 落地注，设置页加在线曲源/音质档位/转码/启动扫描四张卡，main 启动期接 download.configure 与 scanOnStart 开扫；AppConfig typed 存取 + 未知键透传，`save()` 同步 IO 的理由见 §15.7 陷阱 4）——试听已随 M3 接通（发现页按钮 → `playStream`）。**M7 已开工（2026-11-30）**：日志导出 + 崩溃落盘落地（`features/settings/diagnostics.dart`：CrashLog 双钩子写 crash\、exportLogs 搬 logs\+crash\，设置页「日志」卡是出口——§7.2/§7.4 落地注）；启动崩溃提示也已落地（壳 listenManual appInfo → previousCrashes → 「上次似乎异常退出了」引导导出/忽略，`.seen` 记账——§7.4 落地注）；核心的 `catch_unwind` 一半也落了（`ffi/crash_record.h` + `yx_call` 的 `catch(...)` 兜底，`core-*.txt` 与 Dart 的 `flutter-*.txt` 同管道——§7.4/§14.1 落地注）；§7.5 快捷键补全也已落地（←/→ 快进快退、↑/↓ 音量、Ctrl+F 聚焦/切页、Ctrl+O 共用加目录动作、Ctrl+Q 干净退出——落地注在 §7.5；Ctrl+T 按注记不做壳层全局键）；下载页最后两项遗留（存储占用 + 按专辑删除）也已收（`download.removeAlbum` + `album_groups.dart`——§6.5/§7.2 落地注），**§7.2 页面清单自此全部落地**；空状态/异常在 M2–M6 各页已随做随落；真机验收（连续 100 首、冷启动 <2s、滚动 60fps）仍被开发者模式挡着。
+**进度（2026-11-30）**：M0 ✅；M1 的核心侧 ✅（CMake、`yx_init/yx_call`、FFI 打通、Dart 接入层、按需日志——`util/log` 的轮转文件日志已落地，`yx_init` 传 `logDir` 即启用，配置那一半仍留在 Dart 侧 §8.2，见 §14/§15），`app.info` 已经能从 Dart 调通；Flutter 已升到 3.50.1，`flutter analyze` 零 issue、`flutter test` 267 条全绿，M1 代码侧完结，只差开「开发者模式」后 `flutter run -d windows` 的盖章（§13.3）；M2 的核心侧 ✅（扫描、标签、封面、SQLite、三种视图、搜索、增量全部实现并有用例），**UI 第一版也已落地**——§7.1 壳（桌面导航栏 + 移动端底部 Tab）、§7.3 深色主题 token、歌曲/专辑/艺术家/文件夹/设置五页、providers 联动（`library.changed` → 自动刷新）、§7.4 空状态 + 侧边栏扫描进度，**专辑网格也已接真封面**（2026-11-29 给 `cover.get` 补了 coverId 分支，`Album.coverId` 直取 160px 缩略图，`albumCoverProvider` 按 id family 化，取不到落 §6.2 第四级占位图）；M2 UI 还欠的：无——**M2 的 UI 收尾完成**（2026-11-29：`library.tracks.query` 的 filter 补了专辑/艺术家精确键，专辑详情页大头图 + 曲目表、艺术家详情页按专辑分组的曲目列表都已落地）；M3 的核心侧只做了播放历史与断点（播放器本身在 Dart 侧）；**M3 已整块落地**（2026-11-29：`lib/playback/audio_backend.dart` 把 media_kit 关在 `AudioBackend` 抽象后面，`MediaKitAudioBackend` 是唯一真实现、测试用假后端（立场注见 §6.3）；`lib/playback/player_service.dart` 的状态机（Idle/Loading/Playing/Paused/Error）拿 `PlaybackQueue` 驱动，进度 5s 节流 + 切歌/暂停/退出即写，音量线性存储 + 播放器侧 v² 映射，open 失败（抛 / errors 流两种形态——后者是 media_kit 真行为）→ 通知 + 自动下一首、连环失败循环跳到底，`playStream` 是 §6.4 试听入口；`lib/config/app_config.dart` 落了 §8.2 的最小字段（version/volume/playMode/lastSession，未知键透传保留、写盘 tmp+rename、坏文件给默认值），`main.dart` 启动期 `MediaKit.ensureInitialized` + `AppConfig.load` + override + `restoreSession`（停在断点不自动播）；`lib/playback/player_providers.dart` 拼装真后端 + 三个持久化回调（recordPlay 后 invalidate 最近播放——history 不发事件）+ `playTrackList` 共用入口；`ui/playback/player_bar.dart` §7.1 播放栏（封面 160 档/标题/⏮▶⏭/四态模式循环按钮/可拖进度/桌面音量拖完才写 config/队列面板点行跳曲），桌面挂在内容列末端、窄屏压在底部 Tab 上，notices 提示流在壳里接 SnackBar；桌面快捷键（空格 toggle、Ctrl+←/→ 切歌，CallbackShortcuts + autofocus，输入框有焦点时按键先被输入框吃掉）；点行播放接了六个列表——歌曲页（表格式行 + 窄屏两行式）、专辑详情、艺术家详情、我喜欢的、最近播放、歌单详情（在线占位条目不可点，本地条目按视图序入队）；发现页试听按钮接通 `playStream`；16 条状态机 + 5 条播放栏 + 1 条试听用例见 §10.2）；**M4 的核心侧 ✅（收藏、歌单、分数索引排序），UI 也已落地**（2026-11-29：我喜欢的页、歌单列表页、歌单详情页（`ReorderableListView` 拖拽 → `playlist.moveItem` 的 before/after 邻居语义）、歌曲页红心列 + ⋯ 菜单「加入歌单」对话框，壳的 rail/导航已接；`favorite.*`/`playlist.*` 不发事件，UI 改完显式 invalidate（`features/playlist/providers.dart` 文件头有落地注）；widget 级端到端 2 条：红心 → 我喜欢的、⋯ → 新建歌单 → 详情 → 移除）；**M4 的「最近播放」页也已落地**（2026-11-29：`features/playback/providers.dart` 的 `recentPlaysProvider` 读 `history.list`（倒序）+ 逐条 `tracks.get`，同曲折叠是展示层决策（核心只追加不去重，`repo_history` 注释里明确留给 UI），已移出库的条目跳过；`ui/playlist/recent_page.dart` 列出曲目 + 最近播放时间（当年省年份），「清空」走 `history.clear` + 显式 invalidate（`history.*` 同样不发事件）；widget 端到端 1 条：同一首记两遍 + 另一首一遍 → 折成两行且最近的在前 → 清空回空状态）；**M6 的 UI 也已落地**（2026-11-29：`ui/transcode/transcode_dialog.dart` 转换对话框——格式（FLAC/MP3/AAC 分段选择）/质量（有损按格式换默认档）/FLAC 级别/输出目录（file_selector）/覆盖开关，开始后进度（LinearProgressIndicator + 当前文件）、完成总结（成功/跳过/失败/用时 + 逐文件失败前几条）、「打开输出目录」（explorer/xdg-open/open）；`_RunTracker` 保证订阅先于 start（broadcast 流 + fake ffmpeg 毫秒级完成的竞态，缓冲回放）；三个入口都接了：歌曲行 ⋯ 菜单（单文件）、专辑详情 AppBar（整专辑文件列表）、文件夹树行（目录递归，rootPath + 相对 path 拼绝对）；`Track.path` 是相对 root 的，新增 `absoluteTrackPath` helper 统一拼回绝对；`transcodeFfmpegPathProvider` 是 ffmpeg 路径的注入口（§6.6 允许 App 指定，生产留给设置页，测试注假 ffmpeg）；widget 端到端 1 条：表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 假 ffmpeg，等 done 事件用 §15.7 陷阱 3 的 runAsync 模式）；**M6 的非 UI 部分 ✅**——`yinxia-convert` 按 `docs/transcode.md` 全量实现（§14.7），`transcode.start` / `cancel` / `list` 三个 FFI 方法也已经接上（§6.6 改成了进程内调用，不再监管子进程），Dart 侧有 `TranscodeRepository`（§15.6）；**M5 的下载器部分 ✅**——队列持久化、并发闸门、断点续传、暂停/取消/删除、落盘后写标签与入库、许可 sidecar 全部实现（§14.6 / §6.5 的落地说明），七个 `download.*` FFI 方法与 `DownloadRepository` 都已接上；M5 验收里的「文件带标签封面」这一条由 `meta/tag_writer`（§14.4）兑现：落盘后把曲源元数据补进文件缺的字段，没有内嵌封面时顺带把 `coverUrl` 那张下回来嵌进去。曲源的数据层已落地——`JamendoSource` + 限速/缓存/许可展示的整层（§6.4 落地说明），libcurl 已 vendor（§16.5），下载链路在完整构建里走真 curl，无网络的降级构建才会 `unsupported`（§16.6）；**M5 的 UI 也已落地**（2026-11-29：发现页 `ui/discover/discover_page.dart`——搜索框（300ms 防抖）+ 风格标签条（`kDiscoverTags` 八个）+ 结果行（封面缩略图 / 艺术家·专辑·时长·许可简称副标题 / 「查看来源」开系统浏览器 / 试听按钮灰占位等 M3 / 下载按钮按 `canDownload` 置灰并提示仅可试听）；搜索/浏览状态机在 `features/discover/providers.dart` 的 `DiscoverSearchController`（竞态令牌 + browse 无 offset 不翻页），clientId 注入点是 `jamendoClientIdProvider`（M5 收尾后按 §8.2 落地注取 `--dart-define` 盖板 > config.json）；下载队列页 `ui/downloads/downloads_page.dart`——订阅 download.progress/done/error 三个事件流 → invalidate `downloadsProvider` 重查（§15.7 陷阱 3 的 runAsync 模式），行内状态文案 + 进度条（总大小未知上不确定的那种）+ 速度（事件里的 bps）+ 失败原因（列表只有机器码，人话从 error 事件攒）+ 暂停/继续/取消/重试/删记录（这四个不发事件，操作后自己 invalidate，`downloads_page` 的 _actions 注释）；`main.dart` 启动期 `download.configure`（§6.5 的 start 栅栏，落盘目录 Windows `%USERPROFILE%\Music\Yinxia`），实际生效的设置经 `downloadSettingsProvider` 注入给设置页；壳的 rail 接了「发现」「下载」（§7.1 顺序）。**M5 收尾也已落地**（2026-11-30：移动端导航重构——§7.1 落地注，窄屏四 Tab + 音乐库 ChoiceChip 子分区 + 我的落地页，宽屏 rail 与移动端状态互不干扰；全屏播放页 `ui/playback/player_page.dart`，点播放栏封面/标题进入；config.json §8.2 其余字段全量接线——§8.2 落地注，设置页加在线曲源/音质档位/转码/启动扫描四张卡，main 启动期接 download.configure 与 scanOnStart 开扫；AppConfig typed 存取 + 未知键透传，`save()` 同步 IO 的理由见 §15.7 陷阱 4）——试听已随 M3 接通（发现页按钮 → `playStream`）。**M7 已开工（2026-11-30）**：日志导出 + 崩溃落盘落地（`features/settings/diagnostics.dart`：CrashLog 双钩子写 crash\、exportLogs 搬 logs\+crash\，设置页「日志」卡是出口——§7.2/§7.4 落地注）；启动崩溃提示也已落地（壳 listenManual appInfo → previousCrashes → 「上次似乎异常退出了」引导导出/忽略，`.seen` 记账——§7.4 落地注）；核心的 `catch_unwind` 一半也落了（`ffi/crash_record.h` + `yx_call` 的 `catch(...)` 兜底，`core-*.txt` 与 Dart 的 `flutter-*.txt` 同管道——§7.4/§14.1 落地注）；§7.5 快捷键补全也已落地（←/→ 快进快退、↑/↓ 音量、Ctrl+F 聚焦/切页、Ctrl+O 共用加目录动作、Ctrl+Q 干净退出——落地注在 §7.5；Ctrl+T 按注记不做壳层全局键）；下载页最后两项遗留（存储占用 + 按专辑删除）也已收（`download.removeAlbum` + `album_groups.dart`——§6.5/§7.2 落地注），**§7.2 页面清单自此全部落地**；本地歌词也已落地（§13.1 决议：同名 `.lrc` 优先、内嵌次之，核心解码 + 解析，`lyrics.get` → 播放页滚动高亮、点句跳转——§6.2「歌词」/§7.1 落地注）；空状态/异常在 M2–M6 各页已随做随落；真机验收（连续 100 首、冷启动 <2s、滚动 60fps）仍被开发者模式挡着。
 
-> 也就是说 **M1–M6 全部完成且端到端可用（核心 + 数据 + UI；M3 含 media_kit 封装、播放栏、快捷键、状态恢复、六个列表的点行播放与发现页试听，250 条 Dart 用例里含 UI 端到端）**，M5 收尾（移动端导航、全屏播放页、config.json §8.2 接线 + 设置页）也已完成。M7 进行中：日志导出/崩溃落盘、启动崩溃提示、§7.5 快捷键补全与下载页收尾（存储占用 + 按专辑删除，§7.2 页面清单自此全部落地）已落，剩真机验收（连续 100 首无中断、冷启动 <2s、滚动 60fps——开 Windows 开发者模式后 `flutter run -d windows` 盖章）和可选的托盘/媒体键。
+> 也就是说 **M1–M6 全部完成且端到端可用（核心 + 数据 + UI；M3 含 media_kit 封装、播放栏、快捷键、状态恢复、六个列表的点行播放与发现页试听，267 条 Dart 用例里含 UI 端到端）**，M5 收尾（移动端导航、全屏播放页、config.json §8.2 接线 + 设置页）也已完成。M7 进行中：日志导出/崩溃落盘、启动崩溃提示、§7.5 快捷键补全与下载页收尾（存储占用 + 按专辑删除，§7.2 页面清单自此全部落地）、本地歌词（`.lrc` + 内嵌，滚动高亮）已落，剩真机验收（连续 100 首无中断、冷启动 <2s、滚动 60fps——开 Windows 开发者模式后 `flutter run -d windows` 盖章）和可选的托盘/媒体键。
 
 ---
 
@@ -1123,7 +1140,7 @@ flutter build windows --release
 1. Jamendo 是否唯一首发曲源（需求 §11.6）。
 2. NAS 端是否独立承担下载（需求 §11.8）。
 3. 桌面托盘 / 全局媒体键 / SMTC 是否 v1（建议托盘 v1，SMTC P2）。
-4. 歌词：本地 `.lrc` 解析 + 滚动高亮，建议 M7。
+4. ~~歌词：本地 `.lrc` 解析 + 滚动高亮，建议 M7。~~ **已落地（2026-11-30，M7）**：§6.2「歌词」+ §7.1 落地注。
 5. 监视文件夹自动更新（`ReadDirectoryChangesW` / inotify / 定时增量），建议 v1.1。
 6. 浅色主题（P2）。
 
@@ -1245,8 +1262,8 @@ GET https://api.jamendo.com/v3.0/tracks/
 - `core/third_party/stb/`：stb_image / stb_image_write / stb_image_resize2 已 vendor（§16.5），`cover/` 的缩略图走它们
 - `tools/gen_gb18030_table/`：`core/src/meta/gb18030_table.inc` 的生成器（一次性工具，产物已提交，构建不依赖它；见 §14.4）
 - `core/third_party/curl/`：libcurl 8.23.0 源码快照已 vendor（§16.5；Windows 上 TLS 走 Schannel，无 OpenSSL），`test_http_client.cpp` 用本地 HTTP 服务器覆盖了真链路（§14.6）
-- `core/tests/`：512 个用例，`ctest` 全绿（§14.2 有分层明细）
-- `app/lib/core/ffi/`：手写绑定 + `CoreClient` + 事件流，40 个方法全部接上；Dart 侧 250 条用例（§15；含 `features/discover/` 的在线曲源层 48 条、UI widget 用例 43 条（19 条不加载 DLL）、队列/播放模式 13 条、PlayerService 状态机 23 条、AppConfig 7 条、崩溃落盘/日志导出/启动提示 9 条、壳层快捷键 6 条、下载分组/占用 5 条）
+- `core/tests/`：531 个用例，`ctest` 全绿（§14.2 有分层明细）
+- `app/lib/core/ffi/`：手写绑定 + `CoreClient` + 事件流，41 个方法全部接上；Dart 侧 267 条用例（§15；含 `features/discover/` 的在线曲源层 48 条、UI widget 用例 53 条（29 条不加载 DLL）、队列/播放模式 13 条、PlayerService 状态机 23 条、AppConfig 7 条、崩溃落盘/日志导出/启动提示 9 条、壳层快捷键 6 条、下载分组/占用 5 条、歌词模型 7 条）
 - `app/lib/features/discover/data/`：§6.4 的 `MusicSource` 抽象 + `JamendoSource`（限速/缓存/许可展示，45 条用例零真实流量，见 §6.4 落地说明）
 - `app/lib/main.dart` + `app/test/widget_test.dart`：计数器模板换成了 M1 验收页（空状态卡 + `app.info` 展示 + 启动错误卡）；`pubspec.yaml` 加了 `path_provider`。语法层过了解析（`dart format`），`flutter run` 验证待 Flutter 升级
 - `cli/main.cpp` + `core/src/transcode/`：`yinxia-convert` 已可用，退出码与 NDJSON 事件流按 `docs/transcode.md` 落地（§14.7）
@@ -1260,7 +1277,7 @@ GET https://api.jamendo.com/v3.0/tracks/
 
 （原来列在这里的「跑 `ffigen`」已经做完，但做法和计划的不一样：绑定是手写的，理由见 §15.1。「接 Android `externalNativeBuild`」也做完了（§18.5 落地说明），但它没在本机验证过——机器上没有 Android SDK/NDK，真跑一次 `flutter build apk` 算这条的收尾。「清空 Flutter 默认模板」同样做完了：`main.dart` 换成了正式 UI 的入口（ProviderScope + AppShell，M1 验收页的空状态/app.info 分别搬进了歌曲页和设置页），`widget_test.dart` 跟着重写。）
 
-M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用返回正确的 `{name,abiVersion,dataDir,dbPath}`。**核心侧、Dart 接入层、UI 三条链路都通了**（`ctest` 512 条、Dart 侧 250 条可证——两边的计数随里程碑一路涨，M1 落地当时是 492/164；`flutter test` 直接跑，不再依赖 §15.7 的脚本）。代码层面 M1 的待办只剩上表那一个环境动作。
+M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用返回正确的 `{name,abiVersion,dataDir,dbPath}`。**核心侧、Dart 接入层、UI 三条链路都通了**（`ctest` 531 条、Dart 侧 267 条可证——两边的计数随里程碑一路涨，M1 落地当时是 492/164；`flutter test` 直接跑，不再依赖 §15.7 的脚本）。代码层面 M1 的待办只剩上表那一个环境动作。
 
 ### 13.4 版本锁定原则（不在本文档写死具体版本号）
 
@@ -1341,9 +1358,9 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 
 `test_ffi_download.cpp` 里**一条都不测"下载成功"**：`yx_init` 建出来的 `DownloadManager` 拿的是真实的 `HttpClient`，这一层没有注入点。它只测 FFI 该负责的事——参数校验、JSON 形状、错误码，以及"不碰网络也成立"的那些状态流转（入队、按 id 查、取消一个还排着队的任务、`configure` 的回显与夹断）。队列本身的行为由 `test_download_manager.cpp` 用假 HTTP 覆盖（§14.6）。
 
-§4.2 的 M1–M4 方法表到此已全部实现（含 `cover.get` 和不在原表里的 `history.clear`，共 **29 个方法**；M6 的三个 `transcode.*` 和 M5 的七个 `download.*` 在 2026-11-29 补上、§7.2 的 `download.removeAlbum` 在 2026-11-30 补上，合计 **40 个**），TagLib 也已 vendor（§16.5），扫描链路读的是真标签、在 `readTags` 末尾顺手修掉 GBK 乱码（§14.4 `encoding_fix`），并且在 `parse_pool` 里顺手提取封面写进 `tracks.cover_id`（§14.5）。
+§4.2 的 M1–M4 方法表到此已全部实现（含 `cover.get` 和不在原表里的 `history.clear`，共 **29 个方法**；M6 的三个 `transcode.*` 和 M5 的七个 `download.*` 在 2026-11-29 补上、§7.2 的 `download.removeAlbum` 在 2026-11-30 补上，合计 **40 个**；M7 的 `lyrics.get` 之后 **41 个**），TagLib 也已 vendor（§16.5），扫描链路读的是真标签、在 `readTags` 末尾顺手修掉 GBK 乱码（§14.4 `encoding_fix`），并且在 `parse_pool` 里顺手提取封面写进 `tracks.cover_id`（§14.5）。
 
-① **Dart 侧接入层**（原计划的 `ffigen` + `CoreClient`）已完成，见 §15——绑定改成了手写，方法全部接上（这条写下时是 39 个，2026-11-30 `download.removeAlbum` 之后是 40 个），Dart 用例也从当时"本机 Flutter 太旧还没跑过"的 95 条涨到 250 条全绿（见 §15.7）。③ **`transcode/` 与 `yinxia-convert`** 已完成，见 §14.7——八个文件、124 条用例，CLI 的退出码与 NDJSON 事件流按 `docs/transcode.md` §2.3/§3 落地，§9.1 的 `transcode.start` / `transcode.cancel` / `transcode.list` 三个 FFI 方法（M6）也已接上（**改成了进程内直接调 `transcode::run()`，不再监管 `yinxia-convert` 子进程**，理由见 §6.6）。⑥ **M5 的下载器**也已完成，见 §14.6 与 §6.5 的落地说明——三个文件，用例如今是 51 条（M5 落地时 40 条：manager 28 + task 11 + 降级构建里的 1 条 nullptr；vendor libcurl 后补了 7 条真链路、2026-11-30 `removeAlbum` 又加 5 条 manager 用例），全部走可注入的假 HTTP 或本地服务器，所以在没有 libcurl 的本机上照样跑得起来。核心侧的方法数因此到 **40 个**。下一步按收益排（2026-11-30 的现状注）：② 安装/vendor libcurl，解开 `YINXIA_NO_CURL`——**已做**（§16.5，真链路 7 条也补了，§14.6）；④ 替换掉 `app/lib/main.dart` 的 Flutter 计数器模板，按 §7.2 建页面——**已做**（M2–M7 各页全落地，§7.2 落地注）；⑤ Android `externalNativeBuild`（§18）——**已落盘但没在本机真跑过**（§18.5）。§6.2 封面优先级的第四级（占位图）留给 UI，核心这边不做（UI 侧也已接，§7.1）。
+① **Dart 侧接入层**（原计划的 `ffigen` + `CoreClient`）已完成，见 §15——绑定改成了手写，方法全部接上（这条写下时是 39 个，2026-11-30 `download.removeAlbum` 之后是 40 个、`lyrics.get` 之后是 41 个），Dart 用例也从当时"本机 Flutter 太旧还没跑过"的 95 条涨到 267 条全绿（见 §15.7）。③ **`transcode/` 与 `yinxia-convert`** 已完成，见 §14.7——八个文件、124 条用例，CLI 的退出码与 NDJSON 事件流按 `docs/transcode.md` §2.3/§3 落地，§9.1 的 `transcode.start` / `transcode.cancel` / `transcode.list` 三个 FFI 方法（M6）也已接上（**改成了进程内直接调 `transcode::run()`，不再监管 `yinxia-convert` 子进程**，理由见 §6.6）。⑥ **M5 的下载器**也已完成，见 §14.6 与 §6.5 的落地说明——三个文件，用例如今是 51 条（M5 落地时 40 条：manager 28 + task 11 + 降级构建里的 1 条 nullptr；vendor libcurl 后补了 7 条真链路、2026-11-30 `removeAlbum` 又加 5 条 manager 用例），全部走可注入的假 HTTP 或本地服务器，所以在没有 libcurl 的本机上照样跑得起来。核心侧的方法数因此到 **40 个**（M7 歌词的 `lyrics.get` 之后 41 个）。下一步按收益排（2026-11-30 的现状注）：② 安装/vendor libcurl，解开 `YINXIA_NO_CURL`——**已做**（§16.5，真链路 7 条也补了，§14.6）；④ 替换掉 `app/lib/main.dart` 的 Flutter 计数器模板，按 §7.2 建页面——**已做**（M2–M7 各页全落地，§7.2 落地注）；⑤ Android `externalNativeBuild`（§18）——**已落盘但没在本机真跑过**（§18.5）。§6.2 封面优先级的第四级（占位图）留给 UI，核心这边不做（UI 侧也已接，§7.1）。
 
 > **前置依赖**：④ 需要先把本机 Flutter 从 3.10.6 升上去。§15.7 说明了为什么 ≥3.13 是硬要求，以及在那之前怎么用 `scripts/dart_check.sh` 验证这一层。
 
@@ -1365,7 +1382,7 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 >
 > 适用范围（2026-11-28 确认）：上述约定只覆盖会跨设备同步的业务表——`tracks` / `playlists` / `playlist_items` / `favorites`。`play_history` / `play_state` / `downloads` 属于**本机运行状态**，不写 `change_log`：播放历史跨设备合并的价值低而冲突成本高（同一首歌在两台设备各播一次是否去重、按什么窗口），"上次播放位置"和下载进度更是天然的单设备语义——另一台设备既没有那个临时文件、也接不上这次 HTTP 连接。真正需要同步的是下载完成后落进 `tracks` 的那一行，那条路径由 `repo_tracks` 负责。这也是 §5.2 里这三张表没有 `rev` / `deleted_at` 字段的原因。
 
-**实现进度（2026-11-30）**：当前 `ctest` 总计 **500/500** 全绿。按 Catch2 标签看：`[transcode]` 124 条、`[ffi]` 88 条（+2：`writeCrashRecord`，§14.1；`download.removeAlbum`，§7.2）、`[download]` 60 条（+6：`removeAlbum` 的 manager 5 条 + FFI 1 条）、`[cover]` 53 条、`[meta]` 46 条、`[scan]` 35 条、`[util]` 40 条、`db/` 的各 `repo_*` 加 `connection`/`migrations`/`fractional_index` 合计 89 条（+2：`listDownloadsByAlbum`、`softDeleteBySource`——标签有重叠——`transcode.*` 的 12 条同时算在 `[transcode]` 和 `[ffi]` 里，`download.*` 的 10 条同时算在 `[download]` 和 `[ffi]` 里，下载完写标签的那几条同时算在 `[download]`、`[meta]`、`[cover]` 里，所以这几个数加起来大于 500；明细见下表与 §14.1/§14.3/§14.4/§14.5/§14.6/§14.7/§14.8）。两个降级构建同样全绿：关 TagLib（`-DYINXIA_WITH_TAGLIB=OFF`）是 **466/466**，差的 34 条是真的要读写标签才有意义的那些（§16.6）；关 libcurl（`-DYINXIA_WITH_CURL=OFF`）是 **494/494**，差的 6 条是本地 HTTP 服务器上的真链路用例（换成 1 条"空构建返回 nullptr"，§14.6）。另有 Dart 侧 250 条，见 §15 与 §10.2。
+**实现进度（2026-11-30）**：当前 `ctest` 总计 **531/531** 全绿（2026-11-30 之后又加了两批：全库 review 的回归用例 +12，§12.1；M7 歌词 +19，`[lyrics]` 标签，其中 `lyrics.get` 的 3 条同时算在 `[ffi]`，§6.2）。按 Catch2 标签看（下面各标签数截至 500 条那一版）：`[transcode]` 124 条、`[ffi]` 88 条（+2：`writeCrashRecord`，§14.1；`download.removeAlbum`，§7.2）、`[download]` 60 条（+6：`removeAlbum` 的 manager 5 条 + FFI 1 条）、`[cover]` 53 条、`[meta]` 46 条、`[scan]` 35 条、`[util]` 40 条、`db/` 的各 `repo_*` 加 `connection`/`migrations`/`fractional_index` 合计 89 条（+2：`listDownloadsByAlbum`、`softDeleteBySource`——标签有重叠——`transcode.*` 的 12 条同时算在 `[transcode]` 和 `[ffi]` 里，`download.*` 的 10 条同时算在 `[download]` 和 `[ffi]` 里，下载完写标签的那几条同时算在 `[download]`、`[meta]`、`[cover]` 里，所以这几个数加起来大于 500；明细见下表与 §14.1/§14.3/§14.4/§14.5/§14.6/§14.7/§14.8）。两个降级构建同样全绿：关 TagLib（`-DYINXIA_WITH_TAGLIB=OFF`）是 **495/495**，差的 36 条是真的要读写标签才有意义的那些（含读内嵌歌词的 2 条，§16.6）；关 libcurl（`-DYINXIA_WITH_CURL=OFF`）是 **523/523**，差的是本地 HTTP 服务器上的真链路用例（换成 1 条"空构建返回 nullptr"，§14.6）。另有 Dart 侧 267 条，见 §15 与 §10.2。
 
 | 文件 | 状态 |
 |---|---|
@@ -1414,7 +1431,7 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 | `encoding_fix.h/.cpp` | GBK/GB18030 回转 + mojibake 启发式检测 |
 | `title_fallback.h/.cpp` | 标题缺失时的兜底规则（§6.1） |
 | `track_builder.h/.cpp` | RawTags + stat 信息 → Track 的组装与校验（时长/码率合法性） |
-
+| `lyrics.h/.cpp` | 本地歌词：同名 `.lrc` / 内嵌歌词的查找 + LRC 解析（§6.2「歌词」，M7） |
 **实现进度（2026-11-29）**：TagLib 已 vendor（v2.3.2，见 §16.5），`meta/` 五个文件全部落地，共 46 条用例。
 
 | 文件 | 状态 |
@@ -1424,6 +1441,7 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 | `title_fallback.h/.cpp` | ✅ 已实现。音轨号前缀只认 1~3 位数字：四位数更可能是年份（`1984 Song` 原样保留）。**纯空格分隔时额外收紧到恰好两位数**，否则 `100 Years` 会被削成 `Years`；带 `.`/`-`/`_` 分隔符时没有这个歧义。剥完变空就说明它本身就是标题（`01` → `01`） |
 | `track_builder.h/.cpp` | ✅ 已实现。`albumArtist` 缺失时回落到 `artist`——不然同一张专辑会按空字符串聚成一堆，`library.albums.query` 的分组（`album_artist \|\| album`）就废了。明显不合理的值直接丢（负数或 >24h 的时长、非正的码率/采样率/声道），宁可显示"未知"也不把垃圾写进库。`needsMeta` 由它产出，`scanner` 按 root 汇总进 `meta` 表的 `needs_meta:<rootId>` |
 | `encoding_fix.h/.cpp` | ✅ 已实现。乱码的来源只有一个：ID3v2.3 的文本帧只允许 ISO-8859-1 和 UTF-16，而 2000 年代的国产软件往 Latin-1 帧里直接塞 GBK 字节，TagLib 按规范逐字节解成 U+0080..U+00FF。所以还原的第一步对两种变体是共用的——把码点倒回字节（**全部 ≤ 0xFF** 才继续，真中文/日文/emoji 在这一步就被挡掉），再问这堆字节是 UTF-8 还是 GBK。判定原则是**宁可不修，不要修坏**：误判一次把正确的 `Mötörhead` 变成汉字，漏修一次只是维持现状。因此 GBK 这一支设了四道 guard，每一道都对着一个具体反例：①每个高位字节都必须被一个合法双字节序列吃掉（尾部截断、`0x80` 开头一律否）；②解出来的码点不能落在 GBK 造字区（PUA，真实标签不可能有，出现就说明判断本身错了）；③至少两个汉字——`ação` 的 `ç+ã` 恰好是一个合法 GBK 对，只认一个就会把它改写；④至少一个 GB2312 基本区的字（两字节都 ≥ 0xA1）——`Björk` 的 `(0xF6,'r')` 是合法的扩展区序列，但基本区一个都没有。UTF-8-in-Latin-1 那一支（`Ã¤` 系列）条件可以松得多，UTF-8 自校验性强，西欧文字凑巧连成合法多字节序列的概率极低。整组标签**逐字段独立判定**：同一个文件"专辑名英文、曲名 GBK"很常见，绑在一起判会互相拖累。调用点在 `readTags` 末尾、`hasTags` 之后——修不修都不改变"有没有标签"这个结论，且修的结果随扫描一次性写库，之后不再重复猜 |
+| `lyrics.h/.cpp` | ✅ 已实现（2026-11-30，M7；`test_lyrics.cpp` 19 条，含 `lyrics.get` 端到端 3 条，降级构建无 TagLib 时少读内嵌的 2 条）。规则全文在 §6.2「歌词」。配套两处小扩展：`tag_reader` 加 `readEmbeddedLyrics`（`LYRICS` → `UNSYNCEDLYRICS` → 第一个 `LYRICS:<描述>` 键，过 `fixMojibake`；无 TagLib 恒 nullopt）；`encoding_fix` 加 `decodeTextBytes`——给**整段文件字节**用的解码，和标签那套「宁可不修」的判定是两回事：`.lrc` 不是 UTF-8 就只可能是本地编码，猜错的代价是一行显示乱码而不是改坏库里的数据，所以 GBK 这里是**宽松**解（坏字节换 U+FFFD 继续），共用同一张 `gb18030_table.inc` |
 
 测试侧有个专门的 `core/tests/audio_fixture.h`：手写 44 字节 WAV 头 + 一段静音造出**真的能被 TagLib 认出来**的音频文件，再用 TagLib 自己把标签写进去。这样不用往仓库里塞二进制 fixture，`test_tag_reader.cpp` / `test_tag_writer.cpp` / `test_ffi_scan.cpp` 就都能跑真分支（UTF-8 中文标签的端到端往返也在里面）。`test_download_manager.cpp` 里凡是要验标签写回的用例也都靠它——落盘的要是一串 `'A'`，`FileRef` 直接 `isNull`，那几条就只是在测"写不进去的时候不炸"。
 
@@ -1688,7 +1706,7 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 
 | 文件 | 覆盖的方法 | 事件流 |
 |---|---|---|
-| `features/library/data/library_repository.dart` | `library.*`（addRoot/removeRoot/roots/scan.start/cancel/status/stats/tracks.query/tracks.get/albums.query/artists.query/folders.query）+ `cover.get`（trackId 与 coverId 两分支；`TrackFilter` 含专辑/艺术家精确键，见 §4.2 注） | `scanProgress` / `scanDone` / `libraryChanged` |` |
+| `features/library/data/library_repository.dart` | `library.*`（addRoot/removeRoot/roots/scan.start/cancel/status/stats/tracks.query/tracks.get/albums.query/artists.query/folders.query）+ `cover.get`（trackId 与 coverId 两分支；`TrackFilter` 含专辑/艺术家精确键，见 §4.2 注）+ `lyrics.get`（§6.2） | `scanProgress` / `scanDone` / `libraryChanged` |` |
 | `features/playlist/data/playlist_repository.dart` | `playlist.*` + `favorite.*` | —（这组方法不发事件：`features/playlist/providers.dart` 文件头有落地注，UI 改完显式 invalidate） |
 | `features/playback/data/playback_repository.dart` | `history.*` + `playstate.*` | — |
 | `features/transcode/data/transcode_repository.dart` | `transcode.start` / `cancel` / `list` | `progress` / `done` |
@@ -1713,7 +1731,7 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 
 `NativeCallable`（§15.3 的第 3 步）是 **Dart 3.1** 才有的 API，对应 **Flutter ≥ 3.13**。`app/pubspec.yaml` 的 `environment.sdk` 因此写死 `>=3.1.0 <4.0.0`：版本不够时 `pub get` 会给出一句话就能看懂的失败，比让 `analyze` 报一堆「NativeCallable 未定义」强。
 
-**Flutter 已于 2026-11-29 升到 3.50.1**（Dart 3.50），`flutter analyze` 零 issue、`flutter test` 250 条全绿（2026-11-30）。`scripts/dart_check.sh` 由此**功成身退**（它自己的文档里就写了「Flutter 升到 ≥3.13 之后这个脚本就可以删掉」），已随 2026-11-29 的首次提交删除。两个升级后才知道的坑：
+**Flutter 已于 2026-11-29 升到 3.50.1**（Dart 3.50），`flutter analyze` 零 issue、`flutter test` 267 条全绿（2026-11-30）。`scripts/dart_check.sh` 由此**功成身退**（它自己的文档里就写了「Flutter 升到 ≥3.13 之后这个脚本就可以删掉」），已随 2026-11-29 的首次提交删除。两个升级后才知道的坑：
 
 - **material 拆包**：`package:flutter/material.dart` 弃用（还能用，但 analyze 会唠叨），新写法是 `package:material_ui/material_ui.dart` + pubspec 里的 `material_ui` 依赖。本仓库全部 Dart 文件已切到新 import。
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。

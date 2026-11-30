@@ -150,7 +150,8 @@ void main() {
     // 'a' 两处：页面大标题（Track 查不到回退到 id）+ 栏上小标题
     // （路由盖上来但树里还在）。
     expect(find.text('a'), findsNWidgets(2));
-    expect(find.text('歌词（后续版本）'), findsOneWidget);
+    // 歌词区：测试里没有核心，lyrics.get 失败按「暂无歌词」显示。
+    expect(find.text('暂无歌词'), findsOneWidget);
 
     // Esc（§7.5 关弹层）返回后回到播放栏。路由退场动画要泵完路由才从
     // 树里摘掉。刚 push 完页面里没人点过任何东西，焦点在路由自己的

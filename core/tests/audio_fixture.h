@@ -68,6 +68,7 @@ struct TagFields {
   std::optional<std::string> trackNumber; // 原样写进去，"3/12" 这种也允许
   std::optional<std::string> discNumber;
   std::optional<std::string> date;
+  std::optional<std::string> lyrics; // 落到 ID3v2 USLT / Vorbis LYRICS
 };
 
 #ifndef YINXIA_NO_TAGLIB
@@ -90,6 +91,7 @@ inline bool tagFile(const std::filesystem::path& path, const TagFields& fields) 
   set("TRACKNUMBER", fields.trackNumber);
   set("DISCNUMBER", fields.discNumber);
   set("DATE", fields.date);
+  set("LYRICS", fields.lyrics);
 
   ref.file()->setProperties(props);
   return ref.save();

@@ -26,6 +26,10 @@ std::optional<RawTags> readTags(const std::filesystem::path&) {
   return std::nullopt;
 }
 
+std::optional<std::string> readEmbeddedLyrics(const std::filesystem::path&) {
+  return std::nullopt;
+}
+
 #else
 
 namespace {
@@ -95,6 +99,28 @@ std::optional<RawTags> readTags(const std::filesystem::path& file) {
   // 放在 hasTags 之后——修不修都不改变"有没有标签"这个结论。
   fixTags(tags);
   return tags;
+}
+
+std::optional<std::string> readEmbeddedLyrics(const std::filesystem::path& file) {
+  TagLib::FileRef ref(util::win32Extended(file).c_str());
+  if (ref.isNull() || ref.file() == nullptr) return std::nullopt;
+
+  const auto props = ref.file()->properties();
+  auto pick = [&props]() -> std::optional<std::string> {
+    for (const char* key : {"LYRICS", "UNSYNCEDLYRICS"}) {
+      if (auto v = firstValue(props, key); nonEmpty(v)) return v;
+    }
+    // ID3v2 的 USLT 带了描述就成了 "LYRICS:<描述>"，取第一条。
+    for (const auto& [key, values] : props) {
+      if (key.startsWith("LYRICS:") && !values.isEmpty() && !values.front().isEmpty()) {
+        return values.front().to8Bit(/*unicode=*/true);
+      }
+    }
+    return std::nullopt;
+  }();
+  // 和曲名同一个坑：ID3v2.3 的 Latin-1 帧里塞 GBK。
+  if (pick) *pick = fixMojibake(*pick);
+  return pick;
 }
 
 #endif // YINXIA_NO_TAGLIB

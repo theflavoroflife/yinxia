@@ -28,6 +28,9 @@ abstract final class CoreMethods {
   // —— cover（§6.2）——
   static const coverGet = 'cover.get';
 
+  // —— lyrics（§6.2 / §13.1：只做本地）——
+  static const lyricsGet = 'lyrics.get';
+
   // —— playlist / favorite（§4.2 M4）——
   static const playlistList = 'playlist.list';
   static const playlistCreate = 'playlist.create';
@@ -95,6 +98,7 @@ abstract final class CoreMethods {
     libraryScanCancel,
     libraryScanStatus,
     coverGet,
+    lyricsGet,
     playlistList,
     playlistCreate,
     playlistRename,

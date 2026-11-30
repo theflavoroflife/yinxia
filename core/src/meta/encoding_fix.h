@@ -31,4 +31,15 @@ bool looksLikeMojibake(std::string_view utf8);
 // 完全正常，绑在一起判反而会互相拖累。
 void fixTags(RawTags& tags);
 
+// 把一个**外来文本文件**的原始字节转成 UTF-8（§6.2 歌词用：`.lrc` 是什么编码
+// 写的都有）。和 fixMojibake 的立场相反——这里输入本来就不是 UTF-8 的概率很高，
+// 总得给出一个结果：
+//   1. 带 BOM 的按 BOM（UTF-8 / UTF-16LE / UTF-16BE）；
+//   2. 无 BOM 且是合法 UTF-8 的原样返回；
+//   3. 否则按 GBK 解。解不动的字节换成 U+FFFD，不放弃整个文件——一行歌词里
+//      一个怪字，好过整首没歌词。
+// Big5 / Shift-JIS 不认（会被当 GBK 解成别的字）：国内播放器生态里的 `.lrc`
+// 绝大多数是 GBK 或 UTF-8，多认一种就要多一套猜测规则。
+std::string decodeTextBytes(std::string_view bytes);
+
 } // namespace yinxia::meta

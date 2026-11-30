@@ -1,7 +1,10 @@
 // §7.1 播放页：独立全屏（大封面 320 档 + 歌名/歌手 + 进度 + 控制 +
-// 歌词占位）。从播放栏点封面/标题进来——播放栏本身就是常驻 MiniPlayer，
-// 这一页盖在上面补全屏体验。桌面也能进（点栏上封面），布局自适应。
+// 歌词）。从播放栏点封面/标题进来——播放栏本身就是常驻 MiniPlayer，
+// 这一页盖在上面补全屏体验。桌面也能进（点栏上封面），布局自适应：
+//  · 宽屏（≥ 720，和歌曲页/专辑详情同一条线）：左边封面 + 控制，右边歌词；
+//  · 窄屏：封面和歌词共用一块方形区域，点封面（或控制行的歌词按钮）切换。
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,23 +14,84 @@ import '../../features/library/providers.dart';
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../theme/theme.dart';
+import 'lyrics_view.dart';
 import 'player_bar.dart';
 
-class PlayerPage extends ConsumerWidget {
+class PlayerPage extends ConsumerStatefulWidget {
   const PlayerPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends ConsumerState<PlayerPage> {
+  /// 窄屏：封面那块地方此刻显示歌词。宽屏两样都在，不看它。
+  bool _showLyrics = false;
+
+  @override
+  Widget build(BuildContext context) {
     final service = ref.watch(playerServiceProvider);
     final track = ref.watch(nowPlayingProvider).valueOrNull;
-    final theme = Theme.of(context);
+    final size = MediaQuery.of(context).size;
+    final wide = size.width >= 720;
 
-    final duration = service.durationMs > 0 ? service.durationMs : 1;
-    final position = service.positionMs.clamp(0, duration).toDouble();
+    final lyrics = LyricsView(
+      trackId: service.currentId,
+      positionMs: service.positionMs,
+      onSeek: (ms) => service.seek(ms),
+      // 试听不走队列，currentId 是 null 但播放器并不闲着。
+      isPreview: service.currentId == null && service.status != PlayerStatus.idle,
+    );
 
-    // 封面方形：窄屏占满宽度留边（上限 360，超宽屏不无限放大）。
-    final coverSize =
-        (MediaQuery.of(context).size.shortestSide - 48).clamp(160.0, 360.0);
+    final Widget body;
+    if (wide) {
+      // 封面方形：受左栏宽度和窗口高度（还要放下面那一摞控制）两头约束。
+      final coverSize =
+          math.min(size.width / 2 - 72, size.height - 320).clamp(160.0, 360.0);
+      body = Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Column(children: [
+                const SizedBox(height: 16),
+                Center(child: _Cover(coverId: track?.coverId, size: coverSize)),
+                ..._details(context, service, track?.title, track?.displayArtist,
+                    lyricsToggle: false),
+              ]),
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 24, 0),
+              child: lyrics,
+            ),
+          ),
+        ],
+      );
+    } else {
+      // 窄屏占满宽度留边（上限 360，超宽屏不无限放大）。
+      final coverSize = (size.shortestSide - 48).clamp(160.0, 360.0);
+      body = SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+        child: Column(children: [
+          const SizedBox(height: 16),
+          SizedBox(
+            height: coverSize,
+            child: _showLyrics
+                ? lyrics
+                : Center(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _showLyrics = true),
+                      child: _Cover(coverId: track?.coverId, size: coverSize),
+                    ),
+                  ),
+          ),
+          ..._details(context, service, track?.title, track?.displayArtist,
+              lyricsToggle: true),
+        ]),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('正在播放')),
@@ -43,104 +107,98 @@ class PlayerPage extends ConsumerWidget {
         },
         child: Focus(
           autofocus: true,
-          child: SafeArea(
-            child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-          child: Column(
-            children: [
-              const SizedBox(height: 16),
-              Center(child: _Cover(coverId: track?.coverId, size: coverSize)),
-              const SizedBox(height: 28),
-              Text(
-                track?.title ??
-                    (service.currentId ?? '没有在播的曲目'),
-                style: theme.textTheme.headlineSmall,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                track?.displayArtist ?? '在线试听',
-                style: theme.textTheme.bodyLarge
-                    ?.copyWith(color: YxColors.textSecondary),
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  Text(_mmss(service.positionMs),
-                      style: theme.textTheme.bodySmall),
-                  const Expanded(child: SizedBox()),
-                  Text(_mmss(service.durationMs),
-                      style: theme.textTheme.bodySmall),
-                ],
-              ),
-              Slider(
-                value: position,
-                max: duration.toDouble(),
-                // duration 未知（loading / 流不稳定）时不给拖，和播放栏一致。
-                // 拖动中只跳不落盘，松手再落（player_bar 同款）。
-                onChanged: service.durationMs > 0
-                    ? (v) => service.seek(v.round(), persist: false)
-                    : null,
-                onChangeEnd: service.durationMs > 0
-                    ? (v) => service.seek(v.round())
-                    : null,
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  PlayerModeButton(mode: service.mode),
-                  IconButton(
-                    tooltip: '上一首',
-                    iconSize: 36,
-                    icon: const Icon(Icons.skip_previous),
-                    onPressed:
-                        service.currentId == null ? null : service.previous,
-                  ),
-                  IconButton.filled(
-                    tooltip: service.status == PlayerStatus.playing
-                        ? '暂停'
-                        : '播放',
-                    iconSize: 36,
-                    icon: Icon(service.status == PlayerStatus.playing
-                        ? Icons.pause
-                        : Icons.play_arrow),
-                    onPressed:
-                        service.currentId == null ? null : service.toggle,
-                  ),
-                  IconButton(
-                    tooltip: '下一首',
-                    iconSize: 36,
-                    icon: const Icon(Icons.skip_next),
-                    onPressed:
-                        service.currentId == null ? null : service.next,
-                  ),
-                  IconButton(
-                    tooltip: '播放队列',
-                    icon: const Icon(Icons.queue_music),
-                    onPressed: service.queueIds.isEmpty
-                        ? null
-                        : () => showPlayerQueue(context, ref),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 40),
-              // 歌词占位（§7.1）：读取/解析/滚动同步都是后续版本的事，
-              // 先把这块地方圈出来。
-              Text(
-                '歌词（后续版本）',
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: YxColors.textSecondary),
-              ),
-            ],
-          ),
-            ),
-          ),
+          child: SafeArea(child: body),
         ),
       ),
     );
+  }
+
+  /// 封面下面那一摞：歌名/歌手、进度、控制行。两种布局共用。
+  List<Widget> _details(
+    BuildContext context,
+    PlayerService service,
+    String? title,
+    String? artist, {
+    required bool lyricsToggle,
+  }) {
+    final theme = Theme.of(context);
+    final duration = service.durationMs > 0 ? service.durationMs : 1;
+    final position = service.positionMs.clamp(0, duration).toDouble();
+    return [
+      const SizedBox(height: 28),
+      Text(
+        title ?? (service.currentId ?? '没有在播的曲目'),
+        style: theme.textTheme.headlineSmall,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      const SizedBox(height: 6),
+      Text(
+        artist ?? '在线试听',
+        style: theme.textTheme.bodyLarge?.copyWith(color: YxColors.textSecondary),
+      ),
+      const SizedBox(height: 24),
+      Row(
+        children: [
+          Text(_mmss(service.positionMs), style: theme.textTheme.bodySmall),
+          const Expanded(child: SizedBox()),
+          Text(_mmss(service.durationMs), style: theme.textTheme.bodySmall),
+        ],
+      ),
+      Slider(
+        value: position,
+        max: duration.toDouble(),
+        // duration 未知（loading / 流不稳定）时不给拖，和播放栏一致。
+        // 拖动中只跳不落盘，松手再落（player_bar 同款）。
+        onChanged: service.durationMs > 0
+            ? (v) => service.seek(v.round(), persist: false)
+            : null,
+        onChangeEnd:
+            service.durationMs > 0 ? (v) => service.seek(v.round()) : null,
+      ),
+      const SizedBox(height: 8),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          PlayerModeButton(mode: service.mode),
+          IconButton(
+            tooltip: '上一首',
+            iconSize: 36,
+            icon: const Icon(Icons.skip_previous),
+            onPressed: service.currentId == null ? null : service.previous,
+          ),
+          IconButton.filled(
+            tooltip: service.status == PlayerStatus.playing ? '暂停' : '播放',
+            iconSize: 36,
+            icon: Icon(service.status == PlayerStatus.playing
+                ? Icons.pause
+                : Icons.play_arrow),
+            onPressed: service.currentId == null ? null : service.toggle,
+          ),
+          IconButton(
+            tooltip: '下一首',
+            iconSize: 36,
+            icon: const Icon(Icons.skip_next),
+            onPressed: service.currentId == null ? null : service.next,
+          ),
+          IconButton(
+            tooltip: '播放队列',
+            icon: const Icon(Icons.queue_music),
+            onPressed: service.queueIds.isEmpty
+                ? null
+                : () => showPlayerQueue(context, ref),
+          ),
+          if (lyricsToggle)
+            IconButton(
+              tooltip: _showLyrics ? '显示封面' : '显示歌词',
+              icon: Icon(_showLyrics ? Icons.album : Icons.lyrics),
+              onPressed: () => setState(() => _showLyrics = !_showLyrics),
+            ),
+        ],
+      ),
+      const SizedBox(height: 24),
+    ];
   }
 }
 

@@ -193,9 +193,92 @@ std::optional<std::string> tryFix(std::string_view utf8) {
   return gbk.utf8;
 }
 
+// ---- 整段文本解码（decodeTextBytes 用）----
+
+constexpr uint32_t kReplacement = 0xFFFD;
+
+std::string decodeUtf16(std::string_view bytes, bool littleEndian) {
+  std::string out;
+  out.reserve(bytes.size());
+  auto unitAt = [&](size_t i) -> uint32_t {
+    auto lo = static_cast<unsigned char>(bytes[i]);
+    auto hi = static_cast<unsigned char>(bytes[i + 1]);
+    return littleEndian ? (static_cast<uint32_t>(hi) << 8 | lo)
+                        : (static_cast<uint32_t>(lo) << 8 | hi);
+  };
+  size_t i = 0;
+  while (i + 1 < bytes.size()) { // 奇数长度的最后一个字节是截断，丢掉
+    uint32_t u = unitAt(i);
+    i += 2;
+    if (u >= 0xD800 && u <= 0xDBFF) {
+      if (i + 1 < bytes.size()) {
+        uint32_t low = unitAt(i);
+        if (low >= 0xDC00 && low <= 0xDFFF) {
+          i += 2;
+          appendUtf8(0x10000 + ((u - 0xD800) << 10) + (low - 0xDC00), out);
+          continue;
+        }
+      }
+      appendUtf8(kReplacement, out); // 落单的高代理
+      continue;
+    }
+    if (u >= 0xDC00 && u <= 0xDFFF) u = kReplacement; // 落单的低代理
+    appendUtf8(u, out);
+  }
+  return out;
+}
+
+// 宽松版 GBK：和 decodeGbk 共用一张表，但遇到解不动的字节不放弃，换成 U+FFFD
+// 往下走。decodeGbk 是"判定"（错一个字节就说明猜错了），这里是"尽力而为"。
+std::string decodeGbkLenient(std::string_view bytes) {
+  std::string out;
+  out.reserve(bytes.size() + bytes.size() / 2);
+  size_t i = 0;
+  while (i < bytes.size()) {
+    auto b0 = static_cast<unsigned char>(bytes[i]);
+    if (b0 < 0x80) {
+      out.push_back(static_cast<char>(b0));
+      ++i;
+      continue;
+    }
+    if (b0 >= 0x81 && b0 <= 0xFE && i + 1 < bytes.size()) {
+      auto b1 = static_cast<unsigned char>(bytes[i + 1]);
+      // GB18030 的四字节序列（第二字节是数字）：表里没有，整段吞掉换一个替换符，
+      // 不然后面三个字节会被拆成一个数字加一对乱码。
+      if (b1 >= 0x30 && b1 <= 0x39 && i + 3 < bytes.size()) {
+        appendUtf8(kReplacement, out);
+        i += 4;
+        continue;
+      }
+      int ti = trailIndex(b1);
+      if (ti >= 0) {
+        uint16_t cp = kGbkTable[static_cast<size_t>(b0 - 0x81) * kTrailCount + ti];
+        appendUtf8(cp == 0 ? kReplacement : cp, out);
+        i += 2;
+        continue;
+      }
+    }
+    appendUtf8(kReplacement, out);
+    ++i;
+  }
+  return out;
+}
+
 } // namespace
 
 bool looksLikeMojibake(std::string_view utf8) { return tryFix(utf8).has_value(); }
+
+std::string decodeTextBytes(std::string_view bytes) {
+  if (bytes.size() >= 2) {
+    auto b0 = static_cast<unsigned char>(bytes[0]);
+    auto b1 = static_cast<unsigned char>(bytes[1]);
+    if (b0 == 0xFF && b1 == 0xFE) return decodeUtf16(bytes.substr(2), /*littleEndian=*/true);
+    if (b0 == 0xFE && b1 == 0xFF) return decodeUtf16(bytes.substr(2), /*littleEndian=*/false);
+  }
+  if (bytes.size() >= 3 && bytes.substr(0, 3) == "\xEF\xBB\xBF") bytes.remove_prefix(3);
+  if (scanUtf8(bytes).valid) return std::string(bytes);
+  return decodeGbkLenient(bytes);
+}
 
 std::string fixMojibake(std::string_view utf8) {
   if (auto fixed = tryFix(utf8)) return *fixed;

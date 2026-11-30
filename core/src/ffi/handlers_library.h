@@ -59,4 +59,10 @@ Json handleScanStatus(CoreContext& ctx, const Json& args);
 // 拿到的永远是"能显示的那一张"，尺寸只是建议。
 Json handleCoverGet(CoreContext& ctx, const Json& args);
 
+// {trackId} -> {source:"sidecar"|"embedded"|null, synced:bool, lines:[{timeMs|null,text}]}
+// 同名 .lrc 优先，其次内嵌歌词（meta/lyrics.h）。没有歌词不算错误（source:null、
+// lines 为空）；只有 trackId 查不到才是 not_found。按需读文件，不入库、不缓存——
+// 用户改了 .lrc 重新打开播放页就能看到。
+Json handleLyricsGet(CoreContext& ctx, const Json& args);
+
 } // namespace yinxia::core::ffi
