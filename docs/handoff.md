@@ -6,7 +6,7 @@
 
 - 提交：`main` 上本快照所在的提交（上一个功能提交 `1ec3f71`，FR-3.8 导出）。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
 - 测试：C++ `ctest` 532 条、Dart `flutter test` 368 条全绿；`flutter analyze` 零 issue。
-- CI：`fa9d9e3`（倍速）的 Android 绿；`1ec3f71` 交接时还在跑，**接手后第一件事是查一下它的 Windows / Android 两条 workflow**（`StorageBridge.kt` 的 MediaStore 导出代码本地没编过，只靠 CI 验证）。
+- CI：`65b0cdc`（含 FR-3.8 导出）Windows + Android 两条 workflow 均已全绿（2026-11-30），Android MediaStore 导出代码编译通过。
 - 工作区干净，没有未提交的半成品。
 
 ## 已完成
@@ -63,3 +63,51 @@
 - `ReorderableListView` 在 material_ui 3.50 用 `onReorderItem`，newIndex 已调好，别再减 1。
 - media_kit：`open(play:false)` 后立刻 seek 会被丢，`MediaKitAudioBackend.seek` 已经改成等时长出来再 seek（§12.1 Dart 段）。
 - Android CI 撞过 Maven Central 429 → `setup-java` 已开 `cache: gradle`；JDK 必须 21（17 上 release lint 崩）。
+
+## 架构速览（接手先建立的心智模型）
+
+```
+Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> features/*/data/*_repository
+        │                                                          │
+        │ playback/（media_kit 播放，纯 Dart）                      │ CoreClient（core/ffi/core_client.dart）
+        │ platform/（托盘、SMTC/通知、Android 存储通道）            ▼  yx_call(method, json) → json；事件走原生端口
+        ▼                                                     C++ 核心 libyinxia_core（core/src）
+  原生：windows/runner（托盘/SMTC，纯 ASCII）                  ffi/dispatch → handlers_* → db/scan/meta/cover/download/transcode
+        android/.../{MediaBridge,PlaybackService,StorageBridge}.kt   SQLite（WAL，单写线程）
+```
+
+- **播放在 Dart**（`playback/player_service.dart` 状态机 + `audio_backend.dart` 封 media_kit），核心只存历史/断点（`playstate.*`、`history.*`）。
+- **在线曲源在 Dart**（`features/discover/data/`：`jamendo_source`、`archive_source`、`aggregate_source` 合并、`throttled_http` 限速）；**下载在核心**（libcurl，Windows Schannel / Android Mbed TLS），落盘后写标签、嵌封面、写 `.license.json` sidecar、直接入库。
+- **配置**：`config/app_config.dart` 读写 config.json（§8.2，未知键透传，同步写 tmp+rename）。
+- **数据库**：schema 见 design.md §5.2，同步预留字段 rev/updated_at/device_id/deleted_at + change_log（`db/repo_changelog.cpp`）+ 分数索引（`db/fractional_index.cpp`）。
+
+### FFI 方法全表（`core/src/ffi/handlers_*.cpp`，Dart 常量在 `core/ffi/core_methods.dart`）
+
+- app：`app.info`
+- library：`library.addRoot / removeRoot / roots / stats / scan.start / scan.cancel / scan.status / tracks.query / tracks.get / albums.query / artists.query / folders.query`
+- 封面/歌词：`cover.get`、`lyrics.get`
+- 收藏/歌单/历史/断点：`favorite.set / list`、`playlist.create / rename / delete / list / items / addItems / removeItems / moveItem`、`history.record / list / clear`、`playstate.get / set`
+- 下载：`download.configure / enqueue / list / pause / resume / cancel / remove / removeAlbum`
+- 转码：`transcode.start / cancel / list`
+- 事件（原生端口推送）：`library.changed`、扫描进度、`download.progress / done / error`、转码进度。**加新方法**：handlers_*.cpp 注册 → core_methods.dart 加常量 → repository 封装 → 用例两边各一条 → design.md §4 / §14 / §15 补落地注。
+
+### 改某类功能去哪
+
+| 想改 | 文件 |
+|---|---|
+| 页面 / 导航 | `ui/app_shell.dart`（宽屏 rail / 窄屏四 Tab）、`ui/<区>/*_page.dart` |
+| 播放行为、倍速、音量 | `playback/player_service.dart`、`playback/audio_backend.dart`、`ui/playback/player_bar.dart` |
+| 系统媒体控制 | `platform/media_controls.dart` + `windows/runner/media_session.cpp` / `MediaBridge.kt` |
+| 曲源 | `features/discover/data/*_source.dart`、契约 design.md §13.2/§13.5 |
+| 下载 | 核心 `download/*`；页面 `ui/downloads/downloads_page.dart`、`features/downloads/*` |
+| 扫描 / 标签 | 核心 `scan/*`、`meta/*`（GBK 修复 `meta/encoding_fix.cpp`） |
+| 转码 | 核心 `transcode/*`、CLI `cli/main.cpp`、对话框 `ui/transcode/transcode_dialog.dart` |
+| 设置项 | `config/app_config.dart` + `ui/settings/settings_page.dart` + design.md §8.2 |
+| Android 原生 | `app/android/app/src/main/kotlin/com/yinxia/yinxia/`、清单 `AndroidManifest.xml`、design.md §18 |
+| 安装包 / 发版 | `app/installer/yinxia.iss`、`.github/workflows/*.yml`、`app/pubspec.yaml` 版本 |
+
+### 用户偏好（与开发方式相关）
+
+- 用户希望**少问、直接往下做**，用一两句中文汇报进度；不要长时间等构建/CI，环境问题先放一放。
+- 用户主要用 Go / C++，不喜欢 Python（新工具脚本别用 Python）。
+- 提交、推送 origin main 已获授权；提交信息中文。
