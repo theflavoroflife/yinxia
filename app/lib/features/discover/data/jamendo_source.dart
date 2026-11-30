@@ -128,6 +128,10 @@ class JamendoSource implements MusicSource {
     return DownloadSpec(url: track.downloadUrl!, format: 'mp3', quality: 'mp3');
   }
 
+  /// Jamendo 的结果本来就是单曲。
+  @override
+  Future<List<SourceTrack>> tracksOf(SourceTrack track) async => [track];
+
   // ---- 内部 ----
 
   Future<SearchPage> _page({

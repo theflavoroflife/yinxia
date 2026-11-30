@@ -14,6 +14,8 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/providers.dart';
+import 'data/aggregate_source.dart';
+import 'data/archive_source.dart';
 import 'data/jamendo_source.dart';
 import 'data/music_source.dart';
 import 'data/source_http.dart';
@@ -38,24 +40,54 @@ final jamendoClientIdProvider = Provider<String>((ref) {
 /// 它只影响 UA 字符串，不值得为此把 providers 层改成 async。
 const kYxAppVersion = '0.1.0';
 
-/// 曲源共用的 HTTP 出口：§6.4 的合规层（≤1 req/s、≤2 并发、网络错误
-/// 重试一次）包在 dart:io 外面——任何曲源都该被同一套闸门罩住
-/// （throttled_http 的文件头）。单独一个 provider，不跟着 clientId 重建：
-/// 设置页改一次 clientId 不该重置限速闸门（重置了等于给了一次连发的
-/// 豁免），也不该漏一个没关的 HttpClient。
-final sourceHttpProvider = Provider<SourceHttpClient>((ref) {
+/// 曲源共用的 dart:io 出口（一个连接池）。
+final _ioHttpProvider = Provider<IoSourceHttpClient>((ref) {
   final io = IoSourceHttpClient();
   ref.onDispose(io.close);
-  return ThrottledSourceHttpClient(io);
+  return io;
 });
 
-/// v1 唯一曲源。测试 override 这个 provider 换成假 HTTP 的实例。
+/// Jamendo 的 HTTP 出口：§6.4 的合规层（≤1 req/s、≤2 并发、网络错误
+/// 重试一次）包在 dart:io 外面（throttled_http 的文件头）。单独一个
+/// provider，不跟着 clientId 重建：设置页改一次 clientId 不该重置限速
+/// 闸门（重置了等于给了一次连发的豁免）。
+final sourceHttpProvider = Provider<SourceHttpClient>((ref) {
+  return ThrottledSourceHttpClient(ref.watch(_ioHttpProvider));
+});
+
+/// Internet Archive 的 HTTP 出口：**另一道闸**。限速是对「这家服务器」
+/// 的礼貌，两家各算各的；共用一道闸的话聚合搜索要两秒才能出第一屏。
+final archiveHttpProvider = Provider<SourceHttpClient>((ref) {
+  return ThrottledSourceHttpClient(ref.watch(_ioHttpProvider));
+});
+
+/// 发现页用的曲源：启用的曲源按优先级合成一个 [AggregateSource]
+/// （FR-2.4 / FR-2.7，config.json `sources.<id>.enabled` + `sources.order`）。
+/// Jamendo 开着但没配 clientId 时不参与。一个都没有时是空聚合——发现页
+/// 据此显示指引（§6.4 unconfigured）。设置页改开关/顺序后 invalidate 它。
+/// 测试 override 这个 provider 换成假 HTTP 的实例。
 final musicSourceProvider = Provider<MusicSource>((ref) {
-  return JamendoSource(
-    http: ref.watch(sourceHttpProvider),
-    clientId: ref.watch(jamendoClientIdProvider),
-    appVersion: kYxAppVersion,
-  );
+  final config = ref.watch(appConfigProvider);
+  final clientId = ref.watch(jamendoClientIdProvider);
+  final sources = <MusicSource>[];
+  for (final id in config.sourceOrder) {
+    if (!config.sourceEnabled(id)) continue;
+    switch (id) {
+      case 'jamendo':
+        if (clientId.isEmpty) continue;
+        sources.add(JamendoSource(
+          http: ref.watch(sourceHttpProvider),
+          clientId: clientId,
+          appVersion: kYxAppVersion,
+        ));
+      case 'archive':
+        sources.add(InternetArchiveSource(
+          http: ref.watch(archiveHttpProvider),
+          appVersion: kYxAppVersion,
+        ));
+    }
+  }
+  return AggregateSource(sources);
 });
 
 /// 发现页的风格标签（§7.2「风格标签」）。Jamendo 的 tag 是英文小写，中文
@@ -89,6 +121,7 @@ class DiscoverQueryState {
     this.lastPageHasMore = false,
     this.loading = false,
     this.error,
+    this.failedSources = const <String>[],
   });
 
   final String query;
@@ -110,6 +143,9 @@ class DiscoverQueryState {
   /// SourceException / 网络层异常。加载中/成功时为 null。
   final Object? error;
 
+  /// 聚合曲源里这次没拿到结果的源（displayName），UI 在列表上方提一句。
+  final List<String> failedSources;
+
   /// 浏览（browse）没有 offset 参数（§13.2 只给了 20 条），永远 false；
   /// 搜索沿用 SearchPage.hasMore 的判据。
   bool get hasMore {
@@ -125,6 +161,7 @@ class DiscoverQueryState {
     bool? lastPageHasMore,
     bool? loading,
     Object? error,
+    List<String>? failedSources,
   }) =>
       DiscoverQueryState(
         // query 传 '' 是合法的（退出搜索回浏览），null 才是「保持」。
@@ -135,6 +172,7 @@ class DiscoverQueryState {
         lastPageHasMore: lastPageHasMore ?? this.lastPageHasMore,
         loading: loading ?? this.loading,
         error: error,
+        failedSources: failedSources ?? this.failedSources,
       );
 }
 
@@ -184,7 +222,11 @@ class DiscoverSearchController extends StateNotifier<DiscoverQueryState> {
         final items = await _source.browse(tag: next.tag);
         if (request != _request) return;
         state = next.copyWith(
-            items: items, totalCount: null, lastPageHasMore: false, loading: false);
+            items: items, totalCount: null, lastPageHasMore: false, loading: false,
+            failedSources: switch (_source) {
+              AggregateSource s => s.lastBrowseFailures,
+              _ => const <String>[],
+            });
       } else {
         final page = await _source.search(
           q,
@@ -197,6 +239,7 @@ class DiscoverSearchController extends StateNotifier<DiscoverQueryState> {
           totalCount: page.totalCount,
           lastPageHasMore: page.hasMore,
           loading: false,
+          failedSources: page.failedSources,
         );
       }
     } on Object catch (e) {

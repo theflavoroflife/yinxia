@@ -594,6 +594,16 @@ abstract class MusicSource {
 > - **`QualityTier` 对 Jamendo 只是标签**：它的 `audiodownload` 只有 mp3 一档（`audioformat` 只影响试听流码率），`resolveDownload` 永远回 mp3；真有无损可选的源才需要按 tier 换 URL。`SearchPage.hasMore` 空页一律 false（totalCount 是请求前算的，可能过期），总数未知时乐观 true。
 > - **用例零真实流量**：`http` 注入假实现（`test/features/discover/`），45 条纯逻辑用例，`scripts/dart_check.sh` 全绿（§15.7）。真网络的验收留给 M5 的联调。
 
+> 多曲源（P1，2026-11-30，FR-2.4 / FR-2.7）：接上 **Internet Archive**（`archive_source.dart`，接口契约见 §13.5），发现页的曲源换成 `AggregateSource`（`aggregate_source.dart`）——它自己也是一个 `MusicSource`，页面和下载入口不分源。核心一行没改：下载入队只认 sourceId/remoteId/url/format。定下的规则：
+>
+> - **接口加了一条 `tracksOf(SourceTrack)`**：IA 的搜索结果是 item（一张专辑/一场演出，几首到几十首），一次搜索不可能把每个 item 的文件清单都拉下来。所以搜索行可以是**专辑行**（`SourceTrack.isCollection=true`，没有 streamUrl/downloadUrl），点开才走 `tracksOf` 拉逐首清单；单曲源（Jamendo）的 `tracksOf` 原样回自己。
+> - **多版本下载**：`SourceTrack.downloadOptions` 是按「好到差」排好的一组 `DownloadSpec`（IA：FLAC 原件 + VBR/128k/64k MP3 + Ogg 衍生）。`pickDownloadOption(options, tier)`：`losslessFirst` 取第一个 FLAC 或有损（**WAV/AIFF 跳过**——体积 3 倍于 FLAC、标签支持差，不值得）；`compact` 取第一个有损；没得挑回第一个。`auto` 在 `enqueueSourceDownloads` 里按网络折算：计费网络 → `compact`，否则 `losslessFirst`。试听流永远用最好的**有损**档，不拿无损吃流量。
+> - **合并 = 按优先级轮流取**（a0 b0 a1 b1 …，取完的源退出）。搜索翻页用「每个关键词一个会话」：会话里记每个源自己的 offset 和已拉未用的缓冲，`offset=0` 重开会话；页数够不着就各源按自己的分页再拉一页——合并出来的序列跨页不重不漏（用例断言）。总数只在每个源都给了总数时才求和，否则走「满页就还有」的老规则。
+> - **失败隔离**：单个源挂了（网络/429/坏响应），其余源照常出结果，`SearchPage.failedSources`（browse 是 `lastBrowseFailures`）带上挂掉的显示名，发现页顶上一行「X 暂不可用，只显示其他曲源的结果」；**全挂**才抛，抛优先级最高那个源的错（错误文案沿用单源那套）。
+> - **每个源各自一道合规闸门**：两个 `ThrottledSourceHttpClient` 共享底下同一个 `IoSourceHttpClient`——限速是「对每家站点 ≤1 req/s」，不是全局，不然加一个源就把另一个源拖慢一半。
+> - **开关与优先级在设置页**（`sources.order` / `sources.<id>.enabled`，§8.2）：每个源一行开关，右边「提高优先级」箭头；改了就 `invalidate(musicSourceProvider)`，发现页立即换。Jamendo 开着但没填 clientId 时**静默跳过**；一个可用源都没有才显示「在线曲库还没配置」。结果行只在 ≥2 个源时标出处（「· Internet Archive」）。
+> - **专辑页「全部下载」**：逐首 `resolveDownload` 按档位挑版本入队；一条失败不挡后面的，结尾一条 snackbar 汇总「已加入 N 首，M 首没成：…」。仅 Wi-Fi 拦截（§18.9）对整批只问一次。
+
 ### 6.5 下载器（核心，libcurl）
 
 - 队列持久化在 `downloads` 表；启动时恢复 `running` → `paused`。
@@ -1073,12 +1083,15 @@ Android:
 > §8.2 示例里的 `mp3` 是示例不是默认）；`transcode.jobs`（对话框 start 时
 > 随请求发给核心，不摆 UI）；`sources.jamendo.clientId`（设置页「在线曲源」
 > 写；`jamendoClientIdProvider` 的优先级是 `--dart-define` 盖板 > config）；
+> `sources.order`（曲源优先级，字符串数组；读时丢未知 id、去重、漏掉的按
+> 缺省顺序 `jamendo, archive` 补在后面）/`sources.<id>.enabled`（缺省开，
+> 非 bool 回开）——都由设置页「在线曲源」卡写（P1 多曲源，§6.4）；
 > `desktop.closeToTray`/`desktop.trayHintShown`（M7 托盘，§7.6：设置页「桌面」
 > 卡写前者，`TrayController` 读前者、第一次藏窗口时写后者）。
 > **没接的**：`theme`（App 只有暗色主题，亮色 P1，透传）、`roots`（库根
 > 目录的唯一真源是 library.db，再写一份进 config 会两头真源打架）、
 > `download.wifiOnly`/`quotaBytes`（移动端计费/限额，P2，透传）、
-> `sync.*`（M8）、`sources.jamendo.enabled`（透传）。
+> `sync.*`（M8）。
 > 另一条实现细节：`save()` 的文件 IO 用**同步**接口（`load` 同款）——真异步
 > IO 在 testWidgets 的 FakeAsync 里永远悬着（§15.7 陷阱 4），widget 用例
 > 就断言不了「点了保存 → 盘上真的有」；文件就几 KB，同步写不构成卡顿。
@@ -1437,7 +1450,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 | 来源 | 问题 | 默认做法 |
 |---|---|---|
-| requirements.md §11.6 | 曲源优先级 | v1 只接 Jamendo；Internet Archive / Musopen / Pixabay 放 v1.1，`MusicSource` 接口按 §6.4 预留 |
+| requirements.md §11.6 | 曲源优先级 | v1 只接 Jamendo；**P1 已接 Internet Archive**（2026-11-30，缺省顺序 Jamendo > IA，设置页可调、可关，§6.4）；Musopen / Pixabay 仍待定（Musopen 无公开 API，Pixabay 音乐无官方 API——接之前先确认有合规的接口） |
 | requirements.md §11.8 / design.md §7.3 | NAS 是否独立下载 | v1 不做；下载只发生在客户端，NAS 只共享已下载的库 |
 | requirements.md §11.9 | 扩展标签范围 | v1 只索引标题/艺术家/专辑/专辑艺术家/音轨号/碟号/年份/风格；其余标签原样读出随 `track` 对象透传，不建索引、不可搜索 |
 | design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；Windows 媒体键与 SMTC 也已在 M7 落地（§7.7）；Android 通知栏/锁屏随 M8 走 audio_service |
@@ -1549,6 +1562,33 @@ M1 的验收标准不变：App 能启动、显示空状态、`app.info` 调用�
 > TagLib 的许可硬约束（见上）在 v2.3.2 上是满足的：它是 LGPLv2.1 / MPL-1.1 双许可，我们取 MPL 那一支，静态链进闭源二进制没有传染问题；`COPYING.MPL` 随快照一起入库。
 
 > Flutter 升级（3.10.6 → 3.50.1）附带的两个必知变化：一是 **material 拆包**——`package:flutter/material.dart` 弃用，新代码 import `package:material_ui/material_ui.dart`，且 pubspec 必须加 `material_ui` 依赖，否则 analyze 报一大片 undefined-name；二是本机 `flutter test` 跑加载 DLL 的用例时 PATH 里要有 MinGW 的 bin 目录（libstdc++-6.dll 等），`PATH="/c/mingw64/bin:$PATH" flutter test`。
+
+### 13.5 Internet Archive 接口契约（`InternetArchiveSource` 实现参照）
+
+2026-11-30 对真接口 curl 核对过；无需鉴权，UA 同 Jamendo（`Yinxia/<ver>`），合规闸门同样 ≤1 req/s、并发 ≤2（独立一道，§6.4）。
+
+```
+GET https://archive.org/advancedsearch.php
+  ?q=(<keyword>) AND mediatype:(audio) AND licenseurl:*creativecommons.org*
+  &fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl
+  &rows=<limit>&page=<offset ~/ limit + 1>&output=json
+  [&sort[]=downloads desc]          # 仅 browse；风格标签 → AND subject:(<tag>)
+```
+
+- 关键词里的双引号换成空格再包括号（防注入 Lucene 语法）；`hiphop` 标签映射成 `subject:(hiphop OR "hip hop")`。
+- 响应：`response.numFound`（总数）、`response.docs[]{identifier, title, creator, licenseurl}`；`creator` 可能是字符串或数组（数组用 ` / ` 拼）；`identifier` 为空的行丢掉；`licenseurl` 不是 creativecommons 的不要（查询已过滤，这里兜底）。
+- 每条 doc → **专辑行**：`remoteId=identifier`、`isCollection=true`、`coverUrl=https://archive.org/services/img/<id>`、`pageUrl=https://archive.org/details/<id>`。
+
+```
+GET https://archive.org/metadata/<identifier>
+```
+
+- 响应：`metadata{title, creator, licenseurl}` + `files[]{name, source(original|derivative), format, original, title, track, length, album, artist, creator}`；未知 identifier 回 `{}`（→ `badResponse`）。
+- `source=original` 且扩展名是音频（mp3 / flac / ogg / m4a / opus / wav / aiff）的文件，一个文件一首；`derivative` 按 `original` 字段挂到原件下当作同一首的另一版本。
+- 版本排序（好→差）：FLAC 1000、其他无损 900、`NNKbps` 取数值、VBR MP3 220、Ogg 160、认不出 192。
+- 字段回退：`artist` = 文件 artist → 文件 creator → item creator；`album` = 文件 album → item title；`length` 两种写法（`"92.02"` 秒 / `"01:32"`）都认；`track` 取 `"01/12"` 斜杠前的数字，按音轨号再按文件名排。
+- 下载地址 `https://archive.org/download/<id>/<name>`，`name` 里的子目录保留、每段各自 URL 编码；`remoteId = <id>/<name>`。
+- 错误：429 → `quota`，其余非 200 / 连不上 → `network`，坏 JSON / 缺 `response.docs` / 缺 `files` → `badResponse`。缓存：搜索 24h、浏览 2 分钟、item 清单 24h。
 
 ---
 

@@ -255,6 +255,53 @@ class AppConfig {
     sources['jamendo'] = m;
   }
 
+  /// 已知曲源 id，也是缺省优先级（FR-2.7）。
+  static const knownSources = ['jamendo', 'archive'];
+
+  /// 曲源开关（§8.2 `sources.<id>.enabled`，缺省开）。Jamendo 开着但没配
+  /// clientId 时照样不参与——那是「能不能用」，这是「要不要用」。
+  bool sourceEnabled(String id) {
+    final v = _json['sources'];
+    if (v is Map<String, dynamic>) {
+      final s = v[id];
+      if (s is Map<String, dynamic> && s['enabled'] is bool) {
+        return s['enabled'] as bool;
+      }
+    }
+    return true;
+  }
+
+  void setSourceEnabled(String id, bool value) {
+    final sources = _group('sources');
+    final s = sources[id];
+    final m = s is Map<String, dynamic> ? s : <String, dynamic>{};
+    m['enabled'] = value;
+    sources[id] = m;
+  }
+
+  /// 曲源优先级（§8.2 `sources.order`，前面的优先）。坏值/缺项宽容处理：
+  /// 只认 [knownSources] 里的 id、去重，漏掉的按缺省顺序补在后面——新版本
+  /// 加了曲源，老配置文件里没有它，不能就此看不见。
+  List<String> get sourceOrder {
+    final out = <String>[];
+    final v = _json['sources'];
+    final raw = v is Map<String, dynamic> ? v['order'] : null;
+    if (raw is List) {
+      for (final id in raw) {
+        if (id is String && knownSources.contains(id) && !out.contains(id)) {
+          out.add(id);
+        }
+      }
+    }
+    for (final id in knownSources) {
+      if (!out.contains(id)) out.add(id);
+    }
+    return out;
+  }
+
+  set sourceOrder(List<String> value) =>
+      _group('sources')['order'] = List<String>.of(value);
+
   // —— 桌面（§8.2 desktop，§7.6 托盘）：只有 Windows 消费，别的平台透传。 ——
 
   /// 点 ×（关窗）是缩到托盘而不是退出。缺省开——音乐播放器的通行做法，

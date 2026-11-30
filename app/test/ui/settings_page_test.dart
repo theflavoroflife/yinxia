@@ -71,6 +71,28 @@ void main() {
     expect(find.text('已保存。发现页可以用曲源了。'), findsOneWidget);
   });
 
+  testWidgets('在线曲源：开关与优先级落盘（FR-2.7）', (tester) async {
+    await pumpPage(tester);
+
+    // 缺省 Jamendo 在前，第一行的上移按钮是灰的。
+    final ups = find.widgetWithIcon(IconButton, Icons.arrow_upward);
+    expect(tester.widget<IconButton>(ups.first).onPressed, isNull);
+
+    await tester.tap(ups.last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(config.sourceOrder, ['archive', 'jamendo']);
+
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Internet Archive'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.sourceOrder, ['archive', 'jamendo']);
+    expect(reloaded.sourceEnabled('archive'), isFalse);
+    expect(reloaded.sourceEnabled('jamendo'), isTrue);
+  });
+
   testWidgets('音质档位：默认优先无损，点紧凑写 compact', (tester) async {
     await pumpPage(tester);
 

@@ -41,9 +41,11 @@ class SourceTrack {
     this.coverUrl,
     this.license,
     this.pageUrl,
+    this.isCollection = false,
+    this.downloadOptions = const <DownloadSpec>[],
   });
 
-  /// 曲源标识（'jamendo'）。和 [remoteId] 一起唯一确定一首歌，也是
+  /// 曲源标识（'jamendo' / 'archive'）。和 [remoteId] 一起唯一确定一首歌，也是
   /// DownloadRequest.sourceId 的取值。
   final String sourceId;
   final String remoteId;
@@ -74,6 +76,17 @@ class SourceTrack {
   /// 源站页面（`shareurl`），「查看来源」按钮用。
   final String? pageUrl;
 
+  /// 这一条是「一组曲目」而不是一首歌（Internet Archive 的 item：搜索只
+  /// 给到 item 级，逐首要再调一次 metadata）。为 true 时 streamUrl 为空、
+  /// downloadUrl 为 null，UI 显示成可展开的专辑行，逐首经
+  /// [MusicSource.tracksOf] 取。
+  final bool isCollection;
+
+  /// 源提供的多档下载版本，**按质量从高到低**（FLAC 在前、64k MP3 在后）。
+  /// 空 = 只有 [downloadUrl] 那一档（Jamendo）。resolveDownload 按档位从
+  /// 这里挑，规则见 [pickDownloadOption]。
+  final List<DownloadSpec> downloadOptions;
+
   bool get canDownload => downloadUrl != null && downloadUrl!.isNotEmpty;
 
   /// 人能一眼看懂的许可简称（"CC BY-NC-ND 4.0"），见 [ccLicenseShortName]。
@@ -88,11 +101,17 @@ class SearchPage {
     required this.offset,
     required this.limit,
     this.totalCount,
+    this.failedSources = const <String>[],
   });
 
   final List<SourceTrack> items;
   final int offset;
   final int limit;
+
+  /// 聚合搜索里这一页**没拿到结果的曲源**（displayName）。非空时 UI 在
+  /// 结果上方提一句「XX 暂不可用」——其余曲源的结果照常显示（FR-2.6）。
+  /// 单源实现恒为空：它失败就直接抛了。
+  final List<String> failedSources;
 
   /// 源告知的结果总数（Jamendo 的 `headers.results_fullcount`），「共 N 条」
   /// 用。null = 源没说，UI 就别显示总数。
@@ -126,18 +145,52 @@ class DownloadSpec {
 
   /// 给 UI 的音质标签（"mp3"），不进核心。
   final String? quality;
+
+  /// 无损格式（requirements §4.4：FLAC 首选，WAV/AIFF/APE 也算无损）。
+  bool get isLossless => kLosslessFormats.contains(format);
 }
 
-/// §6.4 的曲源接口。v1 只有 JamendoSource 一个实现；Internet Archive /
-/// Musopen / Pixabay 按同一接口接入（FR-2.4）。
+/// 算「无损」的扩展名。ALAC 的扩展名是 m4a，和 AAC 撞了，判不出来——
+/// 按有损算（宁可在「省空间」档下多下一个 ALAC，也不在「无损优先」档下
+/// 把 AAC 当无损挑出来）。
+const kLosslessFormats = {'flac', 'wav', 'aiff', 'aif', 'ape', 'wv'};
+
+/// 按音质档位从 [options]（质量从高到低）里挑一档（requirements §4.4）：
+///   · losslessFirst：第一档——有无损就是无损，没有就是最高码率有损；
+///     但 **WAV/AIFF 不用于存储**（§4.4 格式表），有 FLAC 以外的无损时
+///     跳到最好的有损；
+///   · compact：第一个有损档；全是无损就退回第一档（总得有东西下）；
+///   · auto：调用方按网络换成上面两档之一（discover 页：计费网络 →
+///     compact），这里按 losslessFirst 处理。
+/// [options] 为空返回 null。
+DownloadSpec? pickDownloadOption(List<DownloadSpec> options, QualityTier tier) {
+  if (options.isEmpty) return null;
+  if (tier == QualityTier.compact) {
+    for (final o in options) {
+      if (!o.isLossless) return o;
+    }
+    return options.first;
+  }
+  for (final o in options) {
+    if (o.format == 'flac' || !o.isLossless) return o;
+  }
+  return options.first;
+}
+
+/// §6.4 的曲源接口。实现：JamendoSource、InternetArchiveSource，以及把
+/// 多个源合成一个的 AggregateSource（FR-2.4 / FR-2.7）。
 abstract class MusicSource {
-  String get id; // jamendo
+  String get id; // jamendo / archive
   String get displayName;
 
   Future<SearchPage> search(String query, {int offset = 0, int limit = 20});
   Future<List<SourceTrack>> browse({String? tag});
   Future<Uri> resolveStream(SourceTrack track); // 试听
   Future<DownloadSpec> resolveDownload(SourceTrack track, QualityTier tier);
+
+  /// 展开一条 [SourceTrack.isCollection] 的结果，拿逐首曲目。对本来就是
+  /// 单曲的结果返回 `[track]`（Jamendo 就是这样）。
+  Future<List<SourceTrack>> tracksOf(SourceTrack track);
 }
 
 /// 曲源层的失败。code 是机器码，UI 拿它选降级文案（§6.4：network →

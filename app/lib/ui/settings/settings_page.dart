@@ -214,9 +214,9 @@ class _DesktopCardState extends ConsumerState<_DesktopCard> {
   }
 }
 
-/// 在线曲源（§7.2 的「曲源」）：v1 只有 Jamendo 的 clientId。改完顺手
-/// invalidate 曲源 provider——发现页的 unconfigured 视图和搜索控制器
-/// 都挂在它下面。
+/// 在线曲源（§7.2 的「曲源」）：各源开关 + 优先级（FR-2.7）+ Jamendo 的
+/// clientId。改完顺手 invalidate 曲源 provider——发现页的 unconfigured
+/// 视图和搜索控制器都挂在它下面。
 class _SourceCard extends ConsumerStatefulWidget {
   const _SourceCard();
 
@@ -244,42 +244,92 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
         .showSnackBar(const SnackBar(content: Text('已保存。发现页可以用曲源了。')));
   }
 
+  static const _names = {
+    'jamendo': ('Jamendo', '独立音乐人的 CC 授权曲库，需要 clientId'),
+    'archive': ('Internet Archive', '只取 CC 授权的音频，常有 FLAC；按专辑展示'),
+  };
+
+  Future<void> _toggle(String id, bool value) async {
+    final config = ref.read(appConfigProvider);
+    config.setSourceEnabled(id, value);
+    await config.save();
+    ref.invalidate(musicSourceProvider);
+    if (mounted) setState(() {});
+  }
+
+  /// 上移一位（FR-2.7 优先级）。两个源用不着拖拽，一个箭头够了。
+  Future<void> _moveUp(String id) async {
+    final config = ref.read(appConfigProvider);
+    final order = config.sourceOrder;
+    final i = order.indexOf(id);
+    if (i <= 0) return;
+    order
+      ..removeAt(i)
+      ..insert(i - 1, id);
+    config.sourceOrder = order;
+    await config.save();
+    ref.invalidate(musicSourceProvider);
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    final order = config.sourceOrder;
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Jamendo clientId',
-                style: Theme.of(context).textTheme.bodyMedium),
-            const SizedBox(height: 4),
-            const Text(
-              '开放曲库的免费 key（jamendo.com/dev 注册就有）。填了「发现」页才有内容。',
-              style: TextStyle(color: YxColors.textSecondary),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 开关 + 优先级（FR-2.7）：发现页按这个顺序轮流合并各源结果。
+          for (var i = 0; i < order.length; i++)
+            SwitchListTile(
+              key: ValueKey('source-${order[i]}'),
+              value: config.sourceEnabled(order[i]),
+              onChanged: (v) => _toggle(order[i], v),
+              title: Text(_names[order[i]]?.$1 ?? order[i]),
+              subtitle: Text(_names[order[i]]?.$2 ?? ''),
+              secondary: IconButton(
+                icon: const Icon(Icons.arrow_upward, size: 18),
+                tooltip: '提高优先级',
+                onPressed: i == 0 ? null : () => _moveUp(order[i]),
+              ),
             ),
-            const SizedBox(height: 12),
-            Row(
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _clientId,
-                    decoration: const InputDecoration(
-                      labelText: 'clientId',
-                      isDense: true,
-                    ),
-                  ),
+                Text('Jamendo clientId',
+                    style: Theme.of(context).textTheme.bodyMedium),
+                const SizedBox(height: 4),
+                const Text(
+                  '开放曲库的免费 key（jamendo.com/dev 注册就有）。不填就只用其他曲源。',
+                  style: TextStyle(color: YxColors.textSecondary),
                 ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _save,
-                  child: const Text('保存'),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _clientId,
+                        decoration: const InputDecoration(
+                          labelText: 'clientId',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: _save,
+                      child: const Text('保存'),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

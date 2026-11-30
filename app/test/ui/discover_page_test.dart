@@ -6,7 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/features/discover/data/aggregate_source.dart';
+import 'package:yinxia/features/discover/data/archive_source.dart';
 import 'package:yinxia/features/discover/data/jamendo_source.dart';
+import 'package:yinxia/features/discover/data/music_source.dart';
 import 'package:yinxia/features/discover/data/source_http.dart';
 import 'package:yinxia/features/discover/providers.dart';
 import 'package:yinxia/features/downloads/data/download_repository.dart';
@@ -15,6 +18,7 @@ import 'package:yinxia/platform/android_storage.dart';
 import 'package:yinxia/ui/discover/discover_page.dart';
 
 import '../core_test_util.dart';
+import '../features/discover/archive_source_test.dart' show searchBody, itemBody;
 import '../fake_player.dart';
 
 /// 假源端：按序吐预设的响应。发现页一轮就是一两条请求，脚本够用。
@@ -107,7 +111,7 @@ class MusicSourceOverride {
       [this.core, FakePlayer? player, this.metered = false])
       : player = player ?? FakePlayer();
 
-  final JamendoSource source;
+  final MusicSource source;
   final CoreFixture? core;
   final FakePlayer player;
 
@@ -208,6 +212,53 @@ void main() {
     expect(find.byType(TextField), findsNothing);
   });
 
+  testWidgets('一个可用曲源都没有（空聚合）：同样给指引', (tester) async {
+    await pumpPage(tester, MusicSourceOverride(AggregateSource(const [])));
+    expect(find.text('在线曲库还没配置'), findsOneWidget);
+  });
+
+  /// Jamendo + Internet Archive 的聚合；IA 的 HTTP 脚本按调用顺序吐。
+  AggregateSource twoSources(List<Object> jamendo, List<Object> archive) =>
+      AggregateSource([
+        makeSource(FakeHttp(jamendo)),
+        InternetArchiveSource(http: FakeHttp(archive), appVersion: '9.9.9'),
+      ]);
+
+  testWidgets('多源：一个源挂了，其余照常 + 提示一句；结果行标出处', (tester) async {
+    final source = twoSources(
+      [const SourceHttpResponse(status: 503, body: '')],
+      [const SourceHttpResponse(status: 200, body: searchBody)],
+    );
+    await pumpPage(tester, MusicSourceOverride(source));
+
+    expect(find.textContaining('Jamendo 暂不可用'), findsOneWidget);
+    expect(find.text('EOTR go beyond'), findsOneWidget);
+    // IA 的 item 是「专辑行」，副标题里标了出处。
+    expect(find.textContaining('专辑 · CC BY 2.5 · Internet Archive'),
+        findsOneWidget);
+  });
+
+  testWidgets('点开专辑行：逐首列出，带「全部下载」', (tester) async {
+    final source = twoSources(
+      [SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack)))],
+      [
+        const SourceHttpResponse(status: 200, body: searchBody),
+        const SourceHttpResponse(status: 200, body: itemBody),
+      ],
+    );
+    await pumpPage(tester, MusicSourceOverride(source));
+    // 轮流合并：Jamendo 第一条在前，IA 第一条紧跟。
+    expect(find.text('Sunset Drive'), findsOneWidget);
+
+    await tester.tap(find.text('EOTR go beyond'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    expect(find.text('a rain song'), findsOneWidget);
+    expect(find.text('ride from a stranger'), findsOneWidget);
+    expect(find.textContaining('2 首'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '全部下载'), findsOneWidget);
+  });
+
   testWidgets('仅 Wi-Fi 下载（缺省开）+ 计费网络：先拦下，给「仍要下载」', (tester) async {
     final http = FakeHttp([
       SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
@@ -268,6 +319,38 @@ void main() {
       expect(task.title, 'Sunset Drive');
       expect(task.license, 'https://creativecommons.org/licenses/by-nc-nd/4.0/');
       expect(task.pageUrl, 'https://www.jamendo.com/track/12345');
+
+      await f.finishInBody();
+    });
+
+    testWidgets('专辑页「全部下载」：每首按档位挑版本入队', (tester) async {
+      final f = await CoreFixture.open(registerTeardown: false);
+      final source = AggregateSource([
+        InternetArchiveSource(
+            http: FakeHttp([
+              const SourceHttpResponse(status: 200, body: searchBody),
+              const SourceHttpResponse(status: 200, body: itemBody),
+            ]),
+            appVersion: '9.9.9'),
+      ]);
+      await pumpPage(tester, MusicSourceOverride(source, f));
+
+      await tester.tap(find.text('EOTR go beyond'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(FilledButton, '全部下载'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('已加入下载队列：2 首'), findsOneWidget);
+      final rows = await DownloadRepository(f.core).list();
+      expect(rows, hasLength(2));
+      // 缺省「无损优先」：有 FLAC 的那首下 FLAC，没有的下最好的 MP3。
+      final byTitle = {for (final r in rows) r.title: r};
+      expect(byTitle['a rain song']!.sourceId, 'archive');
+      expect(byTitle['a rain song']!.remoteId,
+          'EotrGoBeyond/disc 1/1 rain #1.flac');
+      expect(byTitle['a rain song']!.url, endsWith('.flac'));
+      expect(byTitle['ride from a stranger']!.url, endsWith('2ride.mp3'));
 
       await f.finishInBody();
     });

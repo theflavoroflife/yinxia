@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../config/providers.dart';
 import '../../core/models/download.dart';
+import '../../features/discover/data/aggregate_source.dart';
 import '../../features/discover/data/jamendo_source.dart';
 import '../../features/discover/data/music_source.dart';
 import '../../features/discover/providers.dart';
@@ -55,9 +56,10 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   Widget build(BuildContext context) {
     final source = ref.watch(musicSourceProvider);
 
-    // clientId 没配：整块不展示（§6.4 的 unconfigured 决策），给一段怎么
-    // 配的指引而不是等搜索报错。
-    if (source is JamendoSource && !source.configured) {
+    // 没有可用曲源（Jamendo 没配 clientId、其余都关了）：整块不展示（§6.4
+    // 的 unconfigured 决策），给一段怎么配的指引而不是等搜索报错。
+    if ((source is AggregateSource && source.isEmpty) ||
+        (source is JamendoSource && !source.configured)) {
       return const _UnconfiguredView();
     }
 
@@ -79,9 +81,9 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
               controller: _search,
               focusNode: ref.watch(searchFocusProvider),
               onChanged: _onSearchChanged,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search, size: 20),
-                hintText: '搜索开放曲库（Jamendo）',
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search, size: 20),
+                hintText: '搜索开放曲库（${source.displayName}）',
               ),
             ),
           ),
@@ -164,6 +166,33 @@ class _Body extends ConsumerWidget {
         ),
       );
     }
+    return Column(
+      children: [
+        if (query.failedSources.isNotEmpty)
+          // 聚合里有源挂了：其余源的结果照常给，这里说一句（FR-2.6）。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Row(
+              children: [
+                const Icon(Icons.cloud_off_outlined,
+                    size: 16, color: YxColors.textSecondary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${query.failedSources.join('、')} 暂不可用，只显示其他曲源的结果',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: YxColors.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        Expanded(child: _list(ref)),
+      ],
+    );
+  }
+
+  Widget _list(WidgetRef ref) {
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 24),
       itemCount: query.items.length + (query.hasMore ? 1 : 0),
@@ -182,8 +211,147 @@ class _Body extends ConsumerWidget {
             ),
           );
         }
-        return _ResultRow(track: query.items[i]);
+        final track = query.items[i];
+        return track.isCollection
+            ? _CollectionRow(item: track)
+            : _ResultRow(track: track);
       },
+    );
+  }
+}
+
+/// 多源时给每行标上出处（单源时不标——满屏同一个名字是噪音）。
+String? _sourceLabel(WidgetRef ref, SourceTrack track) {
+  final source = ref.watch(musicSourceProvider);
+  if (source is! AggregateSource || source.sources.length < 2) return null;
+  for (final s in source.sources) {
+    if (s.id == track.sourceId) return s.displayName;
+  }
+  return null;
+}
+
+/// 「一组曲目」的结果行（Internet Archive 的 item，[SourceTrack.isCollection]）：
+/// 点开进 [_CollectionPage] 再拉逐首。
+class _CollectionRow extends ConsumerWidget {
+  const _CollectionRow({required this.item});
+
+  final SourceTrack item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final origin = _sourceLabel(ref, item);
+    return ListTile(
+      leading: _Cover(url: item.coverUrl),
+      title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [
+          if (item.artist.isNotEmpty) item.artist,
+          '专辑',
+          if (item.licenseShort != null) item.licenseShort!,
+          if (origin != null) origin,
+        ].join(' · '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => _CollectionPage(item: item),
+      )),
+    );
+  }
+}
+
+/// 一个 item 的逐首列表 +「全部下载」。拉清单走 tracksOf（源里有 24h
+/// 缓存，来回点开不重复请求）。
+class _CollectionPage extends ConsumerStatefulWidget {
+  const _CollectionPage({required this.item});
+
+  final SourceTrack item;
+
+  @override
+  ConsumerState<_CollectionPage> createState() => _CollectionPageState();
+}
+
+class _CollectionPageState extends ConsumerState<_CollectionPage> {
+  late Future<List<SourceTrack>> _tracks = _load();
+
+  Future<List<SourceTrack>> _load() =>
+      ref.read(musicSourceProvider).tracksOf(widget.item);
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (item.pageUrl != null)
+            IconButton(
+              icon: const Icon(Icons.open_in_new),
+              tooltip: '查看来源',
+              onPressed: () => _openUrl(item.pageUrl!),
+            ),
+        ],
+      ),
+      body: FutureBuilder<List<SourceTrack>>(
+        future: _tracks,
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return ErrorView(
+              error: snap.error is SourceException
+                  ? sourceErrorText(snap.error! as SourceException)
+                  : snap.error!,
+              onRetry: () => setState(() => _tracks = _load()),
+            );
+          }
+          if (!snap.hasData) return const LoadingView();
+          final tracks = snap.data!;
+          if (tracks.isEmpty) {
+            return const Center(
+              child: Text('这个条目里没有能播放的音频',
+                  style: TextStyle(color: YxColors.textSecondary)),
+            );
+          }
+          final downloadable = [
+            for (final t in tracks)
+              if (t.canDownload) t,
+          ];
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        [
+                          if (item.artist.isNotEmpty) item.artist,
+                          '${tracks.length} 首',
+                          if (item.licenseShort != null) item.licenseShort!,
+                        ].join(' · '),
+                        style: const TextStyle(color: YxColors.textSecondary),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: downloadable.isEmpty
+                          ? null
+                          : () => enqueueSourceDownloads(
+                              context, ref, downloadable),
+                      icon: const Icon(Icons.download, size: 18),
+                      label: const Text('全部下载'),
+                    ),
+                  ],
+                ),
+              ),
+              for (final t in tracks) _ResultRow(track: t),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -197,6 +365,7 @@ class _ResultRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final origin = _sourceLabel(ref, track);
     return ListTile(
       leading: _Cover(url: track.coverUrl),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -204,8 +373,9 @@ class _ResultRow extends ConsumerWidget {
         [
           if (track.artist.isNotEmpty) track.artist,
           if (track.album.isNotEmpty) track.album,
-          formatDuration(track.durationMs),
+          if (track.durationMs > 0) formatDuration(track.durationMs),
           if (track.licenseShort != null) track.licenseShort!,
+          if (origin != null) origin,
         ].join(' · '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -235,7 +405,7 @@ class _ResultRow extends ConsumerWidget {
               ? IconButton(
                   icon: const Icon(Icons.download, size: 20),
                   tooltip: '下载',
-                  onPressed: () => _download(context, ref),
+                  onPressed: () => enqueueSourceDownloads(context, ref, [track]),
                 )
               : IconButton(
                   // §13.2：audiodownload_allowed=false 时置灰并说明仅可试听。
@@ -248,35 +418,45 @@ class _ResultRow extends ConsumerWidget {
       ),
     );
   }
+}
 
-  Future<void> _download(BuildContext context, WidgetRef ref,
-      {bool allowMetered = false}) async {
-    final source = ref.read(musicSourceProvider);
-    final config = ref.read(appConfigProvider);
-    // §18.9 仅 Wi-Fi 下载：走移动数据时先拦一下，给个「仍要下载」——
-    // 只管这一次，不去改设置。
-    if (!allowMetered &&
-        config.downloadWifiOnly &&
-        await ref.read(meteredNetworkProvider)()) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: const Text('正在用移动数据，已设为仅 Wi-Fi 下载'),
-        action: SnackBarAction(
-          label: '仍要下载',
-          onPressed: () => _download(context, ref, allowMetered: true),
-        ),
-      ));
-      return;
-    }
-    final repo = ref.read(downloadRepositoryProvider);
-    // 先把结局收成一句话再碰 context：await 之后 context 得重新过
-    // mounted 检查，收口到一处比三个分支各查一遍清爽。
-    String message;
+/// 把曲目加进下载队列（单首的「下载」和专辑页的「全部下载」共用）。
+///
+/// §18.9 仅 Wi-Fi 下载：走计费网络时先拦一下，给个「仍要下载」——只管
+/// 这一次，不去改设置。音质档位来自设置页（config.json §8.2
+/// download.qualityTier）；「自动」档在这里落地（requirements §4.4）：
+/// 计费网络 → 省空间，否则 → 无损优先。
+Future<void> enqueueSourceDownloads(
+    BuildContext context, WidgetRef ref, List<SourceTrack> tracks,
+    {bool allowMetered = false}) async {
+  if (tracks.isEmpty) return;
+  final source = ref.read(musicSourceProvider);
+  final config = ref.read(appConfigProvider);
+  final metered = await ref.read(meteredNetworkProvider)();
+  if (!allowMetered && config.downloadWifiOnly && metered) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: const Text('正在用移动数据，已设为仅 Wi-Fi 下载'),
+      action: SnackBarAction(
+        label: '仍要下载',
+        onPressed: () =>
+            enqueueSourceDownloads(context, ref, tracks, allowMetered: true),
+      ),
+    ));
+    return;
+  }
+  var tier = QualityTier.parse(config.downloadQualityTier);
+  if (tier == QualityTier.auto) {
+    tier = metered ? QualityTier.compact : QualityTier.losslessFirst;
+  }
+  final repo = ref.read(downloadRepositoryProvider);
+  // 先把结局收成一句话再碰 context：await 之后 context 得重新过 mounted
+  // 检查，收口到一处比各分支各查一遍清爽。
+  var added = 0;
+  String? failure;
+  for (final track in tracks) {
     try {
-      // 音质档位来自设置页「音质档位」（config.json §8.2 download.
-      // qualityTier，设置页写、这里读；缺省/坏值由 parse 收成默认档）。
-      final spec = await source
-          .resolveDownload(track, QualityTier.parse(config.downloadQualityTier));
+      final spec = await source.resolveDownload(track, tier);
       await repo.enqueue(DownloadRequest(
         sourceId: track.sourceId,
         remoteId: track.remoteId,
@@ -291,17 +471,24 @@ class _ResultRow extends ConsumerWidget {
         pageUrl: track.pageUrl,
         coverUrl: track.coverUrl,
       ));
-      ref.invalidate(downloadsProvider);
-      message = '已加入下载队列：${track.title}';
+      added++;
     } on SourceException catch (e) {
-      message = sourceErrorText(e);
+      failure ??= sourceErrorText(e);
     } on Object catch (e) {
-      message = '下载没成：$e';
+      failure ??= '下载没成：$e';
     }
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
   }
+  if (added > 0) ref.invalidate(downloadsProvider);
+  final String message;
+  if (tracks.length == 1) {
+    message = failure ?? '已加入下载队列：${tracks.single.title}';
+  } else if (failure == null) {
+    message = '已加入下载队列：$added 首';
+  } else {
+    message = '已加入 $added 首，${tracks.length - added} 首没成：$failure';
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
 /// 曲源错误的降级文案（§6.4）。认不出的码原样带出——验收期把错误藏起来
@@ -379,8 +566,8 @@ class _UnconfiguredView extends StatelessWidget {
         const String.fromEnvironment('YINXIA_JAMENDO_CLIENT_ID').isNotEmpty;
     final hint = hasEnvId
         ? '本地音乐库不受影响。'
-        : '到「设置 → 在线曲源」里填一个免费的 Jamendo clientId 就能用了。'
-            '本地音乐库不受影响。';
+        : '到「设置 → 在线曲源」里打开 Internet Archive，或填一个免费的 '
+            'Jamendo clientId 就能用了。本地音乐库不受影响。';
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),

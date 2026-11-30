@@ -167,6 +167,32 @@ void main() {
     expect(bad.downloadQualityTier, 'compact'); // 同组兄弟键不受影响
   });
 
+  test('曲源开关与优先级（FR-2.7）：缺省全开、缺省顺序，坏值宽容', () async {
+    final config = await AppConfig.load(dir.path);
+    expect(config.sourceEnabled('archive'), isTrue);
+    expect(config.sourceOrder, ['jamendo', 'archive']);
+
+    config.jamendoClientId = 'k';
+    config.setSourceEnabled('archive', false);
+    config.sourceOrder = ['archive', 'jamendo'];
+    await config.save();
+    final back = await AppConfig.load(dir.path);
+    expect(back.sourceEnabled('archive'), isFalse);
+    expect(back.sourceOrder, ['archive', 'jamendo']);
+    expect(back.jamendoClientId, 'k'); // 同组兄弟键不受影响
+
+    // 未知 id 丢掉、重复去掉、漏掉的按缺省顺序补在后面；enabled 坏值回开。
+    final bad = await loadRaw(jsonEncode({
+      'version': 1,
+      'sources': {
+        'order': ['nope', 'archive', 'archive', 3],
+        'jamendo': {'enabled': 'no'},
+      },
+    }));
+    expect(bad.sourceOrder, ['archive', 'jamendo']);
+    expect(bad.sourceEnabled('jamendo'), isTrue);
+  });
+
   test('forTesting：save 是空操作，不碰任何文件', () async {
     final config = AppConfig.forTesting();
     config.volume = 0.9;
