@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -218,6 +219,18 @@ class LocalHttpServer {
         if (!sendAll(conn, chunk, static_cast<size_t>(n))) return;
         remaining -= n;
       }
+    } else if (path == "/tofile") {
+      const auto r = buildResponse(302, "Location: file:///etc/hosts\r\n", "");
+      sendAll(conn, r.c_str(), r.size());
+    } else if (path == "/stall") {
+      // 头和几个字节之后就不动了，连接也不关：卡住的上游。最多挂 10 秒，
+      // 服务器析构时提前收摊。
+      const std::string head = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n"
+                               "Connection: close\r\n\r\n0123456789";
+      if (!sendAll(conn, head.c_str(), head.size())) return;
+      for (int i = 0; i < 1000 && running_; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
     } else {
       const auto r = buildResponse(404, "", "");
       sendAll(conn, r.c_str(), r.size());
@@ -390,6 +403,52 @@ TEST_CASE("connection refused maps to the network error code", "[download][http]
   CHECK(result.errorCode == "network");
   CHECK_FALSE(result.errorMessage.empty());
   CHECK(result.bytesReceived == 0);
+}
+
+TEST_CASE("only http and https are fetched, directly or through a redirect",
+          "[download][http]") {
+  // URL 是曲源 API 给的远端数据：file:// 会把本机文件"下载"进音乐目录。
+  LocalHttpServer server;
+  auto client = yinxia::download::makeCurlHttpClient();
+
+  for (const std::string url : {std::string("file:///etc/hosts"), server.url("/tofile")}) {
+    INFO(url);
+    MemorySink sink;
+    yinxia::download::HttpRequest request;
+    request.url = url;
+    const auto result = client->fetch(request, sink.asSink());
+    CHECK(result.errorCode == "network");
+    CHECK(sink.body.empty());
+  }
+}
+
+TEST_CASE("shouldAbort stops a stalled transfer without waiting for data",
+          "[download][http]") {
+  // 暂停 / 关机落在卡住的连接上：没有新数据就没有 onData 可以喊停，
+  // 只能靠进度回调。不然要等低速超时（默认 30 秒）。
+  LocalHttpServer server;
+  auto client = yinxia::download::makeCurlHttpClient();
+
+  MemorySink sink;
+  auto httpSink = sink.asSink();
+  std::atomic<bool> stop{false};
+  httpSink.shouldAbort = [&] { return stop.load(); };
+  std::thread stopper([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    stop = true;
+  });
+
+  yinxia::download::HttpRequest request;
+  request.url = server.url("/stall");
+  const auto started = std::chrono::steady_clock::now();
+  const auto result = client->fetch(request, httpSink);
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  stopper.join();
+
+  CHECK(result.cancelled);
+  CHECK(result.errorCode.empty());
+  CHECK(sink.body == "0123456789");
+  CHECK(elapsed < std::chrono::seconds(5));
 }
 
 #else // YINXIA_NO_CURL

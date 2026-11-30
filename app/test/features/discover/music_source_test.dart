@@ -159,5 +159,11 @@ void main() {
       const empty = SearchPage(items: [], offset: 20, limit: 20);
       expect(empty.hasMore, isFalse);
     });
+
+    test('without a total, a short page is the last one', () {
+      final page = SearchPage(
+          items: [for (var i = 0; i < 7; i++) filler(i)], offset: 20, limit: 20);
+      expect(page.hasMore, isFalse);
+    });
   });
 }

@@ -41,37 +41,60 @@ Future<void> main() async {
     // 未捕获错误都得先有地方落盘（<dataDir>\crash，§8.1）。用户可见的
     // 出口是设置页的「导出日志」。
     CrashLog('$dataDir${Platform.pathSeparator}crash').install();
-    core = await CoreClient.init(
+    final client = await CoreClient.init(
       dataDir: dataDir,
       logDir: '$dataDir${Platform.pathSeparator}logs',
     );
+    try {
+      appConfig = await AppConfig.load(dataDir);
+    } on Object {
+      // load 自己吞了坏文件；走到这里是更底层的意外。没有配置壳跑不起来
+      // （appConfigProvider 必须注入），核心关掉再报错，别留个孤儿线程。
+      await client.dispose();
+      rethrow;
+    }
+    core = client;
     startupError = null;
-    appConfig = await AppConfig.load(dataDir);
-    // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
-    // 文档头）：核心在收到它之前不让队列跑。目录/并发度来自 config.json
-    // （§8.2 download，缺省走平台默认 / 核心默认）；限速/UA 仍用核心默认。
-    downloadSettings = await DownloadRepository(core).configure(
-      DownloadSettings(
-        dir: appConfig.downloadDir.isNotEmpty
-            ? appConfig.downloadDir
-            : await defaultDownloadDir(),
-        concurrency: appConfig.downloadConcurrency,
-      ),
-    );
+  } on Object catch (e) {
+    core = null;
+    startupError = e;
+    appConfig = null;
+  }
+  // 核心起来之后的几步各管各的：哪一步失败都不该把已经好好的核心判成
+  // 「没起来」（那样错误页一挂，核心还泄漏着）。
+  if (core != null && appConfig != null) {
+    try {
+      // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
+      // 文档头）：核心在收到它之前不让队列跑。目录/并发度来自 config.json
+      // （§8.2 download，缺省走平台默认 / 核心默认）；限速/UA 仍用核心默认。
+      downloadSettings = await DownloadRepository(core).configure(
+        DownloadSettings(
+          dir: appConfig.downloadDir.isNotEmpty
+              ? appConfig.downloadDir
+              : await defaultDownloadDir(),
+          concurrency: appConfig.downloadConcurrency,
+        ),
+      );
+    } on Object catch (e) {
+      // 不走 FlutterError.reportError：那会被 CrashLog 记成一次崩溃，下次
+      // 启动弹「异常退出」。
+      downloadSettings = null;
+      debugPrint('启动：download.configure 失败：$e');
+    }
     // §8.2 scanOnStart（缺省开）：库里已有根目录就开扫——App 关着期间
     // 外部动过文件的情况靠这一下追平（核心按 mtime 增量，很快）。空库
     // 不扫：首启引导（§7.4 的「添加音乐文件夹」）自己会带起第一次扫描。
     if (appConfig.scanOnStart) {
-      final repo = LibraryRepository(core);
-      if ((await repo.roots()).isNotEmpty) {
-        await repo.startScan();
+      try {
+        final repo = LibraryRepository(core);
+        if ((await repo.roots()).isNotEmpty) {
+          await repo.startScan();
+        }
+      } on Object catch (e) {
+        // 启动扫描没跑起来：库还是上次的样子，设置页可以手动重扫。
+        debugPrint('启动：scanOnStart 失败：$e');
       }
     }
-  } on Object catch (e) {
-    core = null;
-    startupError = e;
-    downloadSettings = null;
-    appConfig = null;
   }
   runApp(ProviderScope(
     overrides: [

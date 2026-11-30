@@ -188,6 +188,37 @@ void main() {
     expect(notices, hasLength(1));
   });
 
+  test('循环模式下整队都坏：停在 error，不无限跳，只报一条', () async {
+    for (final mode in [PlayMode.repeatAll, PlayMode.shuffle]) {
+      service.setMode(mode);
+      notices.clear();
+      missing.addAll(['a', 'b', 'c']);
+      await service.playQueue(['a', 'b', 'c']);
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.error, reason: '$mode');
+      expect(notices, hasLength(1), reason: '$mode');
+    }
+    expect(backend.opened, isEmpty);
+  });
+
+  test('open 失败（errors 流）不记历史', () async {
+    backend.errorOnOpen = 'no such file';
+    await startPlaying(['a', 'b']);
+    expect(recordPlays, ['b']);
+  });
+
+  test('一次解码失败连发多条 error：只跳一首', () async {
+    await startPlaying(['a', 'b', 'c']);
+    backend
+      ..fail('decode error')
+      ..fail('decode error')
+      ..fail('decode error');
+    await pumpEventQueue();
+    expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+    expect(service.currentId, 'b');
+    expect(notices, hasLength(1));
+  });
+
   test('播放中途解码错误：通知 + 自动下一首', () async {
     await startPlaying(['a', 'b']);
     backend.fail('decode error');
@@ -208,6 +239,56 @@ void main() {
     expect(sessions, contains(('a', 3000)));
     // 新曲 open 即记 lastSession 归零。
     expect(sessions, contains(('b', 0)));
+  });
+
+  test('上一首：断点记在当前曲头上，不是上一首', () async {
+    await startPlaying(['a', 'b'], startIndex: 1);
+    backend.tick(2000);
+    await pumpEventQueue();
+
+    await service.previous(); // ≤3s：真退一首。
+    await pumpEventQueue();
+    expect(service.currentId, 'a');
+    expect(saved, contains(('b', 2000)));
+    expect(saved, isNot(contains(('a', 2000))));
+  });
+
+  test('sequential 播完停下后按 ▶：从队首重来', () async {
+    await startPlaying(['a', 'b']);
+    await service.next();
+    await pumpEventQueue();
+    backend.complete();
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.idle);
+
+    await service.toggle();
+    await pumpEventQueue();
+    expect(service.currentId, 'a');
+    expect(backend.opened.last, '/music/a.mp3');
+    expect(service.status, PlayerStatus.playing);
+  });
+
+  test('拖进度条过程中（persist: false）不落盘，松手才落', () async {
+    await startPlaying(['a']);
+    saved.clear();
+    sessions.clear();
+
+    await service.seek(1000, persist: false);
+    await service.seek(1500, persist: false);
+    expect(backend.seeks, [1000, 1500]);
+    expect(saved, isEmpty);
+    expect(sessions, isEmpty);
+
+    await service.seek(2000);
+    expect(saved, [('a', 2000)]);
+    expect(sessions, [('a', 2000)]);
+  });
+
+  test('5 秒节流的进度也写 lastSession（强杀后能恢复到附近）', () async {
+    await startPlaying(['a']);
+    backend.tick(5000);
+    await pumpEventQueue();
+    expect(sessions, contains(('a', 5000)));
   });
 
   test('恢复会话：停在断点、不自动播、不记历史', () async {

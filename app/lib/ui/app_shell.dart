@@ -12,12 +12,14 @@
 // service.notices：壳是唯一常驻的 widget，提示不会跟着分区切换丢。
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/providers.dart';
+import '../features/library/providers.dart' show coreClientProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../playback/player_providers.dart';
@@ -70,9 +72,22 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   StreamSubscription<String>? _noticesSub;
 
+  /// 关窗（标题栏 ×、Alt+F4、任务栏关闭）走引擎的 requestAppExit，在这里
+  /// 接住，和 Ctrl+Q 走同一套收尾（[_shutdown]）。
+  late final AppLifecycleListener _lifecycle;
+
+  /// 收尾只做一次：Ctrl+Q 和关窗可能前后脚到。
+  Future<void>? _shutdownFuture;
+
+  final _keyAction = _TypingAwareAction();
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: () async {
+      await _shutdown();
+      return AppExitResponse.exit;
+    });
     // 播放栏的提示（§6.3 解码失败等）→ SnackBar。壳常驻，订阅不丢。
     _noticesSub =
         ref.read(playerServiceProvider).notices.listen((message) {
@@ -145,6 +160,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     unawaited(_noticesSub?.cancel());
     super.dispose();
   }
@@ -380,8 +396,13 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   /// 桌面快捷键（§7.5）：空格播放/暂停、←/→ 快进快退 5 秒、↑/↓ 音量
   /// ±5%、Ctrl+←/→ 上下首、Ctrl+F 聚焦搜索、Ctrl+O 加音乐目录、
-  /// Ctrl+Q 退出。焦点在输入框里时方向键/Ctrl+F 先被输入框吃掉，不会
-  /// 误触；autofocus 让空壳一打开就有焦点（否则要先用鼠标点一下界面）。
+  /// Ctrl+Q 退出。autofocus 让空壳一打开就有焦点（否则要先用鼠标点一下
+  /// 界面）。
+  /// 空格/方向键（含 Ctrl+←/→）在输入框里是打字/挪光标：文本编辑的
+  /// 快捷键挂在 WidgetsApp 根上，比这层还远，事件冒泡先到这里——所以
+  /// 这几个键走 [_TypingAwareAction]，焦点在输入框里时 disabled，
+  /// Shortcuts 回 ignored，事件继续冒给输入框。CallbackShortcuts 做不到
+  /// 这点（匹配上就算 handled）。
   /// 包的是整个 Scaffold 而不是只有 body：点过导航栏/Tab 之后焦点落在
   /// 那上面，键盘事件从焦点节点往上冒，只包 body 的话冒不到这层——
   /// 用户点了一下「专辑」再按空格就没反应了，这种半残比没有更糟。
@@ -390,29 +411,38 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// （对话框/抽屉）自带 Esc 关闭；搜索清空绑在各页的搜索框上（焦点
   /// 在框里时才会清，见 songs_page/discover_page）。
   Widget _withShortcuts(Widget child) {
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): () =>
-            ref.read(playerServiceProvider).toggle(),
-        const SingleActivator(LogicalKeyboardKey.arrowRight, control: true):
-            () => ref.read(playerServiceProvider).next(),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true):
-            () => ref.read(playerServiceProvider).previous(),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-            _seekBy(5000),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-            _seekBy(-5000),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-            _nudgeVolume(0.05),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-            _nudgeVolume(-0.05),
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-            _focusSearch,
-        const SingleActivator(LogicalKeyboardKey.keyO, control: true):
-            () => addMusicFolder(context, ref),
-        const SingleActivator(LogicalKeyboardKey.keyQ, control: true): _quit,
-      },
-      child: Focus(autofocus: true, child: child),
+    _ShellKeyIntent key(VoidCallback callback) => _ShellKeyIntent(callback);
+    return Actions(
+      actions: {_ShellKeyIntent: _keyAction},
+      child: Shortcuts(
+        shortcuts: {
+          const SingleActivator(LogicalKeyboardKey.space):
+              key(() => ref.read(playerServiceProvider).toggle()),
+          const SingleActivator(LogicalKeyboardKey.arrowRight, control: true):
+              key(() => ref.read(playerServiceProvider).next()),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true):
+              key(() => ref.read(playerServiceProvider).previous()),
+          const SingleActivator(LogicalKeyboardKey.arrowRight):
+              key(() => _seekBy(5000)),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft):
+              key(() => _seekBy(-5000)),
+          const SingleActivator(LogicalKeyboardKey.arrowUp):
+              key(() => _nudgeVolume(0.05)),
+          const SingleActivator(LogicalKeyboardKey.arrowDown):
+              key(() => _nudgeVolume(-0.05)),
+        },
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+                _focusSearch,
+            const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+                () => addMusicFolder(context, ref),
+            const SingleActivator(LogicalKeyboardKey.keyQ, control: true):
+                _quit,
+          },
+          child: Focus(autofocus: true, child: child),
+        ),
+      ),
     );
   }
 
@@ -474,9 +504,26 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   /// Ctrl+Q（§7.5）：断点/lastSession 落盘（§6.3 退出即写）再退进程。
   Future<void> _quit() async {
-    await ref.read(playerServiceProvider).shutdown();
+    await _shutdown();
     exit(0);
   }
+
+  /// 退出前的收尾（Ctrl+Q / 关窗共用）：播放器先落盘、关后端，再关核心
+  /// （CoreClient.dispose：先停扫描再 yx_shutdown，§4.5）——直接 exit
+  /// 的话核心的线程和库连接都是被硬掐掉的。
+  /// 每一步单独兜：前一步炸了也要让后面的有机会跑，退出本身不能被拦住。
+  Future<void> _shutdown() => _shutdownFuture ??= () async {
+        try {
+          await ref.read(playerServiceProvider).shutdown();
+        } on Object catch (e) {
+          debugPrint('退出：播放器收尾失败：$e');
+        }
+        try {
+          await ref.read(coreClientProvider).dispose();
+        } on Object catch (e) {
+          debugPrint('退出：核心收尾失败：$e');
+        }
+      }();
 
   /// 导航索引 → 分区。rail 的条目和枚举一一对应（含 M5 的发现/下载），
   /// 索引就是枚举序号。
@@ -508,5 +555,31 @@ class _AppShellState extends ConsumerState<AppShell> {
             label: '我的'),
       ],
     );
+  }
+}
+
+/// 壳层的「裸键」快捷键（空格/方向键）。回调随 intent 带进来，一个
+/// Action 类型就够了。
+class _ShellKeyIntent extends Intent {
+  const _ShellKeyIntent(this.callback);
+
+  final VoidCallback callback;
+}
+
+/// 焦点在输入框里时 disabled：Shortcuts 拿到 disabled 的 action 会回
+/// ignored，按键继续冒泡给文本编辑（_withShortcuts 的注）。
+class _TypingAwareAction extends Action<_ShellKeyIntent> {
+  @override
+  bool isEnabled(_ShellKeyIntent intent) {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return true;
+    return context.widget is! EditableText &&
+        context.findAncestorWidgetOfExactType<EditableText>() == null;
+  }
+
+  @override
+  Object? invoke(_ShellKeyIntent intent) {
+    intent.callback();
+    return null;
   }
 }

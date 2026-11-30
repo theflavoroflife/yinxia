@@ -7,10 +7,35 @@
 #include <string_view>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace yinxia::transcode {
 namespace {
 
 namespace fs = std::filesystem;
+
+/// 当前进程 exe 所在的目录（App 是 yinxia.exe，命令行是 yinxia-transcode）。
+/// 拿不到返回空。
+fs::path executableDir() {
+#ifdef _WIN32
+  std::wstring buf(32768, L'\0');
+  const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+  if (n == 0 || n >= buf.size()) return {};
+  buf.resize(n);
+  return fs::path(buf).parent_path();
+#else
+  std::error_code ec;
+  auto self = fs::read_symlink("/proc/self/exe", ec);
+  return ec ? fs::path{} : self.parent_path();
+#endif
+}
 
 std::string toLowerAscii(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(),
@@ -221,8 +246,6 @@ std::string findFfmpeg(const std::string& explicitPath) {
     return isExecutable(fs::path(env)) ? std::string(env) : std::string{};
   }
 
-  const char* path = std::getenv("PATH");
-  if (!path) return {};
 #ifdef _WIN32
   constexpr char kSep = ';';
   static constexpr std::string_view kNames[] = {"ffmpeg.exe", "ffmpeg"};
@@ -230,6 +253,18 @@ std::string findFfmpeg(const std::string& explicitPath) {
   constexpr char kSep = ':';
   static constexpr std::string_view kNames[] = {"ffmpeg"};
 #endif
+
+  // 第三站（transcode.md §2.1「自动查找」）：和 exe 放在一起的那份。安装包把 ffmpeg 随 App
+  // 一起带上时就在这儿，不该要求用户再去改 PATH。
+  if (const auto dir = executableDir(); !dir.empty()) {
+    for (auto name : kNames) {
+      auto candidate = dir / std::string(name);
+      if (isExecutable(candidate)) return candidate.string();
+    }
+  }
+
+  const char* path = std::getenv("PATH");
+  if (!path) return {};
 
   std::string_view rest(path);
   while (!rest.empty()) {

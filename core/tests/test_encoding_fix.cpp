@@ -81,6 +81,10 @@ TEST_CASE("fix mojibake leaves western european text alone", "[meta][encoding]")
       "Gr\xc3\xb6\xc3\x9f\x65",           // Größe
       "Caf\xc3\xa9",                      // Café
       "Ni\xc3\xb1o",                      // Niño
+      // 下面两条能过"两个汉字 + 有基本区"那两道：çõ / öß 都是基本区的合法
+      // GBK 对，而且各出现两次。靠"孤字夹在字母中间"那条挡住。
+      "Can\xc3\xa7\xc3\xb5" "es e Situa\xc3\xa7\xc3\xb5" "es", // Canções e Situações
+      "Gr\xc3\xb6\xc3\x9f" "e und Sch\xc3\xb6\xc3\x9f" "e",    // Größe und Schöße
   };
   for (const char* s : samples) {
     INFO(s);

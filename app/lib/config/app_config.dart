@@ -46,6 +46,9 @@ class AppConfig {
         if (decoded is Map<String, dynamic>) json = decoded;
       } on FormatException {
         // 坏 JSON：给默认值，第一次 save 修复。
+      } on FileSystemException {
+        // 读不了（被占用 / 权限）或不是合法 UTF-8（readAsStringSync 抛的
+        // 也是这个）：同上，给默认值。
       }
     }
     final config = AppConfig._(path, json);

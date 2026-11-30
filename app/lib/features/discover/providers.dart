@@ -38,12 +38,21 @@ final jamendoClientIdProvider = Provider<String>((ref) {
 /// 它只影响 UA 字符串，不值得为此把 providers 层改成 async。
 const kYxAppVersion = '0.1.0';
 
-/// v1 唯一曲源。真实现包上 §6.4 的合规层（≤1 req/s、≤2 并发、网络错误
-/// 重试一次）——任何曲源都该被同一套闸门罩住（throttled_http 的文件头）。
-/// 测试 override 这个 provider 换成假 HTTP 的实例。
+/// 曲源共用的 HTTP 出口：§6.4 的合规层（≤1 req/s、≤2 并发、网络错误
+/// 重试一次）包在 dart:io 外面——任何曲源都该被同一套闸门罩住
+/// （throttled_http 的文件头）。单独一个 provider，不跟着 clientId 重建：
+/// 设置页改一次 clientId 不该重置限速闸门（重置了等于给了一次连发的
+/// 豁免），也不该漏一个没关的 HttpClient。
+final sourceHttpProvider = Provider<SourceHttpClient>((ref) {
+  final io = IoSourceHttpClient();
+  ref.onDispose(io.close);
+  return ThrottledSourceHttpClient(io);
+});
+
+/// v1 唯一曲源。测试 override 这个 provider 换成假 HTTP 的实例。
 final musicSourceProvider = Provider<MusicSource>((ref) {
   return JamendoSource(
-    http: ThrottledSourceHttpClient(IoSourceHttpClient()),
+    http: ref.watch(sourceHttpProvider),
     clientId: ref.watch(jamendoClientIdProvider),
     appVersion: kYxAppVersion,
   );
@@ -77,6 +86,7 @@ class DiscoverQueryState {
     this.tag,
     this.items = const <SourceTrack>[],
     this.totalCount,
+    this.lastPageHasMore = false,
     this.loading = false,
     this.error,
   });
@@ -88,8 +98,12 @@ class DiscoverQueryState {
 
   final List<SourceTrack> items;
 
-  /// 搜索模式才有（Jamendo 的 results_count）；浏览模式不翻页，恒 null。
+  /// 搜索模式才有（Jamendo 的 results_fullcount）；浏览模式不翻页，恒 null。
   final int? totalCount;
+
+  /// 最后一次拉到的那页的 SearchPage.hasMore（总数未知时它会看页满没满，
+  /// 这层自己再算一遍就把那条判据丢了）。
+  final bool lastPageHasMore;
 
   final bool loading;
 
@@ -101,13 +115,14 @@ class DiscoverQueryState {
   bool get hasMore {
     if (query.trim().isEmpty) return false;
     if (items.isEmpty) return false;
-    return totalCount == null || items.length < totalCount!;
+    return lastPageHasMore;
   }
 
   DiscoverQueryState copyWith({
     String? query,
     List<SourceTrack>? items,
     Object? totalCount = _unset,
+    bool? lastPageHasMore,
     bool? loading,
     Object? error,
   }) =>
@@ -117,6 +132,7 @@ class DiscoverQueryState {
         tag: tag, // 不经 copyWith 修改：切 tag 走整状态重建（setTag）。
         items: items ?? this.items,
         totalCount: identical(totalCount, _unset) ? this.totalCount : totalCount as int?,
+        lastPageHasMore: lastPageHasMore ?? this.lastPageHasMore,
         loading: loading ?? this.loading,
         error: error,
       );
@@ -167,7 +183,8 @@ class DiscoverSearchController extends StateNotifier<DiscoverQueryState> {
         // 浏览模式：browse 没有 offset，append 没意义，等价于整页重查。
         final items = await _source.browse(tag: next.tag);
         if (request != _request) return;
-        state = next.copyWith(items: items, totalCount: null, loading: false);
+        state = next.copyWith(
+            items: items, totalCount: null, lastPageHasMore: false, loading: false);
       } else {
         final page = await _source.search(
           q,
@@ -178,6 +195,7 @@ class DiscoverSearchController extends StateNotifier<DiscoverQueryState> {
         state = next.copyWith(
           items: append ? [...state.items, ...page.items] : page.items,
           totalCount: page.totalCount,
+          lastPageHasMore: page.hasMore,
           loading: false,
         );
       }

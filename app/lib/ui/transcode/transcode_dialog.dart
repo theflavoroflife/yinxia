@@ -59,6 +59,9 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   _RunTracker? _run;
   String? _startError;
 
+  /// start 的 FFI 往返进行中（防连点）。
+  bool _starting = false;
+
   @override
   void initState() {
     super.initState();
@@ -77,6 +80,10 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   }
 
   Future<void> _start() async {
+    // start 是一次 FFI 往返（核心要先建作业表）：这期间再点一下「开始」
+    // 就是第二批一模一样的作业。
+    if (_starting || _run != null) return;
+    setState(() => _starting = true);
     final repo = ref.read(transcodeRepositoryProvider);
     final run = _RunTracker(repo);
     try {
@@ -97,12 +104,23 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
       ));
     } on Object catch (e) {
       run.dispose();
+      if (!mounted) return;
       // 参数被核心拒了（invalid_arg）：留在表单上让人改，别把对话框关了。
-      setState(() => _startError = '$e');
+      setState(() {
+        _starting = false;
+        _startError = '$e';
+      });
+      return;
+    }
+    if (!mounted) {
+      // 对话框在 start 途中被关了：作业已经在跑，没人看进度也照跑完
+      // （和关掉进度对话框同一个语义），这里只把订阅收掉。
+      run.dispose();
       return;
     }
     setState(() {
       _run = run;
+      _starting = false;
       _startError = null;
     });
     // §8.2 transcode：记住这次的选择，下次打开就是默认值。落盘失败不
@@ -137,7 +155,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed: _start,
+            onPressed: _starting ? null : _start,
             child: const Text('开始转换'),
           ),
         ],

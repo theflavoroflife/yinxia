@@ -72,6 +72,18 @@ final nowPlayingProvider = FutureProvider.autoDispose<Track?>((ref) async {
   }
 });
 
+/// 队列面板的一行（按 id 查 Track，查不到 = 已移出库，给 null 让 UI
+/// 退回显示 id）。autoDispose：面板关了就放掉，行是懒建的，长队列只查
+/// 滚到的那几行。
+final queueTrackProvider =
+    FutureProvider.autoDispose.family<Track?, String>((ref, id) async {
+  try {
+    return await ref.watch(libraryRepositoryProvider).getTrack(id);
+  } on Object {
+    return null;
+  }
+});
+
 /// 列表页点行播放的共用入口（§6.3 队列规则：整个视图顺序入队，从
 /// 该行开始）。各列表页只管把自己的 List<Track> 交进来。
 Future<void> playTrackList(

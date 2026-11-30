@@ -57,8 +57,10 @@ final scanStatusProvider = StreamProvider.autoDispose<ScanStatus>((ref) {
   var disposed = false;
 
   Future<void> prime() async {
-    out.add(await repo.scanStatus());
-    if (disposed) return; // dispose 抢在初始化完成之前发生了。
+    final initial = await repo.scanStatus();
+    // dispose 抢在初始化完成之前发生了：out 已经 close，再 add 会抛。
+    if (disposed) return;
+    out.add(initial);
     subs.add(repo.scanProgress.listen((p) {
       // progress 事件只带 {scanId, scanned, total, file}：足够画进度条，
       // 计数（added/updated/…）留给 done 之后的那次 status 重查。
@@ -82,7 +84,8 @@ final scanStatusProvider = StreamProvider.autoDispose<ScanStatus>((ref) {
     }));
     subs.add(repo.scanDone.listen((_) async {
       try {
-        out.add(await repo.scanStatus());
+        final status = await repo.scanStatus();
+        if (!disposed) out.add(status);
       } on Object {
         // done 都到了 status 却查挂了：别让这条流死掉，下次事件还有机会。
       }
@@ -90,7 +93,9 @@ final scanStatusProvider = StreamProvider.autoDispose<ScanStatus>((ref) {
   }
 
   // 同步返回 stream，异步初始化。错误（核心没了）也走流，让 UI 显示。
-  unawaited(prime().onError(out.addError));
+  unawaited(prime().onError((Object e, StackTrace st) {
+    if (!disposed) out.addError(e, st);
+  }));
   ref.onDispose(() {
     disposed = true;
     for (final s in subs) {
@@ -104,8 +109,24 @@ final scanStatusProvider = StreamProvider.autoDispose<ScanStatus>((ref) {
 /// 专辑聚合（§7.2 专辑页）。
 final albumsProvider = FutureProvider.autoDispose<Page<Album>>((ref) async {
   ref.watch(libraryChangedProvider);
-  return ref.watch(libraryRepositoryProvider).queryAlbums(limit: 500);
+  final repo = ref.watch(libraryRepositoryProvider);
+  return _fetchAll((offset) => repo.queryAlbums(offset: offset, limit: 500));
 });
+
+/// 把聚合查询翻到底。专辑/艺术家网格是一次性渲染（不做分页状态机），
+/// 但不能停在第一页：500 张以上专辑的库会悄无声息地少一截。按 total
+/// 一页页补，空页兜底防死循环（total 是查询时刻的数，可能过期）。
+Future<Page<T>> _fetchAll<T>(Future<Page<T>> Function(int offset) fetch) async {
+  final items = <T>[];
+  var total = 0;
+  while (true) {
+    final page = await fetch(items.length);
+    total = page.total;
+    items.addAll(page.items);
+    if (page.items.isEmpty || items.length >= total) break;
+  }
+  return Page(total: total, items: items);
+}
 
 /// 专辑网格的封面路径，family 参数是 `Album.coverId`。null（没有封面 /
 /// 缓存缺文件）就是占位图，不进错误态。`keepAlive` 不设：网格滚出屏幕
@@ -167,7 +188,8 @@ final artistTracksProvider =
 /// 艺术家聚合（§7.2 艺术家页）。
 final artistsProvider = FutureProvider.autoDispose<Page<Artist>>((ref) async {
   ref.watch(libraryChangedProvider);
-  return ref.watch(libraryRepositoryProvider).queryArtists(limit: 500);
+  final repo = ref.watch(libraryRepositoryProvider);
+  return _fetchAll((offset) => repo.queryArtists(offset: offset, limit: 500));
 });
 
 /// 某个 root 的目录树（§7.2 文件夹页，桌面端浏览）。family 参数是 rootId。

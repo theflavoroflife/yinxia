@@ -114,9 +114,14 @@ bool initLogging(const LogConfig& config) {
   }
 
   if (sinks.empty()) {
-    g_logger.reset();
-    g_file.clear();
-    g_level.store(static_cast<int>(LogLevel::Off));
+    // 没装上就不占一层引用：调用方拿到 false 不会配对调 shutdownLogging。
+    // 别的 ctx 装着的 logger 也别动——这次失败和它无关。
+    --g_refs;
+    if (g_refs == 0) {
+      g_logger.reset();
+      g_file.clear();
+      g_level.store(static_cast<int>(LogLevel::Off));
+    }
     return false;
   }
 

@@ -111,18 +111,30 @@ struct GbkDecode {
   std::string utf8;
   int pairs = 0;      // 解出来的双字节序列数
   int corePairs = 0;  // 其中两个字节都 ≥ 0xA1 的（GB2312 基本区）
+  // 前后都紧贴 ASCII 字母的"孤字"（恰好一个双字节对）。西欧文字里两个相邻的
+  // 重音字母长在单词中间（Can|çõ|es、Gr|öß|e），凑成的正是这种形状；而中文
+  // 乱码里一个汉字左右都夹着英文字母（"A乐B"）几乎见不到。
+  int sandwiched = 0;
 };
 
 bool isPrivateUse(uint32_t cp) { return cp >= 0xE000 && cp <= 0xF8FF; }
+
+bool isAsciiLetter(unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 
 GbkDecode decodeGbk(std::string_view bytes) {
   GbkDecode out;
   std::string utf8;
   utf8.reserve(bytes.size());
   size_t i = 0;
+  bool lastWasLetter = false;   // 上一个字节是 ASCII 字母
+  int runPairs = 0;             // 当前这段连续双字节对的个数
+  bool runAfterLetter = false;  // 这段是不是紧跟在字母后面开始的
   while (i < bytes.size()) {
     auto b0 = static_cast<unsigned char>(bytes[i]);
     if (b0 < 0x80) {
+      if (runPairs == 1 && runAfterLetter && isAsciiLetter(b0)) ++out.sandwiched;
+      runPairs = 0;
+      lastWasLetter = isAsciiLetter(b0);
       utf8.push_back(static_cast<char>(b0));
       ++i;
       continue;
@@ -138,6 +150,9 @@ GbkDecode decodeGbk(std::string_view bytes) {
     appendUtf8(cp, utf8);
     ++out.pairs;
     if (b0 >= 0xA1 && b1 >= 0xA1) ++out.corePairs;
+    if (runPairs == 0) runAfterLetter = lastWasLetter;
+    ++runPairs;
+    lastWasLetter = false;
     i += 2;
   }
   out.ok = true;
@@ -172,6 +187,9 @@ std::optional<std::string> tryFix(std::string_view utf8) {
   if (gbk.corePairs == 0) return std::nullopt; // (3) 至少一个 GB2312 基本区的字。
                                                //     "Björk" 的 (0xF6,'r') 虽然是合法的
                                                //     GBK 扩展区序列，但基本区一个都没有
+  if (gbk.sandwiched > 0) return std::nullopt; // (4) 没有夹在两个字母中间的孤字。
+                                               //     "Canções e Situações" 的两处 çõ
+                                               //     能过前三道，却是两个单词的中段
   return gbk.utf8;
 }
 

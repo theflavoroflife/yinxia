@@ -1,6 +1,7 @@
 #include "process.h"
 
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -12,7 +13,6 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
-#include <vector>
 #endif
 
 namespace yinxia::transcode {
@@ -146,19 +146,45 @@ ProcessResult runProcess(const std::string& exe, const std::vector<std::string>&
   std::wstring wideCmd = toWide(cmdline);
   std::wstring wideExe = toWide(exe);
 
-  STARTUPINFOW si{};
-  si.cb = sizeof(si);
+  STARTUPINFOEXW six{};
+  STARTUPINFOW& si = six.StartupInfo;
+  si.cb = sizeof(six);
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdInput = devNull == INVALID_HANDLE_VALUE ? nullptr : devNull;
   si.hStdOutput = outPipe.write;
   si.hStdError = errPipe.write;
 
-  PROCESS_INFORMATION pi{};
-  // CREATE_NO_WINDOW：GUI 里点一下"转换"不该闪出一排黑窗口。
-  const BOOL ok = ::CreateProcessW(wideExe.empty() ? nullptr : wideExe.c_str(), wideCmd.data(),
-                                   nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si,
-                                   &pi);
+  // 只把这三个句柄交给子进程。bInheritHandles=TRUE 默认会继承**进程里所有**
+  // 可继承句柄——-j 4 时别的线程刚建好的管道写端也会被这个 ffmpeg 揣走，
+  // 那个线程的 drain 就要等到这个 ffmpeg 退出才见得到 EOF，并行退化成接力。
+  HANDLE inherit[3];
+  DWORD inheritCount = 0;
+  if (si.hStdInput) inherit[inheritCount++] = si.hStdInput;
+  inherit[inheritCount++] = outPipe.write;
+  inherit[inheritCount++] = errPipe.write;
+  SIZE_T attrSize = 0;
+  ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+  std::vector<char> attrBuf(attrSize);
+  auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+  bool haveAttrs = attrSize > 0 && ::InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize);
+  if (haveAttrs && !::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
+                                                inheritCount * sizeof(HANDLE), nullptr, nullptr)) {
+    ::DeleteProcThreadAttributeList(attrs);
+    haveAttrs = false;
+  }
+  DWORD flags = CREATE_NO_WINDOW; // GUI 里点一下"转换"不该闪出一排黑窗口
+  if (haveAttrs) {
+    six.lpAttributeList = attrs;
+    flags |= EXTENDED_STARTUPINFO_PRESENT;
+  } else {
+    si.cb = sizeof(STARTUPINFOW); // 退回老办法：多继承几个句柄只是慢，不是错
+  }
 
+  PROCESS_INFORMATION pi{};
+  const BOOL ok = ::CreateProcessW(wideExe.empty() ? nullptr : wideExe.c_str(), wideCmd.data(),
+                                   nullptr, nullptr, TRUE, flags, nullptr, nullptr, &si, &pi);
+
+  if (haveAttrs) ::DeleteProcThreadAttributeList(attrs);
   if (devNull != INVALID_HANDLE_VALUE) ::CloseHandle(devNull);
   if (!ok) return result;
 

@@ -15,6 +15,7 @@
 #include "plan.h"
 #include "probe.h"
 #include "process.h"
+#include "util/log.h"
 #include "util/paths.h"
 
 namespace yinxia::transcode {
@@ -31,14 +32,20 @@ int64_t elapsedMs(Clock::time_point from) {
 }
 
 /// ffmpeg 的错误通常在 stderr 的最后一行。整段塞进 JSON 会让一条事件几 KB，
-/// UI 里也没法看。
+/// UI 里也没法看。截断落在 UTF-8 字符边界上：从中文文件名中间劈开会留下
+/// 半个字符，事件 JSON 就不合法了。
 std::string lastLine(const std::string& text, size_t cap = 300) {
   size_t end = text.find_last_not_of(" \t\r\n");
   if (end == std::string::npos) return {};
   size_t begin = text.find_last_of('\n', end);
   begin = begin == std::string::npos ? 0 : begin + 1;
   auto line = text.substr(begin, end - begin + 1);
-  if (line.size() > cap) line = line.substr(0, cap) + "…";
+  if (line.size() > cap) {
+    size_t cut = cap;
+    // 退到一个不是续字节（10xxxxxx）的位置，那里是某个字符的开头。
+    while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0) == 0x80) --cut;
+    line = line.substr(0, cut) + "…";
+  }
   return line;
 }
 
@@ -202,10 +209,11 @@ Event execute(const Options& options, const std::string& ffmpeg, const InputEntr
     fs::copy_file(util::win32Extended(entry.path), util::win32Extended(tmp),
                   fs::copy_options::overwrite_existing, ec);
     if (ec) {
+      const std::string why = ec.message(); // 先取：下面的 remove 会覆盖 ec
       fs::remove(util::win32Extended(tmp), ec);
       ev.kind = Event::Kind::Error;
       ev.code = ErrorCode::WriteFailed;
-      ev.message = "复制失败：" + ec.message();
+      ev.message = "复制失败：" + why;
       return ev;
     }
   } else {
@@ -246,13 +254,16 @@ Event execute(const Options& options, const std::string& ffmpeg, const InputEntr
     return ev;
   }
 
-  fs::remove(util::win32Extended(item.output), ec); // Windows 上 rename 不会覆盖已存在的目标
+  // 不先删目标：rename 自己会替换已存在的目标（libstdc++ 在 Windows 上走
+  // MoveFileExW + REPLACE_EXISTING）。先删再改名的话，改名一失败（杀软/索引器
+  // 正占着 .part）就把用户原有的那份输出也搭进去了。
   fs::rename(util::win32Extended(tmp), util::win32Extended(item.output), ec);
   if (ec) {
+    const std::string why = ec.message(); // 先取：下面的 remove 会覆盖 ec
     fs::remove(util::win32Extended(tmp), ec);
     ev.kind = Event::Kind::Error;
     ev.code = ErrorCode::WriteFailed;
-    ev.message = "无法写入目标文件：" + ec.message();
+    ev.message = "无法写入目标文件：" + why;
     return ev;
   }
 
@@ -294,6 +305,13 @@ RunResult run(const Options& options, std::ostream& out, std::ostream& err, RunH
     return result;
   }
   const std::string ffprobe = ffprobeFor(ffmpeg);
+  if (ffprobe.empty()) {
+    // 不致命，但结果会不一样：探测不到源格式，「已是目标格式就复制」和按
+    // 源采样率/位深选参数全都退化成一律重编码。别让它悄无声息。
+    const std::string warning = "未在 ffmpeg 旁边找到 ffprobe：将不探测源文件，一律重新编码";
+    err << warning << "\n";
+    util::logWarn("transcode: " + warning + "（ffmpeg=" + ffmpeg + "）");
+  }
 
   const fs::path outDir =
       options.outDir.empty() ? defaultOutDir(options.inputs, options.format) : fs::path(options.outDir);
@@ -324,6 +342,7 @@ RunResult run(const Options& options, std::ostream& out, std::ostream& err, RunH
 
   // —— 阶段二：串行规划。重名编号必须是确定的，否则两次跑出来的文件名不一样 ——
   NameRegistry names;
+  for (const auto& entry : collected.entries) names.reserveInput(entry.path);
   std::vector<ItemPlan> plans;
   plans.reserve(collected.entries.size());
   for (size_t i = 0; i < collected.entries.size(); ++i) {

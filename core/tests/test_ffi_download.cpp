@@ -63,6 +63,16 @@ TEST_CASE("download.enqueue validates its arguments", "[ffi][download]") {
     CHECK(errorCode(ctx.ptr, "download.enqueue", args.dump()) == "invalid_arg");
   }
 
+  SECTION("a format that would leave the album dir is rejected") {
+    // format 是远端数据，要当扩展名拼进文件名。
+    for (const char* bad : {"../../x", "mp3/..", "", "m p3", "abcdefghijk"}) {
+      auto args = json::parse(base);
+      args["format"] = bad;
+      INFO("format = " << bad);
+      CHECK(errorCode(ctx.ptr, "download.enqueue", args.dump()) == "invalid_arg");
+    }
+  }
+
   SECTION("the optional metadata really is optional") {
     // 曲源能给多少给多少。标题都没有也要能入队——落盘规则会用 remoteId 兜底。
     auto res = data(ctx.ptr, "download.enqueue", base);

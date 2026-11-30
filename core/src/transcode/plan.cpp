@@ -101,6 +101,9 @@ CollectResult collectInputs(const std::vector<std::string>& inputs) {
       for (const auto& entry : util::listDirectory(cur, iterEc)) {
         const fs::path full = cur / entry.name;
         if (entry.isDirectory) {
+          // 目录联接 / 符号链接不跟：指回上层的那种会让这里无限递归，
+          // 指到别处的会把用户没选的目录也收进来。和扫描器默认不跟链接一致。
+          if (entry.isSymlink) continue;
           pending.emplace_back(full, relPrefix + entry.name.string() + "/");
           continue;
         }
@@ -140,6 +143,23 @@ std::filesystem::path NameRegistry::take(const std::filesystem::path& desired) {
     if (used_.insert(toLowerAscii(candidate.generic_string())).second) return candidate;
   }
   return desired; // 一万个重名，放弃挣扎
+}
+
+namespace {
+/// 输入和输出可能一个相对一个绝对（`-o .`），比之前先摆成同一种形状。
+std::string inputKey(const std::filesystem::path& p) {
+  std::error_code ec;
+  auto abs = fs::absolute(p, ec);
+  return toLowerAscii((ec ? p : abs).lexically_normal().generic_string());
+}
+} // namespace
+
+void NameRegistry::reserveInput(const std::filesystem::path& input) {
+  inputs_.insert(inputKey(input));
+}
+
+bool NameRegistry::isInput(const std::filesystem::path& path) const {
+  return inputs_.count(inputKey(path)) != 0;
 }
 
 ItemPlan planItem(const Options& options, const std::filesystem::path& outDir,
@@ -188,9 +208,10 @@ ItemPlan planItem(const Options& options, const std::filesystem::path& outDir,
   plan.output = names.take(outDir / relativeDir / (stem + outExt));
   plan.outputRelative = toSlash(fs::path(relativeDir) / (plan.output.filename()));
 
-  // 输出正好是输入自己（`-o` 指到了源目录）。覆盖它等于毁掉源文件。
+  // 输出正好是输入自己（`-o` 指到了源目录），或者是这一批里的另一个输入
+  // （a.flac → a.mp3，而 a.mp3 也在输入里）。覆盖它等于毁掉源文件。
   std::error_code ec;
-  if (fs::equivalent(plan.output, entry.path, ec) && !ec) {
+  if ((fs::equivalent(plan.output, entry.path, ec) && !ec) || names.isInput(plan.output)) {
     plan.action = ItemAction::Skip;
     plan.skipReason = "same_file";
     return plan;

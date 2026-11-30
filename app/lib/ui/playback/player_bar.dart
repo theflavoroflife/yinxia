@@ -82,6 +82,8 @@ class PlayerBar extends ConsumerWidget {
                       ),
                     ),
                     // duration 未知（还在 loading / 流不稳定）时不给拖。
+                    // 拖动中只跳不落盘（每格都写库 + config.json），松手
+                    // （onChangeEnd）再落一次。
                     SliderTheme(
                       data: SliderTheme.of(context).copyWith(
                         trackHeight: 4,
@@ -94,6 +96,9 @@ class PlayerBar extends ConsumerWidget {
                         value: position,
                         max: duration.toDouble(),
                         onChanged: service.durationMs > 0
+                            ? (v) => service.seek(v.round(), persist: false)
+                            : null,
+                        onChangeEnd: service.durationMs > 0
                             ? (v) => service.seek(v.round())
                             : null,
                       ),
@@ -172,7 +177,7 @@ void showPlayerQueue(BuildContext context, WidgetRef ref) {
                 ? Theme.of(sheetContext).colorScheme.primary
                 : null,
           ),
-          title: Text(id, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: _QueueTitle(id: id),
           onTap: () {
             Navigator.of(sheetContext).pop();
             service.playQueue(service.queueIds, startIndex: i);
@@ -181,6 +186,22 @@ void showPlayerQueue(BuildContext context, WidgetRef ref) {
       },
     ),
   );
+}
+
+/// 队列行的标题：「歌名 · 歌手」，还没查到 / 已移出库时退回 id。
+class _QueueTitle extends ConsumerWidget {
+  const _QueueTitle({required this.id});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final track = ref.watch(queueTrackProvider(id)).valueOrNull;
+    final text = track == null
+        ? id
+        : (track.artist.isEmpty ? track.title : '${track.title} · ${track.artist}');
+    return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
+  }
 }
 
 /// 封面 160 档（播放栏小图，§7.1）；拿不到给音符占位。

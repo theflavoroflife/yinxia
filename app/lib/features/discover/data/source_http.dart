@@ -60,10 +60,15 @@ class IoSourceHttpClient implements SourceHttpClient {
       return SourceHttpResponse(status: response.statusCode, body: body);
     } on TimeoutException catch (e) {
       throw SourceHttpException('请求超时: ${e.message ?? ''}');
-    } on SocketException catch (e) {
-      throw SourceHttpException('网络错误: ${e.message}');
-    } on HttpException catch (e) {
-      throw SourceHttpException('网络错误: ${e.message}');
+    } on IOException catch (e) {
+      // SocketException / HttpException / HandshakeException（TLS：证书、
+      // 握手被中间人掐断）都是 IOException——一律「网络错误」，别让 TLS
+      // 失败漏成未翻译的异常。
+      throw SourceHttpException('网络错误: $e');
     }
   }
+
+  /// 关掉底层连接池。provider 重建（换 clientId）时调，不然每换一次漏
+  /// 一个 HttpClient 和它的 keep-alive 连接。
+  void close() => _io.close(force: true);
 }

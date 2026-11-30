@@ -79,7 +79,11 @@ class PlayerPage extends ConsumerWidget {
                 value: position,
                 max: duration.toDouble(),
                 // duration 未知（loading / 流不稳定）时不给拖，和播放栏一致。
+                // 拖动中只跳不落盘，松手再落（player_bar 同款）。
                 onChanged: service.durationMs > 0
+                    ? (v) => service.seek(v.round(), persist: false)
+                    : null,
+                onChangeEnd: service.durationMs > 0
                     ? (v) => service.seek(v.round())
                     : null,
               ),

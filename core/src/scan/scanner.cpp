@@ -12,6 +12,7 @@
 #include "scan/parse_pool.h"
 #include "scan/walker.h"
 #include "util/json.h"
+#include "util/log.h"
 #include "util/uuidv7.h"
 
 namespace yinxia::scan {
@@ -209,7 +210,14 @@ void Scanner::scanRoot(const RootTarget& target, ParsePool& pool) {
   {
     std::lock_guard<std::mutex> lock(ctx_.dbMutex());
     auto txn = ctx_.db().begin();
-    removed = db::softDeleteMissing(ctx_.db(), target.id, changes.seenPaths, now, ctx_.deviceId());
+    // 同理：有子目录读不动（网络盘半挂、权限）时 seenPaths 也是残缺的，
+    // 读不到 ≠ 删掉了。墓碑留到下次完整走完一遍再打。
+    if (walked.incomplete) {
+      util::logWarn("scan: " + target.path + " 有目录或文件读取失败，本次不清理缺失曲目");
+    } else {
+      removed = db::softDeleteMissing(ctx_.db(), target.id, changes.seenPaths, now,
+                                      ctx_.deviceId());
+    }
     db::setMeta(ctx_.db(), needsMetaKey(target.id), std::to_string(needsMeta));
     txn.commit();
   }

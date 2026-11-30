@@ -28,6 +28,8 @@ abstract class AudioBackend {
   /// 跳到位置（毫秒）。
   Future<void> seek(int positionMs);
 
+  /// 0..1 的增益（PlayerService 已做过 v² 映射）。各后端自己换算到
+  /// 底层的量程。
   Future<void> setVolume(double linear);
 
   Future<void> dispose();
@@ -71,7 +73,10 @@ class MediaKitAudioBackend implements AudioBackend {
       _player.seek(Duration(milliseconds: positionMs));
 
   @override
-  Future<void> setVolume(double linear) => _player.setVolume(linear);
+  Future<void> setVolume(double linear) =>
+      // mpv 的 volume 属性是 0..100（media_kit 原样透传），直接给 0..1
+      // 就是「几乎静音」。
+      _player.setVolume(linear * 100);
 
   @override
   Future<void> dispose() => _player.dispose();

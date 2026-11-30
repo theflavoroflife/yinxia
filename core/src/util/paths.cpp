@@ -96,9 +96,14 @@ std::vector<DirEntry> listDirectory(const fs::path& dir, std::error_code& ec) {
     // （往上一层递归），这里必须拦掉。
     const std::wstring name(fd.cFileName);
     if (name == L"." || name == L"..") continue;
+    // 只有"名字代理"类的重解析点（符号链接、目录联接）才算链接。OneDrive
+    // 按需文件的占位符、去重文件也挂着 REPARSE_POINT 属性，但它们就是普通
+    // 文件/目录——当链接跳过的话，放在 OneDrive 里的音乐库会扫出 0 首。
+    // dwReserved0 只在带 REPARSE_POINT 属性时才是重解析标签。
+    const bool reparse = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     out.push_back({fs::path(name),
                    (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
-                   (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0});
+                   reparse && IsReparseTagNameSurrogate(fd.dwReserved0)});
   } while (FindNextFileW(h, &fd));
 
   // 循环正常结束的标志是 ERROR_NO_MORE_FILES；别的都是"枚举半路断了"。

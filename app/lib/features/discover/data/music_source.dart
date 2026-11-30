@@ -94,16 +94,18 @@ class SearchPage {
   final int offset;
   final int limit;
 
-  /// 源告知的结果总数（Jamendo 的 `headers.results_count`），「共 N 条」用。
-  /// null = 源没说，UI 就别显示总数。
+  /// 源告知的结果总数（Jamendo 的 `headers.results_fullcount`），「共 N 条」
+  /// 用。null = 源没说，UI 就别显示总数。
   final int? totalCount;
 
   /// 还要不要继续翻页。**空页一律 false**——服务器已经用行动说了没有了，
-  /// totalCount 是发请求之前算的，可能已经过期。总数未知时乐观地给 true
-  /// （拉到空页自然停）。
+  /// totalCount 是发请求之前算的，可能已经过期。总数未知时看这页满没满：
+  /// 满页可能还有（拉到空页自然停），不满一页就是到底了。
   bool get hasMore {
     if (items.isEmpty) return false;
-    return totalCount == null || offset + items.length < totalCount!;
+    final total = totalCount;
+    if (total == null) return items.length >= limit;
+    return offset + items.length < total;
   }
 }
 

@@ -29,6 +29,7 @@
 #include "ffi_test_util.h"
 #include "image_fixture.h"
 #include "meta/tag_reader.h"
+#include "scan/walker.h"
 
 namespace fs = std::filesystem;
 using namespace yinxia;
@@ -539,6 +540,138 @@ TEST_CASE("removeAlbum with no match is a quiet no-op", "[download][manager]") {
   CHECK(out.bytesFreed == 0);
 }
 
+TEST_CASE("removeAlbum deletes the file a row landed on, not the one the rule would name",
+          "[download][manager]") {
+  // remove() 说好了留文件；同一首再下一遍，uniquePath 让它落成 "歌名 (2).mp3"。
+  // 按落盘规则重算会算回 "歌名.mp3"——那正是该留下的那份。
+  Fixture f;
+  f.http->addFile("http://x/a", payload(1000));
+  const auto first = f.enqueue("歌名", "http://x/a");
+  f.settle();
+  const fs::path kept = *f.record(first).filePath;
+  REQUIRE(withDb(f.ctx, [&] { return f.mgr->remove(first); }));
+
+  const auto second = f.enqueue("歌名", "http://x/a");
+  f.settle();
+  const fs::path again = *f.record(second).filePath;
+  REQUIRE(again != kept);
+
+  const auto out = withDb(f.ctx, [&] { return f.mgr->removeAlbum("艺术家", "专辑"); });
+  CHECK(out.removed == 1);
+  CHECK(out.filesDeleted == 1);
+  CHECK(fs::exists(kept));
+  CHECK_FALSE(fs::exists(again));
+}
+
+TEST_CASE("removeAlbum on a failed row leaves a same-named file alone", "[download][manager]") {
+  // 没下成的行没有成品可删——同名文件是用户自己放的。
+  Fixture f;
+  yxtest::FakeHttp::Route route;
+  route.status = 404;
+  f.http->addRoute("http://x/gone", route);
+  const fs::path mine = f.musicDir() / "艺术家" / "专辑" / "歌名.mp3";
+  fs::create_directories(mine.parent_path());
+  std::ofstream(mine, std::ios::binary) << "mine";
+
+  const auto id = f.enqueue("歌名", "http://x/gone");
+  f.settle();
+  REQUIRE(f.record(id).state == DownloadState::kFailed);
+
+  const auto out = withDb(f.ctx, [&] { return f.mgr->removeAlbum("艺术家", "专辑"); });
+  CHECK(out.removed == 1);
+  // 404 那次留下了一个空的 `.part`（它会被删、计进 filesDeleted），字节数是 0。
+  CHECK(out.bytesFreed == 0);
+  CHECK(fs::exists(mine));
+  CHECK(readAll(mine) == "mine");
+}
+
+TEST_CASE("re-enqueueing with a new url discards the stale part file", "[download][manager]") {
+  Fixture f;
+  int64_t seen = 0;
+  yxtest::FakeHttp::Route route;
+  route.body = payload(10000);
+  route.chunkSize = 500;
+  route.afterChunk = [&] {
+    seen += 500;
+    if (seen != 2000) return;
+    withDb(f.ctx, [&] {
+      for (const auto& row : f.mgr->list(DownloadState::kRunning, 0, 10)) f.mgr->pause(row.id);
+      return 0;
+    });
+  };
+  f.http->addRoute("http://x/old", route);
+  const auto id = f.enqueue("歌名", "http://x/old");
+  f.settle();
+  REQUIRE(f.record(id).state == DownloadState::kPaused);
+
+  // 曲源换了一份内容（新 URL）。拿旧 `.part` 续传会拼出前半旧后半新的坏文件。
+  std::string fresh(6000, 'z');
+  f.http->addFile("http://x/new", fresh);
+  CHECK(f.enqueue("歌名", "http://x/new") == id);
+  f.settle();
+
+  const auto row = f.record(id);
+  REQUIRE(row.state == DownloadState::kDone);
+  CHECK(f.http->rangeStarts().back() == 0);
+  const auto bytes = readAll(*row.filePath);
+  CHECK(bytes.find(fresh) != std::string::npos);
+  CHECK(bytes.find("ABCDEF") == std::string::npos);
+}
+
+TEST_CASE("enqueueing again after removing a running task brings it back",
+          "[download][manager]") {
+  // 删除落在正在跑的任务上时，记录要等 worker 收尾才删。这个缝里用户又点了
+  // 一次下载：db::enqueue 复用的是那行，worker 收尾不能再把它删掉。
+  Fixture f;
+  const std::string body = payload(10000);
+  int64_t seen = 0;
+  std::string again;
+  yxtest::FakeHttp::Route route;
+  route.body = body;
+  route.chunkSize = 500;
+  route.afterChunk = [&] {
+    seen += 500;
+    if (seen != 2000) return;
+    withDb(f.ctx, [&] {
+      for (const auto& row : f.mgr->list(DownloadState::kRunning, 0, 10)) {
+        f.mgr->remove(row.id);
+        db::DownloadRequest req = albumRequest("歌名", "http://x/a", "艺术家", "专辑");
+        again = f.mgr->enqueue(req);
+      }
+      return 0;
+    });
+  };
+  f.http->addRoute("http://x/a", route);
+
+  const auto id = f.enqueue("歌名", "http://x/a");
+  f.settle();
+
+  CHECK(again == id);
+  const auto row = f.record(id);
+  CHECK(row.state == DownloadState::kDone);
+  REQUIRE(row.filePath.has_value());
+  CHECK(readAll(*row.filePath).find(body) != std::string::npos);
+  // 停下时的 `.part` 是同一个源的，重排之后接着下。
+  CHECK(f.http->rangeStarts().back() == 2500);
+}
+
+TEST_CASE("a format that is not a plain extension is not used as one", "[download][manager]") {
+  Fixture f;
+  f.http->addFile("http://x/a", payload(100));
+  const auto id = f.enqueue("歌名", "http://x/a", "../../evil");
+  f.settle();
+  const auto row = f.record(id);
+  REQUIRE(row.state == DownloadState::kDone);
+  CHECK(fs::path(*row.filePath) == f.musicDir() / "艺术家" / "专辑" / "歌名");
+
+  CHECK(isSafeFormat("mp3"));
+  CHECK(isSafeFormat("mp31"));
+  CHECK_FALSE(isSafeFormat(""));
+  CHECK_FALSE(isSafeFormat("m.p3"));
+  CHECK_FALSE(isSafeFormat("flac/"));
+  CHECK_FALSE(isSafeFormat("abcdefghijk"));
+}
+
 TEST_CASE("the concurrency setting caps how many run at once", "[download][manager]") {
   Fixture f;
 
@@ -1008,6 +1141,10 @@ TEST_CASE("the library row shows the source metadata after import",
   CHECK(track->title == "歌名");
   CHECK(track->artist == "艺术家");
   CHECK(track->album == "专辑");
+  // mtime 和扫描器同一口径，否则下次扫描会把它当成"改过了"重新解析。
+  const auto row = f.record(id);
+  REQUIRE(row.filePath.has_value());
+  CHECK(track->mtime == yinxia::scan::toUnixSeconds(fs::last_write_time(*row.filePath)));
 }
 
 #else

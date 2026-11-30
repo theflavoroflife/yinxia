@@ -69,6 +69,17 @@ size_t onWrite(char* ptr, size_t size, size_t nmemb, void* userdata) {
   return n;
 }
 
+// 连接卡住、一块数据都不来的时候 onWrite 不会被调到，暂停/取消只能从这里
+// 插进去。返回非 0 让 curl 以 CURLE_ABORTED_BY_CALLBACK 收尾。
+int onXferInfo(void* userdata, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+  auto* t = static_cast<Transfer*>(userdata);
+  if (t->sink->shouldAbort && t->sink->shouldAbort()) {
+    t->abortedBySink = true;
+    return 1;
+  }
+  return 0;
+}
+
 class CurlHttpClient final : public HttpClient {
  public:
   CurlHttpClient() { ensureGlobalInit(); }
@@ -94,6 +105,13 @@ class CurlHttpClient final : public HttpClient {
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, onWrite);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &transfer);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, onXferInfo);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    // URL 来自曲源 API（远端数据）。只放 http/https：不收这一道，`file://`
+    // 会把本机任意文件"下载"进音乐目录，一跳 302 到 file:// 也一样。
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     // 多线程里必须关信号：curl 默认用 SIGALRM 做 DNS 超时，在工作线程上触发

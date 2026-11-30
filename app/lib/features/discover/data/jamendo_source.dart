@@ -145,6 +145,8 @@ class JamendoSource implements MusicSource {
       ...params,
       'limit': '$limit',
       'offset': '$offset',
+      // 不带它 headers 里只有 results_count（**本页**条数），没有总数。
+      'fullcount': 'true',
     });
     final page = _parsePage(decoded, offset: offset, limit: limit);
     _cache[key] =
@@ -198,9 +200,13 @@ class JamendoSource implements MusicSource {
           SourceException.badResponse, 'Jamendo 响应不是 JSON 对象');
     }
     // Jamendo 把状态放在 body 的 headers 里而不是 HTTP 状态码里：
-    // {"headers":{"status":"success","results_count":N},"results":[…]}。
+    // {"headers":{"status":"success","results_count":N,
+    //   "results_fullcount":M},"results":[…]}。
     // status 不是 success 时（比如 clientId 无效）按 badResponse 处理——
     // 结构还是对的，是"这次请求的内容"不对。
+    // 总数是 results_fullcount（请求带 fullcount=true 才有）；results_count
+    // 只是本页条数，拿它当总数的话第一页就判「没有更多」。没有总数时
+    // SearchPage.hasMore 按「这页满没满」推断。
     final headers = decoded['headers'];
     int? totalCount;
     if (headers is Map<String, dynamic>) {
@@ -209,7 +215,7 @@ class JamendoSource implements MusicSource {
         throw SourceException(
             SourceException.badResponse, 'Jamendo API 状态: $status');
       }
-      totalCount = asIntOrNull(headers['results_count']);
+      totalCount = asIntOrNull(headers['results_fullcount']);
     }
     final results = decoded['results'];
     if (results is! List) {

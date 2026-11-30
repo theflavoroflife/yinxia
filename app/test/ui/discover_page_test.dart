@@ -32,7 +32,7 @@ class FakeHttp implements SourceHttpClient {
 }
 
 String jamendoBody({String results = '[]', int? count}) =>
-    '{"headers":{"status":"success"${count != null ? ',"results_count":$count' : ''}},'
+    '{"headers":{"status":"success"${count != null ? ',"results_fullcount":$count' : ''}},'
     '"results":$results}';
 
 /// results 数组：track 常量是裸对象（不带 []），几首拼几首。
@@ -140,7 +140,7 @@ void main() {
 
   testWidgets('搜索换结果，清空搜索词回到推荐流', (tester) async {
     // 三次请求按序：打开页面 browse → 搜 nightfall → 清空回 browse（缓存
-    // 命中，不再发）。search 带上 results_count，翻页判据有得算。
+    // 命中，不再发）。search 带上 results_fullcount，翻页判据有得算。
     final http = FakeHttp([
       SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
       SourceHttpResponse(

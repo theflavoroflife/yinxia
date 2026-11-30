@@ -17,6 +17,7 @@
 #include "db/connection.h"
 #include "db/migrations.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,46 @@ TEST_CASE("repo_tracks: upsertFromScan on the same path reuses id and bumps rev"
   CHECK(row->updatedAt == 2000);
   CHECK(row->mtime == 2000);
   CHECK(countChangeRowsFor(db, id) == 2);
+}
+
+TEST_CASE("repo_tracks: a rescan keeps the source a download recorded", "[repo_tracks]") {
+  // 扫描器不知道来源，给的 sourceId/remoteId 永远是空。下载来的文件改了
+  // 标签再扫一遍，不能把"来自哪个曲源"冲掉——removeAlbum 靠它打墓碑。
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  auto downloaded = basicInput("r1", "a.mp3", "Song A");
+  downloaded.sourceId = "jamendo";
+  downloaded.remoteId = "42";
+  const auto id = upsertFromScan(db, downloaded, 1000, "dev-a");
+
+  auto rescanned = basicInput("r1", "a.mp3", "Song A (retagged)");
+  rescanned.mtime = 2000;
+  upsertFromScan(db, rescanned, 2000, "dev-a");
+
+  auto row = getById(db, id);
+  REQUIRE(row.has_value());
+  CHECK(row->title == "Song A (retagged)");
+  CHECK(row->sourceId == "jamendo");
+  CHECK(row->remoteId == "42");
+}
+
+TEST_CASE("repo_tracks: pages over equal sort keys neither repeat nor skip rows",
+          "[repo_tracks]") {
+  // 排序键全相同（同一张专辑），翻页必须靠 id 兜底才稳定。
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+  for (int i = 0; i < 25; ++i) {
+    upsertFromScan(db, basicInput("r1", "t" + std::to_string(i) + ".mp3", "Same"), 1000, "d");
+  }
+  std::vector<std::string> seen;
+  for (int64_t offset = 0; offset < 25; offset += 7) {
+    auto page = queryPage(db, TrackFilter{}, TrackSort{TrackSortField::kAlbum, false}, offset, 7);
+    for (const auto& t : page.items) seen.push_back(t.id);
+  }
+  REQUIRE(seen.size() == 25);
+  std::sort(seen.begin(), seen.end());
+  CHECK(std::adjacent_find(seen.begin(), seen.end()) == seen.end());
 }
 
 TEST_CASE("repo_tracks: upsertFromScan revives a soft-deleted row", "[repo_tracks]") {

@@ -30,6 +30,9 @@ struct WalkResult {
   int64_t skippedSmall = 0;     // 小于 minFileSize
   int64_t skippedOther = 0;     // 非白名单后缀
   bool cancelled = false;       // 被 cancelled() 中断，files 里是已枚举的部分
+  // 有目录读不动（权限、网络盘掉线）或文件探不到大小：files 不是这棵树的全貌。
+  // 调用方不能拿它去推断"哪些曲目已经不在了"——那会把读不到的整棵子树打成墓碑。
+  bool incomplete = false;
 };
 
 // 白名单：§6.1 列出的 13 种扩展名。ext 带不带前导 '.' 都认，大小写不敏感。
@@ -48,6 +51,11 @@ bool isEncryptedExtension(std::string_view ext);
 WalkResult walk(const std::filesystem::path& root,
                 const WalkOptions& options = {},
                 const std::function<bool()>& cancelled = {});
+
+// FileEntry::mtime 的口径：文件时间换算成 unix 秒。库里存的 mtime 和下次扫描
+// 比对的都是它——别处（下载入库）自己算 mtime 必须走这个，不然口径对不上，
+// 下一次扫描会把每个文件都当成"改过了"重新解析一遍。
+int64_t toUnixSeconds(std::filesystem::file_time_type t);
 
 // 把 walk 出来的相对路径还原成可以直接打开的绝对路径。Windows 上会带上 "\\?\"
 // 前缀（§6.1 长路径），所以后面 TagLib/fstream 打开超过 260 字符的路径不会失败。

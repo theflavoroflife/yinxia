@@ -26,6 +26,13 @@ void EventBus::emitThrottled(std::string_view type, std::string_view taskId, Jso
     auto now = Clock::now();
     auto it = lastSent_.find(key);
     if (it != lastSent_.end() && now - it->second < interval_) return;
+    // 暂停的下载不会有收尾 emit 来清它的条目，暂停/继续几轮就攒一条。
+    // 攒多了顺手把过了节流窗口的扫掉——它们留着也不会再压住谁。
+    if (lastSent_.size() >= 256) {
+      for (auto old = lastSent_.begin(); old != lastSent_.end();) {
+        old = now - old->second >= interval_ ? lastSent_.erase(old) : std::next(old);
+      }
+    }
     lastSent_[key] = now;
 
     payload["type"] = std::string(type);
@@ -70,7 +77,7 @@ void EventBus::dispatch(const Json& payload) {
   // 这块内存**交给回调**，由它 yx_string_free（契约写在 yx/ffi.h 的 typedef
   // 上）。不能传一个局部 std::string 的 c_str()：Dart 侧的 NativeCallable
   // .listener 是异步的，等它读这个指针的时候本函数早已返回。
-  char* text = ffi::dupCString(payload.dump());
+  char* text = ffi::dupCString(dumpJson(payload));
   if (!text) return; // 内存都分配不出来了，丢掉一条事件是这里能做的最好的事
   fn(text, userData);
 }

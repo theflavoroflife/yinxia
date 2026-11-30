@@ -46,6 +46,10 @@ Json handleDownloadEnqueue(CoreContext& ctx, const Json& args) {
   req.remoteId = requireString(args, "remoteId");
   req.url = requireString(args, "url");
   req.format = requireString(args, "format");
+  // format 要拼进落盘文件名当扩展名，`../x` 之类的就是路径穿越。
+  if (!download::isSafeFormat(req.format)) {
+    throw std::runtime_error("invalid_arg: format must be 1-10 ASCII letters/digits");
+  }
   // 元数据是可选的：曲源能给多少给多少，给不出来就用落盘规则里的兜底
   // （"未知艺术家" / "未知专辑" / 用 remoteId 当文件名）。
   req.title = optString(args, "title").value_or(std::string());

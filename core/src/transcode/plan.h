@@ -83,8 +83,15 @@ class NameRegistry {
   /// 登记一个输出路径；已被占用时返回加了 ` (2)` / ` (3)` … 的那个。
   std::filesystem::path take(const std::filesystem::path& desired);
 
+  /// 登记这一批的输入文件。`-o` 指到源目录时，`a.flac → a.mp3` 可能正好
+  /// 落在另一个输入 `a.mp3` 上——overwrite 策略下那就是把源文件覆盖掉了。
+  /// planItem 用 [isInput] 把这种输出判成 skip/`same_file`。
+  void reserveInput(const std::filesystem::path& input);
+  bool isInput(const std::filesystem::path& path) const;
+
  private:
   std::set<std::string> used_;
+  std::set<std::string> inputs_;
 };
 
 /// 决定一个文件的去向。[source] 是探测结果，`std::nullopt` 表示探测失败

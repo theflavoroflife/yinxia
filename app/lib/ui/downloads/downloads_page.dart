@@ -37,6 +37,19 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   /// 的注释），给人看的话从 download.error 事件里攒。
   final _failureText = <String, String>{};
 
+  /// 分组按列表结果的身份缓存：进度事件的 setState 和真正的列表刷新
+  /// 是两次重绘，前一次没必要重新分组、重新 stat（DownloadAlbum.usageBytes）。
+  List<DownloadTask>? _groupedFrom;
+  List<DownloadAlbum> _groups = const [];
+
+  List<DownloadAlbum> _groupsOf(List<DownloadTask> items) {
+    if (!identical(items, _groupedFrom)) {
+      _groupedFrom = items;
+      _groups = groupDownloads(items);
+    }
+    return _groups;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -147,7 +160,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
               final items = tasks.requireValue;
               if (items.isEmpty) return const _EmptyView();
               return _AlbumList(
-                groups: groupDownloads(items),
+                groups: _groupsOf(items),
                 latest: _latest,
                 failureText: _failureText,
                 onDeleteAlbum: _confirmDeleteAlbum,
@@ -184,10 +197,12 @@ class _AlbumList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 头和自己组的任务交错：头 1、组 1 的任务、头 2、组 2 的任务……
     final rows = <_Row>[
-      for (final g in groups) _Row(album: g),
-      for (final g in groups)
+      for (final g in groups) ...[
+        _Row(album: g),
         for (final t in g.tasks) _Row(task: t),
+      ],
     ];
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 24),

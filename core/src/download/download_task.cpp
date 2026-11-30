@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <mutex>
 #include <system_error>
 
 #include "util/fs_name.h"
@@ -145,13 +146,27 @@ struct Attempt {
     }
     bytesDone += static_cast<int64_t>(n);
     if (hooks->onProgress) hooks->onProgress(bytesDone);
+    return !checkStop();
+  }
+
+  /// onData 收完一块之后看一眼，HttpSink::shouldAbort 在连接空闲时也来问。
+  bool checkStop() {
     if (hooks->shouldStop && hooks->shouldStop()) {
       stoppedByUser = true;
-      return false;
+      return true;
     }
-    return true;
+    return false;
   }
 };
+
+/// 两个 worker 同时下同名的歌（同一张专辑里的两版 "Intro"）时，uniquePath
+/// 探存在和 rename 之间有个缝：两边都探到 "Intro.mp3" 不存在，后 rename 的
+/// 那个（Windows 上 rename 带 REPLACE_EXISTING）把先落地的覆盖掉。落盘这一步
+/// 很短，进程内串行化就够了——同一目录不会有别的进程按这套规则往里写。
+std::mutex& finalizeMutex() {
+  static std::mutex m;
+  return m;
+}
 
 /// 把 `.part` 搬到最终位置。跨分区时 rename 会失败（EXDEV），退回复制 + 删除。
 bool finalize(const TaskSpec& spec, fs::path& outPath, std::string& code,
@@ -164,13 +179,16 @@ bool finalize(const TaskSpec& spec, fs::path& outPath, std::string& code,
     return false;
   }
 
+  std::lock_guard<std::mutex> lock(finalizeMutex());
   // uniquePath 内部已按长路径形式探存在（fs_name.cpp），这里返回的是普通形式。
   const fs::path target = util::uniquePath(spec.finalPath);
   fs::rename(util::win32Extended(spec.tempPath), util::win32Extended(target), ec);
   if (ec) {
     std::error_code copyEc;
+    // 不覆盖：target 是 uniquePath 刚挑的空位，真撞上已有文件说明别处在写，
+    // 宁可这次失败也不能把别人的文件换掉。
     fs::copy_file(util::win32Extended(spec.tempPath), util::win32Extended(target),
-                  fs::copy_options::overwrite_existing, copyEc);
+                  fs::copy_options::none, copyEc);
     if (copyEc) {
       code = "io_error";
       message = "无法移动到目标位置：" + target.string() + "（" + ec.message() + "）";
@@ -233,6 +251,7 @@ TaskResult runTask(HttpClient& http, const TaskSpec& spec, const TaskHooks& hook
     HttpSink sink;
     sink.onHeaders = [&attempt](const HttpHeaders& h) { return attempt.onHeaders(h); };
     sink.onData = [&attempt](const char* d, size_t n) { return attempt.onData(d, n); };
+    sink.shouldAbort = [&attempt] { return attempt.checkStop(); };
 
     const HttpResult http_result = http.fetch(request, sink);
     attempt.file.flush();

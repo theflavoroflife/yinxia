@@ -16,7 +16,7 @@ import '../../core/models/download.dart';
 
 /// 下载页的一组同专辑任务。
 class DownloadAlbum {
-  const DownloadAlbum({
+  DownloadAlbum({
     required this.artist,
     required this.album,
     required List<DownloadTask> tasks,
@@ -45,7 +45,13 @@ class DownloadAlbum {
   /// 决定「删掉能腾多少」，必须是盘上的真数。文件不在了算 0——删不动和
   /// 已删的都不许虚报。半截的 `.part` 不计：路径核心才拼得出（ Dart 侧拿不到
   /// filePath 的行根本无从 stat），而且它是瞬态的。
-  int get usageBytes {
+  ///
+  /// 每个分组实例只 stat 一次（late final）：头部 widget 每次重绘都来读，
+  /// 而下载页跑着时 250ms 就重绘一回——同步 stat 不该跟着帧走。分组实例
+  /// 跟着 list 结果走（下载页按列表身份缓存分组），等于每次加载算一次。
+  late final int usageBytes = _statUsage();
+
+  int _statUsage() {
     var total = 0;
     for (final t in _tasks) {
       final path = t.filePath;

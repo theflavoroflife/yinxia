@@ -61,6 +61,11 @@ struct Settings {
 inline constexpr int kMinConcurrency = 1;
 inline constexpr int kMaxConcurrency = 6;
 
+/// `format` 能不能当扩展名拼进落盘文件名：1–10 位 ASCII 字母数字（mp3、
+/// flac、mp31……）。它来自曲源 API，是远端数据——带着 `../` 拼进路径就能
+/// 把文件写到下载目录外面去。FFI 入口拿它拒参，destinationFor 拿它兜底。
+bool isSafeFormat(std::string_view format);
+
 /// removeAlbum（§7.2 下载页「按专辑删除」）的结果。removed 计的是删掉
 /// （或交给 worker 收尾时删掉）的任务记录数；filesDeleted / bytesFreed 只计
 /// **实际删掉**的文件——被占用的、本来就不在的都不算，UI 好如实报数。
@@ -106,6 +111,8 @@ class DownloadManager {
   void setHttpClient(std::unique_ptr<HttpClient> http);
 
   /// 入队。重复入队同一首（sourceId+remoteId）的语义见 repo_downloads::enqueue。
+  /// 旧行没下完时：URL 或落盘目录变了，旧 `.part` 删掉（那是另一份内容，
+  /// 拿来续传会拼出坏文件）；旧行正在跑，则让它收尾后重新排队而不是落终态。
   std::string enqueue(const db::DownloadRequest& request);
 
   /// 暂停。正在跑的任务会停在当前字节数上，`.part` 留着。
@@ -128,6 +135,11 @@ class DownloadManager {
   /// 这个是真删文件。文件包括成品、`.license.json` sidecar 和半截的
   /// `.part`；入库过的曲目按 (sourceId, remoteId) 打墓碑（repo_tracks::
   /// softDeleteBySource），并像下载入库时那样发一条 `library.changed`。
+  ///
+  /// 成品只认 **done 行的 file_path**（库里记的真实落点），绝不按落盘规则
+  /// 重算：uniquePath 可能给它加过 " (2)"，下载目录也可能改过，重算出来的
+  /// 那个名字可能正是用户自己的文件、或 remove() 时说好要保留的旧文件。
+  /// 没下完的行只有 `.part` 可删。
   ///
   /// 匹配键是 downloads 表里的**原始字符串**（空串 = 未知艺术家/未知专辑
   /// 那一组），UI 的分组键是同一份。没有匹配返回全 0，不是错误。
@@ -164,7 +176,25 @@ class DownloadManager {
     /// 置位）。remove() 不置它——那是"清记录"，文件保留；两个标志分开，
     /// 同一个收尾路径才伺候得动两种语义。
     std::atomic<bool> removeFilesAfter{false};
+    /// 收尾时别落终态、改回 queued 再排一次（enqueue 落在正在跑的同一首上时
+    /// 置位：用户又点了一次下载，不能让 worker 收尾时把这次入队覆盖掉）。
+    /// 结局是 Done 时不管它——已经下好了。
+    std::atomic<bool> requeue{false};
+    /// finish() 已经把终态写进库（在 dbMutex 里置位）。之后任务虽然还在
+    /// active_ 里（workerLoop 收尾时才摘），但不会再碰库里这一行，标志置了
+    /// 也没人看——公开方法见到它要按"不在跑"处理，见 liveLocked()。
+    std::atomic<bool> finalized{false};
   };
+
+  /// active_ 里**还没收尾**的任务；不在或已 finalized 返回 nullptr。
+  /// 调用方持有 dbMutex 和 mutex_（finalized 是在 dbMutex 里置的，持有
+  /// dbMutex 时它不会在判断之后才变）。
+  std::shared_ptr<Active> liveLocked(const std::string& id) const;
+
+  /// runOne 抛出来的异常的兜底：任务记 failed/`internal`、发 download.error。
+  /// worker 线程上的异常没人接就是 std::terminate。
+  void failUnexpectedly(const db::DownloadRecord& record, const std::shared_ptr<Active>& control,
+                        const std::string& what);
 
   void startWorkers();
   void stopWorkers();

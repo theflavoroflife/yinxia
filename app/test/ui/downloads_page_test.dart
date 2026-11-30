@@ -134,6 +134,17 @@ void main() {
       expect(find.textContaining('艺术家甲 · 2 首'), findsOneWidget);
       expect(find.textContaining('艺术家乙 · 1 首'), findsOneWidget);
 
+      // 每首歌排在自己的组头底下（不是所有组头堆在一起、歌全在后面）。
+      double y(String text) => tester.getTopLeft(find.text(text)).dy;
+      bool under(String song, String own, String other) {
+        final s = y(song), o = y(own), x = y(other);
+        return s > o && (x < o || s < x);
+      }
+
+      expect(under('歌一', '甲专辑', '乙专辑'), isTrue);
+      expect(under('歌二', '甲专辑', '乙专辑'), isTrue);
+      expect(under('别组的歌', '乙专辑', '甲专辑'), isTrue);
+
       // 甲专辑那一行头上的「扫帚」：先从专辑名定位到头（最近的 Row 祖先），
       // 再在头里找按钮——别组也有同款按钮，不能瞎点。
       final headerRow = find

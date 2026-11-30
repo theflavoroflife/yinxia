@@ -35,8 +35,11 @@ class FakeHttp implements SourceHttpClient {
   }
 }
 
+/// [count] 是总数（results_fullcount）；results_count 按 Jamendo 的真实
+/// 语义给本页条数，翻页判据不许拿它当总数。
 String jamendoBody({required String status, int? count, String results = '[]'}) =>
-    '{"headers":{"status":"$status"${count != null ? ',"results_count":$count' : ''}},'
+    '{"headers":{"status":"$status","results_count":0'
+    '${count != null ? ',"results_fullcount":$count' : ''}},'
     '"results":$results}';
 
 const oneTrack = '''
@@ -86,7 +89,35 @@ void main() {
       expect(req.url.queryParameters['offset'], '40');
       expect(req.url.queryParameters['include'], 'musicinfo');
       expect(req.url.queryParameters['audioformat'], 'mp31');
+      // 要总数（results_fullcount），翻页才有判据。
+      expect(req.url.queryParameters['fullcount'], 'true');
       expect(req.headers?['User-Agent'], 'Yinxia/9.9.9');
+    });
+
+    test('results_count is the page size, not the total', () async {
+      // 真实响应：一页满 1 条（limit=1），总数 87。只读 results_count 的话
+      // 第一页就判「没有更多」。
+      final http = FakeHttp([
+        const SourceHttpResponse(
+            status: 200,
+            body: '{"headers":{"status":"success","results_count":1,'
+                '"results_fullcount":87},"results":$oneTrack}'),
+      ]);
+      final page = await makeSource(http).search('x', limit: 1);
+      expect(page.totalCount, 87);
+      expect(page.hasMore, isTrue);
+    });
+
+    test('no fullcount: a full page still has more', () async {
+      final http = FakeHttp([
+        const SourceHttpResponse(
+            status: 200,
+            body: '{"headers":{"status":"success","results_count":1},'
+                '"results":$oneTrack}'),
+      ]);
+      final page = await makeSource(http).search('x', limit: 1);
+      expect(page.totalCount, isNull);
+      expect(page.hasMore, isTrue);
     });
 
     test('maps the §13.2 response fields onto SourceTrack', () async {

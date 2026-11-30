@@ -8,8 +8,21 @@
 namespace yinxia::db {
 namespace {
 
+// 消息带上 §4.1 的错误码前缀：yx_call 按冒号前那一段归类，不带的话所有
+// 数据库错误都成了 internal——"磁盘满了"和"库被占用"本该给 UI 不同的提示。
+const char* errorCodePrefix(sqlite3* db) {
+  if (!db) return "db_error";
+  switch (sqlite3_errcode(db) & 0xFF) {
+    case SQLITE_FULL: return "no_space";
+    case SQLITE_BUSY:
+    case SQLITE_LOCKED: return "busy";
+    default: return "db_error";
+  }
+}
+
 [[noreturn]] void throwSqliteError(sqlite3* db, const std::string& what) {
-  std::string msg = what + ": " + (db ? sqlite3_errmsg(db) : "unknown sqlite error");
+  std::string msg = std::string(errorCodePrefix(db)) + ": " + what + ": " +
+                    (db ? sqlite3_errmsg(db) : "unknown sqlite error");
   throw std::runtime_error(msg);
 }
 
@@ -18,7 +31,7 @@ void exec(sqlite3* db, const char* sql) {
   if (sqlite3_exec(db, sql, nullptr, nullptr, &errMsg) != SQLITE_OK) {
     std::string msg = errMsg ? errMsg : "unknown sqlite error";
     sqlite3_free(errMsg);
-    throw std::runtime_error(std::string("sqlite exec failed: ") + msg);
+    throw std::runtime_error(std::string(errorCodePrefix(db)) + ": sqlite exec failed: " + msg);
   }
 }
 

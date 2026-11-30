@@ -82,30 +82,30 @@ void NdjsonWriter::writeLine(const std::string& json) {
 }
 
 void NdjsonWriter::job(const Options& options, int total, const std::string& outDir) {
-  writeLine(events::job(options, total, outDir).dump());
+  writeLine(dumpJson(events::job(options, total, outDir)));
 }
 
 void NdjsonWriter::progress(int done, int total, const std::string& file) {
-  writeLine(events::progress(done, total, file).dump());
+  writeLine(dumpJson(events::progress(done, total, file)));
 }
 
 void NdjsonWriter::done(const std::string& file, const std::string& out, int64_t bytes,
                         int64_t ms) {
-  writeLine(events::done(file, out, bytes, ms).dump());
+  writeLine(dumpJson(events::done(file, out, bytes, ms)));
 }
 
 void NdjsonWriter::skip(const std::string& file, const std::string& reason) {
-  writeLine(events::skip(file, reason).dump());
+  writeLine(dumpJson(events::skip(file, reason)));
 }
 
 void NdjsonWriter::error(const std::string& file, ErrorCode code, const std::string& message) {
-  writeLine(events::error(file, code, message).dump());
+  writeLine(dumpJson(events::error(file, code, message)));
 }
 
 void NdjsonWriter::summary(const Summary& s) {
   if (summaryWritten_) return;
   summaryWritten_ = true;
-  writeLine(events::summary(s).dump());
+  writeLine(dumpJson(events::summary(s)));
 }
 
 } // namespace yinxia::transcode

@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/playback/player_service.dart';
 import 'package:yinxia/ui/app_shell.dart';
 import 'package:yinxia/ui/library/songs_page.dart';
 
@@ -151,6 +152,35 @@ void main() {
 
       await key(tester, LogicalKeyboardKey.escape);
       expect(tester.widget<TextField>(searchField()).controller?.text, '');
+
+      await f.finishInBody();
+    });
+
+    testWidgets('焦点在搜索框里：空格/方向键归输入框，不动播放', (tester) async {
+      final f = await fixtureWithRoot(tester);
+      final player = FakePlayer(
+          paths: (id) => id == '01' ? r'C:\x\01.wav' : null);
+      await pumpShell(tester, f, player.overrides);
+      await player.service.playQueue(['01']);
+      await tester.pump();
+
+      await key(tester, LogicalKeyboardKey.keyF, control: true);
+      await tester.enterText(searchField(), 'ab');
+      await tester.pump();
+
+      await key(tester, LogicalKeyboardKey.space);
+      await key(tester, LogicalKeyboardKey.arrowRight);
+      await key(tester, LogicalKeyboardKey.arrowLeft);
+      // ← 到了输入框：光标从末尾挪了一格。
+      final controller =
+          tester.widget<TextField>(searchField()).controller!;
+      expect(controller.text, 'ab');
+      expect(controller.selection.baseOffset, 1);
+
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(player.service.status, PlayerStatus.playing);
+      expect(player.backend.seeks, isEmpty);
+      expect(player.service.volume, 1.0);
 
       await f.finishInBody();
     });

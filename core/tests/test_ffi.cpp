@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "ffi/crash_record.h"
+#include "util/json.h"
 #include "util/log.h"
 #include "util/paths.h"
 
@@ -78,6 +79,34 @@ TEST_CASE("malformed paths_json fails init and reports an error", "[ffi]") {
   REQUIRE(ctx == nullptr);
   REQUIRE(err != nullptr);
   yx_string_free(err);
+}
+
+TEST_CASE("bad call input comes back as invalid_arg, not a crash", "[ffi]") {
+  // 参数是调用方给的，坏 JSON / 坏 UTF-8 / 空指针都是"参数不对"，不是
+  // internal——更不能一路抛出 C ABI 把宿主带走。
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  CHECK(errorCode(ctx.ptr, "app.info", "{not json") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "playlist.create", "{\"name\":\"\xff\xfe\"}") == "invalid_arg");
+
+  char* raw = yx_call(ctx.ptr, nullptr, "{}");
+  REQUIRE(raw != nullptr);
+  CHECK(nlohmann::json::parse(raw)["error"]["code"] == "invalid_arg");
+  yx_string_free(raw);
+  raw = yx_call(nullptr, "app.info", "{}");
+  REQUIRE(raw != nullptr);
+  CHECK(nlohmann::json::parse(raw)["error"]["code"] == "invalid_arg");
+  yx_string_free(raw);
+}
+
+TEST_CASE("dumpJson survives strings that are not UTF-8", "[ffi][json]") {
+  // 中文 Windows 上 std::error_code::message() 是 GBK。原样 dump() 会抛
+  // type_error 316——在 yx_call 的 catch 里再抛一次就直接出了 C ABI。
+  const nlohmann::json j = {{"message", std::string("\xb4\xed\xce\xf3")}};
+  std::string out;
+  REQUIRE_NOTHROW(out = yinxia::dumpJson(j));
+  CHECK(nlohmann::json::parse(out)["message"].is_string());
 }
 
 TEST_CASE("the device id is generated once and reused on reopen", "[ffi]") {

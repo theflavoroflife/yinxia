@@ -263,6 +263,30 @@ TEST_CASE("writing onto the source file is refused", "[transcode][plan]") {
   CHECK(plan.skipReason == "same_file");
 }
 
+TEST_CASE("writing onto another input of the same batch is refused", "[transcode][plan]") {
+  // a.flac → a.mp3 落在源目录里，而 a.mp3 本身也是这一批的输入：--overwrite
+  // 下照写的话，那个源文件就没了。
+  TempDir t;
+  touch(t.path / "a.flac");
+  touch(t.path / "a.mp3", "original");
+  auto collected = collectInputs({t.path.string()});
+  REQUIRE(collected.entries.size() == 2);
+
+  NameRegistry names;
+  for (const auto& e : collected.entries) names.reserveInput(e.path);
+  const auto opts = optionsFor({"-f", "mp3", "--overwrite", "x"});
+  const auto& flac = collected.entries[0];
+  REQUIRE(flac.relative == "a.flac");
+  auto plan = planItem(opts, t.path, flac, flacSource(), names);
+  CHECK(plan.action == ItemAction::Skip);
+  CHECK(plan.skipReason == "same_file");
+
+  // 没登记过输入的那一批照旧放行——这条规则只认"这批的输入"。
+  NameRegistry fresh;
+  auto elsewhere = planItem(opts, t.path / "out", flac, flacSource(), fresh);
+  CHECK(elsewhere.action == ItemAction::Encode);
+}
+
 TEST_CASE("a lossy source is copied instead of wrapped in flac", "[transcode][plan]") {
   // §1：「源本身是有损格式时，不默认转 FLAC」。输出保留原扩展名。
   TempDir t;

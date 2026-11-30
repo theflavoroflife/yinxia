@@ -59,7 +59,11 @@ struct yx_ctx {
 extern "C" int32_t yx_abi_version(void) { return YX_ABI_VERSION; }
 
 extern "C" yx_ctx* yx_init(const char* paths_json, yx_event_fn on_event, void* user_data, char** err) {
+  // 放在 try 外面：openDatabase 抛出来时 ctx 已经随栈展开析构了，catch 里
+  // 还得知道要不要把刚装上的那层日志卸掉，否则引用计数漏一层、日志文件一直开着。
+  bool installedLogging = false;
   try {
+    if (paths_json == nullptr) throw std::runtime_error("invalid_arg: paths_json is null");
     auto parsed = Json::parse(paths_json);
     auto ctx = std::make_unique<yx_ctx>();
     ctx->core.paths.dataDir = parsed.value("dataDir", std::string());
@@ -90,6 +94,7 @@ extern "C" yx_ctx* yx_init(const char* paths_json, yx_event_fn on_event, void* u
       logConfig.level = yinxia::util::parseLogLevel(parsed.value("logLevel", std::string("info")));
       if (!logConfig.dir.empty()) {
         ctx->ownsLogging = yinxia::util::initLogging(logConfig);
+        installedLogging = ctx->ownsLogging;
       }
     }
 
@@ -102,6 +107,7 @@ extern "C" yx_ctx* yx_init(const char* paths_json, yx_event_fn on_event, void* u
   } catch (const std::exception& e) {
     // 这里**不**记日志：失败的多半是 openDatabase，而日志刚装上没两行，
     // 真正的诊断信息已经在 *err 里交给调用方了。
+    if (installedLogging) yinxia::util::shutdownLogging();
     if (err) *err = dupCString(e.what());
     return nullptr;
   }
@@ -117,36 +123,45 @@ extern "C" void yx_shutdown(yx_ctx* ctx) {
 
 extern "C" char* yx_call(yx_ctx* ctx, const char* method, const char* args_json) {
   Json envelope;
+  if (ctx == nullptr || method == nullptr) {
+    envelope = {{"ok", false},
+                {"error", {{"code", "invalid_arg"}, {"message", "invalid_arg: ctx/method is null"}}}};
+    return dupCString(yinxia::dumpJson(envelope));
+  }
   try {
     auto args = args_json ? Json::parse(args_json) : Json::object();
     auto data = yinxia::core::ffi::dispatch(ctx->core, method, args);
     envelope = {{"ok", true}, {"data", data}};
   } catch (const std::exception& e) {
-    const std::string code = extractErrorCode(e.what());
+    // 参数 JSON 本身就坏了，是调用方的问题（§4.4 的 invalid_arg），不是核心内部错。
+    const std::string code = dynamic_cast<const Json::parse_error*>(&e) != nullptr
+                                 ? std::string("invalid_arg")
+                                 : extractErrorCode(e.what());
     envelope = {{"ok", false}, {"error", {{"code", code}, {"message", e.what()}}}};
     // 失败的调用是排查问题时最想看的那一类。成功的不记——`library.tracks.query`
     // 在滚动列表时每秒好几次，记下来只会把有用的行冲走。
     if (yinxia::util::logEnabled(yinxia::util::LogLevel::Warn)) {
-      yinxia::util::logWarn(std::string("yx_call ") + (method ? method : "?") + " 失败 [" + code +
-                            "]: " + e.what());
+      yinxia::util::logWarn(std::string("yx_call ") + method + " 失败 [" + code + "]: " + e.what());
     }
   } catch (...) {
     // §7.4「崩溃」的核心一半：非 std::exception 的未知异常穿过 C ABI 是
     // 未定义行为（进程多半裸死），必须兜住。落一份 core-*.txt 到
     // <dataDir>\crash\（crash_record.h），Dart 侧下次启动的「上次似乎
     // 异常退出了」引导认这个前缀；回 internal 信封让调用方活着收场。
-    const char* m = method ? method : "?";
-    yinxia::core::ffi::writeCrashRecord(ctx->core.paths.dataDir, m,
+    yinxia::core::ffi::writeCrashRecord(ctx->core.paths.dataDir, method,
                                         "unknown exception (not a std::exception)");
     if (yinxia::util::logEnabled(yinxia::util::LogLevel::Error)) {
-      yinxia::util::logError(std::string("yx_call ") + m +
+      yinxia::util::logError(std::string("yx_call ") + method +
                              " 抛出了非 std::exception 的未知异常，已兜住");
     }
     envelope = {{"ok", false},
                 {"error", {{"code", "internal"},
-                           {"message", std::string(m) + ": unknown exception"}}}};
+                           {"message", std::string(method) + ": unknown exception"}}}};
   }
-  return dupCString(envelope.dump());
+  // replace：错误消息里可能带着非 UTF-8 的字节（解析失败时 what() 会引用原文、
+  // Windows 的系统错误文本是 GBK）。严格模式的 dump 会抛 type_error.316，
+  // 而这里已经在 try 外面了——抛出去就是穿过 C ABI 的 std::terminate。
+  return dupCString(yinxia::dumpJson(envelope));
 }
 
 extern "C" void yx_string_free(char* s) { std::free(s); }

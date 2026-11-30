@@ -45,12 +45,14 @@ std::optional<int64_t> parseYear(const std::optional<std::string>& raw) {
   return std::stoll(raw->substr(0, 4));
 }
 
-// "3/12" 这种 "序号/总数" 写法只取前半截。
+// "3/12" 这种 "序号/总数" 写法只取前半截。标签是外来数据，一长串数字
+// （"99999999999999999999"）会让 stoll 抛 out_of_range——解析线程里抛出去
+// 就是整个进程没了。正常的音轨号/碟号不会超过 6 位，超了就当没有。
 std::optional<int64_t> parseOrdinal(const std::optional<std::string>& raw) {
   if (!raw) return std::nullopt;
   size_t i = 0;
   while (i < raw->size() && std::isdigit(static_cast<unsigned char>((*raw)[i]))) ++i;
-  if (i == 0) return std::nullopt;
+  if (i == 0 || i > 6) return std::nullopt;
   return std::stoll(raw->substr(0, i));
 }
 

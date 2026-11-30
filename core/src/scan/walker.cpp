@@ -55,11 +55,6 @@ bool shouldSkipDir(const std::string& name) {
   return false;
 }
 
-int64_t toUnixSeconds(fs::file_time_type t) {
-  using namespace std::chrono;
-  return duration_cast<seconds>(fs::file_time_type::clock::to_sys(t).time_since_epoch()).count();
-}
-
 // Windows 上 MAX_PATH(260) 的限制要靠 "\\?\" 前缀绕开（design.md §6.1）。
 // 前缀只接受完全限定、已规范化、用反斜杠的路径，所以先 absolute + normalize。
 // 非 Windows 平台原样返回。
@@ -81,6 +76,11 @@ fs::path longPath(const fs::path& p) {
 }
 
 } // namespace
+
+int64_t toUnixSeconds(fs::file_time_type t) {
+  using namespace std::chrono;
+  return duration_cast<seconds>(fs::file_time_type::clock::to_sys(t).time_since_epoch()).count();
+}
 
 std::filesystem::path resolvePath(const fs::path& root, std::string_view relativePath) {
   std::string rel(relativePath);
@@ -139,8 +139,13 @@ WalkResult walk(const fs::path& root,
     // 前缀路径超过 ~260 码元时会**静默枚举当前工作目录**（见 util/paths.h），
     // 深层目录树会整棵扫歪，这里必须绕开它。
     entries = util::listDirectory(dir, iterEc);
-    // 读不动的目录（权限、设备掉线）跳过就是了，不要让整次扫描失败。
-    if (iterEc) continue;
+    // 读不动的目录（权限、设备掉线）跳过就是了，不要让整次扫描失败——但要
+    // 记下来：这棵子树里的曲目不是"没了"，只是这次没看到。枚举半路断掉的
+    // 情况 entries 里还有已经读到的那部分，照用。
+    if (iterEc) {
+      result.incomplete = true;
+      if (entries.empty()) continue;
+    }
 
     std::sort(entries.begin(), entries.end(),
               [](const util::DirEntry& a, const util::DirEntry& b) {
@@ -185,7 +190,10 @@ WalkResult walk(const fs::path& root,
 
       std::error_code sizeEc;
       auto size = static_cast<int64_t>(fs::file_size(entryPath, sizeEc));
-      if (sizeEc) continue;
+      if (sizeEc) {
+        result.incomplete = true; // 文件在，只是这次探不到；别当它被删了
+        continue;
+      }
       if (size < options.minFileSize) {
         ++result.skippedSmall;
         continue;

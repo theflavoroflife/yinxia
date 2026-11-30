@@ -173,10 +173,14 @@ std::string upsertFromScan(Database& db,
     ins.bindText(26, deviceId);
     ins.step();
   } else {
+    // source_id / remote_id 只有下载入库那一路知道，扫描器给的永远是空。
+    // 下载来的文件被改过标签（mtime 变了）再扫一遍时，空值不能把来源冲掉——
+    // 否则"来自 Jamendo"没了，download.removeAlbum 也找不着这首去打墓碑。
     auto upd = db.prepare(
         "UPDATE tracks SET content_id=?, title=?, artist=?, album=?, album_artist=?, track_no=?, "
         "disc_no=?, year=?, genre=?, duration_ms=?, bitrate=?, sample_rate=?, channels=?, format=?, "
-        "size=?, mtime=?, cover_id=?, source_id=?, remote_id=?, rev=?, updated_at=?, device_id=?, "
+        "size=?, mtime=?, cover_id=?, source_id=COALESCE(?, source_id), "
+        "remote_id=COALESCE(?, remote_id), rev=?, updated_at=?, device_id=?, "
         "deleted_at=NULL WHERE id=?");
     bindOpt(upd, 1, in.contentId);
     upd.bindText(2, in.title);
@@ -319,7 +323,10 @@ TrackPage queryPage(Database& db,
     page.total = cstmt.columnInt64(0);
   }
 
-  std::string orderBy = std::string(sortColumn(sort.field)) + (sort.descending ? " DESC" : " ASC");
+  // 末尾补 id：同名/同专辑/同时长的行排序键相同，SQLite 不保证它们在不同
+  // OFFSET 之间顺序一致，翻页时就会有行重复出现、有行永远看不到。
+  std::string orderBy = std::string(sortColumn(sort.field)) +
+                        (sort.descending ? " DESC" : " ASC") + ", id ASC";
   std::string sql = std::string("SELECT ") + kTrackColumns + " FROM tracks WHERE " + where +
                      " ORDER BY " + orderBy + " LIMIT ? OFFSET ?";
   auto pstmt = db.prepare(sql);

@@ -55,6 +55,7 @@ class PlayerService extends ChangeNotifier {
     _backend.durationMs.listen((ms) {
       _durationMs = ms;
       notifyListeners();
+      _maybeRecordPlay();
     });
     _backend.errors.listen(_onBackendError);
   }
@@ -107,22 +108,36 @@ class PlayerService extends ChangeNotifier {
   /// loading 期间 errors 流上收到的 open 失败，open 链返回后处置。
   String? _pendingOpenError;
 
+  /// 连续打开失败的次数。真开始播了（或用户手动换曲）清零；够到队列
+  /// 长度说明整队都坏——repeatAll/shuffle 下 next 永远有下一首，不设
+  /// 这个上限就是一个无穷跳转的死循环。
+  int _failStreak = 0;
+
+  /// sequential 自然播完停下了（cursor 还在最后一首）。这时按 ▶ 应该
+  /// 从队首重来，而不是把最后一首再放一遍。
+  bool _ended = false;
+
   /// 队列（入队顺序的 id 拷贝）。播放栏的「队列」面板用。
   List<String> get queueIds => _queue.ids;
 
   // —— 对外 API（§6.3 的清单） ——
 
   /// 点列表某行：整个视图顺序入队，从该行开始（§6.3 队列规则）。
-  Future<void> playQueue(List<String> ids, {int startIndex = 0}) {
+  Future<void> playQueue(List<String> ids, {int startIndex = 0}) async {
+    // 换队列之前先把正在播的那首的断点落了：队列一换 currentId 就变了。
+    await _saveNow();
     _queue.playQueue(ids, startIndex: startIndex);
-    return _openCurrent();
+    _userAction();
+    await _openCurrent();
   }
 
   /// 试听（§6.4）：直接把流地址交给后端，不走队列/历史/断点——那是
   /// 「本地库的曲」才有的待遇；队列清空，免得「下一首」跳回本地库。
-  Future<void> playStream(String url) {
+  Future<void> playStream(String url) async {
+    await _saveNow();
     _queue.playQueue(const []);
-    return _openUri(url, id: null);
+    _userAction();
+    await _openUri(url, id: null);
   }
 
   Future<void> toggle() async {
@@ -135,6 +150,8 @@ class PlayerService extends ChangeNotifier {
       case PlayerStatus.idle:
         // 空队列没得 toggle；有队列（比如 sequential 播完停了）从头再来。
         if (_queue.isEmpty) return;
+        if (_ended) _queue.playQueue(_queue.ids);
+        _userAction();
         await _openCurrent();
       case PlayerStatus.loading:
         break; // loading 中不抢拍，等 open 落地。
@@ -142,26 +159,33 @@ class PlayerService extends ChangeNotifier {
   }
 
   /// 手动 ⏭：单曲循环也拦不住（§6.3 模式语义）。
-  Future<void> next() => _advance(auto: false);
+  Future<void> next() {
+    _userAction();
+    return _advance(auto: false);
+  }
 
   Future<void> previous() async {
+    // 先落断点再动队列：requestPrevious 会挪 cursor，之后的 currentId
+    // 已经是上一首了，存进去的会是「这一首的进度记在上一首头上」。
+    await _saveNow();
     final outcome = _queue.requestPrevious(_positionMs);
+    _userAction();
     if (outcome == PreviousOutcome.restartedCurrent) {
-      await _saveNow();
       _positionMs = 0;
       notifyListeners();
       await _backend.seek(0);
       return;
     }
-    await _saveNow();
     await _openCurrent();
   }
 
-  Future<void> seek(int positionMs) async {
+  /// [persist] 为 false 时只跳不落盘：拖进度条的过程中每一格都写库 +
+  /// 写 config.json 没意义，拖完（onChangeEnd）再带 persist 调一次。
+  Future<void> seek(int positionMs, {bool persist = true}) async {
     _positionMs = positionMs;
     notifyListeners();
     await _backend.seek(positionMs);
-    await _saveNow();
+    if (persist) await _saveNow();
   }
 
   /// 线性音量，播放器侧做 v² 感知映射（§6.3）。
@@ -190,6 +214,7 @@ class PlayerService extends ChangeNotifier {
   Future<void> restoreSession(String trackId, int positionMs) async {
     if (trackId.isEmpty) return;
     _queue.playQueue([trackId]);
+    _userAction();
     await _openCurrent(seekToMs: positionMs, autoPlay: false);
   }
 
@@ -204,6 +229,12 @@ class PlayerService extends ChangeNotifier {
 
   // —— 内部 ——
 
+  /// 用户主动换了曲/队列：之前的失败连跳作废，「播完停下」也不再成立。
+  void _userAction() {
+    _failStreak = 0;
+    _ended = false;
+  }
+
   Future<void> _advance({required bool auto}) async {
     await _saveNow();
     final hasNext = _queue.next(auto: auto);
@@ -213,6 +244,7 @@ class PlayerService extends ChangeNotifier {
       _positionMs = 0;
       _durationMs = 0;
       _status = PlayerStatus.idle;
+      _ended = true;
       notifyListeners();
       return;
     }
@@ -300,27 +332,23 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
-  /// 打开失败：通知 + 自动下一首（§6.3 错误分支）。**循环而不是递归**：
-  /// 连环坏文件时一路跳到底，500 首的队列递归下去栈会炸。
+  /// 打开失败：通知 + 自动下一首（§6.3 错误分支）。下一首再失败会经
+  /// _openCurrent 回到这里——await 链上的「递归」每一层都让出过事件
+  /// 循环，不长原生栈；深度由 [_failStreak] 封顶：连败够一整队就停在
+  /// error，否则循环模式下一队坏文件会无限跳下去。
   Future<void> _reportFailure(String? id, String reason) async {
-    _notices.add('无法播放 ${id ?? '在线流'}（$reason），已跳到下一首');
-    _status = PlayerStatus.error;
-    notifyListeners();
-    while (_queue.next(auto: false)) {
-      final id2 = _queue.currentId;
-      final token = _openToken; // 跳的过程中用户又点了别的：别再抢。
-      final uri = id2 == null ? null : await _resolvePath(id2);
-      if (token != _openToken) return;
-      if (uri == null || uri.isEmpty) continue; // 再报一条，接着跳。
-      try {
-        await _openUriResolved(uri,
-            id: id2, token: token, seekToMs: null, autoPlay: true);
-        return;
-      } on Object {
-        continue; // 下一轮 while 再跳。
-      }
+    // 一串连败只报第一条：一队坏文件不该刷出几百条 SnackBar。
+    if (_failStreak == 0) {
+      _notices.add('无法播放 ${id ?? '在线流'}（$reason），已跳到下一首');
     }
-    // 队列跳空了（或本来就剩这一首）：停在 error。
+    _status = PlayerStatus.error;
+    _failStreak++;
+    notifyListeners();
+    if (_failStreak < _queue.ids.length && _queue.next(auto: false)) {
+      await _openCurrent();
+      return;
+    }
+    // 队列跳空了（或本来就剩这一首、或整队都坏）：停在 error。
     _positionMs = 0;
     _durationMs = 0;
     notifyListeners();
@@ -332,12 +360,7 @@ class PlayerService extends ChangeNotifier {
         _status = PlayerStatus.playing;
         notifyListeners();
       }
-      // 开始播了才记历史（§6.3 播放历史）：加载失败的不算播过。
-      final id = _queue.currentId;
-      if (id != null && _recordedId != id) {
-        _recordedId = id;
-        unawaited(_recordPlay(id));
-      }
+      _maybeRecordPlay();
     } else if (_status == PlayerStatus.playing) {
       // libmpv 的 pause。手动 pause 也走这里，状态归一。
       _status = PlayerStatus.paused;
@@ -346,8 +369,26 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
+  /// 开始播了才记历史（§6.3 播放历史）：加载失败的不算播过。「开始播」
+  /// 要 playing **且**拿到了时长——libmpv 在 open(play: true) 时会先把
+  /// playing 翻成 true（那只是「没暂停」），文件坏的话时长永远不来。
+  /// 两个事件谁先到不一定，两边都来问一次。
+  void _maybeRecordPlay() {
+    if (_status != PlayerStatus.playing || _durationMs <= 0) return;
+    final id = _queue.currentId;
+    if (id == null || _recordedId == id) return;
+    _recordedId = id;
+    _failStreak = 0; // 真播起来了，连败清零。
+    unawaited(_recordPlay(id));
+  }
+
   void _onCompleted(bool completed) {
     if (!completed) return;
+    // 打开失败 / 中途出错时 libmpv 也会报一次 end-file：那边已经在跳了，
+    // 这里再跳就是一次失败跳两首。
+    if (_status == PlayerStatus.loading || _status == PlayerStatus.error) {
+      return;
+    }
     unawaited(_advance(auto: true));
   }
 
@@ -361,7 +402,12 @@ class PlayerService extends ChangeNotifier {
     if (ms - _lastSaveMs >= 5000) {
       _lastSaveMs = ms;
       final id = _queue.currentId;
-      if (id != null) unawaited(_savePosition(id, ms));
+      if (id != null) {
+        unawaited(_savePosition(id, ms));
+        // lastSession 也跟着落：进程被强杀 / 关窗没走 Ctrl+Q 时，下次启动
+        // 恢复的是 config 里这一份，只在切歌/暂停时写的话会退回曲首。
+        unawaited(_persistSession(id, ms));
+      }
     }
   }
 
@@ -373,8 +419,14 @@ class PlayerService extends ChangeNotifier {
       _pendingOpenError ??= message;
       return;
     }
+    // libmpv 一次解码失败常常连发好几条 error：第一条已经在跳了（状态
+    // 同步置成 error，跳转的 _openCurrent 再把它改成 loading），后面的
+    // 不能再各跳一首。
+    if (_status == PlayerStatus.error) return;
     // 其余是**播放中途**的解码错误：同样「通知 + 自动下一首」。
     final id = _queue.currentId;
+    _status = PlayerStatus.error;
+    notifyListeners();
     _notices.add('无法播放 ${id ?? '在线流'}（$message），已跳到下一首');
     unawaited(_advance(auto: false));
   }

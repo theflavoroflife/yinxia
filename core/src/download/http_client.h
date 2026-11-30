@@ -64,6 +64,12 @@ struct HttpSink {
 
   /// 一块响应体。返回 false 中止传输——暂停和取消都走这条路。
   std::function<bool(const char* data, size_t n)> onData;
+
+  /// 传输过程中被定期轮询（libcurl 的进度回调：连接空闲时也大约每秒一次）。
+  /// 返回 true 中止传输，结局同 onData 返回 false（cancelled）。只靠 onData
+  /// 的话，暂停/关机要等下一块数据到达才生效——卡住的连接上那就是低速超时
+  /// 的 30 秒，yx_shutdown 会跟着挂这么久。可以不给。
+  std::function<bool()> shouldAbort;
 };
 
 /// 一次 fetch 的结局。
