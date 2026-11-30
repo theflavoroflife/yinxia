@@ -26,6 +26,10 @@ foreach(fake_name ffmpeg ffprobe)
   set_target_properties(yinxia_fake_${fake_name} PROPERTIES
     OUTPUT_NAME ${fake_name}
     RUNTIME_OUTPUT_DIRECTORY "${YINXIA_FAKE_BIN_DIR}")
+  if(WIN32)
+    # CommandLineToArgvW（宽字符命令行，见 fake_ffmpeg.cpp 文件头）。
+    target_link_libraries(yinxia_fake_${fake_name} PRIVATE shell32)
+  endif()
 endforeach()
 add_dependencies(yinxia_core_tests yinxia_fake_ffmpeg yinxia_fake_ffprobe)
 target_compile_definitions(yinxia_core_tests PRIVATE
