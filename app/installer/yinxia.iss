@@ -1,7 +1,7 @@
 ﻿; 音匣 Windows 安装包（design.md §9.2「安装包」）。
 ;
 ; 编译（Inno Setup 6.3+ 的 ISCC）：
-;   ISCC.exe /DAppVersion=1.0.0 app\installer\yinxia.iss
+;   ISCC.exe /DAppVersion=0.1.0 app\installer\yinxia.iss
 ; BundleDir 缺省就是 flutter build 的产物目录（相对本文件），本地和 CI 一样；
 ; 要换工具链出的目录就再加 /DBundleDir=<路径>。
 ;
@@ -19,7 +19,7 @@
 #define AppExeName "yinxia.exe"
 #define AppId "{{7A1B3E52-9C44-4F0D-8C2E-3B5D6E1F0A21}"
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "0.1.0"
 #endif
 #ifndef BundleDir
   #define BundleDir "..\build\windows\x64\runner\Release"

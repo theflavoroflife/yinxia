@@ -9,6 +9,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app_version.dart';
 import '../../../config/providers.dart';
 import '../../../core/models/library.dart';
 import '../../../features/discover/data/music_source.dart';
@@ -521,7 +522,7 @@ class _AboutCard extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final (label, value) in [
-                ('应用', '音匣 1.0.0'),
+                ('应用', '音匣 $appVersion'),
                 ('核心', data['name']?.toString() ?? '—'),
                 ('ABI', data['abiVersion']?.toString() ?? '—'),
                 ('数据目录', data['dataDir']?.toString() ?? '—'),

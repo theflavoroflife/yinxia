@@ -1221,8 +1221,13 @@ flutter build windows --release
 > - **不碰用户数据**：`%APPDATA%\Yinxia`（library.db、config.json、logs\、
 >   crash\、下载目录）在升级 / 重装 / 卸载后原样保留，`[UninstallDelete]`
 >   一项都没写。彻底清理让用户自己删这个目录，安装包不替用户做这个决定。
-> - 版本号不写死在脚本里：`#define AppVersion` 缺省 `1.0.0`，CI 从
+> - 版本号不写死在脚本里：`#define AppVersion` 缺省 `0.1.0`，CI 从
 >   `app/pubspec.yaml` 取 `version:` 的 `+` 前半段，用 `/DAppVersion=` 传进去；
+>   推 `v*` 标签时 CI 先核对「标签 == `v<pubspec 版本>`」，不一致直接红（首发
+>   `v0.1.0`，2026-11-30 起 pubspec 是 `0.1.0+1`）。设置页「关于」读
+>   `lib/app_version.dart` 的常量，`test/app_version_test.dart` 钉住它和 pubspec 一致。
+>   **发新版的顺序**：改 pubspec `version` + `app_version.dart` → 提交推 main →
+>   `git tag vX.Y.Z && git push origin vX.Y.Z`；
 >   产物 `app/build/installer/yinxia-<版本>-setup.exe`。`BundleDir` 同理
 >   （缺省 `..\build\windows\x64\runner\Release`，相对 `.iss` 所在目录）。
 > - 本机没装 Inno Setup（安装它要管理员），所以**编译验证放在 CI**：

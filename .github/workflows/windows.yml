@@ -103,6 +103,11 @@ jobs:
           $v = (Select-String -Path app\pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
           echo "app=$v" >> $env:GITHUB_OUTPUT
           echo "音匣 $v"
+          # 打标签发版时标签必须和 pubspec 一致：不然安装包/设置页的版本号
+          # 和 Release 名对不上。
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") {
+            throw "标签 ${{ github.ref_name }} 与 pubspec 版本 v$v 不一致"
+          }
 
       - name: 安装 Inno Setup
         run: choco install innosetup -y --no-progress
