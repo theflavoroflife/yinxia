@@ -1,0 +1,78 @@
+# 音匣（Yinxia）— 给接手的开发者 / 模型
+
+本地音乐播放器 + 开放授权曲源管理器。Flutter 3.50.1 UI + C++20 核心（dart:ffi），播放用 media_kit（libmpv）。首发 Windows + Android，已发 `v0.1.0`。
+
+**先读 `docs/handoff.md`**（当前进度快照、剩余工作、下一步建议），再按需查：
+
+| 文档 | 管什么 |
+|---|---|
+| `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策 D1–D8 |
+| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android |
+| `docs/transcode.md` | `yinxia-convert` CLI 与 NDJSON 契约 |
+
+文档与代码冲突时：先确认哪个是对的，然后**两边一起改**。每做完一个功能都要在 design.md 对应章节补「落地注」（做了什么、放哪个文件、刻意没做什么），写到换个模型照着就能接着写的程度；需要拍板但没人拍的，写一个默认值进 §13.1，不要留白。
+
+## 目录
+
+```
+core/      C++ 核心（src/{db,scan,meta,cover,download,transcode,ffi,util,sync}，tests/，third_party/ 全部 vendor）
+cli/       yinxia-convert（转码 CLI，链核心静态库）
+app/       Flutter 应用（lib/{core,features,platform,playback,ui,config}，test/，windows/runner，android/，installer/）
+server/    yinxiad（P1 同步/服务模式，目前只有骨架目录，路由表见 design.md §17）
+docs/      三份文档
+legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，不再维护）
+.github/workflows/  windows.yml（ctest + flutter test + 安装包冒烟）、android.yml（三 ABI APK）
+```
+
+## 构建与测试（Windows 开发机）
+
+工具链：MinGW-w64 GCC 15（`C:\mingw64`）+ CMake + Ninja；Flutter 3.50.1。
+
+```bash
+# C++ 核心：Debug + 单测（532 条）
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build
+PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
+
+# 打进安装包的 Release dll
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
+
+# Dart（在 app/ 下；368 条）
+export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
+dart format <改过的文件> && flutter analyze && flutter test
+```
+
+- 不设 `YINXIA_CORE_LIB` 会有约 6 条转码/壳用例红——环境问题，不是回归。
+- 重编核心 dll 前先 `taskkill //F //IM flutter_tester.exe`，否则 dll 被占用。
+- Android 构建环境变量（工具全在 D 盘）：`MSYS_NO_PATHCONV=1 PUB_CACHE='D:\Android\pub-cache' GRADLE_USER_HOME='D:\Android\gradle-home' ANDROID_USER_HOME='D:\Android\.android' ANDROID_HOME='D:\Android\Sdk' JAVA_HOME='D:\Program Files\Android\Android Studio\jbr'`。Kotlin 改动本地编一次 APK 要几分钟，可以交给 CI（android.yml）验证。
+
+## 硬约束（不许破）
+
+1. **不做任何流媒体抓取 / DRM 解密**（QQ 音乐、网易云等），付费会员也不例外。在线曲源只接开放授权曲库（Jamendo、Internet Archive……），许可信息必须展示、随文件落 sidecar。
+2. `app/windows/runner/` 下的 C++ 源文件**必须纯 ASCII**（zh-CN 系统的 MSVC 按 936 代码页读源码，C4819 被 /WX 升成错误）。中文字符串用码点数组写。
+3. 核心里**不要直接用** `std::filesystem` 的 `directory_iterator` / `create_directories` / `remove_all` 碰用户路径——MinGW 上对长路径、UNC 有静默错误，用 `util/paths` 的 `listDirectory` / `createDirs` / `win32Extended`（design.md §14.8）。
+4. 开发机上**不要模拟鼠标点击、不要注入键盘媒体键**做 GUI 验收：用户同时在这台机器上干活。截图、读日志可以；交互式验收列进待验收清单交给用户。自己启动的 `yinxia.exe` 用完要结束掉。
+5. 密钥（keystore、密码）不进仓库。签名走 `app/android/key.properties`（已 gitignore）或 `YINXIA_KEYSTORE*` 环境变量（design.md §18.10）。
+6. 这台开发机 C 盘空间紧张：新装的工具、缓存一律放 D 盘。
+
+## 代码习惯
+
+- 注释、文档、提交信息用中文。文件头写清这个文件管什么、对应 design.md 哪一节、关键取舍；注释密度向周围代码看齐。
+- 新功能要带用例：C++ 进 `core/tests`（Catch2 风格，用例名是一句话，能直接 grep），Dart 进 `app/test` 镜像 `lib/` 的目录。
+- Dart 测试的几个坑（详见 design.md §15.7）：
+  - `testWidgets` 是 FakeAsync：**真异步文件 IO 永远等不到**，核心的原生端口事件也收不到（要 `tester.runAsync`）。纯逻辑用普通 `test()` 测。
+  - 壳级 widget 用例要拼 `fakePlayerOverrides()`（`test/fake_player.dart`），不然会去构造真 media_kit Player。
+  - ListView 折叠线以下的项不 build，全页交互的用例把视口拉高。
+- `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
+- `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。
+- material 已拆包：`import 'package:material_ui/material_ui.dart'`。
+
+## 提交与 CI
+
+- 一个功能一个提交，信息格式 `feat(模块): 一句话（FR-x.y）——要点`，正文列改动点。推送 `git push origin HEAD:main`（本地是游离 HEAD）。
+- CI 在 GitHub Actions（`theflavoroflife/yinxia`）。本机没有 `gh`，查状态：
+  ```bash
+  TOKEN=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill | sed -n 's/^password=//p')
+  curl -s -H "Authorization: token $TOKEN" "https://api.github.com/repos/theflavoroflife/yinxia/actions/runs?per_page=6"
+  ```
+- CI runner 是 en-US（代码页 1252），本机是 zh-CN（936）：中文路径相关的代码在本机能过不代表 CI 能过。
+- 推 `v*` 标签会发 GitHub Release（Windows 安装包 + 三个 APK），标签必须等于 `v<pubspec 版本>`。
