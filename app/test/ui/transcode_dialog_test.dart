@@ -186,5 +186,90 @@ void main() {
 
       await f.finishInBody();
     });
+
+    testWidgets('导出到 Walkman：格式锁 FLAC，目录必选，记住上次的设备目录（FR-3.13）', (tester) async {
+      final f = await scannedFixture(tester);
+      final dir = Directory.systemTemp.createTempSync('yinxia_walkman_test_');
+      addTearDown(() {
+        try {
+          dir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // 句柄偶尔没松开，systemTemp 自己会清。
+        }
+      });
+      final config = await AppConfig.load(dir.path);
+      final player = FakePlayer();
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          coreClientProvider.overrideWithValue(f.core),
+          transcodeFfmpegPathProvider.overrideWithValue(fakeFfmpeg),
+          ...player.overridesWith(config),
+        ],
+        child: const MaterialApp(home: AppShell()),
+      ));
+      await settle(tester);
+
+      Future<void> openDialog() async {
+        await tester.tap(find.byIcon(Icons.more_vert).first);
+        await settle(tester);
+        await tester.tap(find.text('转换格式…'));
+        await settle(tester);
+      }
+
+      FilledButton startButton() => tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '开始转换'));
+
+      // 没导出过：开关一开，格式三选消失，目录没选之前「开始」是灰的。
+      await openDialog();
+      await tester.tap(find.text('导出到 Walkman'));
+      await settle(tester);
+      expect(find.text('MP3'), findsNothing);
+      expect(find.text('压缩级别'), findsOneWidget);
+      expect(find.text('选 Walkman 上的 MUSIC 文件夹'), findsOneWidget);
+      expect(startButton().onPressed, isNull);
+      await tester.tap(find.text('取消'));
+      await settle(tester);
+
+      // 上次导出过、目录还在：开关一开就带上，直接能开始。
+      final device = Directory('${dir.path}${Platform.pathSeparator}MUSIC')
+        ..createSync();
+      config.transcodeWalkmanDir = device.path;
+      await openDialog();
+      await tester.tap(find.text('导出到 Walkman'));
+      await settle(tester);
+      expect(find.text(device.path), findsOneWidget);
+      expect(startButton().onPressed, isNotNull);
+      await tester.tap(find.text('开始转换'));
+
+      var finished = false;
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+        if (find.text('完成').evaluate().isNotEmpty) {
+          finished = true;
+          break;
+        }
+      }
+      expect(finished, isTrue);
+      // 产出在设备目录下、按 艺术家/专辑 两级放（walkman 预设的目录结构）。
+      final outputs = device
+          .listSync(recursive: true)
+          .whereType<File>()
+          .map((e) => e.path.substring(device.path.length + 1))
+          .toList();
+      expect(outputs, hasLength(1));
+      expect(outputs.single.split(Platform.pathSeparator), hasLength(3));
+      expect(outputs.single, endsWith('.flac'));
+      // Walkman 是一次性用途：不改平时格式的记忆。
+      expect(config.transcodeFormat, 'flac');
+      expect((await AppConfig.load(dir.path)).transcodeWalkmanDir, device.path);
+
+      await f.finishInBody();
+    });
   });
 }

@@ -113,6 +113,10 @@ std::optional<SourceInfo> parseFfprobeJson(const std::string& json) {
       const auto disp = s.find("disposition");
       if (disp != s.end() && disp->is_object() && readInt(*disp, "attached_pic") == 1) {
         info.hasCover = true;
+        const auto coverIt = s.find("codec_name");
+        if (coverIt != s.end() && coverIt->is_string()) {
+          info.coverCodec = toLowerAscii(coverIt->get<std::string>());
+        }
       }
     }
   }

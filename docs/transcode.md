@@ -120,7 +120,7 @@ p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(handleEv
 ## 5. 行为细节
 
 - **递归保留目录结构**（`--structure flat` 时只保留文件名，冲突时自动加 ` (2)` 后缀）
-- **元数据与封面原样保留**；封面不存在时不生成
+- **元数据与封面原样保留**；封面不存在时不生成。例外：`walkman` 预设下非 JPEG 封面（PNG 等）重编为 JPEG——Walkman 只显示 JPEG 封面
 - **目标已存在默认跳过**，可安全中断后重跑
 - **单文件失败不影响其他文件**，最终退出码反映是否有失败
 - **加密容器（`.mflac` / `.mgg` / `.qmc*`）** 直接判为 `drm_protected` 错误并跳过，不尝试解析

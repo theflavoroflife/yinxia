@@ -6,6 +6,8 @@
 // 列表）、文件夹树（目录递归）。预设/目录结构/重采样这些高级选项核心
 // 都支持（transcode.md §2.1），对话框 v1 只摆最常见的三样，高级的等
 // 反馈再上——选项越多，用户越不知道选什么（transcode.md §1 的立场）。
+// 唯一例外是「导出到 Walkman」开关（FR-3.13）：它是一个打包好的预设，
+// 开了反而让表单更少（格式锁 FLAC），见 design.md §6.6。
 //
 // 事件订阅必须**先于** start（broadcast 流的语义，TranscodeRepository.run
 // 的注释）：fake ffmpeg 毫秒级就能把一个小目录转完，晚订阅会整场错过。
@@ -61,6 +63,11 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   String? _outDir; // null = 核心按输入推导（§2.1）。
   bool _overwrite = false;
 
+  /// 「导出到 Walkman」预设（FR-3.13，transcode.md §2.2）：格式锁 FLAC，
+  /// 16bit / JPEG 封面 / artist-album 目录 / 覆盖重跑都由核心的预设展开，
+  /// 对话框只要求选一个目标目录（设备上的 MUSIC 文件夹）。
+  bool _walkman = false;
+
   _RunTracker? _run;
   String? _startError;
 
@@ -74,8 +81,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
     // 版本升级后枚举换了 → 回内置默认，别把对话框开在坏状态上。
     final config = ref.read(appConfigProvider);
     _format = _formatByWire(config.transcodeFormat) ?? TranscodeFormat.flac;
-    _quality =
-        _qualityByWire(config.transcodeQuality) ?? TranscodeQuality.k320;
+    _quality = _qualityByWire(config.transcodeQuality) ?? TranscodeQuality.k320;
   }
 
   @override
@@ -95,11 +101,14 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
       await run.start(TranscodeRequest(
         inputs: widget.inputs,
         outDir: _outDir,
-        format: _format,
-        quality: _format == TranscodeFormat.flac ? null : _quality,
-        flacLevel: _format == TranscodeFormat.flac ? _flacLevel : null,
-        // 缺省就是「跳过已存在」，只有勾了覆盖才显式传。
-        overwrite: _overwrite ? true : null,
+        format: _walkman ? TranscodeFormat.flac : _format,
+        quality: _walkman || _format == TranscodeFormat.flac ? null : _quality,
+        flacLevel:
+            _walkman || _format == TranscodeFormat.flac ? _flacLevel : null,
+        preset: _walkman ? TranscodePreset.walkman : null,
+        // 缺省就是「跳过已存在」，只有勾了覆盖才显式传。walkman 预设自己
+        // 默认覆盖（重导一张专辑要的是新的那份），这里不传。
+        overwrite: !_walkman && _overwrite ? true : null,
         // 并发作业数：config.json §8.2 transcode.jobs（缺省 4）。手编的
         // 合法值从这里生效；对话框不摆这个选项（§2.1 的高级位）。
         jobs: ref.read(appConfigProvider).transcodeJobs,
@@ -131,9 +140,14 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
     // §8.2 transcode：记住这次的选择，下次打开就是默认值。落盘失败不
     // 影响转换本身（unawaited），下次记住的就是上上次而已。
     final config = ref.read(appConfigProvider);
-    config.transcodeFormat = _format.wireName;
-    if (_format != TranscodeFormat.flac) {
-      config.transcodeQuality = _quality.wireName;
+    if (_walkman) {
+      // Walkman 是一次性的用途，不改「平时转什么格式」的记忆。
+      config.transcodeWalkmanDir = _outDir!;
+    } else {
+      config.transcodeFormat = _format.wireName;
+      if (_format != TranscodeFormat.flac) {
+        config.transcodeQuality = _quality.wireName;
+      }
     }
     unawaited(config.save());
   }
@@ -141,6 +155,19 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   Future<void> _pickOutDir() async {
     final path = await getDirectoryPath(confirmButtonText: '选这里');
     if (path != null) setState(() => _outDir = path);
+  }
+
+  void _setWalkman(bool on) {
+    setState(() {
+      _walkman = on;
+      if (on) {
+        // 上次导出的目录还在（设备插着）就直接用；不在就让人重选。
+        final last = ref.read(appConfigProvider).transcodeWalkmanDir;
+        _outDir = last.isNotEmpty && Directory(last).existsSync() ? last : null;
+      } else {
+        _outDir = null;
+      }
+    });
   }
 
   @override
@@ -160,7 +187,9 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed: _starting ? null : _start,
+            // Walkman 没有「自动推导」的输出目录：导到源目录旁边毫无意义。
+            onPressed:
+                _starting || (_walkman && _outDir == null) ? null : _start,
             child: const Text('开始转换'),
           ),
         ],
@@ -169,9 +198,8 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   }
 
   Widget _buildForm(ThemeData theme) {
-    final inputsLabel = widget.inputs.length == 1
-        ? '1 个文件'
-        : '${widget.inputs.length} 项';
+    final inputsLabel =
+        widget.inputs.length == 1 ? '1 个文件' : '${widget.inputs.length} 项';
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -181,25 +209,35 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: YxColors.textSecondary)),
-        const SizedBox(height: 16),
-        SegmentedButton<TranscodeFormat>(
-          segments: const [
-            ButtonSegment(value: TranscodeFormat.flac, label: Text('FLAC')),
-            ButtonSegment(value: TranscodeFormat.mp3, label: Text('MP3')),
-            ButtonSegment(value: TranscodeFormat.aac, label: Text('AAC')),
-          ],
-          selected: {_format},
-          onSelectionChanged: (sel) => setState(() {
-            _format = sel.first;
-            _quality = switch (_format) {
-              // aac 的默认档是 256k（transcode.md §2.1）。
-              TranscodeFormat.aac => TranscodeQuality.k256,
-              _ => TranscodeQuality.k320,
-            };
-          }),
+        SwitchListTile(
+          value: _walkman,
+          onChanged: _setWalkman,
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('导出到 Walkman'),
+          subtitle: const Text('16bit FLAC · JPEG 封面 · 艺术家/专辑目录 · 单文件 < 4 GB'),
         ),
-        const SizedBox(height: 16),
-        if (_format == TranscodeFormat.flac)
+        const SizedBox(height: 8),
+        if (!_walkman) ...[
+          SegmentedButton<TranscodeFormat>(
+            segments: const [
+              ButtonSegment(value: TranscodeFormat.flac, label: Text('FLAC')),
+              ButtonSegment(value: TranscodeFormat.mp3, label: Text('MP3')),
+              ButtonSegment(value: TranscodeFormat.aac, label: Text('AAC')),
+            ],
+            selected: {_format},
+            onSelectionChanged: (sel) => setState(() {
+              _format = sel.first;
+              _quality = switch (_format) {
+                // aac 的默认档是 256k（transcode.md §2.1）。
+                TranscodeFormat.aac => TranscodeQuality.k256,
+                _ => TranscodeQuality.k320,
+              };
+            }),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (_walkman || _format == TranscodeFormat.flac)
           Row(
             children: [
               Text('压缩级别', style: theme.textTheme.bodyMedium),
@@ -210,8 +248,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
                   for (var l = 0; l <= 8; l++)
                     DropdownMenuItem(value: l, child: Text('$l')),
                 ],
-                onChanged: (v) =>
-                    setState(() => _flacLevel = v ?? _flacLevel),
+                onChanged: (v) => setState(() => _flacLevel = v ?? _flacLevel),
               ),
             ],
           )
@@ -235,7 +272,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
           children: [
             Expanded(
               child: Text(
-                _outDir ?? '输出目录：自动推导',
+                _outDir ?? (_walkman ? '选 Walkman 上的 MUSIC 文件夹' : '输出目录：自动推导'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -251,20 +288,28 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             ),
           ],
         ),
-        CheckboxListTile(
-          value: _overwrite,
-          onChanged: (v) => setState(() => _overwrite = v ?? false),
-          controlAffinity: ListTileControlAffinity.leading,
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: const Text('覆盖已存在的输出'),
-          subtitle: const Text('不勾时同名文件直接跳过'),
-        ),
+        if (_walkman)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('同名文件会被覆盖——重导一张专辑，设备上留的是新的那份。',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: YxColors.textSecondary)),
+          )
+        else
+          CheckboxListTile(
+            value: _overwrite,
+            onChanged: (v) => setState(() => _overwrite = v ?? false),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('覆盖已存在的输出'),
+            subtitle: const Text('不勾时同名文件直接跳过'),
+          ),
         if (_startError != null) ...[
           const SizedBox(height: 8),
           Text(_startError!,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: YxColors.danger)),
+              style:
+                  theme.textTheme.bodySmall?.copyWith(color: YxColors.danger)),
         ],
       ],
     );
@@ -382,8 +427,8 @@ class _SummaryView extends StatelessWidget {
           const SizedBox(height: 8),
           // 整任务失败的原因（input_error: / ffmpeg_missing: / internal: 前缀）。
           Text(done.error,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: YxColors.danger)),
+              style:
+                  theme.textTheme.bodySmall?.copyWith(color: YxColors.danger)),
         ],
         if (done.errors.isNotEmpty) ...[
           const SizedBox(height: 8),

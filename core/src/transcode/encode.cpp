@@ -149,8 +149,12 @@ std::vector<std::string> buildEncodeArgs(const Options& options, const SourceInf
   if (source.hasCover) {
     a.emplace_back("-map");
     a.emplace_back("0:v:0");
+    // Walkman 只显示 JPEG 封面（§2.2）：walkman 预设下 PNG 之类的封面重编成
+    // JPEG；编码未知（没探到）也重编——多一次小图编码，换一个确定的结果。
+    // 其余预设原样复制（§5「封面原样保留」）。
+    const bool toJpeg = options.preset == Preset::Walkman && source.coverCodec != "mjpeg";
     a.emplace_back("-c:v");
-    a.emplace_back("copy");
+    a.emplace_back(toJpeg ? "mjpeg" : "copy");
     a.emplace_back("-disposition:v");
     a.emplace_back("attached_pic");
   }

@@ -29,6 +29,9 @@ struct SourceInfo {
   bool lossy = false;
   /// 是否带内嵌封面。没有封面时不能写 `-map 0:v`，否则 ffmpeg 直接报错。
   bool hasCover = false;
+  /// 封面流的编码（`mjpeg` / `png` …，小写）。空 = 未知。walkman 预设靠它
+  /// 判断要不要把封面转成 JPEG（Walkman 只认 JPEG 封面）。
+  std::string coverCodec;
   /// 解码器名（`flac` / `mp3` / `aac` …），只用于日志和"已是目标格式"的判断。
   std::string codec;
   /// 艺术家 / 专辑标签。只有 `--structure artist-album` 用得上；取不到就

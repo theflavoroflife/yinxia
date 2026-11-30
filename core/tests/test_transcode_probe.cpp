@@ -55,6 +55,7 @@ TEST_CASE("an attached picture counts as a cover", "[transcode][probe]") {
       })"));
   REQUIRE(info.has_value());
   CHECK(info->hasCover);
+  CHECK(info->coverCodec == "mjpeg");
 }
 
 TEST_CASE("a real video stream is not a cover", "[transcode][probe]") {

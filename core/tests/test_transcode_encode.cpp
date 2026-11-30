@@ -136,6 +136,23 @@ TEST_CASE("the walkman preset produces 16 bit flac", "[transcode][encode]") {
   CHECK(valueOf(argv, "-compression_level") == "8");
 }
 
+TEST_CASE("the walkman preset turns non-jpeg covers into jpeg", "[transcode][encode]") {
+  // Walkman 只显示 JPEG 封面：PNG 原样复制过去，设备上就是一块灰。
+  auto walkman = optionsFor({"--preset", "walkman", "a.flac"});
+  auto png = flacSource();
+  png.hasCover = true;
+  png.coverCodec = "png";
+  CHECK(valueOf(buildEncodeArgs(walkman, png, "in.flac", "out.flac"), "-c:v") == "mjpeg");
+
+  auto jpeg = png;
+  jpeg.coverCodec = "mjpeg";
+  CHECK(valueOf(buildEncodeArgs(walkman, jpeg, "in.flac", "out.flac"), "-c:v") == "copy");
+
+  // 没用 walkman 预设：什么封面都原样复制。
+  CHECK(valueOf(buildEncodeArgs(optionsFor({"a.flac"}), png, "in.flac", "out.flac"), "-c:v") ==
+        "copy");
+}
+
 TEST_CASE("mp3 uses lame and writes id3v2.3", "[transcode][encode]") {
   auto argv = buildEncodeArgs(optionsFor({"-f", "mp3", "a.flac"}), flacSource(), "in.flac",
                               "out.mp3");

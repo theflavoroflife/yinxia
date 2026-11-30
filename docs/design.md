@@ -635,6 +635,7 @@ abstract class MusicSource {
 - 事件：`transcode.progress` 节流 250ms（§4.3），`transcode.done` 每个任务必发且只发一次——**成功、失败、取消都走这一条**，Dart 侧只要监听它就能把 UI 从「转换中」切回去，用 `state` 区分结局。
 - `transcode.cancel` 的语义是「不再派发新文件」，不是「杀掉正在写的那个」：半路杀死 ffmpeg 只会多留一个 `.part` 要清理，而等它结束最多几秒。没轮到的文件既不算 `done` 也不算 `skipped`，否则「跳过」会同时表示「已存在」和「没轮到」。
 - UI：歌曲/专辑/文件夹右键「转换格式…」→ 选格式（FLAC/MP3/AAC）、质量、输出目录 → 队列 → 进度 → 完成后「打开输出目录」。
+- **「导出到 Walkman」**（FR-3.13，P1，2026-11-30）：同一个对话框里的开关，开了就是 `preset: walkman`——格式锁 FLAC（只剩压缩级别可调），16bit / `artist-album` 目录 / 默认覆盖由核心的预设展开（`options.cpp` 的 `applyPreset`），对话框不再传 `overwrite`。输出目录**必选**（没有「自动推导」：导到源目录旁边毫无意义），上次选的设备目录记在 `transcode.walkmanDir`（§8.2），目录还在就直接带上；Walkman 是一次性用途，**不改** `transcode.format`/`quality` 的记忆。封面：Walkman 只认 JPEG，walkman 预设下 ffprobe 探到的封面编码（`SourceInfo.coverCodec`）不是 `mjpeg`（含探不到）就 `-c:v mjpeg` 重编，其余预设照旧 `copy`。单文件 <4 GB 校验在 `job_runner` 里对所有预设都做。
 - 与 `transcode.md` 的契约一一对应；退出码 1（部分失败）不算任务失败（`state` 仍是 `done`），逐文件的原因放在 `errors[]` 里汇总展示；退出码 3/4（输入路径不存在、找不到 ffmpeg）才是 `state=failed`。
 - ffmpeg 的查找顺序由 `transcode.md` §6 定义（`--ffmpeg` → 同目录 → `PATH`）；App 侧可以通过 `transcode.start` 的 `ffmpeg` 入参指定。
 - 中文/空格/长路径由 `transcode/` 负责，App 侧只传原始路径。
@@ -1081,7 +1082,8 @@ Android:
 > `transcode.format`/`transcode.quality`（「转换格式…」对话框开在上次的
 > 选择上，「开始转换」时写回；缺省 `flac`——和对话框 v1 的内置默认一致，
 > §8.2 示例里的 `mp3` 是示例不是默认）；`transcode.jobs`（对话框 start 时
-> 随请求发给核心，不摆 UI）；`sources.jamendo.clientId`（设置页「在线曲源」
+> 随请求发给核心，不摆 UI）；`transcode.walkmanDir`（「导出到 Walkman」上次
+> 选的设备目录，§6.6）；`sources.jamendo.clientId`（设置页「在线曲源」
 > 写；`jamendoClientIdProvider` 的优先级是 `--dart-define` 盖板 > config）；
 > `sources.order`（曲源优先级，字符串数组；读时丢未知 id、去重、漏掉的按
 > 缺省顺序 `jamendo, archive` 补在后面）/`sources.<id>.enabled`（缺省开，

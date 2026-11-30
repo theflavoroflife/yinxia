@@ -37,8 +37,7 @@ class AppConfig {
   /// 从 `config.json` 读入。[dataDir] 是 §8.1 的数据目录。文件不存在/
   /// 损坏都给默认值——首次启动和配置损坏是同一条路径。
   static Future<AppConfig> load(String dataDir) async {
-    final path =
-        '$dataDir${Platform.pathSeparator}config.json';
+    final path = '$dataDir${Platform.pathSeparator}config.json';
     var json = <String, dynamic>{};
     final file = File(path);
     if (file.existsSync()) {
@@ -93,9 +92,8 @@ class AppConfig {
   }
 
   set playMode(PlayMode value) {
-    _json['playMode'] = _modeNames.entries
-        .singleWhere((e) => e.value == value)
-        .key;
+    _json['playMode'] =
+        _modeNames.entries.singleWhere((e) => e.value == value).key;
   }
 
   // —— 上次会话（§8.2 lastSession：启动恢复用） ——
@@ -231,6 +229,16 @@ class AppConfig {
   set transcodeJobs(int value) =>
       _group('transcode')['jobs'] = value < 1 ? 1 : value;
 
+  /// 上次「导出到 Walkman」选的目标目录（FR-3.13）。空 = 没导出过。
+  /// 设备每次插上盘符多半不变，记住它省得每次都翻一遍目录树。
+  String get transcodeWalkmanDir {
+    final v = _group('transcode')['walkmanDir'];
+    return v is String ? v : '';
+  }
+
+  set transcodeWalkmanDir(String value) =>
+      _group('transcode')['walkmanDir'] = value;
+
   // —— 在线曲源（§8.2 sources.jamendo.clientId） ——
 
   /// Jamendo clientId。空 = 没配，发现页整块不展示（§6.4 unconfigured）。
@@ -249,8 +257,7 @@ class AppConfig {
   set jamendoClientId(String value) {
     final sources = _group('sources');
     final jamendo = sources['jamendo'];
-    final m =
-        jamendo is Map<String, dynamic> ? jamendo : <String, dynamic>{};
+    final m = jamendo is Map<String, dynamic> ? jamendo : <String, dynamic>{};
     m['clientId'] = value;
     sources['jamendo'] = m;
   }
