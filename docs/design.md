@@ -1157,8 +1157,10 @@ flutter build windows --release
 >   （报语法错就在这次 push 上红，而不是等到打 tag），安装包始终作为
 >   Artifact `yinxia-windows-installer` 上传，只有 `v*` 标签才挂进 Release。
 > - CI 里还有一遍**静默安装冒烟**：`/VERYSILENT` 装到 runner 的
->   `%LOCALAPPDATA%`，断言 exe 落位、启动后进程活着、`%APPDATA%\Yinxia\yinxia.log`
->   写出，再静默卸载断言 exe 没了。没用界面点击，runner 上也没别的实例干扰。
+>   `%LOCALAPPDATA%`，断言 exe 落位、启动后进程活着、`%APPDATA%\Yinxia\logs\yinxia.log`
+>   写出（§8.1 轮转日志的真实位置；**不是** `%APPDATA%\Yinxia\yinxia.log`，
+>   2026-11-30 第二次跑 CI 就栽在这少掉的一层 `logs\` 上），再静默卸载断言
+>   exe 没了。没用界面点击，runner 上也没别的实例干扰。
 > - 中文语言文件入库（`app/installer/languages/ChineseSimplified.isl`，取自
 >   jrsoftware/issrc，见同目录 README）：Inno 的静默安装只装编译器本体、
 >   **不带** `Languages\*.isl`，引用 `compiler:Languages\...` 在这类机器上直接

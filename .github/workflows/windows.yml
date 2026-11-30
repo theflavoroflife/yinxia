@@ -125,8 +125,13 @@ jobs:
           $p = Start-Process -PassThru -FilePath $exe
           Start-Sleep -Seconds 10
           if ($p.HasExited) { throw "启动后立刻退出：$($p.ExitCode)" }
-          $log = "$env:APPDATA\Yinxia\yinxia.log"
-          if (-not (Test-Path $log)) { throw '核心日志没写出' }
+          # §8.1：日志在 <dataDir>\logs\yinxia.log，dataDir 是 %APPDATA%\Yinxia。
+          # 别写成 %APPDATA%\Yinxia\yinxia.log——2026-11-30 第二次跑 CI 就是
+          # 路径少一层 logs\，进程明明活着却报「核心日志没写出」。
+          $log = "$env:APPDATA\Yinxia\logs\yinxia.log"
+          $deadline = (Get-Date).AddSeconds(20)
+          while ((-not (Test-Path $log)) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+          if (-not (Test-Path $log)) { throw "核心日志没写出：$log" }
           Get-Content $log -Tail 5
           Stop-Process -Id $p.Id -Force
           Start-Sleep -Seconds 2
