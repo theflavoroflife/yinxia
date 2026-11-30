@@ -1169,6 +1169,18 @@ flutter build windows --release
 >   Windows 上第一候选是 `resolvedExecutable` 旁边的绝对路径，裸名退到后面
 >   只留给 Android 的 nativeLibraryDir；`CoreLibraryNotFound` 也改成逐条列出
 >   每个候选各自的失败原因（只看最后一条会把人带到开发目录上去）。
+> - 改完绝对路径仍是 126——逐条错误一出来就看清了：dll 就在那，是**它的
+>   依赖**缺了。CI 编出的 `libyinxia_core.dll` 比本机多导入一个 `libz-1.dll`：
+>   vendored curl 的 `CURL_ZLIB/BROTLI/ZSTD` 是 `set(... CACHE STRING "AUTO")`
+>   而不是 `option()`，curl 声明 `cmake_minimum_required(3.18)` 使 CMP0126 为
+>   OLD，cache 项一创建就把我们设的同名普通变量 `OFF` 删了，回落 AUTO，捡到了
+>   MSYS2 里的 zlib/brotli/zstd（开发机没装，所以从没暴露）。修法三层：
+>   `core/CMakeLists.txt` 在 curl 子树前设 `CMAKE_POLICY_DEFAULT_CMP0126 NEW`；
+>   `add_subdirectory` 之后读 curl 目录里的 `HAVE_LIBZ/HAVE_BROTLI/HAVE_ZSTD/
+>   USE_NGHTTP2/HAVE_LIBIDN2/USE_LIBSSH2/USE_LIBPSL`，任何一个为真就配置期
+>   `FATAL_ERROR`；CI 的「核心 Release dll」步骤再用 `objdump -p` 核导入表，
+>   只许系统 dll（`kernel32/advapi32/bcrypt/crypt32/iphlpapi/secur32/ws2_32/
+>   user32/shell32/ole32/api-ms-win-*`）。
 > - 中文语言文件入库（`app/installer/languages/ChineseSimplified.isl`，取自
 >   jrsoftware/issrc，见同目录 README）：Inno 的静默安装只装编译器本体、
 >   **不带** `Languages\*.isl`，引用 `compiler:Languages\...` 在这类机器上直接

@@ -53,6 +53,12 @@ jobs:
           cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
           cmake --build build-release -j 4
+          # 打进包的 dll 只许导入系统自带的库：多一个 libz-1.dll 这种 MSYS2
+          # 里的 dll，安装后启动就是 LoadLibrary 126（2026-11-30 踩过，见
+          # core/CMakeLists.txt 的 CMP0126 注释）。
+          objdump -p build-release/core/libyinxia_core.dll | sed -n 's/^\s*DLL Name: //p' | tee imports.txt
+          bad=$(grep -viE '^(kernel32|advapi32|bcrypt|crypt32|iphlpapi|secur32|ws2_32|user32|shell32|ole32|api-ms-win-.*)\.dll$' imports.txt || true)
+          if [ -n "$bad" ]; then echo "核心 dll 导入了随包分发不了的库：$bad"; exit 1; fi
 
       - name: 安装 Flutter
         uses: subosito/flutter-action@v2

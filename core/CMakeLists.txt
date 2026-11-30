@@ -135,6 +135,17 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
   set(CURL_DISABLE_GOPHER ON)
   # 可选的外部压缩/IDN/SSH 一概不捡：少一个依赖比省那点流量重要——转码前
   # 下载的本来就是音频文件本体，Content-Encoding 压缩走不了没有实际影响。
+  #
+  # 坑（2026-11-30 CI 安装包冒烟才暴露）：这三个不是 option() 而是 curl 的
+  # curl_dependency_option，内部是 `set(CURL_ZLIB "AUTO" CACHE STRING ...)`。
+  # curl 声明的是 cmake_minimum_required(3.18)，CMP0126（3.21）因此是 OLD：
+  # cache 项第一次创建时会把同名**普通变量删掉**，我们设的 OFF 就这么没了，
+  # 回落成 AUTO——开发机没装 zlib 看不出来，CI 的 MSYS2 有 zlib/brotli/zstd，
+  # 核心 dll 于是多导入一个 libz-1.dll，安装包里没有它，启动时 LoadLibrary
+  # 126。下面把 CMP0126 的默认值设成 NEW（只影响没被 cmake_minimum_required
+  # 显式设过的策略，正好是这一条），普通变量就能挺过 set(CACHE)；
+  # add_subdirectory 之后还有一道守卫，再捡到就在配置期直接报错。
+  set(CMAKE_POLICY_DEFAULT_CMP0126 NEW)
   set(CURL_ZLIB OFF)
   set(CURL_BROTLI OFF)
   set(CURL_ZSTD OFF)
@@ -154,6 +165,16 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
   endif()
   add_subdirectory(third_party/curl EXCLUDE_FROM_ALL)
   unset(BUILD_TESTING)
+  unset(CMAKE_POLICY_DEFAULT_CMP0126)
+  # 守卫：curl 子树里最终的 HAVE_* 才是真相（见上面 CMP0126 那段）。任何一个
+  # 外部依赖被捡起来都意味着核心 dll 会多一个随包分发不了的导入。
+  foreach(_yx_dep HAVE_LIBZ HAVE_BROTLI HAVE_ZSTD USE_NGHTTP2 HAVE_LIBIDN2 USE_LIBSSH2 USE_LIBPSL)
+    get_directory_property(_yx_val DIRECTORY third_party/curl DEFINITION ${_yx_dep})
+    if(_yx_val)
+      message(FATAL_ERROR "[yinxia] vendored curl 捡到了外部依赖 ${_yx_dep}=${_yx_val}——"
+                          "核心 dll 会多一个随包分发不了的导入（见本文件 CMP0126 注释）")
+    endif()
+  endforeach()
   # yinxia_core 是 SHARED 的，链进去的静态 curl 必须 PIC（Linux/Android 上
   # 不加直接链接失败；Windows 上无所谓）。
   set_property(TARGET libcurl_static PROPERTY POSITION_INDEPENDENT_CODE ON)
