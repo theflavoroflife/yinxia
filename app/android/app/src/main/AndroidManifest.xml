@@ -8,6 +8,8 @@
         android:maxSdkVersion="32"/>
     <!-- 下载 / 在线曲源 / 试听。debug 构建模板会自动加，release 不加就断网。 -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- §18.9 仅 Wi-Fi 下载：问当前网络是不是计费的（普通权限，不弹框）。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- §18.7 后台播放：播放中的前台服务（14+ 要按类型单独声明）。媒体会话的
          通知不受 13+ 的 POST_NOTIFICATIONS 管，不用申请。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

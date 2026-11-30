@@ -78,6 +78,12 @@ class SettingsPage extends ConsumerWidget {
         const _SectionTitle('音质档位'),
         const _QualityTierCard(),
         const SizedBox(height: 24),
+        // 仅 Wi-Fi 下载（§18.9）只在手机上有意义：桌面没有计费网络这回事。
+        if (Platform.isAndroid || Platform.isIOS) ...[
+          const _SectionTitle('下载'),
+          const Card(child: _WifiOnlyTile()),
+          const SizedBox(height: 24),
+        ],
         // 转码只在 PC（FR-3.11）；托盘只有桌面有。手机上整节不出。
         if (transcodeAvailable) ...[
           const _SectionTitle('转码'),
@@ -139,6 +145,32 @@ class _ScanOnStartTileState extends ConsumerState<_ScanOnStartTile> {
       },
       title: const Text('启动时自动扫描'),
       subtitle: const Text('追平 App 关着期间外部动过的文件（按修改时间增量）'),
+    );
+  }
+}
+
+/// 仅 Wi-Fi 下载（§8.2 download.wifiOnly，§18.9，缺省开）。拦的是计费
+/// 网络——移动数据和大多数手机热点；拦下来时发现页给「仍要下载」。
+class _WifiOnlyTile extends ConsumerStatefulWidget {
+  const _WifiOnlyTile();
+
+  @override
+  ConsumerState<_WifiOnlyTile> createState() => _WifiOnlyTileState();
+}
+
+class _WifiOnlyTileState extends ConsumerState<_WifiOnlyTile> {
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    return SwitchListTile(
+      value: config.downloadWifiOnly,
+      onChanged: (v) async {
+        config.downloadWifiOnly = v;
+        await config.save();
+        if (mounted) setState(() {});
+      },
+      title: const Text('仅在 Wi-Fi 下下载'),
+      subtitle: const Text('用移动数据或热点时先问一句，免得一首无损吃掉几十 MB 流量'),
     );
   }
 }

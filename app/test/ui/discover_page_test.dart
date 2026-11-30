@@ -11,6 +11,7 @@ import 'package:yinxia/features/discover/data/source_http.dart';
 import 'package:yinxia/features/discover/providers.dart';
 import 'package:yinxia/features/downloads/data/download_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/platform/android_storage.dart';
 import 'package:yinxia/ui/discover/discover_page.dart';
 
 import '../core_test_util.dart';
@@ -102,16 +103,21 @@ Future<void> pumpPage(WidgetTester tester, MusicSourceOverride overrides) async 
 class MusicSourceOverride {
   /// [player] 缺省给一个普通假播放器——页面引用了 playerServiceProvider，
   /// 不 override 会去构造真 media_kit Player（测试里起不来）。
-  MusicSourceOverride(this.source, [this.core, FakePlayer? player])
+  MusicSourceOverride(this.source,
+      [this.core, FakePlayer? player, this.metered = false])
       : player = player ?? FakePlayer();
 
   final JamendoSource source;
   final CoreFixture? core;
   final FakePlayer player;
 
+  /// 当前网络是不是计费网络（§18.9 仅 Wi-Fi 下载的判据）。
+  final bool metered;
+
   List<Override> get all => [
         musicSourceProvider.overrideWithValue(source),
         if (core != null) coreClientProvider.overrideWithValue(core!.core),
+        meteredNetworkProvider.overrideWithValue(() async => metered),
         ...player.overrides,
       ];
 }
@@ -202,10 +208,44 @@ void main() {
     expect(find.byType(TextField), findsNothing);
   });
 
+  testWidgets('仅 Wi-Fi 下载（缺省开）+ 计费网络：先拦下，给「仍要下载」', (tester) async {
+    final http = FakeHttp([
+      SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+    ]);
+    // 不挂核心：被拦下就不该走到下载仓库那一步。
+    await pumpPage(
+        tester, MusicSourceOverride(makeSource(http), null, null, true));
+
+    await tester.tap(find.byIcon(Icons.download));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.textContaining('仅 Wi-Fi 下载'), findsOneWidget);
+    expect(find.text('仍要下载'), findsOneWidget);
+    expect(find.textContaining('已加入下载队列'), findsNothing);
+  });
+
   group('点下载',
       skip: coreLibraryAvailable
           ? null
           : kNoCoreLibraryReason, () {
+    testWidgets('计费网络下点「仍要下载」：这一次照常入队', (tester) async {
+      final f = await CoreFixture.open(registerTeardown: false);
+      final http = FakeHttp([
+        SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+      ]);
+      await pumpPage(tester, MusicSourceOverride(makeSource(http), f, null, true));
+
+      await tester.tap(find.byIcon(Icons.download));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('仍要下载'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(await DownloadRepository(f.core).list(), hasLength(1));
+      await f.finishInBody();
+    });
     testWidgets('resolveDownload → 入队 → snackbar，队列里能查到', (tester) async {
       final f = await CoreFixture.open(registerTeardown: false);
       final http = FakeHttp([

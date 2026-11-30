@@ -5,9 +5,12 @@
 //                             （U 盘、云盘等非本机存储的提供者）时为 null
 //   requestAudioPermission  → bool
 //   shareFiles              → bool（导出日志走系统分享面板）
+//   isMeteredNetwork        → bool（计费网络，仅 Wi-Fi 下载用）
 // 拿到真实路径 + 音频读取权限后，核心按桌面那一套 walk / 读标签，mpv 按路径
 // 播——不需要 content:// 那条 fd 路线。
 library;
+
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,7 +66,27 @@ class AndroidStorage {
   Future<void> shareFiles(List<String> paths, {required String title}) =>
       _channel
           .invokeMethod<bool>('shareFiles', {'paths': paths, 'title': title});
+
+  /// 当前网络是不是计费的（移动数据、手机热点；§18.9 仅 Wi-Fi 下载）。
+  /// 问不出来（没有原生端、没网）一律当不计费——拦错了比漏拦更烦人，
+  /// 没网时下载本身也会以 network 失败。
+  Future<bool> isMeteredNetwork() async {
+    try {
+      return await _channel.invokeMethod<bool>('isMeteredNetwork') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 }
 
 final androidStorageProvider =
     Provider<AndroidStorage>((_) => AndroidStorage());
+
+/// 「现在是不是计费网络」（§18.9 仅 Wi-Fi 下载）。只有 Android 去问，别的平台
+/// 恒 false。函数而不是值：每次点下载现问，网络随时在变。用例 override。
+final meteredNetworkProvider = Provider<Future<bool> Function()>((ref) {
+  if (!Platform.isAndroid) return () async => false;
+  return ref.read(androidStorageProvider).isMeteredNetwork;
+});

@@ -50,6 +50,12 @@ class StorageBridge(private val activity: Activity, messenger: BinaryMessenger) 
             "pickMusicFolder" -> pickMusicFolder(result)
             "requestAudioPermission" -> requestAudioPermission(result)
             "shareFiles" -> shareFiles(call, result)
+            "isMeteredNetwork" -> {
+                // §18.9 仅 Wi-Fi 下载：移动数据、手机热点都算计费网络。
+                val cm = activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                    as android.net.ConnectivityManager
+                result.success(cm.isActiveNetworkMetered)
+            }
             else -> result.notImplemented()
         }
     }

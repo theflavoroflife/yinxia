@@ -7,8 +7,8 @@
 //   · roots：库根目录的唯一真源是 library.db（设置页读核心），再写一份
 //     进 config 会两头真源打架；
 //   · sync：M8（yinxiad）的事，透传。
-// download.wifiOnly / quotaBytes 是移动端计费/限额的位（P2），同样只
-// 透传不消费。§8.2 其余三条规矩都遵守：
+// download.wifiOnly 在 M8 接上（Android，§18.9）；quotaBytes 是移动端
+// 限额的位（P2），只透传不消费。§8.2 其余三条规矩都遵守：
 //  · 写入「临时文件 + rename」，断电不留半截 JSON；
 //  · 未知字段保留（前向兼容）：整份 map 原样在手，typed getter/setter
 //    只动自己那几个键；
@@ -182,6 +182,16 @@ class AppConfig {
 
   set downloadQualityTier(String value) =>
       _group('download')['qualityTier'] = value;
+
+  /// 仅 Wi-Fi 下载（§8.2 download.wifiOnly，§18.9）。只在手机上生效：
+  /// 点下载时如果走的是计费网络（移动数据 / 热点）就先拦一下。缺省开——
+  /// 一首无损几十 MB，默认替用户省流量。
+  bool get downloadWifiOnly {
+    final v = _group('download')['wifiOnly'];
+    return v is bool ? v : true;
+  }
+
+  set downloadWifiOnly(bool value) => _group('download')['wifiOnly'] = value;
 
   // —— 转码（§8.2 transcode）：「转换格式…」对话框的默认值。真正生效
   // 的是 transcode.start 的入参（§8.2 的立场），这里只存上次的选择。 ——

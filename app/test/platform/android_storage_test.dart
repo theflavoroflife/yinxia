@@ -80,4 +80,24 @@ void main() {
       'title': '音匣日志',
     });
   });
+
+  test('isMeteredNetwork：原生说计费就是计费', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return call.method == 'isMeteredNetwork';
+    });
+    expect(await AndroidStorage().isMeteredNetwork(), isTrue);
+    expect(calls, ['isMeteredNetwork']);
+  });
+
+  test('isMeteredNetwork：原生没接/出错一律当不计费（不挡下载）', () async {
+    // 没装 handler = MissingPluginException。
+    expect(await AndroidStorage().isMeteredNetwork(), isFalse);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'boom');
+    });
+    expect(await AndroidStorage().isMeteredNetwork(), isFalse);
+  });
 }

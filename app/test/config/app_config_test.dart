@@ -152,6 +152,21 @@ void main() {
     expect(config.downloadConcurrency, 1);
   });
 
+  test('仅 Wi-Fi 下载：缺省开，写盘读得回来，坏值回默认', () async {
+    final config = await AppConfig.load(dir.path);
+    expect(config.downloadWifiOnly, isTrue);
+    config.downloadWifiOnly = false;
+    await config.save();
+    expect((await AppConfig.load(dir.path)).downloadWifiOnly, isFalse);
+
+    final bad = await loadRaw(jsonEncode({
+      'version': 1,
+      'download': {'wifiOnly': 'yes', 'qualityTier': 'compact'},
+    }));
+    expect(bad.downloadWifiOnly, isTrue);
+    expect(bad.downloadQualityTier, 'compact'); // 同组兄弟键不受影响
+  });
+
   test('forTesting：save 是空操作，不碰任何文件', () async {
     final config = AppConfig.forTesting();
     config.volume = 0.9;

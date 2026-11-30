@@ -19,6 +19,7 @@ import '../../features/discover/data/jamendo_source.dart';
 import '../../features/discover/data/music_source.dart';
 import '../../features/discover/providers.dart';
 import '../../features/downloads/providers.dart';
+import '../../platform/android_storage.dart';
 import '../../playback/player_providers.dart';
 import '../common/search_focus.dart';
 import '../common/views.dart';
@@ -248,8 +249,25 @@ class _ResultRow extends ConsumerWidget {
     );
   }
 
-  Future<void> _download(BuildContext context, WidgetRef ref) async {
+  Future<void> _download(BuildContext context, WidgetRef ref,
+      {bool allowMetered = false}) async {
     final source = ref.read(musicSourceProvider);
+    final config = ref.read(appConfigProvider);
+    // §18.9 仅 Wi-Fi 下载：走移动数据时先拦一下，给个「仍要下载」——
+    // 只管这一次，不去改设置。
+    if (!allowMetered &&
+        config.downloadWifiOnly &&
+        await ref.read(meteredNetworkProvider)()) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('正在用移动数据，已设为仅 Wi-Fi 下载'),
+        action: SnackBarAction(
+          label: '仍要下载',
+          onPressed: () => _download(context, ref, allowMetered: true),
+        ),
+      ));
+      return;
+    }
     final repo = ref.read(downloadRepositoryProvider);
     // 先把结局收成一句话再碰 context：await 之后 context 得重新过
     // mounted 检查，收口到一处比三个分支各查一遍清爽。
@@ -257,7 +275,6 @@ class _ResultRow extends ConsumerWidget {
     try {
       // 音质档位来自设置页「音质档位」（config.json §8.2 download.
       // qualityTier，设置页写、这里读；缺省/坏值由 parse 收成默认档）。
-      final config = ref.read(appConfigProvider);
       final spec = await source
           .resolveDownload(track, QualityTier.parse(config.downloadQualityTier));
       await repo.enqueue(DownloadRequest(
