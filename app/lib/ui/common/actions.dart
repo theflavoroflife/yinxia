@@ -5,24 +5,49 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/library/providers.dart';
 import '../../features/settings/diagnostics.dart';
+import '../../platform/android_storage.dart';
 
 /// 选一个目录加入音乐库并开扫。用户取消（没选目录）静默返回。
+/// Android 上走 SAF 选择器 + 音频权限（§18.8），桌面走 file_selector。
 Future<void> addMusicFolder(BuildContext context, WidgetRef ref) async {
-  final path = await getDirectoryPath(confirmButtonText: '加入音乐库');
+  void say(String text) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  String? path;
+  if (Platform.isAndroid) {
+    try {
+      switch (await ref.read(androidStorageProvider).pickMusicFolder()) {
+        case FolderPicked(path: final picked):
+          path = picked;
+        case FolderPickRejected(:final message):
+          say(message);
+          return;
+        case FolderPickCancelled():
+          return;
+      }
+    } on PlatformException catch (e) {
+      say('打不开文件夹选择器：${e.message ?? e.code}');
+      return;
+    }
+  } else {
+    path = await getDirectoryPath(confirmButtonText: '加入音乐库');
+  }
   if (path == null) return;
   try {
     await ref.read(libraryRepositoryProvider).addRoot(path);
     await ref.read(libraryRepositoryProvider).startScan();
   } on Object catch (e) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('加不进来：$e')));
-    }
+    say('加不进来：$e');
   }
 }
 

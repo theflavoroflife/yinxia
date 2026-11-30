@@ -1,6 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- design.md §18.6：读音乐文件。13+ 是分媒体类型的 READ_MEDIA_AUDIO；
+         12 及以下用 READ_EXTERNAL_STORAGE，封顶 32 免得新系统上多一条
+         用不到的权限。核心按真实路径读（§18.8），靠的就是这两条。 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
+    <!-- 下载 / 在线曲源 / 试听。debug 构建模板会自动加，release 不加就断网。 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- requestLegacyExternalStorage：Android 10 上没有它，按路径读共享存储
+         会被分区存储拦下（11+ 走 FUSE 按权限放行，这个属性被忽略）。 -->
     <application
         android:label="音匣"
+        android:requestLegacyExternalStorage="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
