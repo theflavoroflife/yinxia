@@ -27,11 +27,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: 安装 JDK 17
+      # JDK 21：AGP 的 release lint（lintVitalAnalyzeRelease）用到了 Java 21 的
+      # List.removeLast()，JDK 17 上直接 NoSuchMethodError（首跑踩的；本机
+      # Android Studio 自带的 jbr 是 21 所以没撞上）。
+      - name: 安装 JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       # 根 CMakeLists 要 3.24+，build.gradle.kts 钉了 SDK 的 cmake 3.31.6；
       # NDK 版本跟 Flutter 走（flutter.ndkVersion），这里显式装上省得 AGP 现场拉。

@@ -2298,7 +2298,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 
 - **签名**（`build.gradle.kts`）：密钥不入库，两条来路先到先用——`app/android/key.properties`（`storeFile` 相对 `app/android/`、`storePassword`、`keyAlias`、`keyPassword`；`.gitignore` 已挡 `key.properties` / `*.jks` / `*.keystore`），或环境变量 `YINXIA_KEYSTORE` / `YINXIA_KEYSTORE_PASSWORD` / `YINXIA_KEY_ALIAS` / `YINXIA_KEY_PASSWORD`。都没有就退回 debug 签名：照样出包能装，只是不能覆盖装正式签名的版本。读 `key.properties` 的代码放在脚本顶层——写在 `android {}` 里 `java.util` 会被解析成 java 扩展而编不过。
 - **生成正式 keystore**（一次性，**丢了就再也发不了能覆盖安装的更新**，自己备份好）：`keytool -genkeypair -keystore yinxia-release.jks -alias yinxia -keyalg RSA -keysize 4096 -validity 36500`。
-- **CI**（`.github/workflows/android.yml`，ubuntu-24.04）：JDK 17 → sdkmanager 装 `cmake;3.31.6` 和 NDK → Flutter 3.50.1 → `flutter build apk --release --split-per-abi` → 检查三个 APK 都带 `lib/<abi>/libyinxia_core.so`，且 arm64 的核心库里有 `mbedTLS` 字样（curl 真接上了 TLS）→ 改名 `yinxia-<版本>-android-<abi>.apk` 上传 Artifacts；推 `v*` 标签时一并挂到 GitHub Release（和 Windows 的同一个 Release）。签名 secrets：`YINXIA_KEYSTORE_BASE64`（`base64 -w0 yinxia-release.jks`）+ 上面三个密码/别名；没配（fork / PR）就是 debug 签名。Dart / C++ 用例只在 Windows workflow 里跑，这里只管能编、能出包。
+- **CI**（`.github/workflows/android.yml`，ubuntu-24.04）：JDK 21（17 上 release lint 会 NoSuchMethodError `List.removeLast`，首跑踩的）→ sdkmanager 装 `cmake;3.31.6` 和 NDK → Flutter 3.50.1 → `flutter build apk --release --split-per-abi` → 检查三个 APK 都带 `lib/<abi>/libyinxia_core.so`，且 arm64 的核心库里有 `mbedTLS` 字样（curl 真接上了 TLS）→ 改名 `yinxia-<版本>-android-<abi>.apk` 上传 Artifacts；推 `v*` 标签时一并挂到 GitHub Release（和 Windows 的同一个 Release）。签名 secrets：`YINXIA_KEYSTORE_BASE64`（`base64 -w0 yinxia-release.jks`）+ 上面三个密码/别名；没配（fork / PR）就是 debug 签名。Dart / C++ 用例只在 Windows workflow 里跑，这里只管能编、能出包。
 
 ### 18.11 进度与待验收（2026-11-30）
 
