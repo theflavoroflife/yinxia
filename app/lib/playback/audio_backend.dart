@@ -69,8 +69,23 @@ class MediaKitAudioBackend implements AudioBackend {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> seek(int positionMs) =>
-      _player.seek(Duration(milliseconds: positionMs));
+  Future<void> seek(int positionMs) async {
+    // open 返回时 mpv 还没真载入文件：这时的 seek 被静默丢掉（启动恢复
+    // 断点就是这么丢的——暂停着 open 完立刻 seek，按播放从 0 开始）。
+    // 时长出来 = 文件载入完，等到它再 seek；直播流没有时长，等不到就算了。
+    if (_player.state.duration == Duration.zero) {
+      try {
+        await _player.stream.duration
+            .firstWhere((d) => d > Duration.zero)
+            .timeout(_loadTimeout);
+      } on Object {
+        // 超时 / 流关了：照旧 seek 一次，丢了也只是从头播。
+      }
+    }
+    await _player.seek(Duration(milliseconds: positionMs));
+  }
+
+  static const _loadTimeout = Duration(seconds: 5);
 
   @override
   Future<void> setVolume(double linear) =>

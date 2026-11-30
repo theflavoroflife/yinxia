@@ -302,7 +302,8 @@ class PlayerService extends ChangeNotifier {
     _pendingOpenError = null;
     _status = PlayerStatus.loading;
     notifyListeners();
-    if (id != null) unawaited(_persistSession(id, 0));
+    // 恢复会话带着断点来：落 0 的话没播就退出（或被强杀）断点就丢了。
+    if (id != null) unawaited(_persistSession(id, seekToMs ?? 0));
 
     if (uri == null || uri.isEmpty) {
       await _reportFailure(id, '曲目不在库里（可能刚被移出）');
@@ -324,6 +325,9 @@ class PlayerService extends ChangeNotifier {
       return;
     }
     if (seekToMs != null && seekToMs > 0) {
+      // 和 [seek] 一样先记上：media_kit 在暂停态（启动恢复）seek 完不一定
+      // 回报位置，不记的话进度条和系统媒体浮窗都停在 0。
+      _positionMs = seekToMs;
       await _backend.seek(seekToMs);
     }
     if (!autoPlay) {

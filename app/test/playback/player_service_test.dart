@@ -299,7 +299,11 @@ void main() {
     expect(backend.opened, ['/music/a.mp3']);
     expect(backend.seeks, [42000]);
     expect(recordPlays, isEmpty);
-    expect(service.positionMs, 0); // 播放器在 42s，UI 从事件里拿真实值。
+    // 暂停态 seek 完 media_kit 不一定回报位置：先记上，进度条别停在 0。
+    expect(service.positionMs, 42000);
+    // 打开时落的 lastSession 带断点：没播就被强杀也不丢。
+    expect(sessions, contains(('a', 42000)));
+    expect(sessions, isNot(contains(('a', 0))));
   });
 
   test('音量：存线性值，播放器侧做 v² 感知映射', () async {
