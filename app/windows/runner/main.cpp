@@ -27,7 +27,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"yinxia", origin, size)) {
+  // Window title "Yinxia" in Chinese (U+97F3 U+5323). Spelled as code points
+  // so this file stays pure ASCII: MSVC on a zh-CN system reads sources as
+  // code page 936 and /WX turns C4819 into a hard error.
+  const wchar_t kTitle[] = {0x97F3, 0x5323, 0};
+  if (!window.Create(kTitle, origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

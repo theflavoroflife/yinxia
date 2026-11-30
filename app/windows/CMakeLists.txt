@@ -89,6 +89,28 @@ endif()
 
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
+# 音匣核心 dll（§9.2）：和 exe 同目录，library_loader 的「发布形态」靠裸库名
+# 就能找到。核心是仓库根目录的独立 CMake 工程（MinGW 构建，运行时已静态
+# 链进 dll），这里只拷产物——先在仓库根构建好 build-release（Release、
+# 去符号，约 7MB）；没有就退到开发用的 build（Debug，一百多 MB，能跑但
+# 别拿去发）。都找不到只警告：flutter run 从 app/ 起，loader 还会回退到
+# ../build/core。
+set(_yinxia_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+if(EXISTS "${_yinxia_root}/build-release/core/libyinxia_core.dll")
+  set(_yinxia_core_default "${_yinxia_root}/build-release/core/libyinxia_core.dll")
+else()
+  set(_yinxia_core_default "${_yinxia_root}/build/core/libyinxia_core.dll")
+endif()
+set(YINXIA_CORE_DLL "${_yinxia_core_default}"
+  CACHE FILEPATH "要打进 bundle 的音匣核心 dll")
+if(EXISTS "${YINXIA_CORE_DLL}")
+  install(FILES "${YINXIA_CORE_DLL}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+else()
+  message(WARNING "没找到音匣核心 dll：${YINXIA_CORE_DLL}——bundle 里不会带它，"
+    "离开 app/ 目录运行会报 CoreLibraryNotFound。")
+endif()
+
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")
 install(CODE "
   file(REMOVE_RECURSE \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}\")

@@ -186,6 +186,13 @@ target_link_libraries(yinxia_core_static PUBLIC yinxia_core_obj)
 add_library(yinxia_core SHARED $<TARGET_OBJECTS:yinxia_core_obj>)
 target_link_libraries(yinxia_core PUBLIC yinxia_core_obj)
 set_target_properties(yinxia_core PROPERTIES OUTPUT_NAME "yinxia_core")
+# MinGW：把 libgcc / libstdc++ / winpthread 静态链进 dll，否则它还要带
+# libgcc_s_seh-1.dll 等三个运行时 dll 才加载得起来（§9.2 Windows 打包只拷
+# 这一个 dll）。只动共享库：tests/cli 链的是静态库，和 FFI 边界无关——
+# 边界上只有 C ABI，dll 里自带一份 C++ 运行时不会和谁冲突。
+if(MINGW)
+  target_link_options(yinxia_core PRIVATE -static $<$<CONFIG:Release,MinSizeRel>:-s>)
+endif()
 
 if(YINXIA_BUILD_TESTS)
   add_subdirectory(tests)
