@@ -35,6 +35,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # 缓存 ~/.gradle 的依赖：不缓存的话每跑一次都要从 Maven Central 全量
+          # 拉一遍，撞过 429 Too Many Requests（2026-11-30，643ee84 那次）。
+          cache: gradle
+          cache-dependency-path: |
+            app/android/*.gradle*
+            app/android/gradle/wrapper/gradle-wrapper.properties
 
       # 根 CMakeLists 要 3.24+，build.gradle.kts 钉了 SDK 的 cmake 3.31.6；
       # NDK 版本跟 Flutter 走（flutter.ndkVersion），这里显式装上省得 AGP 现场拉。
