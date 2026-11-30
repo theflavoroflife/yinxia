@@ -57,7 +57,7 @@ class MediaControlsController {
   bool get closed => _last?.status == MediaStatus.closed;
 
   Future<void> start() async {
-    if (!host.supported || _started) return;
+    if (!host.mediaSupported || _started) return;
     _started = true;
     _buttonSub = host.mediaButtons.listen(_onButton);
     _seekSub = host.mediaSeeks.listen(_onSeek);

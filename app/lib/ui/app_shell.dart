@@ -463,6 +463,18 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 在框里时才会清，见 songs_page/discover_page）。
   Widget _withShortcuts(Widget child) {
     _ShellKeyIntent key(VoidCallback callback) => _ShellKeyIntent(callback);
+    // Android 首页按返回（§18.7）：默认会销毁 Activity，Flutter 引擎跟着
+    // 没了，正在放的歌也就停了。拦下来改成「整个任务退到后台」，和系统
+    // 音乐 App 一样；推进来的二级页（专辑详情等）照常返回，不经这里。
+    if (Platform.isAndroid) {
+      child = PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) ref.read(desktopHostProvider).moveTaskToBack();
+        },
+        child: child,
+      );
+    }
     return Actions(
       actions: {_ShellKeyIntent: _keyAction},
       child: Shortcuts(

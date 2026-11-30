@@ -29,6 +29,10 @@
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
 // MissingPluginException）和非 Windows 平台走同一条「什么都不做」的路，
 // 调用方不用到处判平台。
+//
+// Android（§18.7）复用这个 channel 的 media / mediaButton / mediaSeek 三项：
+// 原生端是 android/.../MediaBridge.kt（MediaSession + 前台服务的通知栏/锁屏
+// 卡片），协议一字不改，MediaControlsController 两个平台共用。
 library;
 
 import 'dart:async';
@@ -141,10 +145,13 @@ class MediaState {
 }
 
 class DesktopHost {
-  DesktopHost({MethodChannel? channel, bool? supported})
+  DesktopHost({MethodChannel? channel, bool? supported, bool? mediaSupported})
       : _channel = channel ?? const MethodChannel('yinxia/desktop'),
-        supported = supported ?? Platform.isWindows {
-    if (this.supported) {
+        supported = supported ?? Platform.isWindows,
+        mediaSupported = mediaSupported ??
+            supported ??
+            (Platform.isWindows || Platform.isAndroid) {
+    if (this.supported || this.mediaSupported) {
       _channel.setMethodCallHandler(_onCall);
     }
   }
@@ -154,6 +161,11 @@ class DesktopHost {
   /// 有没有托盘这回事（目前只有 Windows）。false 时一切调用都是空操作，
   /// 「关窗进托盘」也不生效——没有托盘可回来的话藏起窗口就是丢了它。
   final bool supported;
+
+  /// 有没有系统媒体控制（§7.7）：Windows 的 SMTC，Android 的 MediaSession +
+  /// 通知栏 / 锁屏卡片（§18.7，MediaBridge.kt）。Android 上只有这一半——同一
+  /// 个 channel，原生端只认 media，托盘那几个调用压根不会发过去。
+  final bool mediaSupported;
 
   final _menuSelections = StreamController<int>.broadcast();
 
@@ -184,8 +196,9 @@ class DesktopHost {
     return null;
   }
 
-  Future<T?> _invoke<T>(String method, [Map<String, Object>? args]) async {
-    if (!supported) return null;
+  Future<T?> _invoke<T>(String method,
+      [Map<String, Object>? args, bool media = false]) async {
+    if (!(media ? mediaSupported : supported)) return null;
     try {
       return await _channel.invokeMethod<T>(method, args);
     } on MissingPluginException {
@@ -217,7 +230,14 @@ class DesktopHost {
 
   /// 把系统媒体浮窗的状态整份推过去（§7.7）。
   Future<void> setMedia(MediaState state) =>
-      _invoke<void>('media', state.toMap());
+      _invoke<void>('media', state.toMap(), true);
+
+  /// Android 首页按返回（§18.7）：整个任务退到后台，不销毁 Activity——
+  /// Flutter 引擎跟着 Activity 走，销毁了正在放的歌就停了。和媒体控制
+  /// 同一个原生端（MediaBridge.kt），所以按 [mediaSupported] 放行；Windows
+  /// 那边没实现，调了也只是 MissingPlugin 被吞掉，壳只在 Android 上调。
+  Future<void> moveTaskToBack() =>
+      _invoke<void>('moveTaskToBack', null, true);
 }
 
 /// 进程里唯一的一份（channel handler 只能挂一个）。用例 override 成

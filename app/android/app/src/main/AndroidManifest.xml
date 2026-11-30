@@ -8,6 +8,10 @@
         android:maxSdkVersion="32"/>
     <!-- 下载 / 在线曲源 / 试听。debug 构建模板会自动加，release 不加就断网。 -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- §18.7 后台播放：播放中的前台服务（14+ 要按类型单独声明）。媒体会话的
+         通知不受 13+ 的 POST_NOTIFICATIONS 管，不用申请。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <!-- requestLegacyExternalStorage：Android 10 上没有它，按路径读共享存储
          会被分区存储拦下（11+ 走 FUSE 按权限放行，这个属性被忽略）。 -->
     <application
@@ -37,6 +41,10 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- 导出日志（§7.2）：手机上没有「选个目录拷过去」这回事，暂存到
              <filesDir>/log-export 后走系统分享面板（发微信/邮件/存网盘）。 -->
         <provider

@@ -153,4 +153,16 @@ void main() {
     await off.setMenu(const []);
     expect(calls, isEmpty);
   });
+
+  test('Android 形态（只有媒体那一半）：托盘调用不发，media / moveTaskToBack 照发',
+      () async {
+    final android =
+        DesktopHost(channel: channel, supported: false, mediaSupported: true);
+    await android.showTray('x');
+    await android.hideWindow();
+    expect(calls, isEmpty);
+    await android.setMedia(MediaState.closed);
+    await android.moveTaskToBack();
+    expect(calls.map((c) => c.method), ['media', 'moveTaskToBack']);
+  });
 }
