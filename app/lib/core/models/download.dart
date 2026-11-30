@@ -141,6 +141,34 @@ class DownloadTask {
   }
 }
 
+/// `download.removeAlbum` 的返回（§7.2 下载页「按专辑删除」）。
+///
+/// 三个数都是**实际发生的**：被占用没删掉的文件不计入 filesDeleted /
+/// bytesFreed，交给 worker 收尾的正在跑任务计入 removed——SnackBar 拿这组数
+/// 如实报账，别报"理论值"。
+class AlbumRemovalResult {
+  const AlbumRemovalResult({
+    required this.removed,
+    required this.filesDeleted,
+    required this.bytesFreed,
+  });
+
+  factory AlbumRemovalResult.fromJson(Map<String, dynamic> json) => AlbumRemovalResult(
+        removed: asInt(json['removed']),
+        filesDeleted: asInt(json['filesDeleted']),
+        bytesFreed: asInt(json['bytesFreed']),
+      );
+
+  /// 移除的任务记录数（含交给 worker 收尾的正在跑任务）。
+  final int removed;
+
+  /// 删掉的文件数（成品 + `.license.json` sidecar + 半截 `.part`）。
+  final int filesDeleted;
+
+  /// 删掉的文件实际字节数。
+  final int bytesFreed;
+}
+
 /// `download.enqueue` 的入参。四个必填字段是核心真正需要的最小集合；
 /// 元数据给多少算多少。
 class DownloadRequest {

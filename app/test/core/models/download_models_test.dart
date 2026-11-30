@@ -168,6 +168,27 @@ void main() {
     });
   });
 
+  group('AlbumRemovalResult', () {
+    test('reads the three counts removeAlbum returns', () {
+      // 键名照抄 handlers_download.cpp 的 handleDownloadRemoveAlbum。
+      final r = AlbumRemovalResult.fromJson(const {
+        'ok': true,
+        'removed': 4,
+        'filesDeleted': 6,
+        'bytesFreed': 1234567,
+      });
+      expect(r.removed, 4);
+      expect(r.filesDeleted, 6);
+      expect(r.bytesFreed, 1234567);
+    });
+
+    test('a degraded payload reads as zeros rather than throwing', () {
+      expect(AlbumRemovalResult.fromJson(const {}).removed, 0);
+      expect(AlbumRemovalResult.fromJson(const {}).filesDeleted, 0);
+      expect(AlbumRemovalResult.fromJson(const {}).bytesFreed, 0);
+    });
+  });
+
   group('events', () {
     test('progress maps the -1 total onto null', () {
       // 核心在事件里用 -1 表示"不知道总共多大"（JSON 里不是 null，因为那一

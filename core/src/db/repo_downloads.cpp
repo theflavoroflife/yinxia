@@ -229,4 +229,17 @@ void removeDownload(Database& db, std::string_view id) {
   stmt.step();
 }
 
+std::vector<DownloadRecord> listDownloadsByAlbum(Database& db,
+                                                  std::string_view artist,
+                                                  std::string_view album) {
+  auto stmt = db.prepare(std::string("SELECT ") + kDownloadColumns +
+                         " FROM downloads WHERE artist = ? AND album = ?"
+                         " ORDER BY created_at DESC, id ASC");
+  stmt.bindText(1, artist);
+  stmt.bindText(2, album);
+  std::vector<DownloadRecord> out;
+  while (stmt.step()) out.push_back(rowToDownload(stmt));
+  return out;
+}
+
 } // namespace yinxia::db

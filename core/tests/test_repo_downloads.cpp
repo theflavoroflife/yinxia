@@ -30,6 +30,7 @@ using yinxia::db::enqueue;
 using yinxia::db::findByRemote;
 using yinxia::db::getDownloadById;
 using yinxia::db::listDownloads;
+using yinxia::db::listDownloadsByAlbum;
 using yinxia::db::migrate;
 using yinxia::db::parseDownloadState;
 using yinxia::db::removeDownload;
@@ -266,4 +267,57 @@ TEST_CASE("repo_downloads: removeDownload deletes the row and tolerates unknown 
   }
   CHECK_FALSE(getDownloadById(db, id).has_value());
   CHECK(listDownloads(db, std::nullopt, 0, 10).empty());
+}
+
+TEST_CASE("repo_downloads: listDownloadsByAlbum matches raw artist and album", "[repo_downloads]") {
+  // removeAlbum（§7.2「按专辑删除」）的匹配层：键是表里的原始字符串——
+  // 艺术家相同专辑不同、专辑相同艺术家不同都**不**是同一组；空串是合法键
+  // （「未知艺术家/未知专辑」那一组），和"没给"是两回事。
+  Database db = freshDb();
+  std::string a, b, c, d;
+  {
+    auto txn = db.begin();
+    auto req = basicRequest("s", "x", "https://example.test/x.mp3");
+    req.artist = "甲";
+    req.album = "同名专辑";
+    a = enqueue(db, req, 1000);
+    req.remoteId = "y";
+    req.url = "https://example.test/y.mp3";
+    b = enqueue(db, req, 2000);
+    req.artist = "乙";
+    req.album = "同名专辑";
+    req.remoteId = "z";
+    req.url = "https://example.test/z.mp3";
+    c = enqueue(db, req, 3000);
+    req.artist = "甲";
+    req.album = "另一张";
+    req.remoteId = "w";
+    req.url = "https://example.test/w.mp3";
+    d = enqueue(db, req, 4000);
+    txn.commit();
+  }
+
+  auto group = listDownloadsByAlbum(db, "甲", "同名专辑");
+  REQUIRE(group.size() == 2);
+  CHECK(group[0].id == b); // 组内同样 created_at 倒序
+  CHECK(group[1].id == a);
+
+  CHECK(listDownloadsByAlbum(db, "乙", "同名专辑").size() == 1); // 只看专辑不够
+  CHECK(listDownloadsByAlbum(db, "甲", "另一张").size() == 1);
+  CHECK(listDownloadsByAlbum(db, "没有", "没有").empty());      // 没匹配是空表，不抛
+
+  // 空串键：入库时 artist/album 没给就是空串，落盘规则才用「未知艺术家/
+  // 未知专辑」兜底（那不改列）。这一组能被精确选中。
+  std::string blank;
+  {
+    auto txn = db.begin();
+    auto req = basicRequest("s", "blank", "https://example.test/b.mp3");
+    req.artist = "";
+    req.album = "";
+    blank = enqueue(db, req, 5000);
+    txn.commit();
+  }
+  auto blankGroup = listDownloadsByAlbum(db, "", "");
+  REQUIRE(blankGroup.size() == 1);
+  CHECK(blankGroup[0].id == blank);
 }

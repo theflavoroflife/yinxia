@@ -68,6 +68,7 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"download.resume", handleDownloadResume},
       {"download.cancel", handleDownloadCancel},
       {"download.remove", handleDownloadRemove},
+      {"download.removeAlbum", handleDownloadRemoveAlbum},
       {"download.list", handleDownloadList},
       {"download.configure", handleDownloadConfigure},
       {"transcode.start", handleTranscodeStart},

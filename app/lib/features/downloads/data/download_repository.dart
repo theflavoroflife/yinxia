@@ -55,6 +55,20 @@ class DownloadRepository {
   /// 是两件事（§6.5）。
   Future<bool> remove(String id) => _ok(CoreMethods.downloadRemove, id);
 
+  /// §7.2 下载页「按专辑删除」：把 [artist]/[album] 分组的任务**连同落盘
+  /// 文件**一起清掉——和 [remove] 的区别就在这里。键用 downloads 表里的原始
+  /// 字符串（空串 = 「未知艺术家/未知专辑」那组），`album_groups.dart` 的
+  /// 分组键就是同一份，那边怎么分组这边就删哪组。
+  ///
+  /// 入库过的曲目会被核心打上墓碑并广播 `library.changed`，库页面自己刷新；
+  /// **这一组任务本身不发任何事件**（同 pause/resume/cancel/remove），调完
+  /// 自己失效列表。库里没有匹配的分组返回全 0，不是错误。
+  Future<AlbumRemovalResult> removeAlbum(String artist, String album) async {
+    final data = await _core.call(CoreMethods.downloadRemoveAlbum,
+        {'artist': artist, 'album': album});
+    return AlbumRemovalResult.fromJson(data);
+  }
+
   Future<bool> _ok(String method, String id) async {
     final data = await _core.call(method, {'id': id});
     return data['ok'] == true;

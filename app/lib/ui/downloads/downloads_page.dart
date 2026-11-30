@@ -1,6 +1,7 @@
 // §7.2 的「下载」页：队列、进度、速度、失败原因、任务操作（暂停/继续/
-// 取消/移除）。§7.2 还写了「存储占用/按专辑删除」——前者跟着设置页的
-// 目录管理走，后者是批量操作，都列后续。
+// 取消/移除），外加「按专辑分组 + 存储占用 + 按专辑删除」（album_groups.dart
+// 管分组，删除走 download.removeAlbum）。单行的「删除记录」仍然是文件保留
+// ——清任务和删歌是两件事（§6.5），连文件删的是专辑头上的那把扫帚。
 //
 // 事件驱动是这一页的骨架（§15.7 陷阱 3）：进度/完成/失败事件经原生端口
 // 消息回来，页开着时订阅三个流 → invalidate downloadsProvider 重查列表。
@@ -11,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/download.dart';
+import '../../features/downloads/album_groups.dart';
 import '../../features/downloads/providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -66,6 +68,50 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     ref.invalidate(downloadsProvider); // 列表落库状态走 provider 重查。
   }
 
+  /// §7.2「按专辑删除」的确认 + 执行。对话框把将发生的事说全（几条记录、
+  /// 几个文件、腾多少），SnackBar 拿核心返回的实际数报账——被占用没删掉的
+  /// 文件核心不会计入，这里也不虚报。
+  Future<void> _confirmDeleteAlbum(DownloadAlbum group) async {
+    final usage = group.usageBytes;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('删除专辑「${group.name}」？'),
+        content: Text(
+          '将移除 ${group.tasks.length} 条任务记录'
+          '${group.doneCount > 0 ? '，并删除 ${group.doneCount} 个已下载文件（约 ${formatSize(usage)}）' : ''}。'
+          '此操作不可恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: YxColors.danger),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final result =
+        await ref.read(downloadRepositoryProvider).removeAlbum(group.artist, group.album);
+    if (!mounted) return;
+    // removeAlbum 不发任务事件（download_repository 的文档头），自己失效。
+    // 墓碑的 library.changed 由库侧的 provider 联动收。
+    ref.invalidate(downloadsProvider);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+        result.filesDeleted > 0
+            ? '已删除 ${result.filesDeleted} 个文件，释放约 ${formatSize(result.bytesFreed)}。'
+            : '已移除 ${result.removed} 条任务记录。',
+      ),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final tasks = ref.watch(downloadsProvider);
@@ -100,16 +146,120 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             data: (context) {
               final items = tasks.requireValue;
               if (items.isEmpty) return const _EmptyView();
-              return ListView.builder(
-                padding: const EdgeInsets.only(bottom: 24),
-                itemCount: items.length,
-                itemBuilder: (context, i) =>
-                    _TaskTile(task: items[i], latest: _latest[items[i].id], failureText: _failureText[items[i].id]),
+              return _AlbumList(
+                groups: groupDownloads(items),
+                latest: _latest,
+                failureText: _failureText,
+                onDeleteAlbum: _confirmDeleteAlbum,
               );
             },
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 列表的一行：专辑头（[album] 非空）或任务行（[task] 非空）。
+class _Row {
+  const _Row({this.album, this.task});
+  final DownloadAlbum? album;
+  final DownloadTask? task;
+}
+
+/// 按专辑分组渲染的队列列表。头显示「专辑 · 艺术家 · N 首 · 存储占用」和
+/// 整组删除按钮；组里每条仍是原来的任务行。
+class _AlbumList extends StatelessWidget {
+  const _AlbumList({
+    required this.groups,
+    required this.latest,
+    required this.failureText,
+    required this.onDeleteAlbum,
+  });
+
+  final List<DownloadAlbum> groups;
+  final Map<String, DownloadProgress> latest;
+  final Map<String, String> failureText;
+  final ValueChanged<DownloadAlbum> onDeleteAlbum;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <_Row>[
+      for (final g in groups) _Row(album: g),
+      for (final g in groups)
+        for (final t in g.tasks) _Row(task: t),
+    ];
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 24),
+      itemCount: rows.length,
+      itemBuilder: (context, i) {
+        final row = rows[i];
+        final album = row.album;
+        if (album != null) {
+          return _AlbumHeader(album: album, onDelete: () => onDeleteAlbum(album));
+        }
+        final task = row.task!;
+        return _TaskTile(
+          task: task,
+          latest: latest[task.id],
+          failureText: failureText[task.id],
+        );
+      },
+    );
+  }
+}
+
+/// 专辑头：展示名（空 → 未知专辑）、艺术家、任务数、已完成文件的占用，
+/// 尾上整组删除。占用只在有已下好的文件时显示——排队/失败的任务没有
+/// 「占用」可言。
+class _AlbumHeader extends StatelessWidget {
+  const _AlbumHeader({required this.album, required this.onDelete});
+
+  final DownloadAlbum album;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final usage = album.usageBytes;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+      child: Row(
+        children: [
+          const Icon(Icons.album_outlined, size: 20, color: YxColors.textSecondary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(album.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600)),
+                Text(
+                  [
+                    album.artistLabel,
+                    '${album.tasks.length} 首',
+                    if (usage > 0) formatSize(usage),
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: YxColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+            // 和单行的 delete_outline（删记录，文件保留）区分开：这把扫帚
+            // 连文件一起扫。
+            tooltip: '删除整个专辑（连文件）',
+            onPressed: onDelete,
+          ),
+        ],
+      ),
     );
   }
 }

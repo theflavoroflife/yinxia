@@ -346,6 +346,199 @@ TEST_CASE("removing a task deletes the row but not the music", "[download][manag
   CHECK(fs::exists(file));
 }
 
+// §7.2 下载页「按专辑删除」：removeAlbum 把 (artist, album) 分组连同落盘
+// 文件一起清掉。Fixture::enqueue 固定 artist=艺术家 album=专辑，这里要别的
+// 分组，自己拼请求。
+namespace {
+db::DownloadRequest albumRequest(const std::string& title, const std::string& url,
+                                 const std::string& artist, const std::string& album,
+                                 const char* license = nullptr) {
+  db::DownloadRequest req;
+  req.sourceId = "fake";
+  req.remoteId = title + "-id";
+  req.title = title;
+  req.artist = artist;
+  req.album = album;
+  req.url = url;
+  req.format = "mp3";
+  if (license) req.license = std::string(license);
+  return req;
+}
+} // namespace
+
+TEST_CASE("removeAlbum clears files sidecars rows and empty dirs", "[download][manager]") {
+  Fixture f;
+  f.http->addFile("http://x/a", payload(3000));
+  f.http->addFile("http://x/b", payload(2000));
+  f.http->addFile("http://x/c", payload(1000));
+
+  std::string id1, id2, id3;
+  withDb(f.ctx, [&] {
+    id1 = f.mgr->enqueue(albumRequest("歌一", "http://x/a", "艺术家", "专辑", "CC BY 4.0"));
+    id2 = f.mgr->enqueue(albumRequest("歌二", "http://x/b", "艺术家", "专辑"));
+    id3 = f.mgr->enqueue(albumRequest("歌三", "http://x/c", "另一位", "另一张"));
+    return 0;
+  });
+  f.settle();
+  REQUIRE(f.record(id1).state == DownloadState::kDone);
+  REQUIRE(f.record(id2).state == DownloadState::kDone);
+  REQUIRE(f.record(id3).state == DownloadState::kDone);
+
+  const auto out = withDb(f.ctx, [&] { return f.mgr->removeAlbum("艺术家", "专辑"); });
+  CHECK(out.removed == 2);
+  // 歌一成品 + sidecar + 歌二成品（没有许可，没写 sidecar）。
+  CHECK(out.filesDeleted == 3);
+  // 成品比正文大（标签写回接了 ID3 头），sidecar 又添几百字节——只断言下限。
+  CHECK(out.bytesFreed >= 5000);
+
+  const fs::path dir = f.musicDir() / "艺术家" / "专辑";
+  CHECK_FALSE(fs::exists(dir / "歌一.mp3"));
+  CHECK_FALSE(fs::exists(dir / "歌一.mp3.license.json"));
+  CHECK_FALSE(fs::exists(dir / "歌二.mp3"));
+  // 空目录连着清掉：专辑目录、艺术家目录都不留壳。
+  CHECK_FALSE(fs::exists(dir));
+  CHECK_FALSE(fs::exists(f.musicDir() / "艺术家"));
+  // 别的分组毫发无损。
+  CHECK(fs::exists(f.musicDir() / "另一位" / "另一张" / "歌三.mp3"));
+
+  CHECK(withDb(f.ctx, [&] {
+    return db::listDownloadsByAlbum(f.ctx.db(), "艺术家", "专辑").empty();
+  }));
+  // 下载目录没登记成根，谈不上墓碑，也就没有 library.changed。
+  CHECK(f.sink.ofType("library.changed").empty());
+}
+
+TEST_CASE("removeAlbum tombstones imported tracks and announces library.changed",
+          "[download][manager]") {
+  Fixture f;
+  f.http->addFile("http://x/a", payload(2000));
+  const auto musicDir = f.musicDir();
+  fs::create_directories(musicDir);
+  withDb(f.ctx, [&] {
+    auto tx = f.ctx.db().begin();
+    db::addRoot(f.ctx.db(), musicDir.string(), core::CoreContext::nowMs());
+    tx.commit();
+    return 0;
+  });
+
+  const auto id = f.enqueue("歌名", "http://x/a");
+  f.settle();
+  REQUIRE(f.record(id).state == DownloadState::kDone);
+  REQUIRE(waitFor([&] { return !f.sink.ofType("download.done").empty(); }));
+  const auto trackId = f.sink.ofType("download.done")[0]["trackId"].get<std::string>();
+  REQUIRE_FALSE(trackId.empty());
+  // 下载入库的那一条 library.changed 先记下数，好区分墓碑这条。
+  const auto changedAfterImport = f.sink.ofType("library.changed").size();
+  REQUIRE(changedAfterImport == 1);
+
+  const auto out = withDb(f.ctx, [&] { return f.mgr->removeAlbum("艺术家", "专辑"); });
+  CHECK(out.removed == 1);
+
+  // 入过库的那行被打上墓碑：queryPage 只回活行，数目归零；getById 查得到、
+  // deletedAt 有值（墓碑不藏单查，repo_tracks 的约定）。
+  CHECK(withDb(f.ctx, [&] {
+    return db::queryPage(f.ctx.db(), db::TrackFilter{}, db::TrackSort{}, 0, 10).total;
+  }) == 0);
+  const auto track = withDb(f.ctx, [&] { return db::getById(f.ctx.db(), trackId); });
+  REQUIRE(track.has_value());
+  CHECK(track->deletedAt.has_value());
+  // 文件和目录也照删。
+  CHECK_FALSE(fs::exists(f.musicDir() / "艺术家" / "专辑" / "歌名.mp3"));
+  CHECK_FALSE(fs::exists(f.musicDir() / "艺术家"));
+  // 墓碑这条 library.changed 也发出来了（等一拍：事件先于返回值落进 sink
+  // 没有保证，waitFor 兜底）。
+  REQUIRE(waitFor([&] { return f.sink.ofType("library.changed").size() == 2; }));
+
+  // 重新下载同一首：行是新的（旧行被物理删了），路径还是那个路径，入库
+  // upsert 走 (rootId, path) 复用——文件复现等于撤销墓碑（§6.1）。
+  f.http->addFile("http://x/again", payload(2000));
+  const auto id2 = withDb(f.ctx, [&] {
+    return f.mgr->enqueue(albumRequest("歌名", "http://x/again", "艺术家", "专辑"));
+  });
+  f.settle();
+  REQUIRE(f.record(id2).state == DownloadState::kDone);
+  const auto revived = withDb(f.ctx, [&] { return db::getById(f.ctx.db(), trackId); });
+  REQUIRE(revived.has_value());
+  CHECK_FALSE(revived->deletedAt.has_value());
+  CHECK(withDb(f.ctx, [&] {
+    return db::queryPage(f.ctx.db(), db::TrackFilter{}, db::TrackSort{}, 0, 10).total;
+  }) == 1);
+}
+
+TEST_CASE("removeAlbum on queued tasks needs no worker", "[download][manager]") {
+  // start 栅栏关着（Fixture 第二参）：行稳稳排着，整组删除纯走同步路径，
+  // filesDeleted 自然是 0——没下过就没有文件。
+  Fixture f(/*withHttp=*/true, /*autoStart=*/false);
+  withDb(f.ctx, [&] {
+    f.mgr->enqueue(albumRequest("歌一", "http://x/a", "甲", "乙"));
+    f.mgr->enqueue(albumRequest("歌二", "http://x/b", "甲", "乙"));
+    f.mgr->enqueue(albumRequest("别组的", "http://x/c", "丙", "丁"));
+    return 0;
+  });
+
+  const auto out = withDb(f.ctx, [&] { return f.mgr->removeAlbum("甲", "乙"); });
+  CHECK(out.removed == 2);
+  CHECK(out.filesDeleted == 0);
+  CHECK(out.bytesFreed == 0);
+  CHECK(withDb(f.ctx, [&] { return db::listDownloadsByAlbum(f.ctx.db(), "甲", "乙").empty(); }));
+  CHECK(withDb(f.ctx, [&] { return f.mgr->list(std::nullopt, 0, 10).size(); }) == 1);
+}
+
+TEST_CASE("removeAlbum during the final chunk deletes the file after it lands",
+          "[download][manager]") {
+  // removeFilesAfter 的主场：整组删除落在**正在跑**的任务上。挑最后一块
+  // 交付完那一刻触发——传输已经交完、runTask 的停止检查只在收数据时看，
+  // 所以结局照样是 Done，文件刚 rename 落地就会被 worker 删掉。
+  Fixture f;
+  const std::string body = payload(10000);
+  const auto musicDir = f.musicDir();
+  fs::create_directories(musicDir);
+  withDb(f.ctx, [&] {
+    auto tx = f.ctx.db().begin();
+    db::addRoot(f.ctx.db(), musicDir.string(), core::CoreContext::nowMs());
+    tx.commit();
+    return 0;
+  });
+
+  int64_t seen = 0;
+  yxtest::FakeHttp::Route route;
+  route.body = body;
+  route.chunkSize = 500;
+  route.afterChunk = [&] {
+    // worker 自己的线程在调，此刻两把锁都没拿着，和真实调用路径一致
+    //（同"pausing a running download"用例的注）。
+    seen += 500;
+    if (seen != static_cast<int64_t>(body.size())) return;
+    withDb(f.ctx, [&] { return f.mgr->removeAlbum("艺术家", "专辑"); });
+  };
+  f.http->addRoute("http://x/a", route);
+
+  const auto id = f.enqueue("歌名", "http://x/a");
+  f.settle();
+
+  // 记录没了（worker 的 finish 顺 removeAfter 删的）；文件落地即被删；目录
+  // 也清干净——这就是 removeFilesAfter 存在的理由：remove() 的语义是文件
+  // 保留，这条路要是没有它，刚下完的文件就成了没人认领的孤儿。
+  CHECK_FALSE(withDb(f.ctx, [&] { return db::getDownloadById(f.ctx.db(), id).has_value(); }));
+  CHECK_FALSE(fs::exists(f.musicDir() / "艺术家" / "专辑" / "歌名.mp3"));
+  CHECK_FALSE(fs::exists(f.musicDir() / "艺术家"));
+  // 入过库（根登记了）又整组删了：墓碑 + library.changed（入库一条、
+  // 墓碑一条）。
+  REQUIRE_FALSE(f.sink.ofType("download.done").empty());
+  REQUIRE(waitFor([&] { return f.sink.ofType("library.changed").size() == 2; }));
+  CHECK(withDb(f.ctx, [&] {
+    return db::queryPage(f.ctx.db(), db::TrackFilter{}, db::TrackSort{}, 0, 10).total;
+  }) == 0);
+}
+
+TEST_CASE("removeAlbum with no match is a quiet no-op", "[download][manager]") {
+  Fixture f;
+  const auto out = withDb(f.ctx, [&] { return f.mgr->removeAlbum("没有", "没有"); });
+  CHECK(out.removed == 0);
+  CHECK(out.filesDeleted == 0);
+  CHECK(out.bytesFreed == 0);
+}
+
 TEST_CASE("the concurrency setting caps how many run at once", "[download][manager]") {
   Fixture f;
 

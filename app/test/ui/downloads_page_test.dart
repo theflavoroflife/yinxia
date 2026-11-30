@@ -109,6 +109,68 @@ void main() {
       await f.finishInBody();
     });
 
+    testWidgets('按专辑分组；整组删除先确认、报实账、别组不动', (tester) async {
+      // §7.2「按专辑删除」的页面层。同样不 configure（不碰网络）：组、头、
+      // 对话框和 removeAlbum 的调用链离线全成立；「连文件删」那条路核心侧
+      // 用假 HTTP 钉过（test_download_manager.cpp），这里断言的是没文件时
+      // 的报账口径。
+      final f = await fixture();
+      final repo = DownloadRepository(f.core);
+      for (final (remote, title) in [('r1', '歌一'), ('r2', '歌二')]) {
+        await repo.enqueue(DownloadRequest(
+          sourceId: 'fake', remoteId: remote, url: deadUrl, format: 'mp3',
+          title: title, artist: '艺术家甲', album: '甲专辑',
+        ));
+      }
+      await repo.enqueue(const DownloadRequest(
+        sourceId: 'fake', remoteId: 'r3', url: deadUrl, format: 'mp3',
+        title: '别组的歌', artist: '艺术家乙', album: '乙专辑',
+      ));
+      await pumpPage(tester, f);
+
+      // 两个组头：专辑名 + 艺术家 + 首数。没有已下好的文件 → 不显示占用。
+      expect(find.text('甲专辑'), findsOneWidget);
+      expect(find.text('乙专辑'), findsOneWidget);
+      expect(find.textContaining('艺术家甲 · 2 首'), findsOneWidget);
+      expect(find.textContaining('艺术家乙 · 1 首'), findsOneWidget);
+
+      // 甲专辑那一行头上的「扫帚」：先从专辑名定位到头（最近的 Row 祖先），
+      // 再在头里找按钮——别组也有同款按钮，不能瞎点。
+      final headerRow = find
+          .ancestor(of: find.text('甲专辑'), matching: find.byType(Row))
+          .first;
+      final sweep = find.descendant(
+          of: headerRow, matching: find.byTooltip('删除整个专辑（连文件）'));
+      expect(sweep, findsOneWidget);
+
+      // 取消一次：什么都不该发生。
+      await tester.tap(sweep);
+      await tester.pump();
+      expect(find.text('删除专辑「甲专辑」？'), findsOneWidget);
+      expect(find.textContaining('2 条任务记录'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      expect(find.text('删除专辑「甲专辑」？'), findsNothing);
+      expect(find.text('歌一'), findsOneWidget);
+
+      // 这次真删。removeAlbum 不发事件，页面操作完自己失效（同 _actions）。
+      await tester.tap(sweep);
+      await tester.pump();
+      await tester.tap(find.text('删除'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('歌一'), findsNothing);
+      expect(find.text('歌二'), findsNothing);
+      // 组空了头也收掉；别组毫发无损。
+      expect(find.text('甲专辑'), findsNothing);
+      expect(find.text('乙专辑'), findsOneWidget);
+      expect(find.text('别组的歌'), findsOneWidget);
+      // 没删到文件 → 按记录数报账。
+      expect(find.textContaining('已移除 2 条任务记录'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
     testWidgets('失败原因显示在那一行上，可重试', (tester) async {
       // configure 放行 + 死端口：任务跑起来立刻连不上 → download.error。
       // httpAvailable 与否这组都成立（no-curl 构建以 unsupported 失败）。

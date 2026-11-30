@@ -81,6 +81,33 @@ Json handleDownloadRemove(CoreContext& ctx, const Json& args) {
   return Json{{"ok", ctx.downloads().remove(requireString(args, "id"))}};
 }
 
+Json handleDownloadRemoveAlbum(CoreContext& ctx, const Json& args) {
+  // 键允许空串（空串 = 「未知艺术家/未知专辑」那一组），但**必须给**——
+  // 少一个键和"匹配空分组"是两回事，前者是调用方写错了。requireString 把
+  // 空串当缺失，用不得；optString 对缺失/null 返回 nullopt（类型不对自己
+  // 会抛），把剩下的情况补成参数错误即可。
+  std::string artist;
+  if (auto v = optString(args, "artist")) {
+    artist = *v;
+  } else {
+    throw std::runtime_error("invalid_arg: artist is required");
+  }
+  std::string album;
+  if (auto v = optString(args, "album")) {
+    album = *v;
+  } else {
+    throw std::runtime_error("invalid_arg: album is required");
+  }
+
+  const auto r = ctx.downloads().removeAlbum(artist, album);
+  return Json{
+      {"ok", true},
+      {"removed", r.removed},
+      {"filesDeleted", r.filesDeleted},
+      {"bytesFreed", r.bytesFreed},
+  };
+}
+
 Json handleDownloadList(CoreContext& ctx, const Json& args) {
   int64_t offset = 0;
   int64_t limit = 0;

@@ -3,10 +3,12 @@
 //   2) 同一 (rootId, path) 再次 upsert 复用 id、rev+1、added_at 不变；
 //   3) upsertFromScan 能把一行软删的 track "复活"（deleted_at 清回 NULL）；
 //   4) softDeleteMissing 只标记这次扫描没见到的 path，不动看见过的；
-//   5) getById 查得到/查不到分别返回值/nullopt；
-//   6) queryPage 的 rootId 过滤、墓碑排除在外都符合预期；
-//   7) queryPage 的 search 能匹配 title/artist/album；
-//   8) queryPage 的排序与分页正确；
+//   5) softDeleteBySource 只墓碑带 (source_id, remote_id) 的活行（下载入库
+//      的逆操作，§7.2「按专辑删除」用），已经是墓碑的幂等跳过；
+//   6) getById 查得到/查不到分别返回值/nullopt；
+//   7) queryPage 的 rootId 过滤、墓碑排除在外都符合预期；
+//   8) queryPage 的 search 能匹配 title/artist/album；
+//   9) queryPage 的排序与分页正确；
 //   另外每条用例都顺带验证 upsertFromScan/softDeleteMissing 会往 change_log 追加行。
 //
 // 注意：TEST_CASE 名字一律 ASCII（design.md §16.7 第 4 条踩坑记录）。
@@ -25,6 +27,7 @@ using yinxia::db::getById;
 using yinxia::db::migrate;
 using yinxia::db::queryPage;
 using yinxia::db::ScanTrackInput;
+using yinxia::db::softDeleteBySource;
 using yinxia::db::softDeleteMissing;
 using yinxia::db::TrackFilter;
 using yinxia::db::TrackSort;
@@ -178,6 +181,60 @@ TEST_CASE("repo_tracks: softDeleteMissing only marks paths absent from this scan
 TEST_CASE("repo_tracks: getById returns nullopt for an unknown id", "[repo_tracks]") {
   Database db = freshDb();
   CHECK_FALSE(getById(db, "does-not-exist").has_value());
+}
+
+TEST_CASE("repo_tracks: softDeleteBySource tombstones only live download-imported rows",
+          "[repo_tracks]") {
+  // removeAlbum（§7.2「按专辑删除」）的库那一半：按 (source_id, remote_id)
+  // 精确打墓碑——用户自己扫描进来的行 source_id 是 NULL，不在打击范围里；
+  // 已经是墓碑的不再重复处理（幂等，rev 不白涨）。
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  std::string downloaded, userFile;
+  {
+    auto txn = db.begin();
+    auto in = basicInput("r1", "dl.mp3", "下载来的");
+    in.sourceId = "jamendo";
+    in.remoteId = "r-42";
+    downloaded = upsertFromScan(db, in, 1000, "dev-a");
+    userFile = upsertFromScan(db, basicInput("r1", "own.mp3", "自己的文件"), 1000, "dev-a");
+    txn.commit();
+  }
+
+  std::vector<std::string> deleted;
+  {
+    auto txn = db.begin();
+    deleted = softDeleteBySource(db, "jamendo", "r-42", 2000, "dev-a");
+    txn.commit();
+  }
+  REQUIRE(deleted.size() == 1);
+  CHECK(deleted[0] == downloaded);
+  REQUIRE(getById(db, downloaded)->deletedAt.has_value());
+  CHECK(*getById(db, downloaded)->deletedAt == 2000);
+  CHECK(countChangeRowsFor(db, downloaded) == 2); // insert + delete 墓碑
+  CHECK_FALSE(getById(db, userFile)->deletedAt.has_value()); // 不误伤
+
+  // 没有匹配（别的曲源 / 已经是墓碑）返回空表；再删一次也不动 rev。
+  {
+    auto txn = db.begin();
+    CHECK(softDeleteBySource(db, "jamendo", "别的", 3000, "dev-a").empty());
+    CHECK(softDeleteBySource(db, "别的源", "r-42", 3000, "dev-a").empty());
+    CHECK(softDeleteBySource(db, "jamendo", "r-42", 3000, "dev-a").empty());
+    txn.commit();
+  }
+  CHECK(getById(db, downloaded)->rev == 1); // 只涨过一次（insert 是 0）
+
+  // 重新下载落同一路径：upsertFromScan 撤销墓碑（文件复现，§6.1）。
+  {
+    auto txn = db.begin();
+    auto again = basicInput("r1", "dl.mp3", "又下了一遍");
+    again.sourceId = "jamendo";
+    again.remoteId = "r-42";
+    CHECK(upsertFromScan(db, again, 4000, "dev-a") == downloaded);
+    txn.commit();
+  }
+  CHECK_FALSE(getById(db, downloaded)->deletedAt.has_value());
 }
 
 TEST_CASE("repo_tracks: queryPage filters by rootId and excludes soft-deleted tracks", "[repo_tracks]") {

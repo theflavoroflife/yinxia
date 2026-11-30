@@ -57,6 +57,12 @@ abstract final class CoreMethods {
   static const downloadResume = 'download.resume';
   static const downloadCancel = 'download.cancel';
   static const downloadRemove = 'download.remove';
+
+  /// `{artist, album}` -> `{ok, removed, filesDeleted, bytesFreed}`。§7.2 下载页
+  /// 「按专辑删除」：整组连落盘文件一起清掉。键是 downloads 表里的原始字符串
+  /// （空串 = 未知艺术家/未知专辑那组），和 album_groups.dart 的分组键同一份。
+  static const downloadRemoveAlbum = 'download.removeAlbum';
+
   static const downloadList = 'download.list';
 
   /// `{dir?, concurrency?, maxBytesPerSecond?, userAgent?}` -> 实际生效的那份
@@ -109,6 +115,7 @@ abstract final class CoreMethods {
     downloadResume,
     downloadCancel,
     downloadRemove,
+    downloadRemoveAlbum,
     downloadList,
     downloadConfigure,
     transcodeStart,

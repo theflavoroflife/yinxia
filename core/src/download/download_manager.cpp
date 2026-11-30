@@ -201,6 +201,104 @@ bool DownloadManager::remove(std::string_view id) {
   return true;
 }
 
+bool DownloadManager::deleteFileIfPresent(const fs::path& file, int64_t& bytesFreed) {
+  std::error_code ec;
+  // 先 stat 再删：删完就没法报"释放了多少"了。file_size 对不存在的路径报错，
+  // 正好把"没东西可删"和"删了 N 字节"分开。
+  const int64_t size = static_cast<int64_t>(fs::file_size(file, ec));
+  if (ec) return false;
+  fs::remove(util::win32Extended(file), ec);
+  if (ec) return false;
+  bytesFreed += size;
+  return true;
+}
+
+AlbumRemoval DownloadManager::removeAlbum(std::string_view artist, std::string_view album) {
+  AlbumRemoval out;
+  const auto rows = db::listDownloadsByAlbum(ctx_.db(), artist, album);
+
+  bool tombstoned = false;
+  fs::path albumDir; // 组内所有行落的是同一个 <根>/<艺术家>/<专辑>/ 目录
+  for (const auto& row : rows) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto it = active_.find(row.id);
+      if (it != active_.end()) {
+        // 正在跑：置标志走 worker 收尾（removeFilesAfter 让 Done 分支连刚落地
+        // 的文件一起删）。库里那行现在不动，理由同 remove()。
+        it->second->cancelling.store(true);
+        it->second->removeAfter.store(true);
+        it->second->removeFilesAfter.store(true);
+        it->second->stop.store(true);
+        ++out.removed;
+        continue;
+      }
+    }
+    const fs::path dest = destinationFor(row);
+    if (deleteFileIfPresent(dest, out.bytesFreed)) ++out.filesDeleted;
+    fs::path sidecar = dest;
+    sidecar += ".license.json"; // 追加不换扩展名，同 writeLicenseSidecar
+    if (deleteFileIfPresent(sidecar, out.bytesFreed)) ++out.filesDeleted;
+    if (deleteFileIfPresent(tempPathFor(row), out.bytesFreed)) ++out.filesDeleted;
+
+    db::removeDownload(ctx_.db(), row.id);
+    // 半截/失败的行也可能墓碑到库里那行——下载入库过又被重新入队的情况。
+    // 查不着就是 no-op（softDeleteBySource 对没有匹配返回空表）。
+    if (!db::softDeleteBySource(ctx_.db(), row.sourceId, row.remoteId, nowMs(),
+                                ctx_.deviceId())
+             .empty()) {
+      tombstoned = true;
+    }
+    ++out.removed;
+    albumDir = dest.parent_path();
+  }
+
+  // 清掉空目录（空才删：fs::remove 对非空目录报错，用户自己放进这个专辑
+  // 目录里的文件就这么被保下来）。.yinxia-tmp 多数时候是空壳，先清它，
+  // 专辑目录才有机会空出来。正在跑的任务收尾前它还非空——留待 worker 的
+  // cleanupAfterRemove 再试一次。
+  if (!albumDir.empty()) {
+    std::error_code ec;
+    fs::remove(util::win32Extended(albumDir / ".yinxia-tmp"), ec);
+    fs::remove(util::win32Extended(albumDir), ec);
+    fs::remove(util::win32Extended(albumDir.parent_path()), ec);
+  }
+
+  // 入库过的曲目被墓碑了：像下载入库那样通知一声（runOne 的 Done 分支同款），
+  // 库页面（songs/albums/...）才会把这几行收走。
+  if (tombstoned) {
+    ctx_.events().emit("library.changed", "", Json{{"scope", "tracks"}});
+  }
+  return out;
+}
+
+void DownloadManager::cleanupAfterRemove(const db::DownloadRecord& record,
+                                         const fs::path& file) {
+  int64_t freed = 0;
+  deleteFileIfPresent(file, freed);
+  fs::path sidecar = file;
+  sidecar += ".license.json";
+  deleteFileIfPresent(sidecar, freed);
+
+  bool tombstoned = false;
+  {
+    // worker 线程：db 要走锁序（先 dbMutex）。
+    std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
+    tombstoned = !db::softDeleteBySource(ctx_.db(), record.sourceId, record.remoteId,
+                                         nowMs(), ctx_.deviceId())
+                     .empty();
+  }
+  if (tombstoned) {
+    ctx_.events().emit("library.changed", "", Json{{"scope", "tracks"}});
+  }
+
+  // 空才删的目录清理，同 removeAlbum 收尾那三下。
+  std::error_code ec;
+  fs::remove(util::win32Extended(file.parent_path() / ".yinxia-tmp"), ec);
+  fs::remove(util::win32Extended(file.parent_path()), ec);
+  fs::remove(util::win32Extended(file.parent_path().parent_path()), ec);
+}
+
 void DownloadManager::pauseAll() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -571,6 +669,11 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
       if (!trackId.empty()) {
         events.emit("library.changed", "", Json{{"scope", "tracks"}});
       }
+      // removeAlbum 赶在这之前把整组标成「连文件一起删」：文件刚刚落地，
+      // 用户已经明确说了不要它。清完再发 library.changed（墓碑那条）。
+      if (control->removeAfter.load() && control->removeFilesAfter.load()) {
+        cleanupAfterRemove(record, result.path);
+      }
       break;
     }
     case TaskOutcome::Stopped: {
@@ -597,6 +700,12 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
                   Json{{"id", record.id},
                        {"code", result.errorCode},
                        {"message", result.errorMessage}});
+      // removeAlbum 的整组删除：半截的 `.part` 也不要了（记录已由上面的
+      // finish 顺 removeAfter 删掉）。普通的 remove() 不删它——暂停语义要留。
+      if (control->removeAfter.load() && control->removeFilesAfter.load()) {
+        std::error_code ec;
+        fs::remove(spec.tempPath, ec);
+      }
       break;
     }
   }

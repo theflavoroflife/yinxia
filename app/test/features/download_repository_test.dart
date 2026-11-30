@@ -106,6 +106,47 @@ void main() {
       expect(await repo.list(), isEmpty);
     });
 
+    test('removeAlbum clears a whole group, other groups untouched', () async {
+      // §7.2「按专辑删除」。没 configure（start 栅栏关着）→ 行稳稳排着，
+      // 走的是纯同步路径；文件删除那条路核心侧用假 HTTP 钉（test_download_
+      // manager.cpp 的 removeAlbum 组），Dart 这层只验键的透传和返回的账目。
+      final (repo, _) = await fixture();
+      await repo.enqueue(request(remoteId: 'a', title: '歌一'));
+      await repo.enqueue(request(remoteId: 'b', title: '歌二'));
+      await repo.enqueue(const DownloadRequest(
+        sourceId: 'fake', remoteId: 'c', url: deadUrl, format: 'mp3',
+        title: '别组的', artist: '别的艺术家', album: '别的专辑',
+      ));
+
+      final result = await repo.removeAlbum('艺术家', '专辑');
+      expect(result.removed, 2);
+      expect(result.filesDeleted, 0); // 排着队，没有文件可删。
+      expect(result.bytesFreed, 0);
+
+      final rest = await repo.list();
+      expect(rest, hasLength(1));
+      expect(rest.single.album, '别的专辑');
+
+      // 空串键（「未知艺术家/未知专辑」那组）也能精确命中。
+      await repo.enqueue(const DownloadRequest(
+        sourceId: 'fake', remoteId: 'd', url: deadUrl, format: 'mp3',
+        title: '没填专辑的',
+      ));
+      final blank = await repo.removeAlbum('', '');
+      expect(blank.removed, 1);
+      expect(await repo.list(), hasLength(1));
+    });
+
+    test('removeAlbum with no match returns zeros instead of throwing', () async {
+      final (repo, _) = await fixture();
+      await repo.enqueue(request());
+      final result = await repo.removeAlbum('没有', '没有');
+      expect(result.removed, 0);
+      expect(result.filesDeleted, 0);
+      expect(result.bytesFreed, 0);
+      expect(await repo.list(), hasLength(1));
+    });
+
     test('list filters by state and pages', () async {
       final (repo, _) = await fixture();
       for (var i = 0; i < 3; i++) {

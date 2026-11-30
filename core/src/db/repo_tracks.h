@@ -99,6 +99,17 @@ std::vector<std::string> softDeleteMissing(Database& db,
 // 隐藏起来，交给调用方按业务场景自己判断）。查不到返回 std::nullopt。
 std::optional<TrackRecord> getById(Database& db, std::string_view id);
 
+// 按 (source_id, remote_id) 软删**仍然存活**的行，并各自追加一条 change_log
+// delete 行（同 softDeleteMissing 的约定）。这是「下载即入库」的逆操作：
+// 只有从曲源下载落盘的行才带这两个字段（importToLibrary 填的，见 §6.5），
+// 用户自己扫描进来的文件 source_id 是 NULL，不会被误伤。返回被标记的 id。
+// 没有匹配（曲目没入过库、或已经是墓碑）返回空表，不抛异常。
+std::vector<std::string> softDeleteBySource(Database& db,
+                                             std::string_view sourceId,
+                                             std::string_view remoteId,
+                                             int64_t now,
+                                             std::string_view deviceId);
+
 // scan/ 增量比对（design.md §6.1 流水线第二段）用的轻量投影：只取 diff 需要的
 // 四列。不复用 queryPage 是因为那边要拼完整 TrackRecord——一万首曲目各构造
 // 二十来个字段（含若干 optional<string>）的开销，放在"二次启动仅 stat、< 3s"

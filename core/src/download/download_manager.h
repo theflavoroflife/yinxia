@@ -61,6 +61,15 @@ struct Settings {
 inline constexpr int kMinConcurrency = 1;
 inline constexpr int kMaxConcurrency = 6;
 
+/// removeAlbum（§7.2 下载页「按专辑删除」）的结果。removed 计的是删掉
+/// （或交给 worker 收尾时删掉）的任务记录数；filesDeleted / bytesFreed 只计
+/// **实际删掉**的文件——被占用的、本来就不在的都不算，UI 好如实报数。
+struct AlbumRemoval {
+  int64_t removed = 0;
+  int64_t filesDeleted = 0;
+  int64_t bytesFreed = 0;
+};
+
 class DownloadManager {
  public:
   /// [http] 为 nullptr 表示这个构建没有 HTTP 能力（没 vendor libcurl，
@@ -114,6 +123,24 @@ class DownloadManager {
   /// repo_downloads::removeDownload 注释：清任务和删歌是两件事）。
   bool remove(std::string_view id);
 
+  /// §7.2 下载页「按专辑删除」：把 (artist, album) 分组的任务**连同落盘
+  /// 文件**一起清掉——和 remove() 的区别就在"删不删歌"上，那个是清记录，
+  /// 这个是真删文件。文件包括成品、`.license.json` sidecar 和半截的
+  /// `.part`；入库过的曲目按 (sourceId, remoteId) 打墓碑（repo_tracks::
+  /// softDeleteBySource），并像下载入库时那样发一条 `library.changed`。
+  ///
+  /// 匹配键是 downloads 表里的**原始字符串**（空串 = 未知艺术家/未知专辑
+  /// 那一组），UI 的分组键是同一份。没有匹配返回全 0，不是错误。
+  ///
+  /// 正在跑的任务先置停止标志，文件删除交给 worker 收尾（removeFilesAfter
+  /// 标志）——理由同 remove()：现在就删库那一步，worker 会在收尾时 UPDATE
+  /// 一行已经不存在的记录；文件更是可能还没落盘。收尾走 Done 分支时文件
+  /// 刚落地，照样删。分组目录在清完之后**空才删**（fs::remove 对非空目录
+  /// 失败，正好不会碰用户自己放进 <根>/<艺术家>/<专辑>/ 里的文件）。
+  ///
+  /// 同锁序约定：调用方（dispatch）已持有 ctx.dbMutex()。
+  AlbumRemoval removeAlbum(std::string_view artist, std::string_view album);
+
   /// 全部暂停。`yx_shutdown` 的关闭顺序要用（§4.5）。
   void pauseAll();
 
@@ -133,6 +160,10 @@ class DownloadManager {
     std::atomic<bool> cancelling{false};
     /// 结束之后把这行记录也删掉（remove 落在正在跑的任务上时置位）。
     std::atomic<bool> removeAfter{false};
+    /// removeAfter 之外**连文件一起删**（removeAlbum 落在正在跑的任务上时
+    /// 置位）。remove() 不置它——那是"清记录"，文件保留；两个标志分开，
+    /// 同一个收尾路径才伺候得动两种语义。
+    std::atomic<bool> removeFilesAfter{false};
   };
 
   void startWorkers();
@@ -154,6 +185,19 @@ class DownloadManager {
   std::filesystem::path rootDir() const;
   std::filesystem::path destinationFor(const db::DownloadRecord& record) const;
   std::filesystem::path tempPathFor(const db::DownloadRecord& record) const;
+
+  /// 删一个文件（存在才删，stat 于删除之前）。返回删没删掉；删掉把大小
+  /// 累进 [bytesFreed]。拿不到大小（不在盘上）或删不动（被占用——Windows
+  /// 共享冲突）都当没删：清理是 best-effort，别为一个被占用的文件把整个
+  /// removeAlbum 打成失败。路径必须经 win32Extended 再交给 fs::remove
+  /// （§14.8），这里统一包掉。
+  bool deleteFileIfPresent(const std::filesystem::path& file, int64_t& bytesFreed);
+
+  /// removeAlbum 落在「正在收尾」的任务上的那半边（worker 线程里跑）：
+  /// 文件刚落盘用户已经说了不要它——删成品 + sidecar、给入库的曲目打
+  /// 墓碑、发 `library.changed`、清空目录（空才删）。
+  void cleanupAfterRemove(const db::DownloadRecord& record,
+                          const std::filesystem::path& file);
 
   /// 把曲源给的元数据写回文件（§6.5 "完成后：TagLib 写入完整标签 + 内嵌封面"）。
   ///

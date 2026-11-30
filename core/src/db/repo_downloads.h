@@ -114,4 +114,13 @@ std::vector<DownloadRecord> listDownloads(Database& db,
 // id 不存在时是 no-op，不抛异常：删一个已经不在了的任务，结果和预期一致。
 void removeDownload(Database& db, std::string_view id);
 
+// 按 (artist, album) 精确匹配整组任务，供 download.removeAlbum（§7.2 下载页
+// 的「按专辑删除」）。匹配的是**原始字符串**：空串就是「未知艺术家/未知专辑」
+// 那一组（落盘时的兜底值只进路径，不回写这一列），UI 分组用的也是同一份原始
+// 值，两边看到的是同一个分组。排序同 listDownloads（created_at 倒序 + id 兜底），
+// 顺序在这里不重要，稳定是为了可测。
+std::vector<DownloadRecord> listDownloadsByAlbum(Database& db,
+                                                  std::string_view artist,
+                                                  std::string_view album);
+
 } // namespace yinxia::db

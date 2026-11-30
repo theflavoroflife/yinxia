@@ -212,6 +212,37 @@ std::string upsertFromScan(Database& db,
   return id;
 }
 
+std::vector<std::string> softDeleteBySource(Database& db,
+                                             std::string_view sourceId,
+                                             std::string_view remoteId,
+                                             int64_t now,
+                                             std::string_view deviceId) {
+  // 和 softDeleteMissing 同一套墓碑写法（deleted_at + rev+1 + change_log），
+  // 只是筛选条件换成"从哪个曲源下下来的"。
+  std::vector<std::string> deletedIds;
+  auto updateStmt = db.prepare(
+      "UPDATE tracks SET deleted_at = ?, rev = ?, updated_at = ?, device_id = ? "
+      "WHERE id = ?");
+  auto stmt = db.prepare(
+      "SELECT id, rev FROM tracks WHERE source_id = ? AND remote_id = ? AND deleted_at IS NULL");
+  stmt.bindText(1, sourceId);
+  stmt.bindText(2, remoteId);
+  while (stmt.step()) {
+    const std::string id = stmt.columnText(0);
+    const int64_t newRev = stmt.columnInt64(1) + 1;
+    updateStmt.reset();
+    updateStmt.bindInt64(1, now);
+    updateStmt.bindInt64(2, newRev);
+    updateStmt.bindInt64(3, now);
+    updateStmt.bindText(4, deviceId);
+    updateStmt.bindText(5, id);
+    updateStmt.step();
+    append(db, "tracks", id, ChangeOp::kDelete, newRev, now, deviceId);
+    deletedIds.push_back(id);
+  }
+  return deletedIds;
+}
+
 std::vector<std::string> softDeleteMissing(Database& db,
                                             std::string_view rootId,
                                             const std::unordered_set<std::string>& seenPaths,

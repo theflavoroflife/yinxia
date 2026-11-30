@@ -1,4 +1,5 @@
-// design.md §4.2 的 download.* 七个方法（六个契约方法 + download.configure）。
+// design.md §4.2 的 download.* 七个方法（六个契约方法 + download.configure），
+// 加上 §7.2「按专辑删除」的 download.removeAlbum。
 //
 // 这一层没有注入点：yx_init 建出来的 DownloadManager 用的是真实的 HttpClient
 // （没 vendor libcurl 的构建里是 nullptr）。所以这里**一条都不测"下载成功"**
@@ -174,6 +175,50 @@ TEST_CASE("removing a download drops it from the list", "[ffi][download]") {
   const auto id = enqueueOne(ctx.ptr);
   CHECK(data(ctx.ptr, "download.remove", json{{"id", id}}.dump())["ok"] == true);
   CHECK(data(ctx.ptr, "download.list")["items"].empty());
+}
+
+TEST_CASE("download.removeAlbum clears a whole group", "[ffi][download]") {
+  // §7.2 下载页「按专辑删除」的 FFI 面：键必填（空串合法——那是「未知
+  // 艺术家/未知专辑」分组）、整组清掉、没匹配是全 0 而不是错误。文件删除
+  // 那条路走不到（这层没有注入点、也不放真网络）——test_download_manager.cpp
+  // 用假 HTTP 钉过，这里只验 JSON 契约。
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  enqueueOne(ctx.ptr, "r1");
+  enqueueOne(ctx.ptr, "r2");
+  // enqueueOne 固定 artist=艺术家 album=专辑，正好同一组。
+
+  SECTION("both keys are required, but empty ones are valid group keys") {
+    CHECK(errorCode(ctx.ptr, "download.removeAlbum", "{}") == "invalid_arg");
+    CHECK(errorCode(ctx.ptr, "download.removeAlbum", json{{"artist", "艺术家"}}.dump()) ==
+          "invalid_arg");
+    CHECK(errorCode(ctx.ptr, "download.removeAlbum", json{{"album", "专辑"}}.dump()) ==
+          "invalid_arg");
+    // 空串不是缺失：那是「未知艺术家/未知专辑」分组，照样受理（这里没
+    // 这个分组，所以是全 0 的 ok）。
+    auto res = data(ctx.ptr, "download.removeAlbum", json{{"artist", ""}, {"album", ""}}.dump());
+    CHECK(res["ok"] == true);
+    CHECK(res["removed"] == 0);
+  }
+
+  SECTION("a matching group is removed and counted") {
+    auto res = data(ctx.ptr, "download.removeAlbum",
+                    json{{"artist", "艺术家"}, {"album", "专辑"}}.dump());
+    CHECK(res["ok"] == true);
+    CHECK(res["removed"] == 2);
+    CHECK(res["filesDeleted"] == 0); // 排着队，没下过，没有文件可删
+    CHECK(res["bytesFreed"] == 0);
+    CHECK(data(ctx.ptr, "download.list")["items"].empty());
+  }
+
+  SECTION("a group nobody has is all zeros, not an error") {
+    auto res = data(ctx.ptr, "download.removeAlbum",
+                    json{{"artist", "没有"}, {"album", "没有"}}.dump());
+    CHECK(res["ok"] == true);
+    CHECK(res["removed"] == 0);
+    CHECK(data(ctx.ptr, "download.list")["items"].size() == 2);
+  }
 }
 
 TEST_CASE("download.configure echoes what was applied", "[ffi][download]") {
