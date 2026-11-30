@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
+import 'package:yinxia/features/settings/providers.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
 
 void main() {
@@ -33,13 +34,14 @@ void main() {
     }
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
+  Future<void> pumpPage(WidgetTester tester,
+      {List<Override> overrides = const []}) async {
     // 800×2400 的竖长视口：整页 ListView 全量建行、全部可见——几张卡
     // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1.0;
     await tester.pumpWidget(ProviderScope(
-      overrides: [appConfigProvider.overrideWithValue(config)],
+      overrides: [appConfigProvider.overrideWithValue(config), ...overrides],
       child: const MaterialApp(home: Scaffold(body: SettingsPage())),
     ));
     await tester.pump();
@@ -111,5 +113,32 @@ void main() {
     expect(config.scanOnStart, isFalse);
     final reloaded = await AppConfig.load(dir.path);
     expect(reloaded.scanOnStart, isFalse);
+  });
+
+  group('日志卡（M7 日志导出）', () {
+    // 点「导出日志…」会开系统目录选择器（平台通道），testWidgets 里走
+    // 不到那一步——搬运逻辑在 diagnostics_test 里按纯 IO 测，这里只测
+    // 卡片的可用/禁用两个形态。
+    Finder exportButton() =>
+        find.widgetWithText(OutlinedButton, '导出日志…');
+
+    testWidgets('app.info 给出 dataDir 时可导出', (tester) async {
+      await pumpPage(tester, overrides: [
+        appInfoProvider.overrideWith((ref) async => {'dataDir': dir.path}),
+      ]);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('运行日志与崩溃记录'), findsOneWidget);
+      final button =
+          tester.widget<OutlinedButton>(exportButton());
+      expect(button.onPressed, isNotNull);
+    });
+
+    testWidgets('核心没起来（app.info 失败）时按钮禁用', (tester) async {
+      await pumpPage(tester);
+
+      final button = tester.widget<OutlinedButton>(exportButton());
+      expect(button.onPressed, isNull);
+    });
   });
 }

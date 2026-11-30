@@ -19,6 +19,7 @@ import 'features/downloads/data/download_repository.dart';
 import 'features/downloads/providers.dart';
 import 'features/library/data/library_repository.dart';
 import 'features/library/providers.dart';
+import 'features/settings/diagnostics.dart';
 import 'ui/app_shell.dart';
 import 'ui/theme/theme.dart';
 
@@ -36,6 +37,10 @@ Future<void> main() async {
   AppConfig? appConfig;
   try {
     final dataDir = await defaultDataDir();
+    // §7.4「崩溃」的 Dart 一半：装在核心初始化之前——核心起不起得来，
+    // 未捕获错误都得先有地方落盘（<dataDir>\crash，§8.1）。用户可见的
+    // 出口是设置页的「导出日志」。
+    CrashLog('$dataDir${Platform.pathSeparator}crash').install();
     core = await CoreClient.init(
       dataDir: dataDir,
       logDir: '$dataDir${Platform.pathSeparator}logs',

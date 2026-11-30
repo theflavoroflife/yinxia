@@ -1,11 +1,13 @@
 // §7.2 的「设置」页：音乐目录（增删 root + 启动扫描开关）、在线曲源
-// （Jamendo clientId）、音质档位、转码（ffmpeg 路径）、关于（app.info）。
-// 主题/同步/日志导出跟着各自的里程碑（P1/M8）进来，不留「正在开发」的
-// 占位行——死设置项比没有更糟。
+// （Jamendo clientId）、音质档位、转码（ffmpeg 路径）、日志导出（M7，
+// diagnostics.dart）、关于（app.info）。主题/同步跟着各自的里程碑
+// （P1/M8）进来，不留「正在开发」的占位行——死设置项比没有更糟。
 //
 // 注意：config.json 的 AppConfig 是**可变对象**，appConfigProvider 是值
 // provider——改它不会触发任何重建。所以下面这几张卡都是 StatefulWidget：
 // 改完 setState 自刷，持久化（save）顺带做掉。
+import 'dart:io';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +17,7 @@ import '../../../core/models/library.dart';
 import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
+import '../../../features/settings/diagnostics.dart';
 import '../../../features/settings/providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -74,6 +77,9 @@ class SettingsPage extends ConsumerWidget {
         const SizedBox(height: 24),
         const _SectionTitle('转码'),
         const _TranscodeCard(),
+        const SizedBox(height: 24),
+        const _SectionTitle('日志'),
+        const _LogCard(),
         const SizedBox(height: 24),
         const _SectionTitle('曲库统计'),
         Card(
@@ -326,6 +332,79 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
         ),
       ),
     );
+  }
+}
+
+/// 「日志导出」（M7，§7.2/§7.4）：把 §8.1 的诊断文件（logs\ 的轮转日志 +
+/// crash\ 的崩溃记录）拷到用户选的目录，排障时发回来。dataDir 从 app.info
+/// 来——main 传给核心的就是这个值，logs\ / crash\ 都在它下面。
+class _LogCard extends ConsumerWidget {
+  const _LogCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(appInfoProvider);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: info.maybeWhen(
+          data: (data) => _body(context, data['dataDir']?.toString() ?? ''),
+          // 拿不到 dataDir（核心没起来 / 还在加载）：给按钮，禁用着。
+          orElse: () => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('运行日志与崩溃记录',
+                  style: Theme.of(context).textTheme.bodyMedium),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: null,
+                icon: const Icon(Icons.save_alt_outlined),
+                label: const Text('导出日志…'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context, String dataDir) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('运行日志与崩溃记录', style: Theme.of(context).textTheme.bodyMedium),
+        const SizedBox(height: 4),
+        const Text(
+          '核心日志按大小轮转（最多 5×2MB），异常退出会留一份崩溃记录。'
+          '遇到问题时导出发回来。',
+          style: TextStyle(color: YxColors.textSecondary),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed:
+              dataDir.isEmpty ? null : () => _export(context, dataDir),
+          icon: const Icon(Icons.save_alt_outlined),
+          label: const Text('导出日志…'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _export(BuildContext context, String dataDir) async {
+    final dest = await getDirectoryPath(confirmButtonText: '导出到这里');
+    if (dest == null) return; // 用户取消。
+    final sep = Platform.pathSeparator;
+    final files = await exportLogs(
+      logsDir: '$dataDir${sep}logs',
+      crashDir: '$dataDir${sep}crash',
+      destDir: dest,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(files.isEmpty
+          ? '还没有可导出的日志文件。'
+          : '已导出 ${files.length} 个文件到「$dest」。'),
+    ));
   }
 }
 

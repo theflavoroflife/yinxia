@@ -1,0 +1,142 @@
+// §7.4「崩溃」线的 Dart 一半 + M7 的「日志导出」（§7.2 设置页）。
+// 放在 settings feature：唯一消费方是 main 的启动装配和设置页。
+//
+// CrashLog 把未捕获错误同步写进 <dataDir>\crash\flutter-*.txt（§8.1 的
+// crash\ 目录，最多留 10 份，超了删最旧）。同步 IO 是刻意的——崩溃
+// 路径上不该再赌事件循环还活着。§7.4 里另一半「核心 catch_unwind」
+// 还没落地：核心侧目前只往 logs\ 写（yx_call 失败分支），crash\ 只有
+// Dart 写。
+//
+// exportLogs 是纯文件搬运：logs\ 的 yinxia.log / yinxia.N.log 拷到目标
+// 根，crash\ 的记录拷到目标 crash\ 子目录。不碰 FFI。
+library;
+
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+/// 装崩溃钩子 + 落盘。main 在核心初始化之前装：核心起不起得来，
+/// 未捕获错误都得先有地方去。
+class CrashLog {
+  CrashLog(this.dir);
+
+  /// crash\ 的绝对路径（§8.1）。
+  final String dir;
+
+  /// 留多少份。连环崩溃一次也就几份，10 份足够看清脉络，多了纯占磁盘。
+  static const keep = 10;
+
+  var _seq = 0;
+
+  /// 换掉全局的两个错误出口。FlutterError.onError 只影响 framework
+  /// 异常（debug 的红字、release 的灰屏之外的那些）；链上原处理器，
+  /// 测试框架靠它把逃逸的 FlutterError 记成用例失败，别吞了。
+  /// PlatformDispatcher.onError 兜住 release 里未捕获的异步错误——
+  /// 返回 true 表示已处理，别让 isolate 顺带死掉。
+  void install() {
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) {
+      record('flutter-error', details.exception, details.stack);
+      previous?.call(details);
+    };
+    PlatformDispatcher.instance.onError = (error, stack) {
+      record('uncaught', error, stack);
+      return true;
+    };
+  }
+
+  /// 写一份记录。两个钩子最终都到这，测试直接调它。绝不抛——
+  /// 崩溃处理器自己炸了就是套娃。
+  void record(String kind, Object error, StackTrace? stack) {
+    try {
+      final d = Directory(dir);
+      d.createSync(recursive: true);
+      final now = DateTime.now();
+      final seq = (++_seq).toString().padLeft(2, '0');
+      final file = File(
+          '$dir${Platform.pathSeparator}flutter-'
+          '${now.year}${_pad2(now.month)}${_pad2(now.day)}-'
+          '${_pad2(now.hour)}${_pad2(now.minute)}${_pad2(now.second)}-$seq.txt');
+      file.writeAsStringSync(
+          'time: ${now.toIso8601String()}\nkind: $kind\n'
+          'error: $error\n\nstack:\n$stack\n');
+      _trim();
+    } on Object {
+      // 落不了盘（磁盘满/目录没权限）就算了：崩溃处理器不能再炸。
+    }
+  }
+
+  /// 超出 [keep] 份删最旧。文件名以秒级时间戳打头，字典序≈时间序；
+  /// 同秒内靠两位序号，零填充后字典序仍然对。
+  void _trim() {
+    final files = Directory(dir)
+        .listSync()
+        .whereType<File>()
+        .map((f) => f.path)
+        .where((p) => _baseName(p).startsWith('flutter-'))
+        .toList()
+      ..sort();
+    while (files.length > keep) {
+      try {
+        File(files.removeAt(0)).deleteSync();
+      } on FileSystemException {
+        break; // 删不动就留着，别为循环卡死崩溃处理器。
+      }
+    }
+  }
+
+  static String _pad2(int v) => v.toString().padLeft(2, '0');
+}
+
+/// §8.1 的日志文件名：yinxia.log + 轮转出来的 yinxia.N.log（N 上限 5，
+/// 正则不锁上限——核心哪天调了轮转份数，这里别跟着僵）。
+final RegExp _logName = RegExp(r'^yinxia(\.\d+)?\.log$');
+
+/// 把诊断文件拷进 [destDir]：logs\ 的轮转日志 → 目标根，crash\ 的崩溃
+/// 记录 → 目标 crash\ 子目录。返回拷出来的相对名（给 SnackBar 报数）；
+/// 两边都没东西（目录不存在 / 空）就返回空表，**不建目标目录**——
+/// 没日志可导时不该在用户盘上留个空壳。
+///
+/// 枚举用同步接口（目录里就几项），拷贝用异步——日志加起来可能好几
+/// MB，别卡帧。这条路径只被导出按钮走（后面跟着系统目录选择器，本来
+/// 就出不了 testWidgets），纯 Dart 用例里真异步 IO 随便用（§15.7 陷阱 4
+/// 只锁 FakeAsync）。
+Future<List<String>> exportLogs({
+  required String logsDir,
+  required String crashDir,
+  required String destDir,
+}) async {
+  final sep = Platform.pathSeparator;
+  final copied = <String>[];
+  final logFiles = _files(logsDir, (name) => _logName.hasMatch(name));
+  final crashFiles = _files(crashDir, (name) => name.endsWith('.txt'));
+  if (logFiles.isEmpty && crashFiles.isEmpty) return copied;
+
+  Directory(destDir).createSync(recursive: true);
+  for (final f in logFiles) {
+    await f.copy('$destDir$sep${_baseName(f.path)}');
+    copied.add(_baseName(f.path));
+  }
+  if (crashFiles.isNotEmpty) {
+    final dest = Directory('$destDir${sep}crash')..createSync(recursive: true);
+    for (final f in crashFiles) {
+      await f.copy('${dest.path}$sep${_baseName(f.path)}');
+      copied.add('crash$sep${_baseName(f.path)}');
+    }
+  }
+  return copied;
+}
+
+List<File> _files(String dir, bool Function(String name) match) {
+  final d = Directory(dir);
+  if (!d.existsSync()) return const [];
+  return d
+      .listSync()
+      .whereType<File>()
+      .where((f) => match(_baseName(f.path)))
+      .toList();
+}
+
+/// listSync 给的是平台分隔符的路径，拷贝目标是我们自己拼的——两种
+/// 分隔符都劈，别在 Windows 上赌哪边给正斜杠。
+String _baseName(String path) => path.split(RegExp(r'[\\/]')).last;
