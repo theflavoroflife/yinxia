@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// §18.10 release 签名的两条来路（见 android {} 里 signingConfigs 的注释）。
+// 放在顶层：android {} 里 `java` 会被解析成 java 扩展，java.util 点不出来。
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signing(prop: String, env: String): String? =
+    keyProps.getProperty(prop) ?: System.getenv(env)?.takeIf { it.isNotEmpty() }
 
 android {
     // design.md §18.5：只改 applicationId 不改 namespace——Manifest 里
@@ -43,7 +54,12 @@ android {
         }
         ndk {
             // 真机 arm64，armeabi-v7a 覆盖老设备，x86_64 给模拟器。
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            // `flutter build apk --split-per-abi`（CI，§18.10）走 AGP 的
+            // splits.abi，和这里的 abiFilters 同时出现 AGP 直接报冲突，
+            // 那时 ABI 由 splits 管。
+            if (!project.hasProperty("split-per-abi")) {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            }
         }
     }
 
@@ -55,11 +71,33 @@ android {
         }
     }
 
+    // §18.10 release 签名：密钥不入库。两条来路，先到先用——
+    //  · android/key.properties（本机，.gitignore 已挡）：storeFile /
+    //    storePassword / keyAlias / keyPassword 四项，storeFile 相对 android/；
+    //  · 环境变量 YINXIA_KEYSTORE / YINXIA_KEYSTORE_PASSWORD /
+    //    YINXIA_KEY_ALIAS / YINXIA_KEY_PASSWORD（CI 从 secrets 解出来）。
+    // 都没有就退回 debug 签名，`flutter build apk --release` 照样出包能装，
+    // 只是不能拿去覆盖装正式签名的版本。
+    val releaseStore = signing("storeFile", "YINXIA_KEYSTORE")
+
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseStore)
+                storePassword = signing("storePassword", "YINXIA_KEYSTORE_PASSWORD")
+                keyAlias = signing("keyAlias", "YINXIA_KEY_ALIAS")
+                keyPassword = signing("keyPassword", "YINXIA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseStore != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

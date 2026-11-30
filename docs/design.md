@@ -2226,6 +2226,8 @@ Kotlin 侧（`app/android/app/src/main/kotlin/.../SafBridge.kt`）用一个 `Met
 
 Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿到清单后，直接调用新增的核心方法 `library.scanManifest`（而不是走桌面端的 `library.scan`），核心内部需要读取某个文件内容时再按需调 `openFd` 拿 fd，避免一次性打开几千个 fd；两条路径最终都汇入同一条 `scan/diff.cpp` 的 diff 逻辑。
 
+> **M8 实际落地没走 §18.2–18.4 这条 fd 主线**（2026-11-30），改成「SAF 只用来选目录 + 还原真实路径 + 按路径读」，见 §18.8。理由：有了 `READ_MEDIA_AUDIO`（13+）/ `READ_EXTERNAL_STORAGE`（≤12，Android 10 再加 `requestLegacyExternalStorage`），本机共享存储和 SD 卡上的音频文件按路径 `fopen` 是放行的（11+ 走 FUSE 按媒体权限过滤），核心的 walker / TagLib / 封面 / mpv **一行都不用改**，和桌面同一套。`IFileAccessor` / `scanManifest` / `SafBridge.kt` 都没有建；只有 U 盘、云盘这类还原不出路径的 DocumentsProvider 不支持（选到时给提示），真有需求再按上面的 fd 方案补，架构上不冲突。
+
 ### 18.5 Gradle 侧骨架要点
 
 `app/android/app/build.gradle.kts` 中：`applicationId` 设为 `com.yinxia.app`；`externalNativeBuild.cmake.path` 指向 `../../../core/CMakeLists.txt`（与 §16.2 的核心 CMake 脚本共用，不为 Android 单独维护一份）；`ndk.abiFilters` 覆盖 `arm64-v8a` / `armeabi-v7a` / `x86_64`；`minSdk` 的具体数值待开发到这一步时按 media_kit 与 FFI 插件的最低要求查官方文档回填，本节不猜测。
@@ -2237,11 +2239,76 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 > - `minSdkVersion` 暂时跟 `flutter.minSdkVersion` 走，接 media_kit 时按其官方最低要求回填（上面"不猜测"的立场不变，这里只是先给个能跑的默认值）。
 > - 已知限制：nlohmann_json / spdlog 仍是 FetchContent，**首次 gradle 构建需要网络**；后续如果要严格离线构建，把它们 vendor 进 `core/third_party/`（同 sqlite/taglib/curl 的待遇）即可，`core/CMakeLists.txt` 已经预留了这条路。
 > - 这一步**没在本机验证过**（机器上没有 Android SDK/NDK），语法按 AGP 的 Groovy DSL 标准写法落的；第一次真跑 `flutter build apk` 时若有小毛病，改的是构建脚本的边角，不动架构。
+>
+> **M8 更新（2026-11-30，以此为准，上一段的 Groovy / CURL=OFF / 未验证都已过时）**：
+>
+> - Flutter 升到 3.50.1 后整个 `app/android/` 按新模板重新生成，现在是 **`build.gradle.kts`**（Kotlin DSL）；namespace / applicationId 的规矩照旧。
+> - `externalNativeBuild.cmake.path` 指向**仓库根**的 `CMakeLists.txt`（`../../../CMakeLists.txt`）——`core/` 没有自己的 `project()`，不能单独当入口；`cmake.version = "3.31.6"`（根 CMakeLists 要 3.24+，SDK 缺省的 3.22.1 不够）。
+> - cmake `arguments`：`-DYINXIA_BUILD_TESTS=OFF`、`-DYINXIA_BUILD_CLI=OFF`、**`-DYINXIA_WITH_CURL=ON`**（TLS 后端定为 vendored Mbed TLS，见 §18.9）。三个都要**显式写**：gradle 的 CMake 缓存在 `app/android/app/.cxx/<Debug|Release>/<hash>/<abi>/CMakeCache.txt`，删掉参数不会让缓存里的旧值消失（踩过：去掉 `CURL=OFF` 后 curl 仍是关的）。
+> - `ndk.abiFilters` = `arm64-v8a` / `armeabi-v7a` / `x86_64`，但 `flutter build apk --split-per-abi` 时（项目属性 `split-per-abi`）不设——AGP 不许它和 `splits.abi` 同时出现。
+> - `minSdk` / `targetSdk` / `ndkVersion` 都跟 `flutter.*` 走（本机 NDK 28.2.13676358），媒体那套没要求更高。
+> - **本机工具链全放 D 盘**（C 盘空间紧）：SDK `D:\Android\Sdk`、`GRADLE_USER_HOME=D:\Android\gradle-home`、`PUB_CACHE=D:\Android\pub-cache`、`ANDROID_USER_HOME=D:\Android\.android`、`JAVA_HOME` 用 Android Studio 自带的 jbr。Git Bash 下还要 `MSYS_NO_PATHCONV=1`，否则 adb 的 `/sdcard/...` 参数会被改写成 Windows 路径。
+> - 一次 Dart-only 的增量 `flutter build apk --debug` 约 20–60 秒；动了 C++ 要重编三个 ABI 的核心，约 8 分钟（调试时加 `--target-platform android-x64` 只给模拟器编）。
+> - release 签名见 §18.10。
 
 ### 18.6 权限清单
 
 `AndroidManifest.xml` 需要 `READ_MEDIA_AUDIO`（现代 Android），以及一条 `maxSdkVersion` 封顶的 `READ_EXTERNAL_STORAGE` 作为旧系统的后备权限；`maxSdkVersion` 的具体数值随目标 SDK 核实。
 
-### 18.7 待确认标注
+> 落地（M8，`app/android/app/src/main/AndroidManifest.xml`）：
+>
+> | 权限 / 属性 | 为什么 |
+> |---|---|
+> | `READ_MEDIA_AUDIO` | 13+ 按路径读音频文件（§18.8）。运行时申请，`requestAudioPermission` |
+> | `READ_EXTERNAL_STORAGE`，`maxSdkVersion="32"` | 12 及以下的同一件事；封顶 32 免得新系统上多一条用不到的权限 |
+> | `android:requestLegacyExternalStorage="true"` | Android 10 没有它按路径读共享存储会被分区存储拦下；11+ 被忽略 |
+> | `INTERNET` | 下载 / 在线曲源 / 试听。debug 模板自动加，release 不写就断网 |
+> | `ACCESS_NETWORK_STATE` | 仅 Wi-Fi 下载判计费网络（§18.9），普通权限不弹框 |
+> | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 后台播放的前台服务（§18.7）；14+ 要按类型声明，服务上写 `foregroundServiceType="mediaPlayback"` |
+>
+> 不申请 `POST_NOTIFICATIONS`：媒体会话的播放通知不受 13+ 的通知权限管。
 
-本节是默认实现策略（标注同 §13.1 的风格）：SAF/MediaStore 在不同 Android 版本上的精确行为、`minSdkVersion` 的具体数值，都需要在真正开发到这一步时用目标设备实测核实；但 `IFileAccessor` 抽象 + `scanManifest` 这条架构主线不受这些细节变化影响，可以先按此建骨架。
+### 18.7 后台播放与系统媒体控制（M8 落地）
+
+原先这里是「待确认标注」；那段立场（具体行为以实测为准）已被 §18.8 的实现取代，本节改记后台播放。
+
+- **原生两件**：`MediaBridge.kt`（`MediaSession` + 通知 + 音频焦点）和 `PlaybackService.kt`（前台服务，本身不出声，只负责播放时把进程钉在前台；同进程直接持有实例，不走 `startService`——App 在后台时 `startService` 会被拦）。
+- **通道复用 Windows SMTC 那条 `yinxia/desktop` 的媒体一半**（协议见 `lib/platform/desktop_host.dart`）：Dart → 原生 `media {status,title,artist,album,coverPath,canPrevious,canNext,positionMs,durationMs}`；原生 → Dart `mediaButton play/pause/stop/next/previous`、`mediaSeek ms`。`DesktopHost` 在 Android 上 `supported=false`（没托盘）、`mediaSupported=true`，托盘方法不发。Dart 侧 `media_controls.dart` 和 Windows 共用。
+- **行为**：播放中前台服务 + 通知（锁屏卡片、进度条可拖）；暂停退出前台但通知留着，点 ▶ 接着播；`closed` 撤通知停服务。首次真正开始播放前不发通知（启动恢复的上次会话是 paused，冒通知只会让人困惑）。
+- **音频焦点**：别的 App 抢焦点（来电、视频）暂停；临时失去（来电等 LOSS_TRANSIENT）回来自动续播，可压低音量的（导航播报）交给系统自己 duck；拔耳机（`BECOMING_NOISY`）暂停。耳机线控 / 蓝牙按键经 `MediaSession` 进来。
+- **返回键 = 退到后台**：`app_shell.dart` 在 Android 上包一层 `PopScope(canPop:false)`，根页面按返回调 `moveTaskToBack`（`MediaBridge` 里 `activity.moveTaskToBack(true)`），Activity 不销毁、不停播；再点图标回到同一个任务。**从最近任务里划掉 = 杀进程**，播放随之停止——这是有意的：那是用户「我要关掉它」的唯一明确手势。
+- **日志导出**：手机上没有「打开文件夹」，设置页「导出日志…」把日志和崩溃记录复制到 `<filesDir>/log-export/` 后经 `FileProvider` 交给系统分享面板（`StorageBridge.shareFiles`，目录外的路径拒绝）。
+
+### 18.8 选音乐目录：SAF 选 + 还原真实路径（M8 落地）
+
+- 设置页「添加音乐文件夹」在 Android 上走 `AndroidStorage.pickMusicFolder()`（`lib/platform/android_storage.dart`，通道 `yinxia/storage`，原生 `StorageBridge.kt`）：先 `requestAudioPermission`，拒绝就提示去系统设置开「音乐和音频」权限，不弹选择器；有权限再 `ACTION_OPEN_DOCUMENT_TREE`。
+- 原生把树 URI 还原成真实路径：`primary:Music/xx` → `/storage/emulated/0/Music/xx`；`XXXX-XXXX:...`（SD 卡卷 ID）→ `/storage/XXXX-XXXX/...`。还原不出来（U 盘 / 云盘 / 其他 DocumentsProvider）返回 `path=null`，Dart 提示「暂只支持本机存储和 SD 卡」。
+- 拿到路径后和桌面完全同一条：`library.addRoot` → 核心 walker 扫描 → TagLib 读标签 → mpv 按路径播放。不持久化 URI 权限（不需要，读文件靠的是媒体权限，不是 URI 授权）。
+- 下载目录在 Android 上是 App 私有目录 `<applicationSupport>/Music`（`main.dart` 的 `defaultDownloadDir`），不需要任何存储权限；下载完自动入库（下载目录本来就是库根之一）。
+
+### 18.9 下载：libcurl + Mbed TLS，系统 CA，仅 Wi-Fi（M8 落地）
+
+- **TLS 后端**：NDK 里没有 App 能链的 TLS 库（系统 BoringSSL 不对 App 公开），于是 vendor **Mbed TLS 3.6 LTS**（`core/third_party/mbedtls/`，只留 `include/` 和 `library/`，版本见 `MBEDTLS_VERSION.txt`）。`core/CMakeLists.txt` 的 `elseif(ANDROID)` 分支自己 `add_library(yx_mbedtls STATIC library/*.c)`，不走它上游那套 CMake（要 framework 子模块和 Python）；用户配置 `yx_mbedtls_config.h` 只开线程支持（`MBEDTLS_THREADING_C` + `PTHREAD`），以 PUBLIC 宏 `MBEDTLS_USER_CONFIG_FILE` 让 curl 看到同一份结构体布局。curl 侧 `CURL_USE_MBEDTLS=ON`，`MBEDTLS_INCLUDE_DIR` / `MBEDTLS_LIBRARY` / `MBEDX509_LIBRARY` / `MBEDCRYPTO_LIBRARY` 预填（库名直接写 target 名 `yx_mbedtls`），`HAVE_MBEDTLS_DES_CRYPT_ECB=0`（它的 try_compile 拿不到项目内 target；我们也不要 NTLM）。
+- **坑**：**不要**设 `CURL_CA_BUNDLE` / `CURL_CA_PATH`（哪怕设成 `none`）——在我们给 curl 打开的 CMP0126 NEW 下，普通变量会挺过 curl 的 `unset(CACHE)`，`none` 被当成文件名编进去，运行时报「mbedTLS: error reading CA cert file none」。交叉编译时 curl 本来就不探测，留空即可。
+- **证书**：运行时在 `core/src/download/http_client.cpp` 里按 `CURLOPT_CAPATH` 指到系统 CA 目录：优先 `/apex/com.android.conscrypt/cacerts`（14+ 可经 Mainline 更新），没有再 `/system/etc/security/cacerts`；结果缓存一次。证书校验（`VERIFYPEER` / `VERIFYHOST`）保持 curl 默认的开启，从不关闭。用户自装的 CA（`/data/misc/user/0/cacerts-added`）不信任——和 Android 7+ 对普通 App 的默认策略一致。
+- **验证**：模拟器上经核心下了一首 Jamendo 曲目（8.9 MB / 7.6 s），Dart 侧的 Jamendo API 本来就走 Dart HTTP（系统证书），不经核心。
+- **仅 Wi-Fi 下载**：config `download.wifiOnly`（缺省 `true`，§8.2），设置页只在手机上出「下载 → 仅在 Wi-Fi 下下载」开关。发现页点下载时若开着且 `StorageBridge.isMeteredNetwork`（`ConnectivityManager.isActiveNetworkMetered`）为真：不入队，SnackBar「正在用移动数据，已设为仅 Wi-Fi 下载」+ 动作「仍要下载」（只放行这一次，不改设置）。原生没接 / 出错一律当不计费（不挡下载）；桌面恒为不计费。判的是「计费」而不是「是不是 Wi-Fi」：手机热点通常也被系统标成计费，正好一起拦。**已在队列里的任务不受影响**——只在入队时把关，切到移动数据后正在下的不会被暂停（P2 再说）。
+
+### 18.10 release 签名与 CI 出包（M8 落地）
+
+- **签名**（`build.gradle.kts`）：密钥不入库，两条来路先到先用——`app/android/key.properties`（`storeFile` 相对 `app/android/`、`storePassword`、`keyAlias`、`keyPassword`；`.gitignore` 已挡 `key.properties` / `*.jks` / `*.keystore`），或环境变量 `YINXIA_KEYSTORE` / `YINXIA_KEYSTORE_PASSWORD` / `YINXIA_KEY_ALIAS` / `YINXIA_KEY_PASSWORD`。都没有就退回 debug 签名：照样出包能装，只是不能覆盖装正式签名的版本。读 `key.properties` 的代码放在脚本顶层——写在 `android {}` 里 `java.util` 会被解析成 java 扩展而编不过。
+- **生成正式 keystore**（一次性，**丢了就再也发不了能覆盖安装的更新**，自己备份好）：`keytool -genkeypair -keystore yinxia-release.jks -alias yinxia -keyalg RSA -keysize 4096 -validity 36500`。
+- **CI**（`.github/workflows/android.yml`，ubuntu-24.04）：JDK 17 → sdkmanager 装 `cmake;3.31.6` 和 NDK → Flutter 3.50.1 → `flutter build apk --release --split-per-abi` → 检查三个 APK 都带 `lib/<abi>/libyinxia_core.so`，且 arm64 的核心库里有 `mbedTLS` 字样（curl 真接上了 TLS）→ 改名 `yinxia-<版本>-android-<abi>.apk` 上传 Artifacts；推 `v*` 标签时一并挂到 GitHub Release（和 Windows 的同一个 Release）。签名 secrets：`YINXIA_KEYSTORE_BASE64`（`base64 -w0 yinxia-release.jks`）+ 上面三个密码/别名；没配（fork / PR）就是 debug 签名。Dart / C++ 用例只在 Windows workflow 里跑，这里只管能编、能出包。
+
+### 18.11 进度与待验收（2026-11-30）
+
+已在模拟器（API 37，x86_64）上验过：首个 APK 启动、选目录扫描播放、竖屏布局、后台播放 / 通知卡片 / 返回键退后台、日志分享、HTTPS 下载、仅 Wi-Fi 开关。**留给真机验收**（作者手上的手机）：
+
+1. 选「内部存储/Music」和 SD 卡目录各一次，扫描出歌、能播、封面正常。
+2. 锁屏后连续播放 30 分钟不被杀；锁屏卡片和通知的 上一首/播放/下一首/拖进度都生效。
+3. 有线耳机线控、蓝牙耳机按键；拔耳机暂停；来电暂停、挂断后自动续播（来电是临时失焦 LOSS_TRANSIENT）；另一个音乐 App 开播则暂停且不再自动续播（永久失焦 LOSS）；导航播报时系统自己压低音量。
+4. 关 Wi-Fi 用移动数据点下载：被拦、「仍要下载」能下；开 Wi-Fi 直接下；下完出现在曲库。
+5. 返回键退后台不停播；从最近任务划掉后播放停止、通知消失。
+6. 设置 → 导出日志，分享到微信/邮件能收到文件。
+
+已知不做（M8 范围外）：U 盘 / 云盘目录；下载中途切到移动数据不暂停；Android 端转码（FR-3.11 本来就只在 PC）；iOS。
