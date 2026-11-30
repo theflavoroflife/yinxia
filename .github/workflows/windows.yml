@@ -24,7 +24,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 安装 MinGW 工具链（MSYS2 UCRT64）
         id: msys2
@@ -83,7 +83,7 @@ jobs:
         run: flutter build windows --release
 
       - name: 上传 Release 包
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: yinxia-windows-x64
           path: app/build/windows/x64/runner/Release/
@@ -139,7 +139,7 @@ jobs:
           if (Test-Path $exe) { throw '卸载后 yinxia.exe 还在' }
 
       - name: 上传安装包
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: yinxia-windows-installer
           path: app/build/installer/*.exe

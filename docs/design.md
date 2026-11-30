@@ -1159,6 +1159,12 @@ flutter build windows --release
 > - CI 里还有一遍**静默安装冒烟**：`/VERYSILENT` 装到 runner 的
 >   `%LOCALAPPDATA%`，断言 exe 落位、启动后进程活着、`%APPDATA%\Yinxia\yinxia.log`
 >   写出，再静默卸载断言 exe 没了。没用界面点击，runner 上也没别的实例干扰。
+> - 中文语言文件入库（`app/installer/languages/ChineseSimplified.isl`，取自
+>   jrsoftware/issrc，见同目录 README）：Inno 的静默安装只装编译器本体、
+>   **不带** `Languages\*.isl`，引用 `compiler:Languages\...` 在这类机器上直接
+>   编译失败——2026-11-30 第一次跑 CI 安装包就栽在这（`couldn't open include
+>   file`）。顺带把 `actions/checkout` 升到 v5、`upload-artifact` 升到 v5，
+>   消掉 runner 的 Node 20 弃用提示（那只是提示，不是失败原因）。
 > - 应用图标：`app/tool/gen_icon.dart`（纯 Dart，`dart run tool/gen_icon.dart`）
 >   画绿色圆角方块 + 白均衡器条，8×8 超采样、预乘 alpha，一次生成
 >   `windows/runner/resources/app_icon.ico`（16/20/24/32/40/48/64/256，≤48 走

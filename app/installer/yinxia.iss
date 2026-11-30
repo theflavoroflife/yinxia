@@ -69,8 +69,10 @@ OutputDir=..\build\installer
 OutputBaseFilename={#AppNameLatin}-{#AppVersion}-setup
 
 [Languages]
-; 跟随系统 UI 语言自动选；中文包是 Inno 自带的 Languages\ChineseSimplified.isl。
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; 中文包入库（languages\ 下，来源见那个目录的 README）：Inno 的静默安装 /
+; choco 包只装编译器本体，不带 Languages\*.isl——CI runner 上就是缺这个文件
+; 才编译失败，别指望 compiler:Languages\ 里有。
+Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
