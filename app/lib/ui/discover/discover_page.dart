@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +20,7 @@ import '../../features/discover/data/music_source.dart';
 import '../../features/discover/providers.dart';
 import '../../features/downloads/providers.dart';
 import '../../playback/player_providers.dart';
+import '../common/search_focus.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -63,12 +65,23 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: TextField(
-            controller: _search,
-            onChanged: _onSearchChanged,
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search, size: 20),
-              hintText: '搜索开放曲库（Jamendo）',
+          // Esc 清空 + 壳的 Ctrl+F 聚焦（ui/common/search_focus.dart），
+          // 同歌曲页的搜索框。
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () {
+                _search.clear();
+                _onSearchChanged('');
+              },
+            },
+            child: TextField(
+              controller: _search,
+              focusNode: ref.watch(searchFocusProvider),
+              onChanged: _onSearchChanged,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search, size: 20),
+                hintText: '搜索开放曲库（Jamendo）',
+              ),
             ),
           ),
         ),

@@ -19,6 +19,7 @@ import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
 import '../../../features/settings/diagnostics.dart';
 import '../../../features/settings/providers.dart';
+import '../common/actions.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -54,7 +55,9 @@ class SettingsPage extends ConsumerWidget {
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: OutlinedButton.icon(
-                          onPressed: () => _addRoot(context, ref),
+                          // 加目录 + 开扫 + 错误 SnackBar：设置页和壳的
+                          // Ctrl+O（§7.5）共用一套（ui/common/actions.dart）。
+                          onPressed: () => addMusicFolder(context, ref),
                           icon: const Icon(Icons.create_new_folder_outlined),
                           label: const Text('添加音乐文件夹'),
                         ),
@@ -102,21 +105,6 @@ class SettingsPage extends ConsumerWidget {
         const _AboutCard(),
       ],
     );
-  }
-
-  Future<void> _addRoot(BuildContext context, WidgetRef ref) async {
-    final repo = ref.read(libraryRepositoryProvider);
-    final path = await getDirectoryPath(confirmButtonText: '加入音乐库');
-    if (path == null) return;
-    try {
-      await repo.addRoot(path);
-      await repo.startScan();
-    } on Object catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('加不进来：$e')));
-      }
-    }
   }
 }
 

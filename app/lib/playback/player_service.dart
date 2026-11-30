@@ -171,6 +171,14 @@ class PlayerService extends ChangeNotifier {
     await _backend.setVolume(_volume * _volume);
   }
 
+  /// Ctrl+Q（§7.5）退出前调用：断点/lastSession 落盘 + 后端关干净，
+  /// 都 await 完了才轮到 exit(0) 杀进程。dispose() 里那套是 unawaited
+  /// 的——fire-and-forget 赌不过 exit。
+  Future<void> shutdown() async {
+    await _saveNow();
+    await _backend.dispose();
+  }
+
   void setMode(PlayMode value) {
     if (value == _queue.mode) return;
     _queue.mode = value; // 切模式不打断当前曲（playback_queue 的注释）。

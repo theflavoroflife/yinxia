@@ -11,12 +11,16 @@
 // 播放栏的 SnackBar 提示（「无法播放 X，已跳到下一首」）在这层订阅
 // service.notices：壳是唯一常驻的 widget，提示不会跟着分区切换丢。
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../config/providers.dart';
 import '../playback/player_providers.dart';
+import 'common/actions.dart';
+import 'common/search_focus.dart';
 import 'common/views.dart';
 import 'discover/discover_page.dart';
 import 'downloads/downloads_page.dart';
@@ -120,10 +124,9 @@ class _AppShellState extends ConsumerState<AppShell> {
         if (wide) const PlayerBar(),
       ],
     );
-    final withShortcuts = _withShortcuts(body);
 
     if (wide) {
-      return Scaffold(
+      return _withShortcuts(Scaffold(
         body: Row(
           children: [
             NavigationRail(
@@ -202,21 +205,21 @@ class _AppShellState extends ConsumerState<AppShell> {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: withShortcuts),
+            Expanded(child: body),
           ],
         ),
-      );
+      ));
     }
 
     // 移动端（<900px，§7.1）：底部 4 Tab，内容见 _mobileBody()。
-    return Scaffold(
-      // 窄屏（§7.1）：播放栏（MiniPlayer）压在底部 Tab 上面。
-      body: withShortcuts,
+    // 窄屏（§7.1）：播放栏（MiniPlayer）压在底部 Tab 上面。
+    return _withShortcuts(Scaffold(
+      body: body,
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [const PlayerBar(), _mobileNavBar()],
       ),
-    );
+    ));
   }
 
   /// 窄屏内容区（§7.1 四 Tab）。和宽屏的 `_section` 各持各的状态：
@@ -313,9 +316,17 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  /// 桌面快捷键（§6.3）：空格播放/暂停，Ctrl+←/→ 上一首/下一首。焦点
-  /// 在输入框里时按键先被输入框吃掉，不会误触；autofocus 让空壳一打开
-  /// 就有焦点（否则要先用鼠标点一下界面）。
+  /// 桌面快捷键（§7.5）：空格播放/暂停、←/→ 快进快退 5 秒、↑/↓ 音量
+  /// ±5%、Ctrl+←/→ 上下首、Ctrl+F 聚焦搜索、Ctrl+O 加音乐目录、
+  /// Ctrl+Q 退出。焦点在输入框里时方向键/Ctrl+F 先被输入框吃掉，不会
+  /// 误触；autofocus 让空壳一打开就有焦点（否则要先用鼠标点一下界面）。
+  /// 包的是整个 Scaffold 而不是只有 body：点过导航栏/Tab 之后焦点落在
+  /// 那上面，键盘事件从焦点节点往上冒，只包 body 的话冒不到这层——
+  /// 用户点了一下「专辑」再按空格就没反应了，这种半残比没有更糟。
+  /// Ctrl+T（转换格式）不在壳层：它的三个入口都带文件上下文（行菜单/
+  /// 专辑/文件夹），全局按键没有可转换对象。Esc 也不在壳层：弹层
+  /// （对话框/抽屉）自带 Esc 关闭；搜索清空绑在各页的搜索框上（焦点
+  /// 在框里时才会清，见 songs_page/discover_page）。
   Widget _withShortcuts(Widget child) {
     return CallbackShortcuts(
       bindings: {
@@ -325,9 +336,84 @@ class _AppShellState extends ConsumerState<AppShell> {
             () => ref.read(playerServiceProvider).next(),
         const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true):
             () => ref.read(playerServiceProvider).previous(),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _seekBy(5000),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _seekBy(-5000),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+            _nudgeVolume(0.05),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+            _nudgeVolume(-0.05),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _focusSearch,
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+            () => addMusicFolder(context, ref),
+        const SingleActivator(LogicalKeyboardKey.keyQ, control: true): _quit,
       },
       child: Focus(autofocus: true, child: child),
     );
+  }
+
+  /// ←/→（§7.5）：±5 秒。没在播（duration 未知）不动。
+  Future<void> _seekBy(int deltaMs) async {
+    final service = ref.read(playerServiceProvider);
+    final duration = service.durationMs;
+    if (duration <= 0) return;
+    final target = (service.positionMs + deltaMs).clamp(0, duration);
+    await service.seek(target);
+  }
+
+  /// ↑/↓（§7.5）：音量 ±5%（线性）。顺手写进 config（§8.2）——和播放栏
+  /// 拖音量同一待遇；save 是同步小写，连按也不卡。
+  Future<void> _nudgeVolume(double delta) async {
+    final service = ref.read(playerServiceProvider);
+    final volume = (service.volume + delta).clamp(0.0, 1.0);
+    await service.setVolume(volume);
+    final config = ref.read(appConfigProvider);
+    config.volume = volume;
+    await config.save();
+  }
+
+  /// Ctrl+F（§7.5）：聚焦当前分区的搜索框（歌曲/发现）。当前分区没有
+  /// 搜索框时切到歌曲页再聚焦——Ctrl+F 的语义是「开始搜」，不是「原地
+  /// 举手」。
+  ///
+  /// 「搜索框在不在场」不能用 node.context 判断：FocusAttachment.detach
+  /// 不清 _context（focus_manager.dart 只在 attach 里赋值），切走页面后
+  /// 它还是上一页的僵尸 context。分区自己是唯一可靠的真值。
+  void _focusSearch() {
+    if (!_hasSearch()) {
+      setState(() {
+        if (MediaQuery.of(context).size.width >= 900) {
+          _section = YxSection.songs;
+        } else {
+          _mobileTab = 1;
+          _librarySub = YxSection.songs;
+        }
+      });
+    }
+    // setState 这一帧结束后 node 才挂到新的页上，下一帧再要焦点。
+    final node = ref.read(searchFocusProvider);
+    WidgetsBinding.instance.addPostFrameCallback((_) => node.requestFocus());
+  }
+
+  /// 当前分区有没有搜索框（Ctrl+F 判断用）：歌曲/发现有，别处没有。
+  bool _hasSearch() {
+    final wide = MediaQuery.of(context).size.width >= 900;
+    final section = wide
+        ? _section
+        : switch (_mobileTab) {
+            0 => YxSection.discover, // 发现 Tab
+            1 => _librarySub, // 音乐库 Tab 的子分区
+            _ => YxSection.playlists, // 播放列表/我的：没有
+          };
+    return section == YxSection.songs || section == YxSection.discover;
+  }
+
+  /// Ctrl+Q（§7.5）：断点/lastSession 落盘（§6.3 退出即写）再退进程。
+  Future<void> _quit() async {
+    await ref.read(playerServiceProvider).shutdown();
+    exit(0);
   }
 
   /// 导航索引 → 分区。rail 的条目和枚举一一对应（含 M5 的发现/下载），

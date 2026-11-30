@@ -6,7 +6,7 @@
 // 直接弹系统目录选择框，加完立刻开扫描（进度在侧边栏底部）。
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +16,8 @@ import '../../../features/playlist/providers.dart';
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
 import '../../../playback/player_providers.dart';
+import '../common/actions.dart';
+import '../common/search_focus.dart';
 import '../common/views.dart';
 import '../playlist/add_to_playlist_dialog.dart';
 import '../theme/theme.dart';
@@ -59,7 +61,11 @@ class _SongsPageState extends ConsumerState<SongsPage> {
 
     return Column(
       children: [
-        _SearchBar(controller: _search, onChanged: _onSearchChanged),
+        _SearchBar(
+          controller: _search,
+          focusNode: ref.watch(searchFocusProvider),
+          onChanged: _onSearchChanged,
+        ),
         _TableHeader(sort: query.sort),
         if (query.error != null)
           Expanded(
@@ -81,10 +87,17 @@ class _SongsPageState extends ConsumerState<SongsPage> {
 }
 
 class _SearchBar extends StatelessWidget {
-  const _SearchBar({required this.controller, required this.onChanged});
+  const _SearchBar({
+    required this.controller,
+    required this.focusNode,
+    required this.onChanged,
+  });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
+
+  /// 壳的 Ctrl+F 聚焦用（ui/common/search_focus.dart）。
+  final FocusNode focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -93,14 +106,25 @@ class _SearchBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: TextField(
-              controller: controller,
-              onChanged: onChanged,
-              // 核心的 LIKE 不转义 % 和 _（LibraryFilter 注释），搜索框
-              // 这里也不拦：把它们当通配符用本来就是合理的搜索姿势。
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search, size: 20),
-                hintText: '搜索标题 / 艺术家 / 专辑',
+            // Esc（§7.5）清空搜索：只绑在框上——焦点在搜索框里时按键
+            // 最先到达这里，弹层不受影响（弹层自己关，够不到这层）。
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): () {
+                  controller.clear();
+                  onChanged('');
+                },
+              },
+              child: TextField(
+                controller: controller,
+                focusNode: focusNode,
+                onChanged: onChanged,
+                // 核心的 LIKE 不转义 % 和 _（LibraryFilter 注释），搜索框
+                // 这里也不拦：把它们当通配符用本来就是合理的搜索姿势。
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search, size: 20),
+                  hintText: '搜索标题 / 艺术家 / 专辑',
+                ),
               ),
             ),
           ),
@@ -399,24 +423,6 @@ class _RowMenu extends ConsumerWidget {
 class _AddFirstFolderView extends ConsumerWidget {
   const _AddFirstFolderView();
 
-  Future<void> _addFolder(BuildContext context, WidgetRef ref) async {
-    final repo = ref.read(libraryRepositoryProvider);
-    final path = await getDirectoryPath(
-      confirmButtonText: '加入音乐库',
-    );
-    if (path == null) return; // 用户取消了。
-    try {
-      await repo.addRoot(path);
-      await repo.startScan();
-      // 状态不用手动刷：scan.done → library.changed → 各 provider 自动失效。
-    } on Object catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('加不进来：$e')));
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -436,7 +442,10 @@ class _AddFirstFolderView extends ConsumerWidget {
           ),
           const SizedBox(height: 24),
           FilledButton.icon(
-            onPressed: () => _addFolder(context, ref),
+            // 加目录 + 开扫 + 错误 SnackBar：这里、设置页、壳的 Ctrl+O
+            // （§7.5）共用一套（ui/common/actions.dart）。状态不用手动刷：
+            // scan.done → library.changed → 各 provider 自动失效。
+            onPressed: () => addMusicFolder(context, ref),
             icon: const Icon(Icons.create_new_folder_outlined),
             label: const Text('添加音乐文件夹'),
           ),

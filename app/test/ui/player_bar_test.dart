@@ -4,6 +4,7 @@
 //
 // 假后端的事件是纯 Dart 流（微任务投递），tester.pump 就能收到——
 // §15.7 陷阱 3 只发生在 NativeCallable 的原生端口事件上，这里没有。
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -151,8 +152,11 @@ void main() {
     expect(find.text('a'), findsNWidgets(2));
     expect(find.text('歌词（后续版本）'), findsOneWidget);
 
-    // 返回后回到播放栏。路由退场动画要泵完路由才从树里摘掉。
-    await tester.pageBack();
+    // Esc（§7.5 关弹层）返回后回到播放栏。路由退场动画要泵完路由才从
+    // 树里摘掉。刚 push 完页面里没人点过任何东西，焦点在路由自己的
+    // FocusScope 上——正好验证 Esc 不依赖先点进 body（焦点不进来
+    // 事件到不了页面里的 CallbackShortcuts，那就等于没有）。
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),

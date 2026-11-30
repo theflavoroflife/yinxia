@@ -3,6 +3,7 @@
 // 这一页盖在上面补全屏体验。桌面也能进（点栏上封面），布局自适应。
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,8 +31,20 @@ class PlayerPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('正在播放')),
-      body: SafeArea(
-        child: SingleChildScrollView(
+      // Esc（§7.5 关弹层）：整页也是一层「弹层」，Esc 等价返回键。
+      // 面里要有个 autofocus 的焦点节点——刚 push 完时焦点在路由自己的
+      // FocusScope 上（在 body 之上），没有这个节点的话 Esc 事件从 scope
+      // 往上冒，永远到不了 body 里的 CallbackShortcuts（和壳层「包整个
+      // Scaffold」那条同病：事件只从焦点节点向上走）。
+      body: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape):
+              () => Navigator.maybeOf(context)?.pop(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: SafeArea(
+            child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
           child: Column(
             children: [
@@ -118,6 +131,8 @@ class PlayerPage extends ConsumerWidget {
                     ?.copyWith(color: YxColors.textSecondary),
               ),
             ],
+          ),
+            ),
           ),
         ),
       ),
