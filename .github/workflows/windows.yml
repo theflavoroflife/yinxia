@@ -89,7 +89,7 @@ jobs:
         run: flutter build windows --release
 
       - name: 上传 Release 包
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: yinxia-windows-x64
           path: app/build/windows/x64/runner/Release/
@@ -172,7 +172,7 @@ jobs:
           if (Test-Path $exe) { throw '卸载后 yinxia.exe 还在' }
 
       - name: 上传安装包
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: yinxia-windows-installer
           path: app/build/installer/*.exe
@@ -186,8 +186,8 @@ jobs:
 
       - name: 发布 GitHub Release（仅 tag）
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             yinxia-windows-x64-${{ github.ref_name }}.zip
-            app/build/installer/yinxia-${{ steps.version.outputs.app }}-setup.exe
+            app/build/installer/*-setup.exe

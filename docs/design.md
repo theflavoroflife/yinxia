@@ -1185,8 +1185,12 @@ flutter build windows --release
 >   jrsoftware/issrc，见同目录 README）：Inno 的静默安装只装编译器本体、
 >   **不带** `Languages\*.isl`，引用 `compiler:Languages\...` 在这类机器上直接
 >   编译失败——2026-11-30 第一次跑 CI 安装包就栽在这（`couldn't open include
->   file`）。顺带把 `actions/checkout` 升到 v5、`upload-artifact` 升到 v5，
->   消掉 runner 的 Node 20 弃用提示（那只是提示，不是失败原因）。
+>   file`）。顺带把各 action 升到 Node 24 运行时的版本，消掉 runner 的 Node 20
+>   弃用提示（那只是提示，不是失败原因）：`checkout@v5`、`upload-artifact@v6`
+>   （v5 仍是 node20）、`action-gh-release@v3`；`setup-msys2@v2` 已是 node24，
+>   `flutter-action@v2` 是 composite 不涉及。Release 的 `files:` 用
+>   `app/build/installer/*-setup.exe` 通配——产物名是 `Yinxia-…`（大写 Y，
+>   来自 `AppNameLatin`），gh-release 的 glob 区分大小写，写死小写会悄悄漏传。
 > - 应用图标：`app/tool/gen_icon.dart`（纯 Dart，`dart run tool/gen_icon.dart`）
 >   画绿色圆角方块 + 白均衡器条，8×8 超采样、预乘 alpha，一次生成
 >   `windows/runner/resources/app_icon.ico`（16/20/24/32/40/48/64/256，≤48 走
