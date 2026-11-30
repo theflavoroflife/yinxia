@@ -14,6 +14,7 @@ import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/ui/discover/discover_page.dart';
 
 import '../core_test_util.dart';
+import '../fake_player.dart';
 
 /// 假源端：按序吐预设的响应。发现页一轮就是一两条请求，脚本够用。
 class FakeHttp implements SourceHttpClient {
@@ -99,14 +100,19 @@ Future<void> pumpPage(WidgetTester tester, MusicSourceOverride overrides) async 
 
 /// 每条用例要 override 的东西。曲源总是要换；核心只在下载那条里要。
 class MusicSourceOverride {
-  MusicSourceOverride(this.source, [this.core]);
+  /// [player] 缺省给一个普通假播放器——页面引用了 playerServiceProvider，
+  /// 不 override 会去构造真 media_kit Player（测试里起不来）。
+  MusicSourceOverride(this.source, [this.core, FakePlayer? player])
+      : player = player ?? FakePlayer();
 
   final JamendoSource source;
   final CoreFixture? core;
+  final FakePlayer player;
 
   List<Override> get all => [
         musicSourceProvider.overrideWithValue(source),
         if (core != null) coreClientProvider.overrideWithValue(core!.core),
+        ...player.overrides,
       ];
 }
 
@@ -124,8 +130,8 @@ void main() {
     // FR-2.2：许可必须展示（license_ccurl → 人话简称）。
     expect(find.textContaining('CC BY-NC-ND 4.0'), findsOneWidget);
     expect(find.textContaining('CC BY 3.0'), findsOneWidget);
-    // 试听是 M3 占位：按钮在、灰着。
-    expect(find.byTooltip('试听（播放功能就位后开放）'), findsNWidgets(2));
+    // 试听按钮已接 playStream（M3）。
+    expect(find.byTooltip('试听'), findsNWidgets(2));
     // §13.2：不可下载的置灰并说明仅可试听。
     expect(find.byTooltip('该曲目不提供下载，仅可试听'), findsOneWidget);
     // 可下载的那条用实心图标。
@@ -155,6 +161,22 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.text('Sunset Drive'), findsOneWidget);
     expect(find.text('Nightfall Beat'), findsNothing);
+  });
+
+  testWidgets('点试听：流地址交给播放器（playStream）', (tester) async {
+    final http = FakeHttp([
+      SourceHttpResponse(
+          status: 200,
+          body: jamendoBody(results: tracks(downloadableTrack))),
+    ]);
+    final player = FakePlayer();
+    await pumpPage(tester, MusicSourceOverride(makeSource(http), null, player));
+
+    await tester.tap(find.byTooltip('试听').first);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    // playStream 不走队列/历史，只把流地址交给后端（§6.4）。
+    expect(player.backend.opened, ['https://audio.example/stream/12345.mp3']);
   });
 
   testWidgets('风格标签切换走 browse，搜索框跟着清', (tester) async {

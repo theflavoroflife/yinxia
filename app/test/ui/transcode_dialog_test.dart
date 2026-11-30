@@ -13,6 +13,7 @@ import 'package:yinxia/features/transcode/providers.dart';
 import 'package:yinxia/ui/app_shell.dart';
 
 import '../core_test_util.dart';
+import '../fake_player.dart';
 
 void main() {
   final fakeFfmpeg = fakeFfmpegPath;
@@ -45,6 +46,7 @@ void main() {
         overrides: [
           coreClientProvider.overrideWithValue(f.core),
           transcodeFfmpegPathProvider.overrideWithValue(fakeFfmpeg),
+          ...fakePlayerOverrides(),
         ],
         child: const MaterialApp(home: AppShell()),
       ));

@@ -1,0 +1,134 @@
+// §7.1 播放栏的 widget 用例：FakePlayer（假后端 PlayerService，见
+// fake_player.dart 的立场注）驱动，不需要真 DLL——状态机本身在
+// player_service_test 里已全测，这里测的是「栏把状态画对、把操作接对」。
+//
+// 假后端的事件是纯 Dart 流（微任务投递），tester.pump 就能收到——
+// §15.7 陷阱 3 只发生在 NativeCallable 的原生端口事件上，这里没有。
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:yinxia/playback/playback_queue.dart';
+import 'package:yinxia/playback/player_service.dart';
+import 'package:yinxia/ui/playback/player_bar.dart';
+
+import '../fake_player.dart';
+
+void main() {
+  /// 曲目都在库里（id → 路径），播放链能真正走通。
+  FakePlayer playablePlayer() =>
+      FakePlayer(paths: (id) => '/music/$id.mp3');
+
+  Future<void> pumpBar(WidgetTester tester, FakePlayer player) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: player.overrides,
+      // 800×600 的默认测试画布：窄屏形态（音量条藏起，走系统音量键）。
+      child: const MaterialApp(home: Scaffold(body: PlayerBar())),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  testWidgets('空状态：没在播的曲目，控制都不可点', (tester) async {
+    final player = FakePlayer();
+    await pumpBar(tester, player);
+
+    expect(find.text('没有在播的曲目'), findsOneWidget);
+    // material_ui 的 tooltip 结构让 byTooltip 拿不到 IconButton 本体，从
+    // 图标往上找。
+    Finder buttonOf(IconData icon) => find.ancestor(
+        of: find.byIcon(icon), matching: find.byType(IconButton));
+    for (final icon in [
+      Icons.skip_previous,
+      Icons.play_arrow,
+      Icons.skip_next,
+      Icons.queue_music,
+    ]) {
+      final button = tester.widget<IconButton>(buttonOf(icon));
+      expect(button.onPressed, isNull, reason: '$icon 该禁用');
+    }
+  });
+
+  testWidgets('播放中：图标切暂停，toggle 和下一首接得上', (tester) async {
+    final player = playablePlayer();
+    await pumpBar(tester, player);
+    await player.service.playQueue(['a', 'b']);
+    await tester.pump();
+
+    expect(find.byIcon(Icons.pause), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow), findsNothing);
+
+    await tester.tap(find.byTooltip('暂停'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(player.service.status, PlayerStatus.paused);
+    expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+
+    await tester.tap(find.byTooltip('播放'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(player.service.status, PlayerStatus.playing);
+
+    await tester.tap(find.byTooltip('下一首'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(player.service.currentId, 'b');
+    expect(player.backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+  });
+
+  testWidgets('模式按钮循环：顺序 → 列表循环 → 单曲 → 随机 → 顺序',
+      (tester) async {
+    final player = FakePlayer();
+    await pumpBar(tester, player);
+
+    expect(player.service.mode, PlayMode.sequential);
+    await tester.tap(find.byTooltip('顺序播放'));
+    await tester.pump();
+    expect(player.service.mode, PlayMode.repeatAll);
+    await tester.tap(find.byTooltip('列表循环'));
+    await tester.pump();
+    expect(player.service.mode, PlayMode.repeatOne);
+    await tester.tap(find.byTooltip('单曲循环'));
+    await tester.pump();
+    expect(player.service.mode, PlayMode.shuffle);
+    await tester.tap(find.byTooltip('随机播放'));
+    await tester.pump();
+    expect(player.service.mode, PlayMode.sequential);
+  });
+
+  testWidgets('进度和时长按 mm:ss 上屏', (tester) async {
+    final player = playablePlayer();
+    await pumpBar(tester, player);
+    await player.service.playQueue(['a']);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 时长来自 open 的回报（FakeAudioBackend 默认 200000 = 03:20）。
+    player.backend.tick(65000); // 01:05
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('01:05'), findsOneWidget);
+    expect(find.text('03:20'), findsOneWidget);
+  });
+
+  testWidgets('队列面板：列出队列，点行跳那首', (tester) async {
+    final player = playablePlayer();
+    await pumpBar(tester, player);
+    await player.service.playQueue(['a', 'b', 'c']);
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+
+    // 'a' 两处：播放栏标题（Track 查不到回退到 id）+ 队列行。
+    expect(find.text('a'), findsNWidgets(2));
+    expect(find.text('b'), findsOneWidget);
+    expect(find.text('c'), findsOneWidget);
+
+    await tester.tap(find.text('c'));
+    await tester.pumpAndSettle();
+    // 跳到 c：同一份 ids 重新 playQueue、startIndex=2。
+    expect(player.service.currentId, 'c');
+  });
+}

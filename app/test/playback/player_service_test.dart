@@ -1,0 +1,246 @@
+// §6.3 PlayerService 的状态机用例：全走假后端（audio_backend.dart 的
+// 立场注），纯 async，不需要真 DLL。每个用例验证的都是「事件进来 →
+// 状态/副作用出去」的反应链，这正是设计里点名要测的部分（§10.2 M3）。
+//
+// 注意 pumpEventQueue：流事件是异步投递的，驱动一个事件后要泵完微任务
+// 队列再断言（testWidgets 里对应 §15.7 陷阱 3 的 runAsync 套路，纯
+// async 用例里 pumpEventQueue 就够）。
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/playback/playback_queue.dart';
+import 'package:yinxia/playback/player_service.dart';
+
+import 'fake_audio_backend.dart';
+
+void main() {
+  late FakeAudioBackend backend;
+  late PlayerService service;
+
+  /// 三个持久化桩的记录（recordPlay 只关心 id；另外两个是 (id, ms)）。
+  late List<String> recordPlays;
+  late List<(String, int)> saved;
+  late List<(String, int)> sessions;
+  late List<String> notices;
+
+  /// 解析不到的 id（模拟「曲目刚被移出库」）。
+  final missing = <String>{};
+
+  setUp(() {
+    backend = FakeAudioBackend();
+    recordPlays = [];
+    saved = [];
+    sessions = [];
+    notices = [];
+    missing.clear();
+    service = PlayerService(
+      backend: backend,
+      recordPlay: (id) async => recordPlays.add(id),
+      savePosition: (id, ms) async => saved.add((id, ms)),
+      persistSession: (id, ms) async => sessions.add((id, ms)),
+      resolvePath: (id) async =>
+          missing.contains(id) ? null : '/music/$id.mp3',
+    );
+    service.notices.listen(notices.add);
+  });
+
+  Future<void> startPlaying(List<String> ids, {int startIndex = 0}) async {
+    await service.playQueue(ids, startIndex: startIndex);
+    await pumpEventQueue();
+  }
+
+  test('点行入队：→ playing，开始播才记历史', () async {
+    await service.playQueue(['a', 'b']);
+    expect(backend.opened, ['/music/a.mp3']);
+
+    // playing 事件在 await 链里就能送到（不用再泵）。
+    expect(service.status, PlayerStatus.playing);
+    expect(service.currentId, 'a');
+    expect(recordPlays, ['a']);
+    // open 即写 lastSession（切到哪首记哪首，§6.3）。
+    expect(sessions, contains(('a', 0)));
+  });
+
+  test('从指定行开始（startIndex）', () async {
+    await startPlaying(['a', 'b', 'c'], startIndex: 2);
+    expect(backend.opened, ['/music/c.mp3']);
+    expect(service.queueIds, ['a', 'b', 'c']);
+  });
+
+  test('toggle：暂停写断点，再按继续', () async {
+    backend.tick(3000);
+    await pumpEventQueue();
+    await startPlaying(['a']);
+    backend.tick(3000);
+    await pumpEventQueue();
+
+    await service.toggle(); // playing → pause（真后端回报 playing=false）。
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.paused);
+    expect(saved, contains(('a', 3000)));
+
+    await service.toggle();
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.playing);
+  });
+
+  test('上一首 3 秒规则：>3s 回本曲开头，≤3s 退一首', () async {
+    await startPlaying(['a', 'b'], startIndex: 1);
+
+    // 超过 3 秒：回本曲开头，不换曲。
+    backend.tick(4000);
+    await pumpEventQueue();
+    await service.previous();
+    expect(service.currentId, 'b');
+    expect(backend.seeks, contains(0));
+    expect(backend.opened, ['/music/b.mp3']); // 没有新 open。
+
+    // 3 秒以内：真退到上一首。
+    backend.tick(1000);
+    await pumpEventQueue();
+    await service.previous();
+    expect(service.currentId, 'a');
+    expect(backend.opened, ['/music/b.mp3', '/music/a.mp3']);
+  });
+
+  test('手动 next 穿透单曲循环；自然播完重播本曲', () async {
+    service.setMode(PlayMode.repeatOne);
+    await startPlaying(['a', 'b']);
+
+    // 自然播完（completed 事件）：重播本曲。
+    backend.complete();
+    await pumpEventQueue();
+    expect(service.currentId, 'a');
+    expect(backend.opened, ['/music/a.mp3', '/music/a.mp3']);
+    expect(service.status, PlayerStatus.playing);
+
+    // 手动 ⏭：单曲循环拦不住（§6.3 模式语义）。
+    await service.next();
+    await pumpEventQueue();
+    expect(service.currentId, 'b');
+  });
+
+  test('sequential 自然播完即停 → idle，进度清零', () async {
+    await startPlaying(['a']);
+    backend.tick(9000);
+    await pumpEventQueue();
+
+    backend.complete();
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.idle);
+    expect(service.positionMs, 0);
+    expect(service.durationMs, 0);
+    // 停下之前把断点落了（切歌即写，§6.3）。
+    expect(saved, contains(('a', 9000)));
+  });
+
+  test('进度每 5 秒落一次库', () async {
+    await startPlaying(['a']);
+
+    for (final ms in [1000, 2500, 4999]) {
+      backend.tick(ms);
+      await pumpEventQueue();
+    }
+    expect(saved.where((e) => e.$1 == 'a'), isEmpty);
+
+    backend.tick(5000);
+    await pumpEventQueue();
+    expect(saved.where((e) => e.$1 == 'a'), [('a', 5000)]);
+
+    backend.tick(7000); // 距上次 2s：不写。
+    await pumpEventQueue();
+    backend.tick(10000); // 距上次 5s：写。
+    await pumpEventQueue();
+    expect(
+      saved.where((e) => e.$1 == 'a'),
+      [('a', 5000), ('a', 10000)],
+    );
+  });
+
+  test('曲目不在库里（resolvePath → null）：通知 + 自动下一首', () async {
+    missing.add('a');
+    await startPlaying(['a', 'b']);
+    expect(backend.opened, ['/music/b.mp3']);
+    expect(service.currentId, 'b');
+    expect(notices, hasLength(1));
+    expect(notices.single, contains('无法播放 a'));
+  });
+
+  test('open 抛异常：同样跳下一首', () async {
+    backend.throwOnOpen = StateError('拉不开文件');
+    await startPlaying(['a', 'b']);
+    // 失败的那次尝试也在 opened 里——它真实发生过。
+    expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+    expect(notices.single, contains('拉不开文件'));
+  });
+
+  test('open 失败发在 errors 流上（media_kit 的形态）：照样跳', () async {
+    backend.errorOnOpen = 'no such file';
+    await startPlaying(['a', 'b']);
+    expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+    expect(notices.single, contains('no such file'));
+  });
+
+  test('连环失败跳到队列尽头，停在 error', () async {
+    missing.addAll(['a', 'b']);
+    await service.playQueue(['a', 'b']);
+    await pumpEventQueue();
+    expect(backend.opened, isEmpty);
+    expect(service.status, PlayerStatus.error);
+    expect(notices, hasLength(1));
+  });
+
+  test('播放中途解码错误：通知 + 自动下一首', () async {
+    await startPlaying(['a', 'b']);
+    backend.fail('decode error');
+    await pumpEventQueue();
+    expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+    expect(notices.single, contains('decode error'));
+    expect(service.status, isNot(PlayerStatus.error)); // b 接上了。
+  });
+
+  test('切歌时立即写断点和 lastSession', () async {
+    await startPlaying(['a', 'b']);
+    backend.tick(3000);
+    await pumpEventQueue();
+
+    await service.next();
+    await pumpEventQueue();
+    expect(saved, contains(('a', 3000)));
+    expect(sessions, contains(('a', 3000)));
+    // 新曲 open 即记 lastSession 归零。
+    expect(sessions, contains(('b', 0)));
+  });
+
+  test('恢复会话：停在断点、不自动播、不记历史', () async {
+    await service.restoreSession('a', 42000);
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.paused);
+    expect(service.currentId, 'a');
+    expect(backend.opened, ['/music/a.mp3']);
+    expect(backend.seeks, [42000]);
+    expect(recordPlays, isEmpty);
+    expect(service.positionMs, 0); // 播放器在 42s，UI 从事件里拿真实值。
+  });
+
+  test('音量：存线性值，播放器侧做 v² 感知映射', () async {
+    await service.setVolume(0.5);
+    expect(service.volume, 0.5);
+    expect(backend.lastVolumeLinear, closeTo(0.25, 1e-9));
+
+    await service.setVolume(2); // 越界钳制。
+    expect(service.volume, 1.0);
+    expect(backend.lastVolumeLinear, 1.0);
+  });
+
+  test('试听：走流地址，清队列、不记历史', () async {
+    await service.playStream('http://example.com/preview.mp3');
+    await pumpEventQueue();
+    expect(backend.opened, ['http://example.com/preview.mp3']);
+    expect(service.queueIds, isEmpty);
+    expect(recordPlays, isEmpty);
+
+    // 流播完：队列是空的，停回 idle（不会跳回本地库）。
+    backend.complete();
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.idle);
+  });
+}

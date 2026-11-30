@@ -15,6 +15,7 @@ import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/ui/app_shell.dart';
 
 import '../core_test_util.dart';
+import '../fake_player.dart';
 
 void main() {
   group('AppShell / songs page', skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
@@ -41,7 +42,10 @@ void main() {
 
     Future<void> pumpShell(WidgetTester tester, CoreFixture f) async {
       await tester.pumpWidget(ProviderScope(
-        overrides: [coreClientProvider.overrideWithValue(f.core)],
+        overrides: [
+          coreClientProvider.overrideWithValue(f.core),
+          ...fakePlayerOverrides(),
+        ],
         child: const MaterialApp(home: AppShell()),
       ));
       // 不用无参 pumpAndSettle：默认超时 10 分钟。200ms 步进、1 秒墙钟

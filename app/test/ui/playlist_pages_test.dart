@@ -16,6 +16,7 @@ import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
 
 import '../core_test_util.dart';
+import '../fake_player.dart';
 
 void main() {
   group('AppShell / playlist pages',
@@ -28,7 +29,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(ProviderScope(
-        overrides: [coreClientProvider.overrideWithValue(f.core)],
+        overrides: [
+          coreClientProvider.overrideWithValue(f.core),
+          ...fakePlayerOverrides(),
+        ],
         child: const MaterialApp(home: AppShell()),
       ));
       await tester.pumpAndSettle(

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../features/playback/providers.dart';
+import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -39,7 +40,7 @@ class RecentPage extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 itemCount: items.length,
                 itemBuilder: (context, i) =>
-                    _RecentTile(play: items[i]),
+                    _RecentTile(play: items[i], view: items, index: i),
               ),
             ),
           ],
@@ -79,32 +80,37 @@ class RecentPage extends ConsumerWidget {
   }
 }
 
-class _RecentTile extends StatelessWidget {
-  const _RecentTile({required this.play});
+class _RecentTile extends ConsumerWidget {
+  const _RecentTile(
+      {required this.play, required this.view, required this.index});
 
   final RecentPlay play;
 
+  /// 整个视图（点行播放要整体入队）。
+  final List<RecentPlay> view;
+  final int index;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final track = play.track;
     return ListTile(
       dense: true,
-      title: Text(track.title,
-          maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         '${track.displayArtist} · ${formatDuration(track.durationMs)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.textSecondary),
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
       ),
       trailing: Text(
         _formatPlayedAt(play.playedAt),
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.textSecondary),
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
       ),
-      onTap: () {}, // 播放是 M3 的事，先把行做成可点的。
+      // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
+      onTap: () => playTrackList(ref, [for (final p in view) p.track], index),
     );
   }
 }

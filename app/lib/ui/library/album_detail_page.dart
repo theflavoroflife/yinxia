@@ -8,8 +8,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
-import '../../../features/library/data/library_repository.dart' show absoluteTrackPath;
+import '../../../features/library/data/library_repository.dart'
+    show absoluteTrackPath;
 import '../../../features/library/providers.dart';
+import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart';
@@ -105,8 +107,9 @@ class _Header extends StatelessWidget {
               ?.copyWith(color: YxColors.textSecondary),
         ),
         const SizedBox(height: 12),
-        Text(meta, style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.textSecondary)),
+        Text(meta,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: YxColors.textSecondary)),
       ],
     );
 
@@ -173,14 +176,14 @@ class _CoverPlaceholder extends StatelessWidget {
 
 /// 曲目表：详情页不重复歌曲页那套全列——这里序号/标题/时长就够，艺术家
 /// 列在专辑页天然冗余（特征曲会在标题下以小字带出）。
-class _TrackSliver extends StatelessWidget {
+class _TrackSliver extends ConsumerWidget {
   const _TrackSliver({required this.album, required this.tracks});
 
   final Album album;
   final List<Track> tracks;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -194,56 +197,57 @@ class _TrackSliver extends StatelessWidget {
           final showsArtist =
               t.artist.isNotEmpty && t.artist != album.albumArtist;
           return InkWell(
-            onTap: () {}, // 播放是 M3 的事，先把行做成可点的。
+            // 点行播放：专辑曲序整体入队，从该行开始（§6.3）。
+            onTap: () => playTrackList(ref, tracks, i),
             child: SizedBox(
               // 没有 itemExtent（特征曲两行高），行高交给内容自撑，普通行
               // 用 SizedBox 钉在 §7.3 的 40。
               height: showsArtist ? null : 40,
               child: Row(
-              children: [
-                SizedBox(
-                  width: 40,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text('${i + 1}',
+                children: [
+                  SizedBox(
+                    width: 40,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text('${i + 1}',
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: YxColors.textSecondary)),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 3,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(t.title,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          if (showsArtist)
+                            Text(
+                              t.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: YxColors.textSecondary),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 64,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        formatDuration(t.durationMs),
                         style: theme.textTheme.bodySmall
-                            ?.copyWith(color: YxColors.textSecondary)),
-                  ),
-                ),
-                Expanded(
-                  flex: 3,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(t.title,
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        if (showsArtist)
-                          Text(
-                            t.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: YxColors.textSecondary),
-                          ),
-                      ],
+                            ?.copyWith(color: YxColors.textSecondary),
+                      ),
                     ),
                   ),
-                ),
-                SizedBox(
-                  width: 64,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      formatDuration(t.durationMs),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: YxColors.textSecondary),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+                ],
+              ),
             ),
           );
         },

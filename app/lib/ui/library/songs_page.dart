@@ -15,6 +15,7 @@ import '../../../features/library/data/library_repository.dart';
 import '../../../features/playlist/providers.dart';
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
+import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../playlist/add_to_playlist_dialog.dart';
 import '../theme/theme.dart';
@@ -61,7 +62,8 @@ class _SongsPageState extends ConsumerState<SongsPage> {
         _SearchBar(controller: _search, onChanged: _onSearchChanged),
         _TableHeader(sort: query.sort),
         if (query.error != null)
-          Expanded(child: ErrorView(
+          Expanded(
+              child: ErrorView(
             error: query.error!,
             onRetry: () => ref.read(trackQueryProvider.notifier).refresh(),
           ))
@@ -70,7 +72,9 @@ class _SongsPageState extends ConsumerState<SongsPage> {
         else if (query.items.isEmpty)
           const Expanded(child: _NoMatchView())
         else
-          Expanded(child: _TrackListView(items: query.items, hasMore: query.hasMore)),
+          Expanded(
+              child:
+                  _TrackListView(items: query.items, hasMore: query.hasMore)),
       ],
     );
   }
@@ -224,8 +228,9 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
             );
           }
           return wide
-              ? _TrackRow(track: widget.items[i], index: i)
-              : _TrackTile(track: widget.items[i], index: i);
+              ? _TrackRow(track: widget.items[i], index: i, view: widget.items)
+              : _TrackTile(
+                  track: widget.items[i], index: i, view: widget.items);
         },
       ),
     );
@@ -233,11 +238,16 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
 }
 
 /// 桌面行：一行一档，列对齐表头（§7.3 行高 40）。红心 + ⋯ 菜单。
+/// 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
 class _TrackRow extends ConsumerWidget {
-  const _TrackRow({required this.track, required this.index});
+  const _TrackRow(
+      {required this.track, required this.index, required this.view});
 
   final Track track;
   final int index;
+
+  /// 当前视图的曲目列表（点行播放要整体入队）。
+  final List<Track> view;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -259,7 +269,7 @@ class _TrackRow extends ConsumerWidget {
           ),
         );
     return InkWell(
-      onTap: () {}, // 播放是 M3 的事（media_kit 队列），先把行做成可点的。
+      onTap: () => unawaited(playTrackList(ref, view, index)),
       child: Row(
         children: [
           SizedBox(
@@ -284,26 +294,27 @@ class _TrackRow extends ConsumerWidget {
   }
 }
 
-/// 窄屏两行式（§7.3 行高 56）。
+/// 窄屏两行式（§7.3 行高 56）。点行播放同上。
 class _TrackTile extends ConsumerWidget {
-  const _TrackTile({required this.track, required this.index});
+  const _TrackTile(
+      {required this.track, required this.index, required this.view});
 
   final Track track;
   final int index;
+  final List<Track> view;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return ListTile(
       dense: true,
-      title: Text(track.title,
-          maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         '${track.displayArtist} · ${formatDuration(track.durationMs)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.textSecondary),
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -312,7 +323,7 @@ class _TrackTile extends ConsumerWidget {
           _RowMenu(track: track),
         ],
       ),
-      onTap: () {},
+      onTap: () => unawaited(playTrackList(ref, view, index)),
     );
   }
 }
@@ -325,10 +336,9 @@ class _HeartCell extends ConsumerWidget {
   final Track track;
 
   Future<void> _toggle(WidgetRef ref) async {
-    final favored = ref.read(favoriteIdsProvider).valueOrNull?.contains(track.id) ?? false;
-    await ref
-        .read(playlistRepositoryProvider)
-        .setFavorite(track.id, !favored);
+    final favored =
+        ref.read(favoriteIdsProvider).valueOrNull?.contains(track.id) ?? false;
+    await ref.read(playlistRepositoryProvider).setFavorite(track.id, !favored);
     ref.invalidate(favoriteIdsProvider);
     ref.invalidate(favoriteTracksProvider);
   }
@@ -374,8 +384,8 @@ class _RowMenu extends ConsumerWidget {
             await showAddToPlaylistDialog(context, ref, track.id);
           } else if (action == 'transcode') {
             // Track.path 是相对 root 的：转码要绝对路径，得对回 root 拼接。
-            final roots =
-                ref.read(libraryRootsProvider).valueOrNull ?? const <LibraryRoot>[];
+            final roots = ref.read(libraryRootsProvider).valueOrNull ??
+                const <LibraryRoot>[];
             await showTranscodeDialog(context,
                 inputs: [absoluteTrackPath(track, roots)], title: track.title);
           }
@@ -446,8 +456,8 @@ class _NoMatchView extends StatelessWidget {
     return Center(
       child: Text(
         '没有匹配的曲目',
-        style: theme.textTheme.bodyMedium
-            ?.copyWith(color: YxColors.textSecondary),
+        style:
+            theme.textTheme.bodyMedium?.copyWith(color: YxColors.textSecondary),
       ),
     );
   }

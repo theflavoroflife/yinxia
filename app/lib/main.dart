@@ -8,8 +8,11 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'config/app_config.dart';
+import 'config/providers.dart';
 import 'core/ffi/core_client.dart';
 import 'core/models/download.dart';
 import 'features/downloads/data/download_repository.dart';
@@ -20,12 +23,16 @@ import 'ui/theme/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // §6.3：media_kit（libmpv）先于任何 Player 构造初始化。
+  MediaKit.ensureInitialized();
   // 不用 final：两个分支（成功/失败）各赋值一次，分析器不允许 final 二次赋值。
   CoreClient? core;
   Object? startupError;
   // 下载启动配置（§6.5）的结果。失败不致命：本地库全功能不受影响，
   // 只是下载队列没被放行，下载页会看到任务一直排着。
   DownloadSettings? downloadSettings;
+  // config.json（§8.2）。读坏了也不致命：默认值先跑，第一次写盘修回来。
+  AppConfig? appConfig;
   try {
     final dataDir = await defaultDataDir();
     core = await CoreClient.init(
@@ -33,6 +40,7 @@ Future<void> main() async {
       logDir: '$dataDir${Platform.pathSeparator}logs',
     );
     startupError = null;
+    appConfig = await AppConfig.load(dataDir);
     // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
     // 文档头）：核心在收到它之前不让队列跑。并发度/限速/UA 这时全用默认，
     // 设置页改的是 config.json（§8.2）——那是 P1 的事，先把目录定死。
@@ -43,6 +51,7 @@ Future<void> main() async {
     core = null;
     startupError = e;
     downloadSettings = null;
+    appConfig = null;
   }
   runApp(ProviderScope(
     overrides: [
@@ -56,6 +65,7 @@ Future<void> main() async {
         // 闭包捕获不做 null 提升，外面的 if 它看不见，得自己补 !。
         downloadSettingsProvider
             .overrideWith((ref) async => downloadSettings!),
+      if (appConfig != null) appConfigProvider.overrideWithValue(appConfig),
     ],
     child: YinxiaApp(startupError: startupError),
   ));

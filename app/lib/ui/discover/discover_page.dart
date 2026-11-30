@@ -17,6 +17,7 @@ import '../../features/discover/data/jamendo_source.dart';
 import '../../features/discover/data/music_source.dart';
 import '../../features/discover/providers.dart';
 import '../../features/downloads/providers.dart';
+import '../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -207,12 +208,13 @@ class _ResultRow extends ConsumerWidget {
               tooltip: '查看来源',
               onPressed: () => _openUrl(track.pageUrl!),
             ),
-          const IconButton(
-            icon: Icon(Icons.play_arrow, size: 22),
-            // media_kit 就位（M3）之后接 resolveStream；在那之前灰着，
-            // 用户至少能看出来这里本来该有个试听。
-            tooltip: '试听（播放功能就位后开放）',
-            onPressed: null,
+          IconButton(
+            icon: const Icon(Icons.play_arrow, size: 22),
+            tooltip: '试听',
+            // §6.4 试听：流地址直接交给播放器（playStream 不走队列/历史/
+            // 断点——那是本地库的曲才有的待遇）。
+            onPressed: () => unawaited(
+                ref.read(playerServiceProvider).playStream(track.streamUrl)),
           ),
           track.canDownload
               ? IconButton(

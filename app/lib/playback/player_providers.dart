@@ -1,0 +1,87 @@
+// §6.3 PlayerService 的 Riverpod 层：拼装真后端（media_kit）+ 三个
+// 持久化回调 + resolvePath，再把「当前在播什么」以 Track 的形状暴露给
+// 播放栏。
+//
+// 事件联动都在回调里做：
+//  · recordPlay 之后 invalidate 最近播放（history.* 不发事件，§15.6）；
+//  · persistSession 顺手把 config.json 落盘——切歌频率写一次 100 字节
+//    的文件，无所谓。
+//
+// 用例不碰这个文件（media_kit 的 Player 在测试里起不来）：状态机用例
+// 拿假后端直构 PlayerService（player_service_test），播放栏用例用
+// overrideWith 换掉整个 provider（player_bar_test）。
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../config/providers.dart';
+import '../core/models/track.dart';
+import '../features/library/data/library_repository.dart';
+import '../features/library/providers.dart';
+import '../features/playback/providers.dart';
+import 'audio_backend.dart';
+import 'player_service.dart';
+
+final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
+  // main 里 MediaKit.ensureInitialized() 已经跑过（否则 Player 构造就炸）。
+  final library = ref.watch(libraryRepositoryProvider);
+  final playback = ref.watch(playbackRepositoryProvider);
+  final config = ref.watch(appConfigProvider);
+  final service = PlayerService(
+    backend: MediaKitAudioBackend(),
+    recordPlay: (id) async {
+      await playback.recordPlay(id);
+      // history.* 不发事件（§15.6 落地注）：改完显式失效最近播放。
+      ref.invalidate(recentPlaysProvider);
+    },
+    savePosition: (id, ms) => playback.setPlayState(id, ms),
+    persistSession: (id, ms) async {
+      config.setLastSession(id, ms);
+      await config.save();
+    },
+    resolvePath: (id) async {
+      // 曲目被移出库（getTrack 抛 not_found）按「不在库里」处理：
+      // PlayerService 会走通知 + 自动下一首。
+      try {
+        final track = await library.getTrack(id);
+        return absoluteTrackPath(track, await library.roots());
+      } on Object {
+        return null;
+      }
+    },
+  );
+  // config 里的音量/模式接上（音量是线性存储，v² 在 service 里做）。
+  unawaited(service.setVolume(config.volume));
+  service.setMode(config.playMode);
+  // 上次会话恢复（§8.2 lastSession）：停在断点，不自动播。
+  if (config.lastTrackId.isNotEmpty) {
+    unawaited(service.restoreSession(config.lastTrackId, config.lastPositionMs));
+  }
+  return service;
+});
+
+/// 当前在播的曲目（null = 没在播）。watch 的是 service.currentId 的
+/// select——只有换曲才重查 getTrack，进度 tick 不动它。
+final nowPlayingProvider = FutureProvider.autoDispose<Track?>((ref) async {
+  final id = ref.watch(playerServiceProvider.select((s) => s.currentId));
+  if (id == null || id.isEmpty) return null;
+  try {
+    return await ref.watch(libraryRepositoryProvider).getTrack(id);
+  } on Object {
+    return null; // 试听（playStream）时 currentId 是 null，不会走到这；
+  }
+});
+
+/// 列表页点行播放的共用入口（§6.3 队列规则：整个视图顺序入队，从
+/// 该行开始）。各列表页只管把自己的 List<Track> 交进来。
+Future<void> playTrackList(
+  WidgetRef ref,
+  List<Track> tracks,
+  int index,
+) async {
+  if (tracks.isEmpty || index < 0 || index >= tracks.length) return;
+  await ref.read(playerServiceProvider).playQueue(
+        [for (final t in tracks) t.id],
+        startIndex: index,
+      );
+}

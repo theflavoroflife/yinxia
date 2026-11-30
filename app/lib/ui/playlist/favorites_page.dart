@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/track.dart';
 import '../../../features/playlist/providers.dart';
+import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -24,7 +25,8 @@ class FavoritesPage extends ConsumerWidget {
           itemExtent: 56,
           padding: const EdgeInsets.symmetric(vertical: 8),
           itemCount: items.length,
-          itemBuilder: (context, i) => _FavoriteTile(track: items[i]),
+          itemBuilder: (context, i) =>
+              _FavoriteTile(track: items[i], view: items, index: i),
         );
       },
     );
@@ -32,9 +34,13 @@ class FavoritesPage extends ConsumerWidget {
 }
 
 class _FavoriteTile extends ConsumerWidget {
-  const _FavoriteTile({required this.track});
+  // view：整个视图的曲目（点行播放要整体入队）。
+  const _FavoriteTile(
+      {required this.track, required this.view, required this.index});
 
   final Track track;
+  final List<Track> view;
+  final int index;
 
   Future<void> _unfavorite(WidgetRef ref) async {
     await ref.read(playlistRepositoryProvider).setFavorite(track.id, false);
@@ -48,14 +54,13 @@ class _FavoriteTile extends ConsumerWidget {
     final theme = Theme.of(context);
     return ListTile(
       dense: true,
-      title:
-          Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         '${track.displayArtist} · ${formatDuration(track.durationMs)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.textSecondary),
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
       ),
       // 取消收藏不是危险操作（再点回来就是），不需要确认框。
       trailing: IconButton(
@@ -63,7 +68,8 @@ class _FavoriteTile extends ConsumerWidget {
         tooltip: '取消收藏',
         onPressed: () => _unfavorite(ref),
       ),
-      onTap: () {}, // 播放是 M3 的事，先把行做成可点的。
+      // 点行播放：收藏视图顺序入队，从该行开始（§6.3）。
+      onTap: () => playTrackList(ref, view, index),
     );
   }
 }

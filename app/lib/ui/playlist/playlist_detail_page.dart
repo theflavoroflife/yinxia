@@ -13,6 +13,7 @@ import '../../../core/models/track.dart';
 import '../../../features/library/data/library_repository.dart';
 import '../../../features/library/providers.dart';
 import '../../../features/playlist/providers.dart';
+import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -60,7 +61,8 @@ class PlaylistDetailPage extends ConsumerWidget {
               final tracks = ref.watch(playlistTracksProvider(playlist.id));
               return AsyncSectionView(
                 async: tracks,
-                onRetry: () => ref.invalidate(playlistTracksProvider(playlist.id)),
+                onRetry: () =>
+                    ref.invalidate(playlistTracksProvider(playlist.id)),
                 data: (context) => _PlaylistReorderList(
                   items: items.requireValue,
                   tracks: tracks.requireValue,
@@ -142,11 +144,23 @@ class _PlaylistReorderList extends ConsumerWidget {
       itemBuilder: (context, i) {
         final item = items[i];
         final track = i < tracks.length ? tracks[i] : null;
+        // 能播的曲目平铺 + 点到的行在其中的位置（在线占位条目没有
+        // 对应曲目，让那一行不可点）。
+        final playable = <Track>[];
+        var playableIndex = -1;
+        for (var j = 0; j < tracks.length; j++) {
+          final t = tracks[j];
+          if (t == null) continue;
+          if (j == i) playableIndex = playable.length;
+          playable.add(t);
+        }
         return _PlaylistRow(
           key: ValueKey(item.id),
           index: i,
           item: item,
           track: track,
+          tracks: playable,
+          playableIndex: playableIndex,
           onRemove: () => _removeItem(context, ref, item),
         );
       },
@@ -187,22 +201,30 @@ class _PlaylistReorderList extends ConsumerWidget {
   }
 }
 
-class _PlaylistRow extends StatelessWidget {
+class _PlaylistRow extends ConsumerWidget {
   const _PlaylistRow({
     super.key,
     required this.index,
     required this.item,
     required this.track,
+    required this.tracks,
+    required this.playableIndex,
     required this.onRemove,
   });
 
   final int index;
   final PlaylistItem item;
   final Track? track;
+
+  /// 视图里能播的曲目（在线占位条目不在内）。
+  final List<Track> tracks;
+
+  /// 点到的行在 [tracks] 里的位置；-1 = 这一行是在线占位，没得播。
+  final int playableIndex;
   final VoidCallback onRemove;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final title = track?.title ?? '在线曲目（下载后可播放）';
     final subtitle = track == null
@@ -224,8 +246,8 @@ class _PlaylistRow extends StatelessWidget {
         subtitle,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.textSecondary),
+        style:
+            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -242,7 +264,11 @@ class _PlaylistRow extends StatelessWidget {
           ),
         ],
       ),
-      onTap: () {}, // 播放是 M3 的事，先把行做成可点的。
+      // 在线占位条目没得播（本地队列只有库内曲目）；其余按视图顺序
+      // 入队，从该行开始（§6.3）。
+      onTap: playableIndex < 0
+          ? null
+          : () => playTrackList(ref, tracks, playableIndex),
     );
   }
 }

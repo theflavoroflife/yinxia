@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
 import '../../../features/library/providers.dart';
+import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -20,8 +21,8 @@ class ArtistDetailPage extends ConsumerWidget {
     final tracks = ref.watch(artistTracksProvider(artist.artist));
 
     return Scaffold(
-      appBar: AppBar(
-          title: Text(artist.artist.isEmpty ? '未知艺术家' : artist.artist)),
+      appBar:
+          AppBar(title: Text(artist.artist.isEmpty ? '未知艺术家' : artist.artist)),
       body: AsyncSectionView(
         async: tracks,
         onRetry: () => ref.invalidate(artistTracksProvider(artist.artist)),
@@ -86,13 +87,13 @@ class _Header extends StatelessWidget {
 /// 曲目列表：provider 那边已按 album 升序排好，这里顺着把专辑名当分组
 /// 标题插进去。专辑为空（没标签的那堆）不插标题，避免一个「未知专辑」
 /// 楔子横在中间。
-class _TrackSliver extends StatelessWidget {
+class _TrackSliver extends ConsumerWidget {
   const _TrackSliver({required this.tracks});
 
   final List<Track> tracks;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -108,44 +109,48 @@ class _TrackSliver extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
                       child: Text(
                         t.album,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                            color: YxColors.textSecondary),
+                        style: theme.textTheme.labelLarge
+                            ?.copyWith(color: YxColors.textSecondary),
                       ),
                     ))
               : null;
 
-          final row = SizedBox(
-            height: 40,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 40,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text('${i + 1}',
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: YxColors.textSecondary)),
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(t.title,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ),
-                ),
-                SizedBox(
-                  width: 64,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      formatDuration(t.durationMs),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: YxColors.textSecondary),
+          // 点行播放：艺术家详情这个视图顺序入队，从该行开始（§6.3）。
+          final row = InkWell(
+            onTap: () => playTrackList(ref, tracks, i),
+            child: SizedBox(
+              height: 40,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 40,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text('${i + 1}',
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: YxColors.textSecondary)),
                     ),
                   ),
-                ),
-              ],
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(t.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 64,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        formatDuration(t.durationMs),
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: YxColors.textSecondary),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
 
