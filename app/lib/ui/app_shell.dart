@@ -20,10 +20,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../config/providers.dart';
 import '../core/models/track.dart';
-import '../features/library/providers.dart' show coreClientProvider;
+import '../features/library/providers.dart'
+    show coreClientProvider, libraryRepositoryProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../platform/desktop_host.dart';
+import '../platform/media_controls.dart';
 import '../platform/tray_controller.dart';
 import '../playback/player_providers.dart';
 import 'common/actions.dart';
@@ -86,6 +88,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 时 [DesktopHost.supported] 为 false，一切都退化成空操作。
   late final TrayController _tray;
 
+  /// §7.7 系统媒体控制（媒体键 + 系统媒体浮窗）。同样随 supported 退化。
+  late final MediaControlsController _media;
+
   final _keyAction = _TypingAwareAction();
 
   @override
@@ -115,13 +120,28 @@ class _AppShellState extends ConsumerState<AppShell> {
       onQuit: _quit,
     );
     unawaited(_tray.start());
-    // 托盘提示跟着换曲走（nowPlaying 只在 currentId 变时重查，见
-    // player_providers.dart 的 select）。核心没起来时是 error 态，跳过。
+    // §7.7：封面取 320 档（浮窗缩略图用不着原图），按曲目查——同专辑借
+    // 封面的规则核心那边做（§6.2）。
+    _media = MediaControlsController(
+      host: ref.read(desktopHostProvider),
+      player: ref.read(playerServiceProvider),
+      coverPath: (track) =>
+          ref.read(libraryRepositoryProvider).coverPath(track.id, px: 320),
+    );
+    unawaited(_media.start());
+    // 托盘提示 / 系统媒体浮窗跟着换曲走（nowPlaying 只在 currentId 变时
+    // 重查，见 player_providers.dart 的 select）。核心没起来时是 error 态，
+    // 跳过。fireImmediately：壳建起来之前就已恢复好的那首（§8.2
+    // lastSession）也得挂上。
     ref.listenManual<AsyncValue<Track?>>(
       nowPlayingProvider,
       (previous, next) => next.maybeWhen(
-          data: (track) => unawaited(_tray.setNowPlaying(track)),
+          data: (track) {
+            unawaited(_tray.setNowPlaying(track));
+            unawaited(_media.setNowPlaying(track));
+          },
           orElse: () {}),
+      fireImmediately: true,
     );
     // §7.4「提示导出日志」的启动检测：上次会话留了崩溃记录 → 引导导出。
     // listenManual 而不是 read(.future)：appInfoProvider 是 autoDispose，
@@ -190,6 +210,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     _lifecycle.dispose();
     unawaited(_noticesSub?.cancel());
     unawaited(_tray.dispose());
+    unawaited(_media.dispose());
     super.dispose();
   }
 
@@ -535,6 +556,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Future<void> _quit() async {
     await _shutdown();
     await _tray.dispose();
+    await _media.dispose();
     exit(0);
   }
 

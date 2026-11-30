@@ -2,8 +2,9 @@
 #define RUNNER_DESKTOP_HOST_H_
 
 // Native half of the "yinxia/desktop" method channel: tray icon, tray menu,
-// hiding/restoring the main window, and the activation message a second
-// instance sends to the running one. The Dart half (and the protocol) lives
+// hiding/restoring the main window, the activation message a second
+// instance sends to the running one, and the system media controls
+// (media_session.h). The Dart half (and the protocol) lives
 // in lib/platform/desktop_host.dart.
 //
 // Keep this file and desktop_host.cpp pure ASCII (see main.cpp): every
@@ -15,6 +16,8 @@
 #include <flutter/method_channel.h>
 #include <windows.h>
 #include <shellapi.h>
+
+#include "media_session.h"
 
 #include <memory>
 #include <optional>
@@ -68,6 +71,7 @@ class DesktopHost {
   std::wstring tooltip_;
   std::vector<MenuItem> menu_;
   UINT taskbar_created_ = 0;
+  MediaSession media_;
 };
 
 #endif  // RUNNER_DESKTOP_HOST_H_

@@ -80,6 +80,67 @@ void main() {
     await sub.cancel();
   });
 
+  test('setMedia 走 media 方法，参数是整份状态（§7.7）', () async {
+    await host.setMedia(const MediaState(
+      status: MediaStatus.playing,
+      title: '晴天',
+      artist: '周杰伦',
+      album: '叶惠美',
+      coverPath: r'C:\c\a.jpg',
+      canPrevious: true,
+      canNext: true,
+      positionMs: 1500,
+      durationMs: 269000,
+    ));
+    expect(calls.single.method, 'media');
+    expect(calls.single.arguments, {
+      'status': 'playing',
+      'title': '晴天',
+      'artist': '周杰伦',
+      'album': '叶惠美',
+      'coverPath': r'C:\c\a.jpg',
+      'canPrevious': true,
+      'canNext': true,
+      'positionMs': 1500,
+      'durationMs': 269000,
+    });
+  });
+
+  Future<void> fromNative(String method, Object? args) =>
+      messenger.handlePlatformMessage(
+        'yinxia/desktop',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+        (_) {},
+      );
+
+  test('原生 mediaButton 按名字进 mediaButtons 流；不认识的名字丢掉', () async {
+    final got = <MediaButton>[];
+    final sub = host.mediaButtons.listen(got.add);
+    for (final name in ['play', 'pause', 'stop', 'next', 'previous',
+        'fastForward', 'channelUp']) {
+      await fromNative('mediaButton', name);
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(got, [
+      MediaButton.play,
+      MediaButton.pause,
+      MediaButton.stop,
+      MediaButton.next,
+      MediaButton.previous,
+    ]);
+    await sub.cancel();
+  });
+
+  test('原生 mediaSeek 进 mediaSeeks 流；参数类型不对丢掉', () async {
+    final got = <int>[];
+    final sub = host.mediaSeeks.listen(got.add);
+    await fromNative('mediaSeek', 42000);
+    await fromNative('mediaSeek', '42000');
+    await Future<void>.delayed(Duration.zero);
+    expect(got, [42000]);
+    await sub.cancel();
+  });
+
   test('没有原生端（MissingPluginException）时静默', () async {
     messenger.setMockMethodCallHandler(channel, null);
     expect(await host.showTray('x'), isFalse);

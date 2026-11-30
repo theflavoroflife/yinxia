@@ -555,7 +555,7 @@ Idle ──play(track)──> Loading ──ready──> Playing ──pause─�
 - 随机：生成洗牌序列并保存（seed 落在配置），当前曲目保留首位，保证 `previous` 可回退；`next` 走序列而非每次随机。
 - 进度持久化：每 5s 写 `play_state`；切歌、暂停、退出时立即写。
 - 音量：存储 0..1 线性值，应用到播放器前做 `v²` 感知映射；跨会话保留。
-- 后台：`audio_service` 暴露 MediaSession（Android 通知栏、iOS 锁屏、Windows SMTC 为 P2）。
+- 后台：`audio_service` 暴露 MediaSession（Android 通知栏、iOS 锁屏）。Windows 的 SMTC + 键盘媒体键已自写落地（不经 audio_service），见 §7.7。
 - 错误：解码失败 → SnackBar「无法播放 <标题>（格式不支持），可右键转换为 MP3」→ 自动下一首。
 - 无缝播放 / 淡入淡出：P2，media_kit 的 gapless 能力需按平台验证后再承诺。
 
@@ -891,8 +891,9 @@ abstract class MusicSource {
 >   tray_manager / window_manager**：插件在引擎跑起来之后才注册通道，而这里
 >   要拿的窗口句柄（关窗拦截、单实例恢复）在 `OnCreate` 就现成；自写还能把
 >   「二次启动把窗口叫出来」和托盘放同一处。通道 `yinxia/desktop`，方法
->   `showTray/removeTray/setTooltip/setMenu/notify/hideWindow/showWindow`，
->   反向事件 `menuSelected(id)`。参数键名由
+>   `showTray/removeTray/setTooltip/setMenu/notify/hideWindow/showWindow`
+>   （§7.7 又加了 `media`），反向事件 `menuSelected(id)`（§7.7 加了
+>   `mediaButton(name)` / `mediaSeek(ms)`）。参数键名由
 >   `app/test/platform/desktop_host_test.dart` 用 mock messenger 钉住。
 > - Dart 一半：`lib/platform/desktop_host.dart`（通道封装，`supported` 默认按
 >   `Platform.isWindows`；`MissingPluginException` 静默返回）+
@@ -917,6 +918,78 @@ abstract class MusicSource {
 >   `test/fake_desktop_host.dart`（记账假件）。`FakeDesktopHost` 继承真类，
 >   构造时要挂 `MethodCallHandler`，所以用例开头得
 >   `TestWidgetsFlutterBinding.ensureInitialized()`。
+
+### 7.7 系统媒体控制（Windows 桌面）
+
+键盘上的 ⏯ / ⏭ / ⏮ 键和音量浮窗（Win10 音量条下面、Win11 快速设置里）的媒体卡片
+都由系统的 SystemMediaTransportControls（SMTC）路由——应用只要登记一个 SMTC 会话，
+两样一起有，不需要全局热键（`RegisterHotKey` 会抢走别的播放器的媒体键）。
+
+| 场景 | 卡片显示 | 媒体键 / 卡片按钮 |
+|---|---|---|
+| 在播 / 载入中 | 标题、艺术家、专辑、封面（320 档）、进度条；按钮「暂停」 | ⏯ = 暂停；⏭⏮ = 下一首/上一首 |
+| 暂停 / 出错停住 | 同上；按钮「播放」 | ⏯ = 继续 |
+| sequential 播完停在队尾 | 状态 Stopped，卡片留着 | ⏯ = 从队首重来（和播放栏 ▶ 一致） |
+| 什么都没有（刚启动没恢复会话、试听停了） | 不登记（Closed + `IsEnabled=false`） | 媒体键归还给别的应用 |
+| 试听（`playStream`，库外 URL） | 标题「音匣」，无封面；⏭⏮ 置灰 | ⏯ 可用 |
+
+- 卡片上的「停止」不提供（`IsStopEnabled=false`）；万一收到 stop 按暂停处理，不清队列。
+- play / pause 按「要的状态和现在不同才 toggle」——系统按卡片当前状态把 ⏯ 翻成
+  play 或 pause，连按、两边状态短暂不一致都不会抖。
+- 卡片拖进度条（Win11）= `seek`，钳在 0..时长；时长未知（直播流）时忽略。
+- 退出（Ctrl+Q / 托盘退出 / 关窗退出）前撤下会话：不撤的话进程没了卡片还会挂一会儿。
+
+> **落地注（2026-11-30，M7 系统媒体控制）**：
+>
+> - 原生一半 `windows/runner/media_session.{h,cpp}`，由 `DesktopHost` 持有，走同一条
+>   `yinxia/desktop` 通道：Dart→原生 `media {status, title, artist, album,
+>   coverPath, canPrevious, canNext, positionMs, durationMs}`（status ∈
+>   `playing/paused/stopped/closed`）；原生→Dart `mediaButton name`
+>   （`play/pause/stop/next/previous`，不认识的名字 Dart 侧丢掉）与
+>   `mediaSeek positionMs`。键名同样由 `desktop_host_test.dart` 钉住。
+> - **为什么是 WRL/ABI 而不是 C++/WinRT**：runner 是 `_HAS_EXCEPTIONS=0`、
+>   `/W4 /WX`、C++17，C++/WinRT 要异常和 C++17 协程设施，引进来得动整套编译开关；
+>   WRL 只要 `runtimeobject.lib`（激活）+ `shcore.lib`（`CreateRandomAccessStreamOverStream`）
+>   + `shlwapi.lib`（`SHCreateMemStream`），不碰 runner 的其他设置。也没用
+>   `audio_service`/`smtc_windows` 插件：前者 Windows 端不支持，后者是 Rust
+>   桥（又一套工具链进 CI）。
+> - 入口：`RoGetActivationFactory(SystemMediaTransportControls)` →
+>   `ISystemMediaTransportControlsInterop::GetForWindow(hwnd)`（非打包桌面应用只能这样拿，
+>   `GetForCurrentView` 要 CoreWindow）。第一次推非 closed 状态时才建（懒）；建失败
+>   （Server Core 之类没有 SMTC 的系统）记一笔不再重试。
+> - **线程**：ButtonPressed / PlaybackPositionChangeRequested 在线程池上回调，
+>   handler 必须是 agile 的（`Implements<RuntimeClassFlags<ClassicCom>, Handler,
+>   FtmBase>`），里面只做 `PostMessageW(hwnd, WM_APP+2/+3)`，回到 UI 线程由
+>   `DesktopHost::HandleMessage` 转成通道事件。handler 捕获的是 HWND 不是 `this`：
+>   窗口没了，post 自然丢掉。WM_APP+1 是托盘，+2/+3 归媒体。
+> - **封面**：读整个文件进内存 → `SHCreateMemStream` → `CreateRandomAccessStreamOverStream`
+>   → `RandomAccessStreamReference.CreateFromStream`。不给文件流：封面缓存可能在卡片挂着时
+>   重写/淘汰文件；`CreateFromUri` 是给 http/ms-appx 的，不认非打包应用的本地路径。
+>   上限 16 MB（320 档 JPEG 只有几十 KB）。`put_Thumbnail(nullptr)` 清掉上一首的封面。
+> - **进度条**：`SystemMediaTransportControlsTimelineProperties`（`RoActivateInstance`）
+>   填 start/end/minSeek/maxSeek/position（100ns 单位）。系统不替我们外推，所以 Dart 侧
+>   节流推送（`lib/platform/media_controls.dart`）：除进度外任何字段变了立刻推；相邻两个
+>   tick 倒退或前进 ≥ `seekJumpMs`(3000) 当 seek 立刻推；播放中离上次推送 ≥
+>   `timelineRefreshMs`(5000) 校一次；暂停中不按时间推。原生侧再按字段 diff，只调变了的
+>   setter。
+> - **Closed**：`PlaybackStatus=Closed` + `DisplayUpdater.ClearAll()` + `IsEnabled=false`
+>   ——最后一步才是把媒体键还给别的应用的那个开关；再推非 closed 时重新 enable 并全量刷新。
+> - Dart 一半：`lib/platform/media_controls.dart` 的 `MediaControlsController`
+>   （和 `TrayController` 同一层次：只经 `DesktopHost`，不碰 channel）。曲目来自
+>   `nowPlayingProvider`（和托盘提示同源），封面查 `LibraryRepository.coverPath(id, px: 320)`；
+>   换曲令牌防「A 的封面查得慢、挂到 B 上」，查封面抛错不影响标题。`app_shell.dart` 在
+>   托盘之后 `start()`，`_quit()` 里 `await dispose()`（推 closed）再 `exit(0)`。
+> - **验证方法**（不模拟按键、不点桌面）：PowerShell 里用
+>   `Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager` 找
+>   `SourceAppUserModelId == 'yinxia.exe'` 的会话，读 `GetPlaybackInfo()` /
+>   `GetTimelineProperties()` / `TryGetMediaPropertiesAsync()`，再用 `TryPlayAsync` /
+>   `TryPauseAsync` / `TryChangePlaybackPositionAsync` 走和真按钮同一条路径
+>   （ButtonPressed / PositionChangeRequested）。配隔离的 `APPDATA` + 音量 0 跑 Release 包。
+>   2026-11-30 实测：标题/封面/时长上卡片，play/pause/seek(60s) 全部回到播放器，
+>   启动恢复的断点（45s）显示在进度条上、▶ 后从 45s 接着播。
+> - 测试：`test/platform/media_controls_test.dart`（16 条：状态映射、线上格式、tick
+>   节流、恢复断点、暂停不校、play/pause 幂等、stop=暂停、切歌、seek 钳制、封面竞态/抛错、
+>   试听标题、dispose、不支持的平台）+ `desktop_host_test.dart` 的媒体线上格式 3 条。
 
 ---
 
@@ -1266,7 +1339,7 @@ flutter build windows --release
 
 **进度（2026-11-30）**：M0 ✅；M1 的核心侧 ✅（CMake、`yx_init/yx_call`、FFI 打通、Dart 接入层、按需日志——`util/log` 的轮转文件日志已落地，`yx_init` 传 `logDir` 即启用，配置那一半仍留在 Dart 侧 §8.2，见 §14/§15），`app.info` 已经能从 Dart 调通；Flutter 已升到 3.50.1，`flutter analyze` 零 issue、`flutter test` 267 条全绿，**M1 已盖章**（2026-11-30 开了开发者模式，`flutter build windows --release` 出的 bundle 拷到仓库外直接启动：核心加载、建库写日志、空状态页正常——§9.2 落地注、§13.3）；M2 的核心侧 ✅（扫描、标签、封面、SQLite、三种视图、搜索、增量全部实现并有用例），**UI 第一版也已落地**——§7.1 壳（桌面导航栏 + 移动端底部 Tab）、§7.3 深色主题 token、歌曲/专辑/艺术家/文件夹/设置五页、providers 联动（`library.changed` → 自动刷新）、§7.4 空状态 + 侧边栏扫描进度，**专辑网格也已接真封面**（2026-11-29 给 `cover.get` 补了 coverId 分支，`Album.coverId` 直取 160px 缩略图，`albumCoverProvider` 按 id family 化，取不到落 §6.2 第四级占位图）；M2 UI 还欠的：无——**M2 的 UI 收尾完成**（2026-11-29：`library.tracks.query` 的 filter 补了专辑/艺术家精确键，专辑详情页大头图 + 曲目表、艺术家详情页按专辑分组的曲目列表都已落地）；M3 的核心侧只做了播放历史与断点（播放器本身在 Dart 侧）；**M3 已整块落地**（2026-11-29：`lib/playback/audio_backend.dart` 把 media_kit 关在 `AudioBackend` 抽象后面，`MediaKitAudioBackend` 是唯一真实现、测试用假后端（立场注见 §6.3）；`lib/playback/player_service.dart` 的状态机（Idle/Loading/Playing/Paused/Error）拿 `PlaybackQueue` 驱动，进度 5s 节流 + 切歌/暂停/退出即写，音量线性存储 + 播放器侧 v² 映射，open 失败（抛 / errors 流两种形态——后者是 media_kit 真行为）→ 通知 + 自动下一首、连环失败循环跳到底，`playStream` 是 §6.4 试听入口；`lib/config/app_config.dart` 落了 §8.2 的最小字段（version/volume/playMode/lastSession，未知键透传保留、写盘 tmp+rename、坏文件给默认值），`main.dart` 启动期 `MediaKit.ensureInitialized` + `AppConfig.load` + override + `restoreSession`（停在断点不自动播）；`lib/playback/player_providers.dart` 拼装真后端 + 三个持久化回调（recordPlay 后 invalidate 最近播放——history 不发事件）+ `playTrackList` 共用入口；`ui/playback/player_bar.dart` §7.1 播放栏（封面 160 档/标题/⏮▶⏭/四态模式循环按钮/可拖进度/桌面音量拖完才写 config/队列面板点行跳曲），桌面挂在内容列末端、窄屏压在底部 Tab 上，notices 提示流在壳里接 SnackBar；桌面快捷键（空格 toggle、Ctrl+←/→ 切歌，CallbackShortcuts + autofocus，输入框有焦点时按键先被输入框吃掉）；点行播放接了六个列表——歌曲页（表格式行 + 窄屏两行式）、专辑详情、艺术家详情、我喜欢的、最近播放、歌单详情（在线占位条目不可点，本地条目按视图序入队）；发现页试听按钮接通 `playStream`；16 条状态机 + 5 条播放栏 + 1 条试听用例见 §10.2）；**M4 的核心侧 ✅（收藏、歌单、分数索引排序），UI 也已落地**（2026-11-29：我喜欢的页、歌单列表页、歌单详情页（`ReorderableListView` 拖拽 → `playlist.moveItem` 的 before/after 邻居语义）、歌曲页红心列 + ⋯ 菜单「加入歌单」对话框，壳的 rail/导航已接；`favorite.*`/`playlist.*` 不发事件，UI 改完显式 invalidate（`features/playlist/providers.dart` 文件头有落地注）；widget 级端到端 2 条：红心 → 我喜欢的、⋯ → 新建歌单 → 详情 → 移除）；**M4 的「最近播放」页也已落地**（2026-11-29：`features/playback/providers.dart` 的 `recentPlaysProvider` 读 `history.list`（倒序）+ 逐条 `tracks.get`，同曲折叠是展示层决策（核心只追加不去重，`repo_history` 注释里明确留给 UI），已移出库的条目跳过；`ui/playlist/recent_page.dart` 列出曲目 + 最近播放时间（当年省年份），「清空」走 `history.clear` + 显式 invalidate（`history.*` 同样不发事件）；widget 端到端 1 条：同一首记两遍 + 另一首一遍 → 折成两行且最近的在前 → 清空回空状态）；**M6 的 UI 也已落地**（2026-11-29：`ui/transcode/transcode_dialog.dart` 转换对话框——格式（FLAC/MP3/AAC 分段选择）/质量（有损按格式换默认档）/FLAC 级别/输出目录（file_selector）/覆盖开关，开始后进度（LinearProgressIndicator + 当前文件）、完成总结（成功/跳过/失败/用时 + 逐文件失败前几条）、「打开输出目录」（explorer/xdg-open/open）；`_RunTracker` 保证订阅先于 start（broadcast 流 + fake ffmpeg 毫秒级完成的竞态，缓冲回放）；三个入口都接了：歌曲行 ⋯ 菜单（单文件）、专辑详情 AppBar（整专辑文件列表）、文件夹树行（目录递归，rootPath + 相对 path 拼绝对）；`Track.path` 是相对 root 的，新增 `absoluteTrackPath` helper 统一拼回绝对；`transcodeFfmpegPathProvider` 是 ffmpeg 路径的注入口（§6.6 允许 App 指定，生产留给设置页，测试注假 ffmpeg）；widget 端到端 1 条：表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 假 ffmpeg，等 done 事件用 §15.7 陷阱 3 的 runAsync 模式）；**M6 的非 UI 部分 ✅**——`yinxia-convert` 按 `docs/transcode.md` 全量实现（§14.7），`transcode.start` / `cancel` / `list` 三个 FFI 方法也已经接上（§6.6 改成了进程内调用，不再监管子进程），Dart 侧有 `TranscodeRepository`（§15.6）；**M5 的下载器部分 ✅**——队列持久化、并发闸门、断点续传、暂停/取消/删除、落盘后写标签与入库、许可 sidecar 全部实现（§14.6 / §6.5 的落地说明），七个 `download.*` FFI 方法与 `DownloadRepository` 都已接上；M5 验收里的「文件带标签封面」这一条由 `meta/tag_writer`（§14.4）兑现：落盘后把曲源元数据补进文件缺的字段，没有内嵌封面时顺带把 `coverUrl` 那张下回来嵌进去。曲源的数据层已落地——`JamendoSource` + 限速/缓存/许可展示的整层（§6.4 落地说明），libcurl 已 vendor（§16.5），下载链路在完整构建里走真 curl，无网络的降级构建才会 `unsupported`（§16.6）；**M5 的 UI 也已落地**（2026-11-29：发现页 `ui/discover/discover_page.dart`——搜索框（300ms 防抖）+ 风格标签条（`kDiscoverTags` 八个）+ 结果行（封面缩略图 / 艺术家·专辑·时长·许可简称副标题 / 「查看来源」开系统浏览器 / 试听按钮灰占位等 M3 / 下载按钮按 `canDownload` 置灰并提示仅可试听）；搜索/浏览状态机在 `features/discover/providers.dart` 的 `DiscoverSearchController`（竞态令牌 + browse 无 offset 不翻页），clientId 注入点是 `jamendoClientIdProvider`（M5 收尾后按 §8.2 落地注取 `--dart-define` 盖板 > config.json）；下载队列页 `ui/downloads/downloads_page.dart`——订阅 download.progress/done/error 三个事件流 → invalidate `downloadsProvider` 重查（§15.7 陷阱 3 的 runAsync 模式），行内状态文案 + 进度条（总大小未知上不确定的那种）+ 速度（事件里的 bps）+ 失败原因（列表只有机器码，人话从 error 事件攒）+ 暂停/继续/取消/重试/删记录（这四个不发事件，操作后自己 invalidate，`downloads_page` 的 _actions 注释）；`main.dart` 启动期 `download.configure`（§6.5 的 start 栅栏，落盘目录 Windows `%USERPROFILE%\Music\Yinxia`），实际生效的设置经 `downloadSettingsProvider` 注入给设置页；壳的 rail 接了「发现」「下载」（§7.1 顺序）。**M5 收尾也已落地**（2026-11-30：移动端导航重构——§7.1 落地注，窄屏四 Tab + 音乐库 ChoiceChip 子分区 + 我的落地页，宽屏 rail 与移动端状态互不干扰；全屏播放页 `ui/playback/player_page.dart`，点播放栏封面/标题进入；config.json §8.2 其余字段全量接线——§8.2 落地注，设置页加在线曲源/音质档位/转码/启动扫描四张卡，main 启动期接 download.configure 与 scanOnStart 开扫；AppConfig typed 存取 + 未知键透传，`save()` 同步 IO 的理由见 §15.7 陷阱 4）——试听已随 M3 接通（发现页按钮 → `playStream`）。**M7 已开工（2026-11-30）**：日志导出 + 崩溃落盘落地（`features/settings/diagnostics.dart`：CrashLog 双钩子写 crash\、exportLogs 搬 logs\+crash\，设置页「日志」卡是出口——§7.2/§7.4 落地注）；启动崩溃提示也已落地（壳 listenManual appInfo → previousCrashes → 「上次似乎异常退出了」引导导出/忽略，`.seen` 记账——§7.4 落地注）；核心的 `catch_unwind` 一半也落了（`ffi/crash_record.h` + `yx_call` 的 `catch(...)` 兜底，`core-*.txt` 与 Dart 的 `flutter-*.txt` 同管道——§7.4/§14.1 落地注）；§7.5 快捷键补全也已落地（←/→ 快进快退、↑/↓ 音量、Ctrl+F 聚焦/切页、Ctrl+O 共用加目录动作、Ctrl+Q 干净退出——落地注在 §7.5；Ctrl+T 按注记不做壳层全局键）；下载页最后两项遗留（存储占用 + 按专辑删除）也已收（`download.removeAlbum` + `album_groups.dart`——§6.5/§7.2 落地注），**§7.2 页面清单自此全部落地**；本地歌词也已落地（§13.1 决议：同名 `.lrc` 优先、内嵌次之，核心解码 + 解析，`lyrics.get` → 播放页滚动高亮、点句跳转——§6.2「歌词」/§7.1 落地注）；空状态/异常在 M2–M6 各页已随做随落；真机验收：冷启动已测（2026-11-30，Release bundle、空库、3 次：进程起来到窗口出现 575–616 ms，到核心写出「已启动」日志 226–261 ms，远低于 2s），连续 100 首无中断和滚动 60fps 要人坐在真机前听/看，待用户验收。
 
-> 也就是说 **M1–M6 全部完成且端到端可用（核心 + 数据 + UI；M3 含 media_kit 封装、播放栏、快捷键、状态恢复、六个列表的点行播放与发现页试听，267 条 Dart 用例里含 UI 端到端）**，M5 收尾（移动端导航、全屏播放页、config.json §8.2 接线 + 设置页）也已完成。M7 进行中：日志导出/崩溃落盘、启动崩溃提示、§7.5 快捷键补全与下载页收尾（存储占用 + 按专辑删除，§7.2 页面清单自此全部落地）、本地歌词（`.lrc` + 内嵌，滚动高亮）已落，冷启动 <2s 已实测通过（~0.6s 出窗口），剩连续 100 首无中断、滚动 60fps 两条要人在真机上验收，以及可选的托盘/媒体键。
+> 也就是说 **M1–M6 全部完成且端到端可用（核心 + 数据 + UI；M3 含 media_kit 封装、播放栏、快捷键、状态恢复、六个列表的点行播放与发现页试听，267 条 Dart 用例里含 UI 端到端）**，M5 收尾（移动端导航、全屏播放页、config.json §8.2 接线 + 设置页）也已完成。M7 进行中：日志导出/崩溃落盘、启动崩溃提示、§7.5 快捷键补全与下载页收尾（存储占用 + 按专辑删除，§7.2 页面清单自此全部落地）、本地歌词（`.lrc` + 内嵌，滚动高亮）已落，冷启动 <2s 已实测通过（~0.6s 出窗口），剩连续 100 首无中断、滚动 60fps 两条要人在真机上验收；可选的托盘（§7.6）与媒体键/SMTC（§7.7）也已落地。
 
 ---
 
@@ -1289,7 +1362,7 @@ flutter build windows --release
 
 1. Jamendo 是否唯一首发曲源（需求 §11.6）。
 2. NAS 端是否独立承担下载（需求 §11.8）。
-3. 桌面托盘 / 全局媒体键 / SMTC 是否 v1（建议托盘 v1，SMTC P2）。
+3. ~~桌面托盘 / 全局媒体键 / SMTC 是否 v1（建议托盘 v1，SMTC P2）。~~ **已落地（2026-11-30，M7）**：托盘 §7.6；Windows 键盘媒体键 + SMTC 媒体浮窗 §7.7（自写 WRL，没有等 v1.1）。
 4. ~~歌词：本地 `.lrc` 解析 + 滚动高亮，建议 M7。~~ **已落地（2026-11-30，M7）**：§6.2「歌词」+ §7.1 落地注。
 5. 监视文件夹自动更新（`ReadDirectoryChangesW` / inotify / 定时增量），建议 v1.1。
 6. 浅色主题（P2）。
@@ -1335,6 +1408,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 - repeatAll/shuffle 下整队文件都坏会无限跳 → 连败次数够一整队就停在 error，一串连败只提示一条；libmpv 一次失败连发多条 error、以及失败时附带的 end-file 都不再各跳一首。
 - 打开失败也记进播放历史 → 要 playing 且拿到时长才记。`previous` / `playQueue` 先存断点再动队列（原来会把这首的进度记到上一首头上）。sequential 播完停下后按 ▶ 从队首重来。
 - 拖进度条每一格都写库 + 写 config → 拖动只 seek，`onChangeEnd` 才落盘；5 秒一次的断点同时写 lastSession（强杀后不再退回曲首）。
+- 启动恢复断点其实一直没生效（假后端测不出来）：`open(play:false)` 返回时 mpv 还没载入文件，紧跟的 seek 被静默丢掉，▶ 从 0 开始；打开时还把 lastSession 写成 0，没播就退出连断点都丢。→ `MediaKitAudioBackend.seek` 先等时长出来（= 载入完，5s 超时）再 seek；打开时 lastSession 落带过来的断点；`PlayerService` 打开时 seek 也先把 `positionMs` 记上（和用户 seek 一致，暂停态 mpv 不回报位置）。§7.7 的 SMTC 进度条现场验出来的。
 - mpv 音量是 0..100，原来直接传 0..1 → ×100。
 - 关窗（×、Alt+F4）不走收尾 → `AppLifecycleListener` 和 Ctrl+Q 共用一份 `_shutdown()`。焦点在输入框时空格/方向键让给输入框。
 - 下载页组头和曲目分离显示、每次 build 重算占用 → 按组排列 + 缓存。转码对话框可连点开始 → 防重入。
@@ -1361,7 +1435,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | requirements.md §11.6 | 曲源优先级 | v1 只接 Jamendo；Internet Archive / Musopen / Pixabay 放 v1.1，`MusicSource` 接口按 §6.4 预留 |
 | requirements.md §11.8 / design.md §7.3 | NAS 是否独立下载 | v1 不做；下载只发生在客户端，NAS 只共享已下载的库 |
 | requirements.md §11.9 | 扩展标签范围 | v1 只索引标题/艺术家/专辑/专辑艺术家/音轨号/碟号/年份/风格；其余标签原样读出随 `track` 对象透传，不建索引、不可搜索 |
-| design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；全局媒体键与 SMTC 推到 v1.1（P2） |
+| design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；Windows 媒体键与 SMTC 也已在 M7 落地（§7.7）；Android 通知栏/锁屏随 M8 走 audio_service |
 | design.md §12 未决 4 | 歌词 | M7 做本地 `.lrc` 解析 + 滚动高亮；不做在线歌词抓取 |
 | design.md §12 未决 5 | 监视文件夹自动更新 | 不做 v1；v1 只在启动时和手动触发时增量扫描 |
 | design.md §12 未决 6 | 浅色主题 | 不做 v1；`theme.qss`/色彩 token 已按双主题预留，v1.1 再补浅色值 |

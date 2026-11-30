@@ -13,8 +13,17 @@
 //     setMenu     {items: [{id, label, enabled} | {separator: true}]}
 //     notify      {title, body}       气泡（Win10 起显示成通知横幅）
 //     hideWindow / showWindow {}
+//     media       {status, title, artist, album, coverPath, canPrevious,
+//                  canNext, positionMs, durationMs}
+//                                     §7.7 系统媒体控制（SMTC）的整份状态。
+//                                     status ∈ playing/paused/stopped/closed，
+//                                     closed = 从系统媒体浮窗里撤下、媒体键
+//                                     不再归我们；coverPath 空串 = 无封面
 //   原生 → Dart
 //     menuSelected  id(int)           右键菜单点了哪项
+//     mediaButton   name(String)      媒体键 / 浮窗按钮：play/pause/stop/
+//                                     next/previous（别的按钮原生直接丢）
+//     mediaSeek     positionMs(int)   浮窗进度条拖动（Win11 才有进度条）
 //   托盘左键单击、第二个实例启动都由原生直接唤回窗口，不经 Dart。
 //
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
@@ -50,6 +59,87 @@ class TrayMenuItem {
       : {'id': id, 'label': label, 'enabled': enabled};
 }
 
+/// 系统媒体浮窗里显示的播放状态。[closed] = 撤下会话（启动时没东西可播、
+/// 退出前）。
+enum MediaStatus { playing, paused, stopped, closed }
+
+/// 系统那边按下的媒体按钮（线上值 = 枚举名）。
+enum MediaButton { play, pause, stop, next, previous }
+
+/// `media` 调用的整份参数。值类型：控制层拿它去重（没变就不跨 channel）。
+@immutable
+class MediaState {
+  const MediaState({
+    required this.status,
+    this.title = '',
+    this.artist = '',
+    this.album = '',
+    this.coverPath = '',
+    this.canPrevious = false,
+    this.canNext = false,
+    this.positionMs = 0,
+    this.durationMs = 0,
+  });
+
+  static const closed = MediaState(status: MediaStatus.closed);
+
+  final MediaStatus status;
+  final String title;
+  final String artist;
+  final String album;
+
+  /// 封面图片的绝对路径；空串 = 没有。
+  final String coverPath;
+  final bool canPrevious;
+  final bool canNext;
+  final int positionMs;
+  final int durationMs;
+
+  MediaState withPosition(int positionMs) => MediaState(
+        status: status,
+        title: title,
+        artist: artist,
+        album: album,
+        coverPath: coverPath,
+        canPrevious: canPrevious,
+        canNext: canNext,
+        positionMs: positionMs,
+        durationMs: durationMs,
+      );
+
+  Map<String, Object> toMap() => {
+        'status': status.name,
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'coverPath': coverPath,
+        'canPrevious': canPrevious,
+        'canNext': canNext,
+        'positionMs': positionMs,
+        'durationMs': durationMs,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is MediaState &&
+      other.status == status &&
+      other.title == title &&
+      other.artist == artist &&
+      other.album == album &&
+      other.coverPath == coverPath &&
+      other.canPrevious == canPrevious &&
+      other.canNext == canNext &&
+      other.positionMs == positionMs &&
+      other.durationMs == durationMs;
+
+  @override
+  int get hashCode => Object.hash(status, title, artist, album, coverPath,
+      canPrevious, canNext, positionMs, durationMs);
+
+  @override
+  String toString() => 'MediaState(${toMap()})';
+}
+
 class DesktopHost {
   DesktopHost({MethodChannel? channel, bool? supported})
       : _channel = channel ?? const MethodChannel('yinxia/desktop'),
@@ -70,9 +160,26 @@ class DesktopHost {
   /// 托盘菜单被点的项 id。
   Stream<int> get menuSelections => _menuSelections.stream;
 
+  final _mediaButtons = StreamController<MediaButton>.broadcast();
+
+  /// 媒体键 / 系统媒体浮窗上按下的按钮。
+  Stream<MediaButton> get mediaButtons => _mediaButtons.stream;
+
+  final _mediaSeeks = StreamController<int>.broadcast();
+
+  /// 系统媒体浮窗请求跳到的位置（毫秒）。
+  Stream<int> get mediaSeeks => _mediaSeeks.stream;
+
   Future<Object?> _onCall(MethodCall call) async {
-    if (call.method == 'menuSelected' && call.arguments is int) {
-      _menuSelections.add(call.arguments as int);
+    final args = call.arguments;
+    switch (call.method) {
+      case 'menuSelected' when args is int:
+        _menuSelections.add(args);
+      case 'mediaButton' when args is String:
+        final button = MediaButton.values.asNameMap()[args];
+        if (button != null) _mediaButtons.add(button);
+      case 'mediaSeek' when args is int:
+        _mediaSeeks.add(args);
     }
     return null;
   }
@@ -107,6 +214,10 @@ class DesktopHost {
   Future<void> hideWindow() => _invoke<void>('hideWindow');
 
   Future<void> showWindow() => _invoke<void>('showWindow');
+
+  /// 把系统媒体浮窗的状态整份推过去（§7.7）。
+  Future<void> setMedia(MediaState state) =>
+      _invoke<void>('media', state.toMap());
 }
 
 /// 进程里唯一的一份（channel handler 只能挂一个）。用例 override 成

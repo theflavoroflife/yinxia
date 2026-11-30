@@ -1,5 +1,6 @@
-// DesktopHost 的记账假件（§7.6 托盘的用例用）：不碰 MethodChannel，
-// 调用按顺序记进 [calls]，菜单可以手工触发 [select]。
+// DesktopHost 的记账假件（§7.6 托盘、§7.7 系统媒体控制的用例用）：不碰
+// MethodChannel，调用按顺序记进 [calls]，菜单/媒体键可以手工触发
+// [select] / [press] / [seekTo]。
 import 'dart:async';
 
 import 'package:yinxia/platform/desktop_host.dart';
@@ -20,6 +21,24 @@ class FakeDesktopHost extends DesktopHost {
 
   /// 模拟用户在托盘菜单点了 [id]。
   void select(int id) => _menu.add(id);
+
+  final _buttons = StreamController<MediaButton>.broadcast();
+  final _seeks = StreamController<int>.broadcast();
+
+  @override
+  Stream<MediaButton> get mediaButtons => _buttons.stream;
+
+  @override
+  Stream<int> get mediaSeeks => _seeks.stream;
+
+  /// 模拟按了媒体键 / 系统媒体浮窗上的按钮。
+  void press(MediaButton button) => _buttons.add(button);
+
+  /// 模拟在系统媒体浮窗上拖进度条。
+  void seekTo(int positionMs) => _seeks.add(positionMs);
+
+  /// 依次推过来的媒体状态（§7.7）。
+  final media = <MediaState>[];
 
   /// 最近一次 setMenu 的项（分隔符原样在内）。
   List<Map<String, Object>> get menu {
@@ -48,7 +67,11 @@ class FakeDesktopHost extends DesktopHost {
     return null;
   }
 
-  Future<void> close() => _menu.close();
+  Future<void> close() async {
+    await _menu.close();
+    await _buttons.close();
+    await _seeks.close();
+  }
 
   Future<void> _record(String method, [Map<String, Object>? args]) async =>
       calls.add((method, args));
@@ -79,4 +102,10 @@ class FakeDesktopHost extends DesktopHost {
 
   @override
   Future<void> showWindow() => _record('showWindow');
+
+  @override
+  Future<void> setMedia(MediaState state) async {
+    media.add(state);
+    await _record('media', state.toMap());
+  }
 }

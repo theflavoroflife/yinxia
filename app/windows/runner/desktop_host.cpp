@@ -9,7 +9,8 @@ namespace {
 constexpr char kChannelName[] = "yinxia/desktop";
 
 // Tray icon callback (legacy NOTIFYICON version: lParam is the mouse
-// message). WM_APP + 1 is ours alone: FlutterWindow does not use WM_APP.
+// message). WM_APP + 1 is ours alone: FlutterWindow does not use WM_APP;
+// media_session.h takes WM_APP + 2 and + 3.
 constexpr UINT kTrayCallback = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
 
@@ -57,7 +58,7 @@ bool BoolField(const flutter::EncodableMap& map, const char* key,
   return b == nullptr ? fallback : *b;
 }
 
-int IntField(const flutter::EncodableMap& map, const char* key) {
+int64_t Int64Field(const flutter::EncodableMap& map, const char* key) {
   const flutter::EncodableValue* value = Field(map, key);
   if (value == nullptr) {
     return -1;
@@ -66,9 +67,31 @@ int IntField(const flutter::EncodableMap& map, const char* key) {
     return *i;
   }
   if (const auto* l = std::get_if<int64_t>(value)) {
-    return static_cast<int>(*l);
+    return *l;
   }
   return -1;
+}
+
+int IntField(const flutter::EncodableMap& map, const char* key) {
+  return static_cast<int>(Int64Field(map, key));
+}
+
+MediaSession::Status StatusField(const flutter::EncodableMap& map) {
+  const flutter::EncodableValue* value = Field(map, "status");
+  const auto* s = value != nullptr ? std::get_if<std::string>(value) : nullptr;
+  if (s == nullptr) {
+    return MediaSession::Status::kClosed;
+  }
+  if (*s == "playing") {
+    return MediaSession::Status::kPlaying;
+  }
+  if (*s == "paused") {
+    return MediaSession::Status::kPaused;
+  }
+  if (*s == "stopped") {
+    return MediaSession::Status::kStopped;
+  }
+  return MediaSession::Status::kClosed;
 }
 
 // Fills a fixed-size NOTIFYICONDATAW buffer, truncating instead of failing.
@@ -92,7 +115,8 @@ DesktopHost::DesktopHost(flutter::BinaryMessenger* messenger, HWND window)
       channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, kChannelName,
           &flutter::StandardMethodCodec::GetInstance())),
-      taskbar_created_(::RegisterWindowMessageW(L"TaskbarCreated")) {
+      taskbar_created_(::RegisterWindowMessageW(L"TaskbarCreated")),
+      media_(window) {
   icon_ = static_cast<HICON>(::LoadImageW(
       ::GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
       ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON),
@@ -135,6 +159,20 @@ std::optional<LRESULT> DesktopHost::HandleMessage(HWND hwnd, UINT message,
         ShowMenu();
         break;
     }
+    return 0;
+  }
+  if (message == MediaSession::kButtonMessage) {
+    if (const char* name = MediaSession::ButtonName(wparam)) {
+      channel_->InvokeMethod(
+          "mediaButton",
+          std::make_unique<flutter::EncodableValue>(std::string(name)));
+    }
+    return 0;
+  }
+  if (message == MediaSession::kSeekMessage) {
+    channel_->InvokeMethod("mediaSeek",
+                           std::make_unique<flutter::EncodableValue>(
+                               static_cast<int64_t>(lparam)));
     return 0;
   }
   if (message == ActivateMessage()) {
@@ -200,6 +238,19 @@ void DesktopHost::HandleMethodCall(
     result->Success();
   } else if (method == "showWindow") {
     RestoreWindow(window_);
+    result->Success();
+  } else if (method == "media") {
+    MediaSession::State state;
+    state.status = StatusField(map);
+    state.title = StringField(map, "title");
+    state.artist = StringField(map, "artist");
+    state.album = StringField(map, "album");
+    state.cover_path = StringField(map, "coverPath");
+    state.can_previous = BoolField(map, "canPrevious", false);
+    state.can_next = BoolField(map, "canNext", false);
+    state.position_ms = Int64Field(map, "positionMs");
+    state.duration_ms = Int64Field(map, "durationMs");
+    media_.Update(state);
     result->Success();
   } else {
     result->NotImplemented();
