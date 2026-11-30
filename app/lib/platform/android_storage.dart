@@ -5,6 +5,8 @@
 //                             （U 盘、云盘等非本机存储的提供者）时为 null
 //   requestAudioPermission  → bool
 //   shareFiles              → bool（导出日志走系统分享面板）
+//   requestExportPermission → bool（FR-3.8 导出；10+ 恒 true）
+//   exportToMusic           → bool（拷进公共 Music/Yinxia，§18.12；false = 已存在）
 //   isMeteredNetwork        → bool（计费网络，仅 Wi-Fi 下载用）
 // 拿到真实路径 + 音频读取权限后，核心按桌面那一套 walk / 读标签，mpv 按路径
 // 播——不需要 content:// 那条 fd 路线。
@@ -66,6 +68,22 @@ class AndroidStorage {
   Future<void> shareFiles(List<String> paths, {required String title}) =>
       _channel
           .invokeMethod<bool>('shareFiles', {'paths': paths, 'title': title});
+
+  /// FR-3.8 导出要的写权限：10+ 走 MediaStore 恒 true，9 及以下弹
+  /// WRITE_EXTERNAL_STORAGE。
+  Future<bool> requestExportPermission() async =>
+      await _channel.invokeMethod<bool>('requestExportPermission') ?? false;
+
+  /// 把 [source] 拷进公共 `Music/Yinxia/<relativeDir>/<fileName>`（§18.12）。
+  /// false = 那儿已有同名同大小的文件；失败抛 [PlatformException]。
+  Future<bool> exportToMusic(
+          String source, String relativeDir, String fileName) async =>
+      await _channel.invokeMethod<bool>('exportToMusic', {
+        'source': source,
+        'relativeDir': relativeDir,
+        'fileName': fileName,
+      }) ??
+      false;
 
   /// 当前网络是不是计费的（移动数据、手机热点；§18.9 仅 Wi-Fi 下载）。
   /// 问不出来（没有原生端、没网）一律当不计费——拦错了比漏拦更烦人，

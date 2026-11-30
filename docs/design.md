@@ -777,6 +777,15 @@ abstract class MusicSource {
 > 了算 0；`.part` 不计，路径只有核心拼得出且是瞬态）；组头尾上的「删除
 > 整个专辑（连文件）」走 `download.removeAlbum`（§6.5 落地注），确认框把
 > 记录数/文件数/腾出的空间说全，SnackBar 按核心返回的实账报数。
+> 组头另有「导出」按钮（FR-3.8，2026-11-30；组里有已完成的才显示），
+> 逻辑在 `features/downloads/album_export.dart`：**复制不是移动**，只拷
+> `done` 的任务，逐首拷、一首失败不影响其他，SnackBar 报「导出 N / 已在
+> M / 失败 K（首条原因）」。桌面弹目录选择器，拷到
+> `<所选目录>/<艺术家>/<专辑>/`（名字经 `safePathSegment` 去掉 `<>:"/\|?*`
+> 和尾部点/空格，空名兜底「未知艺术家 / 未知专辑」），许可 sidecar
+> `<文件名>.license.json` 跟着走；目标已有同名同大小的算已存在跳过，否则
+> 先拷到 `.part` 再改名（拷一半的坏文件大小对不上，下次会被覆盖）。
+> Android 经 MediaStore 进公共 `Music/Yinxia/<艺术家>/<专辑>/`，见 §18.12。
 
 ### 7.3 视觉规范
 
@@ -2311,6 +2320,8 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 > | `ACCESS_NETWORK_STATE` | 仅 Wi-Fi 下载判计费网络（§18.9），普通权限不弹框 |
 > | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 后台播放的前台服务（§18.7）；14+ 要按类型声明，服务上写 `foregroundServiceType="mediaPlayback"` |
 >
+> | `WRITE_EXTERNAL_STORAGE`，`maxSdkVersion="28"` | 9 及以下导出下载到公共 Music（FR-3.8，§18.12）；10+ 走 MediaStore 不需要 |
+>
 > 不申请 `POST_NOTIFICATIONS`：媒体会话的播放通知不受 13+ 的通知权限管。
 
 ### 18.7 后台播放与系统媒体控制（M8 落地）
@@ -2357,3 +2368,13 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 6. 设置 → 导出日志，分享到微信/邮件能收到文件。
 
 已知不做（M8 范围外）：U 盘 / 云盘目录；下载中途切到移动数据不暂停；Android 端转码（FR-3.11 本来就只在 PC）；iOS。
+
+### 18.12 导出下载到公共 Music（FR-3.8，2026-11-30）
+
+下载目录是 App 私有的（§18.8），别的播放器、文件管理器、USB 连电脑都看不见。下载页专辑组头的「导出到系统音乐目录」把已下好的文件**复制**一份到公共 `Music/Yinxia/<艺术家>/<专辑>/`（Dart 侧规则同桌面，见 §7.2 下载页落地注）。
+
+- **通道**（`yinxia/storage`，`StorageBridge.kt`）：`requestExportPermission → Boolean`（10+ 恒 true；9 及以下申请 `WRITE_EXTERNAL_STORAGE`，拒绝则 SnackBar 提示去系统设置）；`exportToMusic(source, relativeDir, fileName) → Boolean`（false = 已存在没拷；失败报 `export_failed`；参数里 `relativeDir` 含 `..` 或 `fileName` 含 `/` 报 `bad_args`）。拷贝在后台线程，结果 post 回主线程。
+- **10+（MediaStore）**：先按 `RELATIVE_PATH` + `DISPLAY_NAME` 查，同大小 → 跳过；否则 `insert`（`IS_PENDING=1`，MIME 按扩展名）→ 写流 → `IS_PENDING=0`，中途失败删掉那一行。同名不同大小**不覆盖**，交给 MediaStore 自动改名成 `x (1).flac`——那可能是用户自己放的文件，或 App 重装后看不见的旧条目。
+- **9 及以下（路径）**：`getExternalStoragePublicDirectory(MUSIC)/Yinxia/...`，同大小跳过，否则 `.part` + 改名，再 `MediaScannerConnection.scanFile` 让系统媒体库收录。
+- **sidecar 不跟**：MediaStore 的音频集合不收 `.json`；CC 许可信息标签里本来就写了（§6.5）。
+- **待真机验收**：导出后系统「文件」和别的播放器里能看到；重复导出不出 `(1)` 副本。

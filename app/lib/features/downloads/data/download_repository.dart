@@ -22,14 +22,16 @@ class DownloadRepository {
   /// 返回值和入参可能不一样（并发度会被夹到 1–6），设置页该用返回的值刷新
   /// 控件。[DownloadSettings.httpAvailable] 只在返回值里有意义。
   Future<DownloadSettings> configure(DownloadSettings settings) async {
-    final data = await _core.call(CoreMethods.downloadConfigure, settings.toJson());
+    final data =
+        await _core.call(CoreMethods.downloadConfigure, settings.toJson());
     return DownloadSettings.fromJson(data);
   }
 
   /// 入队，返回任务 id。同一首歌（sourceId + remoteId）重复入队会复用同一
   /// 行并清空进度——"重新下载"就是再 enqueue 一次，不需要先删。
   Future<String> enqueue(DownloadRequest request) async {
-    final data = await _core.call(CoreMethods.downloadEnqueue, request.toJson());
+    final data =
+        await _core.call(CoreMethods.downloadEnqueue, request.toJson());
     return data['id'] as String;
   }
 
@@ -64,8 +66,8 @@ class DownloadRepository {
   /// **这一组任务本身不发任何事件**（同 pause/resume/cancel/remove），调完
   /// 自己失效列表。库里没有匹配的分组返回全 0，不是错误。
   Future<AlbumRemovalResult> removeAlbum(String artist, String album) async {
-    final data = await _core.call(CoreMethods.downloadRemoveAlbum,
-        {'artist': artist, 'album': album});
+    final data = await _core.call(
+        CoreMethods.downloadRemoveAlbum, {'artist': artist, 'album': album});
     return AlbumRemovalResult.fromJson(data);
   }
 
@@ -108,7 +110,8 @@ class DownloadRepository {
     final rows = await list(limit: 500);
     return [
       for (final t in rows)
-        if (t.state == DownloadState.running || t.state == DownloadState.queued) t,
+        if (t.state == DownloadState.running || t.state == DownloadState.queued)
+          t,
     ];
   }
 

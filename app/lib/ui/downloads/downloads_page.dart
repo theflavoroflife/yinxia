@@ -7,11 +7,13 @@
 // 消息回来，页开着时订阅三个流 → invalidate downloadsProvider 重查列表。
 // 页关了也没漏状态：队列真相在 downloads 表里，重开一次 list() 拿全量。
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/download.dart';
+import '../../features/downloads/album_export.dart';
 import '../../features/downloads/album_groups.dart';
 import '../../features/downloads/providers.dart';
 import '../common/views.dart';
@@ -55,12 +57,12 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     super.initState();
     // 事件只在页开着时消费（providers.dart 文件头的取舍）。progress 已被
     // 核心节流到 250ms 一条，直接 invalidate 不会刷出风暴。
-    _progressSub =
-        ref.read(downloadRepositoryProvider).progress.listen((e) {
+    _progressSub = ref.read(downloadRepositoryProvider).progress.listen((e) {
       _latest[e.id] = e;
       _refresh();
     });
-    _doneSub = ref.read(downloadRepositoryProvider).done.listen((_) => _refresh());
+    _doneSub =
+        ref.read(downloadRepositoryProvider).done.listen((_) => _refresh());
     _errorSub = ref.read(downloadRepositoryProvider).errors.listen((e) {
       _failureText[e.id] = e.message;
       _refresh();
@@ -110,8 +112,9 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     );
     if (confirmed != true || !mounted) return;
 
-    final result =
-        await ref.read(downloadRepositoryProvider).removeAlbum(group.artist, group.album);
+    final result = await ref
+        .read(downloadRepositoryProvider)
+        .removeAlbum(group.artist, group.album);
     if (!mounted) return;
     // removeAlbum 不发任务事件（download_repository 的文档头），自己失效。
     // 墓碑的 library.changed 由库侧的 provider 联动收。
@@ -122,6 +125,36 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             ? '已删除 ${result.filesDeleted} 个文件，释放约 ${formatSize(result.bytesFreed)}。'
             : '已移除 ${result.removed} 条任务记录。',
       ),
+    ));
+  }
+
+  /// FR-3.8「导出」：拷一份已下好的文件到系统可见的地方（album_export.dart
+  /// 文件头）。结果用 SnackBar 报账。
+  Future<void> _exportAlbum(DownloadAlbum group) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final AlbumExportTarget? target;
+    try {
+      target = await ref.read(albumExportTargetProvider)();
+    } on ExportTargetUnavailable catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (target == null || !mounted) return;
+    messenger.showSnackBar(SnackBar(content: Text('正在导出「${group.name}」…')));
+    final result = await exportAlbum(group, target);
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+    final where =
+        target is DirectoryExportTarget ? target.root : '系统「音乐/Yinxia」';
+    messenger.showSnackBar(SnackBar(
+      content: Text([
+        if (result.exported > 0) '已导出 ${result.exported} 首到 $where',
+        if (result.skipped > 0) '${result.skipped} 首已在目标里',
+        if (result.failed > 0)
+          '${result.failed} 首失败（${result.firstError ?? '未知原因'}）',
+        if (result.exported + result.skipped + result.failed == 0)
+          '这个专辑还没有下好的文件',
+      ].join('，')),
     ));
   }
 
@@ -145,7 +178,9 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                     '下载到：${settings.dir}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
                         ?.copyWith(color: YxColors.textSecondary),
                   ),
                 ),
@@ -164,6 +199,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 latest: _latest,
                 failureText: _failureText,
                 onDeleteAlbum: _confirmDeleteAlbum,
+                onExportAlbum: _exportAlbum,
               );
             },
           ),
@@ -188,12 +224,14 @@ class _AlbumList extends StatelessWidget {
     required this.latest,
     required this.failureText,
     required this.onDeleteAlbum,
+    required this.onExportAlbum,
   });
 
   final List<DownloadAlbum> groups;
   final Map<String, DownloadProgress> latest;
   final Map<String, String> failureText;
   final ValueChanged<DownloadAlbum> onDeleteAlbum;
+  final ValueChanged<DownloadAlbum> onExportAlbum;
 
   @override
   Widget build(BuildContext context) {
@@ -211,7 +249,11 @@ class _AlbumList extends StatelessWidget {
         final row = rows[i];
         final album = row.album;
         if (album != null) {
-          return _AlbumHeader(album: album, onDelete: () => onDeleteAlbum(album));
+          return _AlbumHeader(
+            album: album,
+            onDelete: () => onDeleteAlbum(album),
+            onExport: () => onExportAlbum(album),
+          );
         }
         final task = row.task!;
         return _TaskTile(
@@ -228,10 +270,15 @@ class _AlbumList extends StatelessWidget {
 /// 尾上整组删除。占用只在有已下好的文件时显示——排队/失败的任务没有
 /// 「占用」可言。
 class _AlbumHeader extends StatelessWidget {
-  const _AlbumHeader({required this.album, required this.onDelete});
+  const _AlbumHeader({
+    required this.album,
+    required this.onDelete,
+    required this.onExport,
+  });
 
   final DownloadAlbum album;
   final VoidCallback onDelete;
+  final VoidCallback onExport;
 
   @override
   Widget build(BuildContext context) {
@@ -241,7 +288,8 @@ class _AlbumHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
       child: Row(
         children: [
-          const Icon(Icons.album_outlined, size: 20, color: YxColors.textSecondary),
+          const Icon(Icons.album_outlined,
+              size: 20, color: YxColors.textSecondary),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -266,6 +314,13 @@ class _AlbumHeader extends StatelessWidget {
               ],
             ),
           ),
+          // FR-3.8：没有下好的文件就没东西可导。
+          if (album.doneCount > 0)
+            IconButton(
+              icon: const Icon(Icons.drive_file_move_outlined, size: 20),
+              tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              onPressed: onExport,
+            ),
           IconButton(
             icon: const Icon(Icons.delete_sweep_outlined, size: 20),
             // 和单行的 delete_outline（删记录，文件保留）区分开：这把扫帚
@@ -310,7 +365,8 @@ class _EmptyView extends ConsumerWidget {
 /// 一条任务。状态文案 + 进度条（总大小未知时上不确定的那种——
 /// DownloadTask.progress 的注释：硬凑百分比只会让它卡住不动）+ 操作排。
 class _TaskTile extends ConsumerWidget {
-  const _TaskTile({required this.task, required this.latest, required this.failureText});
+  const _TaskTile(
+      {required this.task, required this.latest, required this.failureText});
 
   final DownloadTask task;
   final DownloadProgress? latest;
@@ -338,8 +394,7 @@ class _TaskTile extends ConsumerWidget {
       DownloadState.running => runningText,
       DownloadState.paused => '已暂停 · ${formatSize(task.bytesDone)}',
       DownloadState.done => '已完成',
-      DownloadState.failed =>
-        '失败：${failureText ?? task.errorCode ?? '未知原因'}',
+      DownloadState.failed => '失败：${failureText ?? task.errorCode ?? '未知原因'}',
       DownloadState.cancelled => '已取消',
     };
 
@@ -362,8 +417,7 @@ class _TaskTile extends ConsumerWidget {
               _ => theme.colorScheme.onSurfaceVariant,
             },
           ),
-          title: Text(task.title,
-              maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
             task.artist.isEmpty ? subtitle : '${task.artist} · $subtitle',
             maxLines: 1,
