@@ -14,7 +14,7 @@
 //     notify      {title, body}       气泡（Win10 起显示成通知横幅）
 //     hideWindow / showWindow {}
 //     media       {status, title, artist, album, coverPath, canPrevious,
-//                  canNext, positionMs, durationMs}
+//                  canNext, positionMs, durationMs, rate}
 //                                     §7.7 系统媒体控制（SMTC）的整份状态。
 //                                     status ∈ playing/paused/stopped/closed，
 //                                     closed = 从系统媒体浮窗里撤下、媒体键
@@ -83,6 +83,7 @@ class MediaState {
     this.canNext = false,
     this.positionMs = 0,
     this.durationMs = 0,
+    this.rate = 1.0,
   });
 
   static const closed = MediaState(status: MediaStatus.closed);
@@ -99,6 +100,10 @@ class MediaState {
   final int positionMs;
   final int durationMs;
 
+  /// 播放速度。Android 的 MediaSession 拿它外推进度条（不给的话 2× 时通知栏
+  /// 进度走得比声音慢一半，每次校准就跳一下）；Windows 端不读。
+  final double rate;
+
   MediaState withPosition(int positionMs) => MediaState(
         status: status,
         title: title,
@@ -109,6 +114,7 @@ class MediaState {
         canNext: canNext,
         positionMs: positionMs,
         durationMs: durationMs,
+        rate: rate,
       );
 
   Map<String, Object> toMap() => {
@@ -121,6 +127,7 @@ class MediaState {
         'canNext': canNext,
         'positionMs': positionMs,
         'durationMs': durationMs,
+        'rate': rate,
       };
 
   @override
@@ -134,11 +141,12 @@ class MediaState {
       other.canPrevious == canPrevious &&
       other.canNext == canNext &&
       other.positionMs == positionMs &&
-      other.durationMs == durationMs;
+      other.durationMs == durationMs &&
+      other.rate == rate;
 
   @override
   int get hashCode => Object.hash(status, title, artist, album, coverPath,
-      canPrevious, canNext, positionMs, durationMs);
+      canPrevious, canNext, positionMs, durationMs, rate);
 
   @override
   String toString() => 'MediaState(${toMap()})';
@@ -218,8 +226,9 @@ class DesktopHost {
   Future<void> setTooltip(String tooltip) =>
       _invoke<void>('setTooltip', {'tooltip': tooltip});
 
-  Future<void> setMenu(List<TrayMenuItem> items) => _invoke<void>(
-      'setMenu', {'items': [for (final i in items) i.toMap()]});
+  Future<void> setMenu(List<TrayMenuItem> items) => _invoke<void>('setMenu', {
+        'items': [for (final i in items) i.toMap()]
+      });
 
   Future<void> notify(String title, String body) =>
       _invoke<void>('notify', {'title': title, 'body': body});
@@ -236,8 +245,7 @@ class DesktopHost {
   /// Flutter 引擎跟着 Activity 走，销毁了正在放的歌就停了。和媒体控制
   /// 同一个原生端（MediaBridge.kt），所以按 [mediaSupported] 放行；Windows
   /// 那边没实现，调了也只是 MissingPlugin 被吞掉，壳只在 Android 上调。
-  Future<void> moveTaskToBack() =>
-      _invoke<void>('moveTaskToBack', null, true);
+  Future<void> moveTaskToBack() => _invoke<void>('moveTaskToBack', null, true);
 }
 
 /// 进程里唯一的一份（channel handler 只能挂一个）。用例 override 成

@@ -51,12 +51,17 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
       }
     },
   );
-  // config 里的音量/模式接上（音量是线性存储，v² 在 service 里做）。
+  // config 里的音量/倍速/模式接上（音量是线性存储，v² 在 service 里做）。
   unawaited(service.setVolume(config.volume));
+  // 倍速：原速不用跨一趟后端（mpv 缺省就是 1）。
+  if (config.playbackRate != 1.0) {
+    unawaited(service.setRate(config.playbackRate));
+  }
   service.setMode(config.playMode);
   // 上次会话恢复（§8.2 lastSession）：停在断点，不自动播。
   if (config.lastTrackId.isNotEmpty) {
-    unawaited(service.restoreSession(config.lastTrackId, config.lastPositionMs));
+    unawaited(
+        service.restoreSession(config.lastTrackId, config.lastPositionMs));
   }
   return service;
 });
@@ -101,7 +106,7 @@ Future<void> playTrackList(
 ) async {
   if (tracks.isEmpty || index < 0 || index >= tracks.length) return;
   await ref.read(playerServiceProvider).playQueue(
-        [for (final t in tracks) t.id],
-        startIndex: index,
-      );
+    [for (final t in tracks) t.id],
+    startIndex: index,
+  );
 }

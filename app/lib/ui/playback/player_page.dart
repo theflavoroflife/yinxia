@@ -40,7 +40,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       positionMs: service.positionMs,
       onSeek: (ms) => service.seek(ms),
       // 试听不走队列，currentId 是 null 但播放器并不闲着。
-      isPreview: service.currentId == null && service.status != PlayerStatus.idle,
+      isPreview:
+          service.currentId == null && service.status != PlayerStatus.idle,
     );
 
     final Widget body;
@@ -56,7 +57,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               child: Column(children: [
                 const SizedBox(height: 16),
                 Center(child: _Cover(coverId: track?.coverId, size: coverSize)),
-                ..._details(context, service, track?.title, track?.displayArtist,
+                ..._details(
+                    context, service, track?.title, track?.displayArtist,
                     lyricsToggle: false),
               ]),
             ),
@@ -94,7 +96,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('正在播放')),
+      appBar: AppBar(
+        title: const Text('正在播放'),
+        // 倍速放标题栏：控制行在手机竖屏上已经排满了。
+        actions: [
+          PlayerRateButton(rate: service.rate),
+          const SizedBox(width: 8),
+        ],
+      ),
       // Esc（§7.5 关弹层）：整页也是一层「弹层」，Esc 等价返回键。
       // 面里要有个 autofocus 的焦点节点——刚 push 完时焦点在路由自己的
       // FocusScope 上（在 body 之上），没有这个节点的话 Esc 事件从 scope
@@ -102,8 +111,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       // Scaffold」那条同病：事件只从焦点节点向上走）。
       body: CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape):
-              () => Navigator.maybeOf(context)?.pop(),
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.maybeOf(context)?.pop(),
         },
         child: Focus(
           autofocus: true,
@@ -136,7 +145,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       const SizedBox(height: 6),
       Text(
         artist ?? '在线试听',
-        style: theme.textTheme.bodyLarge?.copyWith(color: YxColors.textSecondary),
+        style:
+            theme.textTheme.bodyLarge?.copyWith(color: YxColors.textSecondary),
       ),
       const SizedBox(height: 24),
       Row(

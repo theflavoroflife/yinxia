@@ -103,6 +103,7 @@ void main() {
       'canNext': true,
       'positionMs': 1500,
       'durationMs': 269000,
+      'rate': 1.0,
     });
   });
 

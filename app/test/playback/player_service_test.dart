@@ -36,8 +36,7 @@ void main() {
       recordPlay: (id) async => recordPlays.add(id),
       savePosition: (id, ms) async => saved.add((id, ms)),
       persistSession: (id, ms) async => sessions.add((id, ms)),
-      resolvePath: (id) async =>
-          missing.contains(id) ? null : '/music/$id.mp3',
+      resolvePath: (id) async => missing.contains(id) ? null : '/music/$id.mp3',
     );
     service.notices.listen(notices.add);
   });
@@ -314,6 +313,19 @@ void main() {
     await service.setVolume(2); // 越界钳制。
     expect(service.volume, 1.0);
     expect(backend.lastVolumeLinear, 1.0);
+  });
+
+  test('倍速：转给后端，夹在 0.5–2.0（FR-5.3）', () async {
+    expect(service.rate, 1.0);
+    await service.setRate(1.5);
+    expect(service.rate, 1.5);
+    expect(backend.lastRate, 1.5);
+
+    await service.setRate(3); // 越界钳制。
+    expect(service.rate, 2.0);
+    expect(backend.lastRate, 2.0);
+    await service.setRate(0.1);
+    expect(backend.lastRate, 0.5);
   });
 
   test('试听：走流地址，清队列、不记历史', () async {

@@ -124,6 +124,7 @@ class MediaControlsController {
       canNext: hasQueue,
       positionMs: player.positionMs,
       durationMs: player.durationMs,
+      rate: player.rate,
     );
   }
 

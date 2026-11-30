@@ -120,6 +120,7 @@ void main() {
       canNext: false,
       positionMs: 1,
       durationMs: 2,
+      rate: 1.5,
     );
     expect(s.toMap(), {
       'status': 'paused',
@@ -131,6 +132,7 @@ void main() {
       'canNext': false,
       'positionMs': 1,
       'durationMs': 2,
+      'rate': 1.5,
     });
   });
 

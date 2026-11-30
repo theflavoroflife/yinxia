@@ -70,7 +70,8 @@ class PlaybackQueue {
     _ids = List.unmodifiable(ids);
     _order = List.generate(_ids.length, (i) => i);
     if (_mode == PlayMode.shuffle) {
-      _shuffleKeepingCurrentFirst(startIndex.clamp(0, _ids.isEmpty ? 0 : _ids.length - 1));
+      _shuffleKeepingCurrentFirst(
+          startIndex.clamp(0, _ids.isEmpty ? 0 : _ids.length - 1));
     } else {
       _cursor = _ids.isEmpty ? -1 : startIndex.clamp(0, _ids.length - 1);
     }
@@ -172,7 +173,10 @@ class PlaybackQueue {
       for (var i = 0; i < _ids.length; i++)
         if (i != currentIndex) i,
     ]..shuffle(_random);
-    _order = [if (currentIndex >= 0 && currentIndex < _ids.length) currentIndex, ...rest];
+    _order = [
+      if (currentIndex >= 0 && currentIndex < _ids.length) currentIndex,
+      ...rest
+    ];
     _cursor = _order.isEmpty ? -1 : 0;
   }
 }

@@ -67,8 +67,13 @@ class FakeAudioBackend implements AudioBackend {
   Future<void> seek(int positionMs) async => seeks.add(positionMs);
 
   @override
-  Future<void> setVolume(double linear) async =>
-      lastVolumeLinear = linear;
+  Future<void> setVolume(double linear) async => lastVolumeLinear = linear;
+
+  /// 最近一次收到的倍速。
+  double lastRate = 1.0;
+
+  @override
+  Future<void> setRate(double rate) async => lastRate = rate;
 
   @override
   Future<void> dispose() async => disposed = true;

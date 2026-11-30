@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_service.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
@@ -18,8 +19,7 @@ import '../fake_player.dart';
 
 void main() {
   /// 曲目都在库里（id → 路径），播放链能真正走通。
-  FakePlayer playablePlayer() =>
-      FakePlayer(paths: (id) => '/music/$id.mp3');
+  FakePlayer playablePlayer() => FakePlayer(paths: (id) => '/music/$id.mp3');
 
   Future<void> pumpBar(WidgetTester tester, FakePlayer player) async {
     await tester.pumpWidget(ProviderScope(
@@ -38,8 +38,8 @@ void main() {
     expect(find.text('没有在播的曲目'), findsOneWidget);
     // material_ui 的 tooltip 结构让 byTooltip 拿不到 IconButton 本体，从
     // 图标往上找。
-    Finder buttonOf(IconData icon) => find.ancestor(
-        of: find.byIcon(icon), matching: find.byType(IconButton));
+    Finder buttonOf(IconData icon) =>
+        find.ancestor(of: find.byIcon(icon), matching: find.byType(IconButton));
     for (final icon in [
       Icons.skip_previous,
       Icons.play_arrow,
@@ -78,8 +78,7 @@ void main() {
     expect(player.backend.opened, ['/music/a.mp3', '/music/b.mp3']);
   });
 
-  testWidgets('模式按钮循环：顺序 → 列表循环 → 单曲 → 随机 → 顺序',
-      (tester) async {
+  testWidgets('模式按钮循环：顺序 → 列表循环 → 单曲 → 随机 → 顺序', (tester) async {
     final player = FakePlayer();
     await pumpBar(tester, player);
 
@@ -167,6 +166,29 @@ void main() {
     expect(find.byType(PlayerPage), findsNothing);
     // 播放栏还在（MiniPlayer 常驻），标题回退 id 的 'a' 又可见。
     expect(find.text('a'), findsOneWidget);
+  });
+
+  testWidgets('倍速：播放页标题栏选 1.5×，播放器和 config 都跟上（FR-5.3）', (tester) async {
+    final player = playablePlayer();
+    final config = AppConfig.forTesting();
+    await tester.pumpWidget(ProviderScope(
+      overrides: player.overridesWith(config),
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await tester.pump();
+    await player.service.playQueue(['a']);
+    await tester.pump();
+
+    expect(find.text('1.0×'), findsOneWidget);
+    await tester.tap(find.text('1.0×'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.5×').last);
+    await tester.pumpAndSettle();
+
+    expect(player.service.rate, 1.5);
+    expect(player.backend.lastRate, 1.5);
+    expect(config.playbackRate, 1.5);
+    expect(find.text('1.5×'), findsOneWidget);
   });
 
   group('手机竖屏（<600）的两行式 MiniPlayer', () {

@@ -70,9 +70,10 @@ class PlayerBar extends ConsumerWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              track?.title ?? (service.currentId == null
-                                  ? '没有在播的曲目'
-                                  : service.currentId!),
+                              track?.title ??
+                                  (service.currentId == null
+                                      ? '没有在播的曲目'
+                                      : service.currentId!),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleSmall,
@@ -93,8 +94,8 @@ class PlayerBar extends ConsumerWidget {
                     SliderTheme(
                       data: SliderTheme.of(context).copyWith(
                         trackHeight: 4,
-                        thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 6),
+                        thumbShape:
+                            const RoundSliderThumbShape(enabledThumbRadius: 6),
                         overlayShape:
                             const RoundSliderOverlayShape(overlayRadius: 12),
                       ),
@@ -118,8 +119,7 @@ class PlayerBar extends ConsumerWidget {
               IconButton(
                 tooltip: '上一首',
                 icon: const Icon(Icons.skip_previous),
-                onPressed:
-                    service.currentId == null ? null : service.previous,
+                onPressed: service.currentId == null ? null : service.previous,
               ),
               IconButton(
                 tooltip: service.status == PlayerStatus.playing ? '暂停' : '播放',
@@ -132,12 +132,12 @@ class PlayerBar extends ConsumerWidget {
               IconButton(
                 tooltip: '下一首',
                 icon: const Icon(Icons.skip_next),
-                onPressed:
-                    service.currentId == null ? null : service.next,
+                onPressed: service.currentId == null ? null : service.next,
               ),
               if (wide) ...[
                 const SizedBox(width: 8),
                 _VolumeControl(volume: service.volume),
+                PlayerRateButton(rate: service.rate),
               ],
               IconButton(
                 tooltip: '播放队列',
@@ -183,8 +183,7 @@ class _CompactPlayerBar extends ConsumerWidget {
     final progress = service.durationMs > 0
         ? (service.positionMs / service.durationMs).clamp(0.0, 1.0)
         : 0.0;
-    final title = track?.title ??
-        (idle ? '没有在播的曲目' : service.currentId!);
+    final title = track?.title ?? (idle ? '没有在播的曲目' : service.currentId!);
     final artist = track?.displayArtist ?? '';
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
@@ -271,9 +270,7 @@ void showPlayerQueue(BuildContext context, WidgetRef ref) {
           dense: true,
           leading: Icon(
             current ? Icons.volume_up : Icons.music_note,
-            color: current
-                ? Theme.of(sheetContext).colorScheme.primary
-                : null,
+            color: current ? Theme.of(sheetContext).colorScheme.primary : null,
           ),
           title: _QueueTitle(id: id),
           onTap: () {
@@ -297,7 +294,9 @@ class _QueueTitle extends ConsumerWidget {
     final track = ref.watch(queueTrackProvider(id)).valueOrNull;
     final text = track == null
         ? id
-        : (track.artist.isEmpty ? track.title : '${track.title} · ${track.artist}');
+        : (track.artist.isEmpty
+            ? track.title
+            : '${track.title} · ${track.artist}');
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
 }
@@ -375,6 +374,56 @@ class PlayerModeButton extends ConsumerWidget {
   }
 }
 
+/// 倍速（FR-5.3）：点开选 0.5×–2×，选完立刻生效并写 config。播放栏
+/// （宽屏）和全屏播放页的标题栏共用。原速时字是次要色，变速了高亮，
+/// 一眼看得出「现在不是原速」。
+class PlayerRateButton extends ConsumerWidget {
+  const PlayerRateButton({super.key, required this.rate});
+
+  final double rate;
+
+  static const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+  /// 1.0 → 「1.0×」，1.25 → 「1.25×」。
+  static String label(double r) {
+    final s = r.toStringAsFixed(2);
+    return '${s.endsWith('0') ? s.substring(0, s.length - 1) : s}×';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<double>(
+      tooltip: '播放速度',
+      initialValue: rate,
+      onSelected: (r) async {
+        await ref.read(playerServiceProvider).setRate(r);
+        final config = ref.read(appConfigProvider);
+        config.playbackRate = r;
+        await config.save();
+      },
+      itemBuilder: (context) => [
+        for (final r in rates)
+          CheckedPopupMenuItem(
+            value: r,
+            checked: r == rate,
+            child: Text(label(r)),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        child: Text(
+          label(rate),
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: rate == 1.0 ? scheme.onSurfaceVariant : scheme.primary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 桌面端音量（§7.1 的 🔊）。拖完（onChangeEnd）才写 config——拖的过程
 /// 里每格都落盘没意义。
 class _VolumeControl extends ConsumerWidget {
@@ -396,14 +445,12 @@ class _VolumeControl extends ConsumerWidget {
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: 3,
-              thumbShape:
-                  const RoundSliderThumbShape(enabledThumbRadius: 5),
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
             ),
             child: Slider(
               value: volume,
               max: 1,
-              onChanged: (v) =>
-                  ref.read(playerServiceProvider).setVolume(v),
+              onChanged: (v) => ref.read(playerServiceProvider).setVolume(v),
               onChangeEnd: (v) async {
                 final config = ref.read(appConfigProvider);
                 config.volume = v;

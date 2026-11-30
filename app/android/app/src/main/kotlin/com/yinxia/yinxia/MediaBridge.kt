@@ -30,7 +30,7 @@ import io.flutter.plugin.common.MethodChannel
  * 和 Windows 的 SMTC 共用 channel `yinxia/desktop` 里的媒体那一半（协议见
  * lib/platform/desktop_host.dart）：
  *  · Dart → 原生  media {status, title, artist, album, coverPath, canPrevious,
- *                        canNext, positionMs, durationMs}
+ *                        canNext, positionMs, durationMs, rate}
  *  · 原生 → Dart  mediaButton play/pause/stop/next/previous；mediaSeek ms
  * 托盘那几个方法这里一律 notImplemented（Dart 侧本来也不会发）。
  *
@@ -151,6 +151,7 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
         val album = state["album"] as? String ?: ""
         val duration = (state["durationMs"] as? Number)?.toLong() ?: 0L
         val position = (state["positionMs"] as? Number)?.toLong() ?: 0L
+        val rate = (state["rate"] as? Number)?.toFloat() ?: 1f
         val canPrevious = state["canPrevious"] as? Boolean ?: false
         val canNext = state["canNext"] as? Boolean ?: false
         val playing = newStatus == "playing"
@@ -177,8 +178,9 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(actions)
-                // 速度 1：系统按 elapsedRealtime 自己外推进度条，我们隔几秒校一次。
-                .setState(playbackState, position, if (playing) 1f else 0f,
+                // 系统按「速度 × elapsedRealtime」自己外推进度条，我们隔几秒校一次；
+                // 倍速时给真实速度，否则进度条和声音走得不一样快。
+                .setState(playbackState, position, if (playing) rate else 0f,
                     SystemClock.elapsedRealtime())
                 .build()
         )

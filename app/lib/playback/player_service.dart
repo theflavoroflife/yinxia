@@ -20,6 +20,10 @@ import 'package:flutter/foundation.dart';
 import 'audio_backend.dart';
 import 'playback_queue.dart';
 
+/// 倍速范围（FR-5.3：0.5×–2×）。
+const kMinRate = 0.5;
+const kMaxRate = 2.0;
+
 /// §6.3 的状态机。
 enum PlayerStatus {
   /// 没有队列（或 sequential 播完即停之后）。
@@ -94,6 +98,11 @@ class PlayerService extends ChangeNotifier {
   /// config 读进来」的占位——provider 构造时立刻 setVolume。
   double _volume = 1.0;
   double get volume => _volume;
+
+  /// 倍速（FR-5.3，[kMinRate]–[kMaxRate]）。和音量一样由 provider 从
+  /// config 接上。
+  double _rate = 1.0;
+  double get rate => _rate;
 
   /// 每次打开的令牌：open 是 await 链，用户在 loading 期间连点下一首时，
   /// 慢的那条链回来必须能认出自己已过期（TrackQueryController 的同款思路）。
@@ -193,6 +202,13 @@ class PlayerService extends ChangeNotifier {
     _volume = value < 0 ? 0 : (value > 1 ? 1 : value);
     notifyListeners();
     await _backend.setVolume(_volume * _volume);
+  }
+
+  /// 倍速，夹到 [kMinRate]–[kMaxRate]（FR-5.3）。
+  Future<void> setRate(double value) async {
+    _rate = value.clamp(kMinRate, kMaxRate).toDouble();
+    notifyListeners();
+    await _backend.setRate(_rate);
   }
 
   /// Ctrl+Q（§7.5）退出前调用：断点/lastSession 落盘 + 后端关干净，

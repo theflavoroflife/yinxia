@@ -81,8 +81,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           error: (_, __) => const _Message('暂无歌词'),
           data: (lyrics) {
             if (lyrics.isEmpty) {
-              return const _Message('暂无歌词',
-                  hint: '把同名的 .lrc 文件放在歌曲旁边即可显示');
+              return const _Message('暂无歌词', hint: '把同名的 .lrc 文件放在歌曲旁边即可显示');
             }
             return lyrics.synced ? _buildSynced(lyrics) : _buildPlain(lyrics);
           },
@@ -119,8 +118,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       final pad = (constraints.maxHeight / 2 - 24).clamp(0.0, double.infinity);
       return NotificationListener<ScrollNotification>(
         onNotification: (n) {
-          final dragged = (n is ScrollStartNotification && n.dragDetails != null) ||
-              (n is ScrollUpdateNotification && n.dragDetails != null);
+          final dragged =
+              (n is ScrollStartNotification && n.dragDetails != null) ||
+                  (n is ScrollUpdateNotification && n.dragDetails != null);
           if (dragged && n.depth == 0) _userScrolledAt = DateTime.now();
           return false;
         },
@@ -184,7 +184,8 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
         .clamp(position.minScrollExtent, position.maxScrollExtent);
     if (animate) {
       _scroll.animateTo(offset,
-          duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic);
     } else {
       _scroll.jumpTo(offset);
     }

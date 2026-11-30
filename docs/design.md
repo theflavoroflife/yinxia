@@ -555,6 +555,7 @@ Idle ──play(track)──> Loading ──ready──> Playing ──pause─�
 - 随机：生成洗牌序列并保存（seed 落在配置），当前曲目保留首位，保证 `previous` 可回退；`next` 走序列而非每次随机。
 - 进度持久化：每 5s 写 `play_state`；切歌、暂停、退出时立即写。
 - 音量：存储 0..1 线性值，应用到播放器前做 `v²` 感知映射；跨会话保留。
+- 倍速（FR-5.3，P1）：`setRate(0.5..2.0)`，档位 0.5 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0；变速不变调（mpv 的 `speed` + 缺省开的 scaletempo2）；是播放器级属性，换曲沿用、跨会话保留（config `playbackRate`）。入口：全屏播放页标题栏、桌面宽屏播放栏音量条右侧（`PlayerRateButton`，原速灰字、变速高亮）。MediaSession 的 `PlaybackState` 速度跟着给真实倍速（`media` 通道多带一个 `rate` 键），否则 Android 通知栏进度按 1× 外推、和声音对不上；Windows SMTC 不读这个键。
 - 后台：`audio_service` 暴露 MediaSession（Android 通知栏、iOS 锁屏）。Windows 的 SMTC + 键盘媒体键已自写落地（不经 audio_service），见 §7.7。
 - 错误：解码失败 → SnackBar「无法播放 <标题>（格式不支持），可右键转换为 MP3」→ 自动下一首。
 - 无缝播放 / 淡入淡出：P2，media_kit 的 gapless 能力需按平台验证后再承诺。
@@ -954,7 +955,7 @@ abstract class MusicSource {
 >
 > - 原生一半 `windows/runner/media_session.{h,cpp}`，由 `DesktopHost` 持有，走同一条
 >   `yinxia/desktop` 通道：Dart→原生 `media {status, title, artist, album,
->   coverPath, canPrevious, canNext, positionMs, durationMs}`（status ∈
+>   coverPath, canPrevious, canNext, positionMs, durationMs, rate}`（status ∈
 >   `playing/paused/stopped/closed`）；原生→Dart `mediaButton name`
 >   （`play/pause/stop/next/previous`，不认识的名字 Dart 侧丢掉）与
 >   `mediaSeek positionMs`。键名同样由 `desktop_host_test.dart` 钉住。
@@ -1044,6 +1045,7 @@ Android:
   "theme": "dark",
   "volume": 0.65,
   "playMode": "repeatAll",
+  "playbackRate": 1.0,
   "scanOnStart": true,
   "roots": ["D:\\Music"],
   "download": {
@@ -1074,6 +1076,7 @@ Android:
 > **落地注（2026-11-30，M5 收尾）**：typed 存取集中在
 > `app/lib/config/app_config.dart`。已接字段及其消费方：
 > `volume`/`playMode`/`lastSession`（M3，PlayerService 启动恢复）；
+> `playbackRate`（P1 倍速，0.5–2.0，越界/坏值回 1.0；倍速按钮写，provider 构造时接上）；
 > `scanOnStart`（main：有根目录就开扫，缺省开）；
 > `download.dir`/`download.concurrency`（main：交给 `download.configure`，
 > 没配就分别走平台默认 / 核心默认——手编 config.json 下次启动生效）；

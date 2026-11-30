@@ -37,6 +37,7 @@ void main() {
     expect(config.version, 1);
     expect(config.volume, 0.65);
     expect(config.playMode, PlayMode.repeatAll);
+    expect(config.playbackRate, 1.0);
     expect(config.lastTrackId, '');
     expect(config.lastPositionMs, 0);
     expect(config.scanOnStart, isTrue);
@@ -66,6 +67,7 @@ void main() {
     final config = await AppConfig.load(dir.path);
     config.volume = 0.8;
     config.playMode = PlayMode.shuffle;
+    config.playbackRate = 1.25;
     config.setLastSession('track-42', 65000);
     config.scanOnStart = false;
     config.downloadDir = 'D:\\Music';
@@ -81,6 +83,7 @@ void main() {
     final reloaded = await AppConfig.load(dir.path);
     expect(reloaded.volume, 0.8);
     expect(reloaded.playMode, PlayMode.shuffle);
+    expect(reloaded.playbackRate, 1.25);
     expect(reloaded.lastTrackId, 'track-42');
     expect(reloaded.lastPositionMs, 65000);
     expect(reloaded.scanOnStart, isFalse);
@@ -110,8 +113,8 @@ void main() {
     config.downloadConcurrency = 3;
     await config.save();
 
-    final raw =
-        jsonDecode(File(configPath()).readAsStringSync()) as Map<String, dynamic>;
+    final raw = jsonDecode(File(configPath()).readAsStringSync())
+        as Map<String, dynamic>;
     // 未知键原样在。
     expect(raw['theme'], 'dark');
     expect(raw['futureKey'], {'x': 1});

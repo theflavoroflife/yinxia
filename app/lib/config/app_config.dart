@@ -76,6 +76,18 @@ class AppConfig {
     _json['volume'] = value < 0 ? 0 : (value > 1 ? 1 : value);
   }
 
+  // —— 倍速（FR-5.3：0.5–2.0，缺省原速；越界/坏值回 1.0） ——
+
+  double get playbackRate {
+    final v = _json['playbackRate'];
+    if (v is num && v >= 0.5 && v <= 2.0) return v.toDouble();
+    return 1.0;
+  }
+
+  set playbackRate(double value) {
+    _json['playbackRate'] = value.clamp(0.5, 2.0).toDouble();
+  }
+
   // —— 播放模式（§6.3 四种；线上值见 [PlayMode] 的注释） ——
 
   static const _modeNames = {

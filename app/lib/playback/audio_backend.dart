@@ -32,6 +32,9 @@ abstract class AudioBackend {
   /// 底层的量程。
   Future<void> setVolume(double linear);
 
+  /// 播放速度（1.0 = 原速，FR-5.3）。变速不变调；换曲后沿用。
+  Future<void> setRate(double rate);
+
   Future<void> dispose();
 
   /// 当前位置（毫秒），节流由后端定（media_kit 大约每 100ms 一条）。
@@ -92,6 +95,12 @@ class MediaKitAudioBackend implements AudioBackend {
       // mpv 的 volume 属性是 0..100（media_kit 原样透传），直接给 0..1
       // 就是「几乎静音」。
       _player.setVolume(linear * 100);
+
+  @override
+  Future<void> setRate(double rate) =>
+      // mpv 的 speed 属性：audio-pitch-correction 缺省开（scaletempo2），
+      // 变速不变调。它是播放器级属性，open 换曲不会重置。
+      _player.setRate(rate);
 
   @override
   Future<void> dispose() => _player.dispose();
