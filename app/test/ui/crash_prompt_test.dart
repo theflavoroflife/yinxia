@@ -45,13 +45,15 @@ void main() {
 
     testWidgets('有没提示过的崩溃记录 → 弹引导；知道了 → 记账收摊',
         (tester) async {
-      // dataDir 指向临时目录，crash\ 里种两份「上次会话」的记录。
+      // dataDir 指向临时目录，crash\ 里种两份「上次会话」的记录——一份
+      // Dart 侧（flutter-*）一份核心侧（core-*，crash_record.h 兜底写的），
+      // 跨语言的两种前缀同一条管道。
       final dataDir = Directory.systemTemp.createTempSync('yinxia_prompt_');
       addTearDown(() => dataDir.deleteSync(recursive: true));
       final crashDir = Directory(p(dataDir.path, 'crash'))..createSync();
       File(p(crashDir.path, 'flutter-20261129-235959-01.txt'))
           .writeAsStringSync('boom');
-      File(p(crashDir.path, 'flutter-20261130-101010-02.txt'))
+      File(p(crashDir.path, 'core-20261130-101010-02.txt'))
           .writeAsStringSync('boom 2');
 
       final f = await pumpShell(tester, dataDir.path);

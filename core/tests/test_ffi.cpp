@@ -5,7 +5,9 @@
 #include <fstream>
 #include <sstream>
 
+#include "ffi/crash_record.h"
 #include "util/log.h"
+#include "util/paths.h"
 
 using namespace yxtest;
 
@@ -142,4 +144,48 @@ TEST_CASE("yx_init writes no log at all without logDir", "[ffi][log]") {
   CHECK(errorCode(ctx.ptr, "no.such.method", "{}") == "method_not_found");
   CHECK(yinxia::util::logFilePath().empty());
   CHECK_FALSE(std::filesystem::exists(dir.path / "logs"));
+}
+
+// §7.4「崩溃」的核心一半：catch(...) 兜底往 <dataDir>\crash\ 写 core-*.txt。
+// 兜底路径本身是重点——它不能再炸、要封顶、格式要和 Dart 侧的
+// flutter-*.txt 对得上（previousCrashes 认两种前缀）。
+TEST_CASE("writeCrashRecord", "[ffi][crash]") {
+  TempDir dir;
+
+  SECTION("落盘：目录现建，命名 core-*.txt，内容三要素") {
+    yinxia::core::ffi::writeCrashRecord(dir.path.string(),
+                                        "library.tracks.query", "boom");
+    std::error_code ec;
+    const auto entries =
+        yinxia::util::listDirectory(dir.path / "crash", ec);
+    REQUIRE_FALSE(ec);
+    REQUIRE(entries.size() == 1);
+    const auto name = entries[0].name.string();
+    CHECK(name.starts_with("core-"));
+    CHECK(name.ends_with(".txt"));
+    const auto text = slurp(dir.path / "crash" / name);
+    CHECK(text.find("kind: core-uncaught") != std::string::npos);
+    CHECK(text.find("method: library.tracks.query") != std::string::npos);
+    CHECK(text.find("error: boom") != std::string::npos);
+    CHECK(text.find("time: ") != std::string::npos);
+  }
+
+  SECTION("留 10 份封顶：超了不写（只停不删）") {
+    for (int i = 0; i < 12; i++) {
+      yinxia::core::ffi::writeCrashRecord(dir.path.string(), "m", "x");
+    }
+    std::error_code ec;
+    const auto entries =
+        yinxia::util::listDirectory(dir.path / "crash", ec);
+    REQUIRE_FALSE(ec);
+    CHECK(entries.size() == 10);
+  }
+
+  SECTION("dataDir 为空 / 建不了目录：静默不抛") {
+    yinxia::core::ffi::writeCrashRecord("", "m", "x");
+    // crash 目录的位置上压一个文件：createDirs 失败，兜底得吞掉。
+    std::ofstream(dir.path / "blocked", std::ios::binary) << 'x';
+    yinxia::core::ffi::writeCrashRecord((dir.path / "blocked").string(),
+                                        "m", "x");
+  }
 }

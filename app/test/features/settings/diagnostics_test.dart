@@ -145,14 +145,22 @@ void main() {
       return d;
     }
 
-    test('没见过的 flutter-*.txt 报出来；别的文件和空目录不报', () {
+    test('没见过的崩溃记录报出来（flutter-/core- 都认）；别的文件和空目录不报', () {
       final d = plant('crash-a', [
         'flutter-20261129-235959-01.txt',
         'flutter-20261130-101010-02.txt',
+        // core-*.txt 是核心 catch(...) 兜底写的（crash_record.h），
+        // 同一条管道一起报。
+        'core-20261130-101010-03.txt',
         'notes.txt', // 不是崩溃记录，不触发提示。
       ]);
-      expect(previousCrashes(d.path),
-          ['flutter-20261129-235959-01.txt', 'flutter-20261130-101010-02.txt']);
+      expect(
+          previousCrashes(d.path),
+          [
+            'core-20261130-101010-03.txt',
+            'flutter-20261129-235959-01.txt',
+            'flutter-20261130-101010-02.txt',
+          ]);
       // 目录不存在 → 空表（启动路径常见形态）。
       expect(previousCrashes(p(dir.path, 'nope')), isEmpty);
     });

@@ -13,6 +13,7 @@
 
 #include "dispatch.h"
 #include "c_string.h"
+#include "crash_record.h"
 #include "yx/context.h"
 #include "util/json.h"
 #include "util/log.h"
@@ -129,6 +130,21 @@ extern "C" char* yx_call(yx_ctx* ctx, const char* method, const char* args_json)
       yinxia::util::logWarn(std::string("yx_call ") + (method ? method : "?") + " 失败 [" + code +
                             "]: " + e.what());
     }
+  } catch (...) {
+    // §7.4「崩溃」的核心一半：非 std::exception 的未知异常穿过 C ABI 是
+    // 未定义行为（进程多半裸死），必须兜住。落一份 core-*.txt 到
+    // <dataDir>\crash\（crash_record.h），Dart 侧下次启动的「上次似乎
+    // 异常退出了」引导认这个前缀；回 internal 信封让调用方活着收场。
+    const char* m = method ? method : "?";
+    yinxia::core::ffi::writeCrashRecord(ctx->core.paths.dataDir, m,
+                                        "unknown exception (not a std::exception)");
+    if (yinxia::util::logEnabled(yinxia::util::LogLevel::Error)) {
+      yinxia::util::logError(std::string("yx_call ") + m +
+                             " 抛出了非 std::exception 的未知异常，已兜住");
+    }
+    envelope = {{"ok", false},
+                {"error", {{"code", "internal"},
+                           {"message", std::string(m) + ": unknown exception"}}}};
   }
   return dupCString(envelope.dump());
 }

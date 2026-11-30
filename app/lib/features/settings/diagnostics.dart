@@ -143,8 +143,10 @@ List<File> _files(String dir, bool Function(String name) match) {
 }
 
 /// 上次会话留下的崩溃记录（启动检测用）：crash\ 里没在 .seen 记过账的
-/// flutter-*.txt 文件名，字典序。空表 = 不弹。只认文件名不读内容——
-/// 提示只需要个数，读内容是导出之后的事。
+/// 记录文件名，字典序。两种来源都算——flutter-*.txt 是 Dart 的 CrashLog
+/// 写的，core-*.txt 是核心 catch(...) 兜底写的（core/src/ffi/crash_record.h，
+/// 同目录同命名法）。空表 = 不弹。只认文件名不读内容——提示只需要个数，
+/// 读内容是导出之后的事。
 ///
 /// 全程不抛：探不出来（目录不存在/没权限）就当没有，启动路径不能炸。
 List<String> previousCrashes(String crashDir) {
@@ -152,7 +154,7 @@ List<String> previousCrashes(String crashDir) {
     final d = Directory(crashDir);
     if (!d.existsSync()) return const [];
     final seen = _seenNames(crashDir);
-    final names = _files(crashDir, (name) => name.startsWith('flutter-'))
+    final names = _files(crashDir, _isCrashRecord)
         .map((f) => _baseName(f.path))
         .where((name) => !seen.contains(name))
         .toList()
@@ -162,6 +164,10 @@ List<String> previousCrashes(String crashDir) {
     return const [];
   }
 }
+
+/// crash\ 里算「崩溃记录」的文件名：两种前缀（见 [previousCrashes]）。
+bool _isCrashRecord(String name) =>
+    name.startsWith('flutter-') || name.startsWith('core-');
 
 /// 弹过提示了（导出/忽略都算）：把 [names] 记进 crash\.seen，下次启动
 /// 不再弹。同步小写、绝不抛——记不上账的代价只是下次多弹一遍。
