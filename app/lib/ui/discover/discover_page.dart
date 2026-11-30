@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../config/providers.dart';
 import '../../core/models/download.dart';
 import '../../features/discover/data/jamendo_source.dart';
 import '../../features/discover/data/music_source.dart';
@@ -241,8 +242,11 @@ class _ResultRow extends ConsumerWidget {
     // mounted 检查，收口到一处比三个分支各查一遍清爽。
     String message;
     try {
-      // 音质档位先用 auto（§4.4 的三档选择是设置页的事，config.json 一并）。
-      final spec = await source.resolveDownload(track, QualityTier.auto);
+      // 音质档位来自设置页「音质档位」（config.json §8.2 download.
+      // qualityTier，设置页写、这里读；缺省/坏值由 parse 收成默认档）。
+      final config = ref.read(appConfigProvider);
+      final spec = await source
+          .resolveDownload(track, QualityTier.parse(config.downloadQualityTier));
       await repo.enqueue(DownloadRequest(
         sourceId: track.sourceId,
         remoteId: track.remoteId,
@@ -333,13 +337,20 @@ class _Cover extends StatelessWidget {
 }
 
 /// clientId 没配的指引（§6.4：发现页整块不展示）。文案给出解法而不是
-/// 报错码：现在唯一通路是 --dart-define，config.json（§8.2）落地后改这里。
+/// 报错码：常规通路是设置页「在线曲源」卡片（M5 起支持）；
+/// --dart-define 仍可用（开发者盖板，优先级在 config 之上）。
 class _UnconfiguredView extends StatelessWidget {
   const _UnconfiguredView();
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasEnvId =
+        const String.fromEnvironment('YINXIA_JAMENDO_CLIENT_ID').isNotEmpty;
+    final hint = hasEnvId
+        ? '本地音乐库不受影响。'
+        : '到「设置 → 在线曲源」里填一个免费的 Jamendo clientId 就能用了。'
+            '本地音乐库不受影响。';
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -352,10 +363,7 @@ class _UnconfiguredView extends StatelessWidget {
             Text('在线曲库还没配置', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(
-              '发现页从开放授权曲库（Jamendo）取内容，需要先填一个免费的'
-              ' clientId。当前构建没有带：用 '
-              '--dart-define=YINXIA_JAMENDO_CLIENT_ID=你的clientId 启动。'
-              '本地音乐库不受影响。',
+              '发现页从开放授权曲库（Jamendo）取内容，$hint',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: YxColors.textSecondary),

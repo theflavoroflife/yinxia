@@ -1,0 +1,115 @@
+// 设置页（§7.2）M5 收尾新增的几张卡：在线曲源 clientId、音质档位、
+// 转码 ffmpeg 路径、启动扫描开关。对着**真的** AppConfig（systemTemp 落
+// 盘）断言「改了 → config.json 里真的有」。
+//
+// 不加载 DLL：SettingsPage 只 watch FutureProvider（roots / stats /
+// app.info），没有 coreClientProvider override 时它们进错误态——
+// AsyncSectionView 有错误视图，页面照常 build，不影响这些卡的断言。
+// 曲库目录/关于两块是 M2 既有行为，数据层早有覆盖，这里不重测。
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/providers.dart';
+import 'package:yinxia/ui/settings/settings_page.dart';
+
+void main() {
+  late Directory dir;
+  late AppConfig config;
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('yinxia_settings_test_');
+    config = await AppConfig.load(dir.path);
+  });
+
+  tearDown(() {
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 句柄偶尔没松开，systemTemp 自己会清。
+    }
+  });
+
+  Future<void> pumpPage(WidgetTester tester) async {
+    // 800×2400 的竖长视口：整页 ListView 全量建行、全部可见——几张卡
+    // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [appConfigProvider.overrideWithValue(config)],
+      child: const MaterialApp(home: Scaffold(body: SettingsPage())),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  /// 卡片定位：拿卡里独有的文案找到那张 Card，再在卡里找按钮——两处
+  /// 「保存」（曲源/转码）长一个样。
+  Finder saveButtonIn(Finder cardText) => find.descendant(
+        of: find.ancestor(of: cardText, matching: find.byType(Card)),
+        matching: find.widgetWithText(FilledButton, '保存'),
+      );
+
+  testWidgets('在线曲源：填 clientId 保存进 config.json', (tester) async {
+    await pumpPage(tester);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'clientId'), 'abc-123');
+    await tester.tap(saveButtonIn(find.text('Jamendo clientId')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(config.jamendoClientId, 'abc-123');
+    // 落盘也真的发生了：重新 load 读得回来。
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.jamendoClientId, 'abc-123');
+    expect(find.text('已保存。发现页可以用曲源了。'), findsOneWidget);
+  });
+
+  testWidgets('音质档位：默认优先无损，点紧凑写 compact', (tester) async {
+    await pumpPage(tester);
+
+    // 缺省 losslessFirst。
+    expect(config.downloadQualityTier, 'losslessFirst');
+
+    await tester.tap(find.text('紧凑'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(config.downloadQualityTier, 'compact');
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.downloadQualityTier, 'compact');
+  });
+
+  testWidgets('转码：填 ffmpeg 路径保存', (tester) async {
+    await pumpPage(tester);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'ffmpeg.exe 完整路径'),
+        r'C:\tools\ffmpeg.exe');
+    await tester.tap(saveButtonIn(find.text('ffmpeg 位置')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(config.transcodeFfmpeg, r'C:\tools\ffmpeg.exe');
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.transcodeFfmpeg, r'C:\tools\ffmpeg.exe');
+  });
+
+  testWidgets('启动扫描：默认开，关掉落盘', (tester) async {
+    await pumpPage(tester);
+
+    expect(config.scanOnStart, isTrue);
+
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(config.scanOnStart, isFalse);
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.scanOnStart, isFalse);
+  });
+}

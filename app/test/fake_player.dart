@@ -37,6 +37,13 @@ class FakePlayer {
         // load() 是文件 IO：测试实例连文件都没有（save 是空操作）。
         appConfigProvider.overrideWithValue(AppConfig.forTesting()),
       ];
+
+  /// 同上，但把 forTesting 的 AppConfig 换成调用方给的（要真文件落盘的
+  /// 用例用，比如转码对话框的「默认值/写回 config.json」）。
+  List<Override> overridesWith(AppConfig config) => [
+        playerServiceProvider.overrideWith((ref) => service),
+        appConfigProvider.overrideWithValue(config),
+      ];
 }
 
 /// pumpWidget 的 overrides 里拼上这两个就能挂 AppShell。

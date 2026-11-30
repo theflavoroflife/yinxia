@@ -1,0 +1,161 @@
+// §8.2 config.json 的 typed 存取：默认值补齐 / 回写 / 未知字段透传 /
+// 坏文件回退。纯 Dart 用例（文件 IO 走 systemTemp），任何机器都能跑。
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/playback/playback_queue.dart';
+
+void main() {
+  late Directory dir;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('yinxia_config_test_');
+  });
+
+  tearDown(() {
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 上句柄偶尔没松开，systemTemp 自己会清。
+    }
+  });
+
+  String configPath() => '${dir.path}${Platform.pathSeparator}config.json';
+
+  /// 写一份原始 JSON 再 load。
+  Future<AppConfig> loadRaw(String json) async {
+    File(configPath()).writeAsStringSync(json);
+    return await AppConfig.load(dir.path);
+  }
+
+  test('没有文件：全部字段给默认值', () async {
+    final config = await AppConfig.load(dir.path);
+
+    expect(config.version, 1);
+    expect(config.volume, 0.65);
+    expect(config.playMode, PlayMode.repeatAll);
+    expect(config.lastTrackId, '');
+    expect(config.lastPositionMs, 0);
+    expect(config.scanOnStart, isTrue);
+    expect(config.downloadDir, '');
+    expect(config.downloadConcurrency, isNull);
+    expect(config.downloadQualityTier, 'losslessFirst');
+    expect(config.transcodeFfmpeg, '');
+    expect(config.transcodeFormat, 'flac');
+    expect(config.transcodeQuality, '320k');
+    expect(config.transcodeJobs, 4);
+    expect(config.jamendoClientId, '');
+  });
+
+  test('坏 JSON：默认值照跑（配置坏了不挡启动）', () async {
+    final config = await loadRaw('这不是 JSON');
+
+    expect(config.volume, 0.65);
+    expect(config.scanOnStart, isTrue);
+    // 第一次 save 把文件修回来。
+    config.volume = 0.5;
+    await config.save();
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.volume, 0.5);
+  });
+
+  test('写盘后重新读入，各字段都读得回来', () async {
+    final config = await AppConfig.load(dir.path);
+    config.volume = 0.8;
+    config.playMode = PlayMode.shuffle;
+    config.setLastSession('track-42', 65000);
+    config.scanOnStart = false;
+    config.downloadDir = 'D:\\Music';
+    config.downloadConcurrency = 5;
+    config.downloadQualityTier = 'compact';
+    config.transcodeFfmpeg = 'C:\\tools\\ffmpeg.exe';
+    config.transcodeFormat = 'mp3';
+    config.transcodeQuality = '256k';
+    config.transcodeJobs = 2;
+    config.jamendoClientId = 'abc123';
+    await config.save();
+
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.volume, 0.8);
+    expect(reloaded.playMode, PlayMode.shuffle);
+    expect(reloaded.lastTrackId, 'track-42');
+    expect(reloaded.lastPositionMs, 65000);
+    expect(reloaded.scanOnStart, isFalse);
+    expect(reloaded.downloadDir, 'D:\\Music');
+    expect(reloaded.downloadConcurrency, 5);
+    expect(reloaded.downloadQualityTier, 'compact');
+    expect(reloaded.transcodeFfmpeg, 'C:\\tools\\ffmpeg.exe');
+    expect(reloaded.transcodeFormat, 'mp3');
+    expect(reloaded.transcodeQuality, '256k');
+    expect(reloaded.transcodeJobs, 2);
+    expect(reloaded.jamendoClientId, 'abc123');
+  });
+
+  test('未知字段和同组兄弟键透传保留（前向兼容）', () async {
+    final config = await loadRaw(jsonEncode({
+      'version': 1,
+      'theme': 'dark',
+      'futureKey': {'x': 1},
+      'sources': {
+        'jamendo': {'enabled': true, 'clientId': ''},
+        'archive': {'clientId': 'zzz'},
+      },
+      'download': {'wifiOnly': true, 'quotaBytes': null},
+    }));
+
+    config.jamendoClientId = 'abc';
+    config.downloadConcurrency = 3;
+    await config.save();
+
+    final raw =
+        jsonDecode(File(configPath()).readAsStringSync()) as Map<String, dynamic>;
+    // 未知键原样在。
+    expect(raw['theme'], 'dark');
+    expect(raw['futureKey'], {'x': 1});
+    // 同组兄弟键没被挤掉。
+    expect(raw['sources']['jamendo']['enabled'], isTrue);
+    expect(raw['sources']['archive']['clientId'], 'zzz');
+    expect(raw['download']['wifiOnly'], isTrue);
+    expect(raw['download']['quotaBytes'], isNull);
+    // 新写的值也在。
+    expect(raw['sources']['jamendo']['clientId'], 'abc');
+    expect(raw['download']['concurrency'], 3);
+  });
+
+  test('类型不对/范围不对：回默认值而不是抛', () async {
+    final config = await loadRaw(jsonEncode({
+      'version': 1,
+      'volume': 'loud',
+      'scanOnStart': 'yes',
+      'download': {'concurrency': 'many', 'qualityTier': 3},
+      'transcode': {'jobs': -2, 'format': true},
+      'sources': 'nope',
+    }));
+
+    expect(config.volume, 0.65);
+    expect(config.scanOnStart, isTrue);
+    expect(config.downloadConcurrency, isNull);
+    expect(config.downloadQualityTier, 'losslessFirst');
+    expect(config.transcodeJobs, 4);
+    expect(config.transcodeFormat, 'flac');
+    expect(config.jamendoClientId, '');
+  });
+
+  test('并发度夹在 1–6（核心的槽位范围）', () async {
+    final config = await AppConfig.load(dir.path);
+    config.downloadConcurrency = 9;
+    expect(config.downloadConcurrency, 6);
+    config.downloadConcurrency = 0;
+    expect(config.downloadConcurrency, 1);
+  });
+
+  test('forTesting：save 是空操作，不碰任何文件', () async {
+    final config = AppConfig.forTesting();
+    config.volume = 0.9;
+    await config.save();
+    expect(File(configPath()).existsSync(), isFalse);
+  });
+}

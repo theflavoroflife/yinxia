@@ -5,29 +5,33 @@
 // ——搜索结果不会因为本地库变化而失效。真正跨边界的是下载那一步：
 // SourceTrack → DownloadRequest → download.enqueue（features/downloads）。
 //
-// clientId 的注入点在 [jamendoClientIdProvider]：config.json（§8.2）还没
-// 实现，先从 --dart-define 读，测试里 override musicSourceProvider 整个
-// 换成假 HTTP 的 JamendoSource。
+// clientId 的注入点在 [jamendoClientIdProvider]：运行时 --dart-define 优先
+// （开发者盖配置），其次 config.json（§8.2 sources.jamendo.clientId，设置
+// 页「在线曲源」卡片写）；测试里 override musicSourceProvider 整个换成
+// 假 HTTP 的 JamendoSource。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/providers.dart';
 import 'data/jamendo_source.dart';
 import 'data/music_source.dart';
 import 'data/source_http.dart';
 import 'data/throttled_http.dart';
 
-/// Jamendo clientId 的注入点。三档来源：
-///   1. 运行时 `--dart-define=YINXIA_JAMENDO_CLIENT_ID=xxx`；
-///   2. config.json `sources.jamendo.clientId`（§8.2，**还没实现**，实现了
-///      就把这里换成读配置的 FutureProvider）；
+/// Jamendo clientId 的注入点。优先级：
+///   1. 运行时 `--dart-define=YINXIA_JAMENDO_CLIENT_ID=xxx`（开发盖板）；
+///   2. config.json `sources.jamendo.clientId`（§8.2）；
 ///   3. 测试里 override [musicSourceProvider]，顺带把这里绕开。
 ///
 /// 空串 = 没配。发现页据此整块不展示（§6.4 的 unconfigured 决策：别等
-/// 用户搜索了才报错）。
-final jamendoClientIdProvider = Provider<String>(
-  (ref) => const String.fromEnvironment('YINXIA_JAMENDO_CLIENT_ID'),
-);
+/// 用户搜索了才报错）。设置页改完 config 后 invalidate 这个 provider，
+/// musicSourceProvider 会跟着重建。
+final jamendoClientIdProvider = Provider<String>((ref) {
+  const fromEnv = String.fromEnvironment('YINXIA_JAMENDO_CLIENT_ID');
+  if (fromEnv.isNotEmpty) return fromEnv;
+  return ref.watch(appConfigProvider).jamendoClientId;
+});
 
 /// 拼进 User-Agent 的版本号（Jamendo 要求 UA 带上）。M9 会把版本号统一
 /// 成一份（app.info / pubspec / yinxia.h 共源），在那之前先给字面量——

@@ -17,6 +17,7 @@ import 'core/ffi/core_client.dart';
 import 'core/models/download.dart';
 import 'features/downloads/data/download_repository.dart';
 import 'features/downloads/providers.dart';
+import 'features/library/data/library_repository.dart';
 import 'features/library/providers.dart';
 import 'ui/app_shell.dart';
 import 'ui/theme/theme.dart';
@@ -42,11 +43,25 @@ Future<void> main() async {
     startupError = null;
     appConfig = await AppConfig.load(dataDir);
     // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
-    // 文档头）：核心在收到它之前不让队列跑。并发度/限速/UA 这时全用默认，
-    // 设置页改的是 config.json（§8.2）——那是 P1 的事，先把目录定死。
+    // 文档头）：核心在收到它之前不让队列跑。目录/并发度来自 config.json
+    // （§8.2 download，缺省走平台默认 / 核心默认）；限速/UA 仍用核心默认。
     downloadSettings = await DownloadRepository(core).configure(
-      DownloadSettings(dir: await defaultDownloadDir()),
+      DownloadSettings(
+        dir: appConfig.downloadDir.isNotEmpty
+            ? appConfig.downloadDir
+            : await defaultDownloadDir(),
+        concurrency: appConfig.downloadConcurrency,
+      ),
     );
+    // §8.2 scanOnStart（缺省开）：库里已有根目录就开扫——App 关着期间
+    // 外部动过文件的情况靠这一下追平（核心按 mtime 增量，很快）。空库
+    // 不扫：首启引导（§7.4 的「添加音乐文件夹」）自己会带起第一次扫描。
+    if (appConfig.scanOnStart) {
+      final repo = LibraryRepository(core);
+      if ((await repo.roots()).isNotEmpty) {
+        await repo.startScan();
+      }
+    }
   } on Object catch (e) {
     core = null;
     startupError = e;

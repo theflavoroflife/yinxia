@@ -1,5 +1,6 @@
-// §7.1 底部播放栏：封面 + 歌名/歌手 + ⏮ ▶ ⏭ + 🔁/🔀 + 进度 + 🔊 + 队列。
-// 窄屏把音量藏掉（系统音量键管用），进度占满剩余宽度。
+// §7.1 底部播放栏（窄屏即常驻 MiniPlayer）：封面 + 歌名/歌手 + ⏮ ▶ ⏭ +
+// 🔁/🔀 + 进度 + 🔊 + 队列。窄屏把音量藏掉（系统音量键管用），进度占满
+// 剩余宽度。点封面/标题进全屏播放页（player_page.dart，§7.1 播放页）。
 //
 // 进度条 100ms 一跳的 position tick 会带着整栏重绘——栏上就十几个 widget，
 // 不值当再拆局部 select；真卡了再拆。
@@ -13,6 +14,7 @@ import '../../features/library/providers.dart';
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../../playback/playback_queue.dart';
+import 'player_page.dart';
 
 class PlayerBar extends ConsumerWidget {
   const PlayerBar({super.key});
@@ -39,7 +41,14 @@ class PlayerBar extends ConsumerWidget {
             children: [
               const SizedBox(width: 8),
               // 封面：试听没有 Track（在线曲不进库），给占位图标。
-              _Cover(coverId: track?.coverId),
+              // 点封面/标题进全屏播放页（§7.1 播放页，MiniPlayer 的展开）。
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: service.currentId == null
+                    ? null
+                    : () => _openPlayerPage(context),
+                child: _Cover(coverId: track?.coverId),
+              ),
               const SizedBox(width: 12),
               // 歌名/歌手 + 进度。进度占满剩余宽度（§7.1「──进度──」）。
               Expanded(
@@ -47,25 +56,30 @@ class PlayerBar extends ConsumerWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            track?.title ?? (service.currentId == null
-                                ? '没有在播的曲目'
-                                : service.currentId!),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall,
+                    InkWell(
+                      onTap: service.currentId == null
+                          ? null
+                          : () => _openPlayerPage(context),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              track?.title ?? (service.currentId == null
+                                  ? '没有在播的曲目'
+                                  : service.currentId!),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(_mmss(service.positionMs),
-                            style: theme.textTheme.bodySmall),
-                        const SizedBox(width: 8),
-                        Text(_mmss(service.durationMs),
-                            style: theme.textTheme.bodySmall),
-                      ],
+                          const SizedBox(width: 8),
+                          Text(_mmss(service.positionMs),
+                              style: theme.textTheme.bodySmall),
+                          const SizedBox(width: 8),
+                          Text(_mmss(service.durationMs),
+                              style: theme.textTheme.bodySmall),
+                        ],
+                      ),
                     ),
                     // duration 未知（还在 loading / 流不稳定）时不给拖。
                     SliderTheme(
@@ -88,7 +102,7 @@ class PlayerBar extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _ModeButton(mode: service.mode),
+              PlayerModeButton(mode: service.mode),
               const SizedBox(width: 4),
               IconButton(
                 tooltip: '上一首',
@@ -119,7 +133,7 @@ class PlayerBar extends ConsumerWidget {
                 icon: const Icon(Icons.queue_music),
                 onPressed: service.queueIds.isEmpty
                     ? null
-                    : () => _openQueue(context, ref),
+                    : () => showPlayerQueue(context, ref),
               ),
               const SizedBox(width: 8),
             ],
@@ -129,37 +143,44 @@ class PlayerBar extends ConsumerWidget {
     );
   }
 
-  /// 队列面板（§7.1 的「队列」按钮）。点某行跳到那首：用同一份 ids 重新
-  /// playQueue——shuffle 下会以点的那首为首重洗（切模式语义一致），顺序
-  /// 模式下就是原地跳转。
-  void _openQueue(BuildContext context, WidgetRef ref) {
-    final service = ref.read(playerServiceProvider);
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => ListView.builder(
-        itemCount: service.queueIds.length,
-        itemBuilder: (_, i) {
-          final id = service.queueIds[i];
-          final current = id == service.currentId;
-          return ListTile(
-            dense: true,
-            leading: Icon(
-              current ? Icons.volume_up : Icons.music_note,
-              color: current
-                  ? Theme.of(sheetContext).colorScheme.primary
-                  : null,
-            ),
-            title: Text(id, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () {
-              Navigator.of(sheetContext).pop();
-              service.playQueue(service.queueIds, startIndex: i);
-            },
-          );
-        },
-      ),
-    );
+  /// 全屏播放页（§7.1 播放页）：MiniPlayer 的展开。
+  void _openPlayerPage(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => const PlayerPage(),
+    ));
   }
+}
+
+/// 队列面板（§7.1 的「队列」按钮，播放栏/播放页共用）。点某行跳到那
+/// 首：用同一份 ids 重新 playQueue——shuffle 下会以点的那首为首重洗
+/// （切模式语义一致），顺序模式下就是原地跳转。
+void showPlayerQueue(BuildContext context, WidgetRef ref) {
+  final service = ref.read(playerServiceProvider);
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => ListView.builder(
+      itemCount: service.queueIds.length,
+      itemBuilder: (_, i) {
+        final id = service.queueIds[i];
+        final current = id == service.currentId;
+        return ListTile(
+          dense: true,
+          leading: Icon(
+            current ? Icons.volume_up : Icons.music_note,
+            color: current
+                ? Theme.of(sheetContext).colorScheme.primary
+                : null,
+          ),
+          title: Text(id, maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: () {
+            Navigator.of(sheetContext).pop();
+            service.playQueue(service.queueIds, startIndex: i);
+          },
+        );
+      },
+    ),
+  );
 }
 
 /// 封面 160 档（播放栏小图，§7.1）；拿不到给音符占位。
@@ -197,8 +218,9 @@ class _Cover extends ConsumerWidget {
 }
 
 /// 🔁/🔀 循环切换：顺序 → 列表循环 → 单曲循环 → 洗牌 → 顺序。
-class _ModeButton extends ConsumerWidget {
-  const _ModeButton({required this.mode});
+/// 播放栏和全屏播放页（player_page.dart）共用。
+class PlayerModeButton extends ConsumerWidget {
+  const PlayerModeButton({super.key, required this.mode});
 
   final PlayMode mode;
 

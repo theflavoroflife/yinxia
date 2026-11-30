@@ -3,10 +3,13 @@
 // ffmpeg 用构建树里那个假的（core_test_util 的 fakeFfmpegPath），经
 // transcodeFfmpegPathProvider 注入——跑不跑得过不取决于机器装没装
 // 真 ffmpeg。找不到假 ffmpeg 的机器整组跳过。
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/transcode/providers.dart';
@@ -108,6 +111,78 @@ void main() {
       await tester.tap(find.text('关闭'));
       await settle(tester);
       expect(find.text('完成'), findsNothing);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('默认值取 config.json 上次的选择，开始后写回', (tester) async {
+      final f = await scannedFixture(tester);
+      // 真文件版 AppConfig（systemTemp）：对话框的默认值来自它，
+      // 「开始转换」后把这次的选择写回它。
+      final dir = Directory.systemTemp.createTempSync('yinxia_tcfg_test_');
+      addTearDown(() {
+        try {
+          dir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // 句柄偶尔没松开，systemTemp 自己会清。
+        }
+      });
+      final config = await AppConfig.load(dir.path);
+      config.transcodeFormat = 'mp3';
+      config.transcodeQuality = '256k';
+      await config.save();
+      final player = FakePlayer();
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          coreClientProvider.overrideWithValue(f.core),
+          transcodeFfmpegPathProvider.overrideWithValue(fakeFfmpeg),
+          ...player.overridesWith(config),
+        ],
+        child: const MaterialApp(home: AppShell()),
+      ));
+      await settle(tester);
+
+      // 第一行的 ⋯ →「转换格式…」。
+      await tester.tap(find.byIcon(Icons.more_vert).first);
+      await settle(tester);
+      await tester.tap(find.text('转换格式…'));
+      await settle(tester);
+
+      // config 里的上次选择是 mp3：对话框直接开在 MP3 上（质量档可见，
+      // FLAC 的压缩级别不出现）。
+      expect(find.text('质量'), findsOneWidget);
+      expect(find.text('压缩级别'), findsNothing);
+
+      // 换成 FLAC 再开始：写回的应该是 flac。
+      await tester.tap(find.text('FLAC'));
+      await settle(tester);
+      expect(find.text('压缩级别'), findsOneWidget);
+      await tester.tap(find.text('开始转换'));
+
+      // 事件泵法同上一条用例（FakeAsync 不泵 NativeCallable）。
+      var finished = false;
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+        if (find.text('完成').evaluate().isNotEmpty) {
+          finished = true;
+          break;
+        }
+      }
+      expect(finished, isTrue);
+
+      // 写回 config.json（内存 + 盘上）。FLAC 不动 quality 字段（§8.2 的
+      // 语义：质量只属于有损档）。
+      expect(config.transcodeFormat, 'flac');
+      expect(config.transcodeQuality, '256k');
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.transcodeFormat, 'flac');
+      expect(reloaded.transcodeQuality, '256k');
 
       await f.finishInBody();
     });

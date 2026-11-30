@@ -17,6 +17,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../config/providers.dart';
 import '../../core/models/transcode.dart';
 import '../../features/transcode/data/transcode_repository.dart';
 import '../../features/transcode/providers.dart';
@@ -59,6 +60,17 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   String? _startError;
 
   @override
+  void initState() {
+    super.initState();
+    // §8.2 transcode：默认值是上次的选择（config.json）。线上值拼错/
+    // 版本升级后枚举换了 → 回内置默认，别把对话框开在坏状态上。
+    final config = ref.read(appConfigProvider);
+    _format = _formatByWire(config.transcodeFormat) ?? TranscodeFormat.flac;
+    _quality =
+        _qualityByWire(config.transcodeQuality) ?? TranscodeQuality.k320;
+  }
+
+  @override
   void dispose() {
     _run?.dispose();
     super.dispose();
@@ -76,7 +88,11 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
         flacLevel: _format == TranscodeFormat.flac ? _flacLevel : null,
         // 缺省就是「跳过已存在」，只有勾了覆盖才显式传。
         overwrite: _overwrite ? true : null,
-        // 设置页（将来）/ 测试（假 ffmpeg）的注入口，null = 自动查找。
+        // 并发作业数：config.json §8.2 transcode.jobs（缺省 4）。手编的
+        // 合法值从这里生效；对话框不摆这个选项（§2.1 的高级位）。
+        jobs: ref.read(appConfigProvider).transcodeJobs,
+        // 设置页「转码」卡片写的路径（config.json §8.2）；测试里 override
+        // transcodeFfmpegPathProvider 注入假 ffmpeg。null = 自动查找。
         ffmpeg: ref.read(transcodeFfmpegPathProvider),
       ));
     } on Object catch (e) {
@@ -89,6 +105,14 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
       _run = run;
       _startError = null;
     });
+    // §8.2 transcode：记住这次的选择，下次打开就是默认值。落盘失败不
+    // 影响转换本身（unawaited），下次记住的就是上上次而已。
+    final config = ref.read(appConfigProvider);
+    config.transcodeFormat = _format.wireName;
+    if (_format != TranscodeFormat.flac) {
+      config.transcodeQuality = _quality.wireName;
+    }
+    unawaited(config.save());
   }
 
   Future<void> _pickOutDir() async {
@@ -379,6 +403,23 @@ String _formatElapsed(int ms) {
   final s = ms ~/ 1000;
   if (s < 60) return '$s 秒';
   return '${s ~/ 60} 分 ${s % 60} 秒';
+}
+
+/// config.json 里的线上值 → 枚举（initState 的默认值用）。拼不上给
+/// null，调用方回内置默认——枚举的取值校验归核心（models/transcode.dart
+/// 的立场），这里只是「上次的选择还认不认识」。
+TranscodeFormat? _formatByWire(String wire) {
+  for (final f in TranscodeFormat.values) {
+    if (f.wireName == wire) return f;
+  }
+  return null;
+}
+
+TranscodeQuality? _qualityByWire(String wire) {
+  for (final q in TranscodeQuality.values) {
+    if (q.wireName == wire) return q;
+  }
+  return null;
 }
 
 /// 订阅一个转码任务的 progress/done 事件，转成 [ChangeNotifier]。

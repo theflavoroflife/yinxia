@@ -705,6 +705,18 @@ abstract class MusicSource {
 - 播放页独立全屏（封面 + 歌词占位 + 控制），底部常驻 MiniPlayer。
 - 列表用 `ListView.builder` + `itemExtent`，保证 60fps。
 
+> **落地注（2026-11-30，M5 收尾）**：移动端导航已按上面落地
+> （`app_shell.dart` 窄屏分支）：「音乐库」Tab 里用 ChoiceChip 切
+> 歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；「我的」是
+> 落地列表，四项（我喜欢的/最近播放/下载/设置）`Navigator.push` 进带
+> AppBar 的二级页——内容页本身是壳的内嵌分区（无 Scaffold），路由这层补。
+> 宽窄各持各的分区状态，拖窗跨 900px 来回切不串台。默认 Tab 是音乐库
+> （本地曲库是主场景，和桌面落在歌曲页一致）。播放页
+> （`ui/playback/player_page.dart`）：封面 320 档（`albumDetailCoverProvider`，
+> 方形、min(屏宽−48, 360)）、歌名/歌手、进度、模式/⏮▶⏭/队列、歌词占位
+> （「歌词（后续版本）」）；从播放栏点封面或标题进去，返回键/返回手势
+> 回栏——播放栏就是常驻 MiniPlayer，桌面点封面同样能进。
+
 ### 7.2 页面清单
 
 | 页面 | 内容 |
@@ -720,6 +732,12 @@ abstract class MusicSource {
 | 播放列表 | 自建列表、拖拽排序、批量移除 |
 | 下载 | 队列、进度、速度、失败原因、存储占用、按专辑删除 |
 | 设置 | 音乐目录、曲源、音质档位、转码参数、主题、同步、日志导出、关于 |
+
+> **落地注（2026-11-30，M5 收尾）**：设置页已落的是——音乐目录（M2）、
+> 在线曲源（Jamendo clientId）、音质档位（§8.2 `download.qualityTier`）、
+> 转码（ffmpeg 位置，§8.2 `transcode.ffmpeg`）、启动扫描（`scanOnStart`）、
+> 曲库统计、关于；主题（亮色 P1）/同步（M8）/日志导出未做。
+> 下载页的「按专辑删除」也仍是 §6.5 的遗留项。
 
 ### 7.3 视觉规范
 
@@ -828,6 +846,27 @@ Android:
 - `transcode.ffmpeg` 原来叫 `transcode.path`，指的是 `yinxia-convert` 的位置；§6.6 改成进程内调用之后不再需要它，这一项现在指 **ffmpeg 可执行文件**，空 = 按 `transcode.md` §6 自动查找。配置里的这几项只是「转换格式…」对话框的默认值，真正生效的是 `transcode.start` 的入参。
 - 敏感项（同步 token）不写 JSON，放系统钥匙串（Windows Credential Manager / Android Keystore / iOS Keychain）。
 
+> **落地注（2026-11-30，M5 收尾）**：typed 存取集中在
+> `app/lib/config/app_config.dart`。已接字段及其消费方：
+> `volume`/`playMode`/`lastSession`（M3，PlayerService 启动恢复）；
+> `scanOnStart`（main：有根目录就开扫，缺省开）；
+> `download.dir`/`download.concurrency`（main：交给 `download.configure`，
+> 没配就分别走平台默认 / 核心默认——手编 config.json 下次启动生效）；
+> `download.qualityTier`（设置页「音质档位」写，发现页下载按钮读）；
+> `transcode.ffmpeg`（设置页「转码」写，`transcodeFfmpegPathProvider` 读）；
+> `transcode.format`/`transcode.quality`（「转换格式…」对话框开在上次的
+> 选择上，「开始转换」时写回；缺省 `flac`——和对话框 v1 的内置默认一致，
+> §8.2 示例里的 `mp3` 是示例不是默认）；`transcode.jobs`（对话框 start 时
+> 随请求发给核心，不摆 UI）；`sources.jamendo.clientId`（设置页「在线曲源」
+> 写；`jamendoClientIdProvider` 的优先级是 `--dart-define` 盖板 > config）。
+> **没接的**：`theme`（App 只有暗色主题，亮色 P1，透传）、`roots`（库根
+> 目录的唯一真源是 library.db，再写一份进 config 会两头真源打架）、
+> `download.wifiOnly`/`quotaBytes`（移动端计费/限额，P2，透传）、
+> `sync.*`（M8）、`sources.jamendo.enabled`（透传）。
+> 另一条实现细节：`save()` 的文件 IO 用**同步**接口（`load` 同款）——真异步
+> IO 在 testWidgets 的 FakeAsync 里永远悬着（§15.7 陷阱 4），widget 用例
+> 就断言不了「点了保存 → 盘上真的有」；文件就几 KB，同步写不构成卡顿。
+
 ---
 
 ## 9. 构建与分发
@@ -847,16 +886,20 @@ G:\EvolMusic\
 │  │  ├─ playback\           # playback_queue（队列规则，§6.3 落地注）+
 │  │  │                      #   audio_backend（media_kit 封装）+
 │  │  │                      #   player_service + player_providers（M3，§6.3）
-│  │  ├─ config\             # app_config.dart（§8.2 最小落地）+ providers
-│  │  │                      #   （appConfigProvider，main 启动期注入）
-│  │  └─ ui\                 # §7 的正式 UI：app_shell / theme / common /
+│  │  ├─ config\             # app_config.dart（§8.2 typed 存取，M5 收尾全量
+│  │  │                      #   接线见 §8.2 落地注）+ providers（appConfigProvider，
+│  │  │                      #   main 启动期注入）
+│  │  └─ ui\                 # §7 的正式 UI：app_shell（宽屏 rail + 窄屏 4 Tab，
+│  │                         #   §7.1 落地注）/ theme / common /
 │  │                         #   library\{songs,albums,artists,folders}_page +
-│  │                         #   {album,artist}_detail_page / settings_page /
+│  │                         #   {album,artist}_detail_page / settings_page
+│  │                         #   （M5 收尾加了在线曲源/音质档位/转码/启动扫描）/
 │  │                         #   playlist\{playlists,favorites,playlist_detail,
 │  │                         #   add_to_playlist_dialog,recent}_page（M4，见 §11）/
 │  │                         #   transcode\transcode_dialog（M6，见 §11）/
 │  │                         #   discover\discover_page + downloads\downloads_page
-│  │                         #   （M5，见 §11）/ playback\player_bar（M3）
+│  │                         #   （M5，见 §11）/ playback\{player_bar,player_page}
+│  │                         #   （M3 / M5 收尾，§7.1 落地注）
 │  ├─ test\
 │  ├─ ffigen.yaml            # 只用于和手写绑定对拍，不参与构建（§15.1）
 │  └─ pubspec.yaml
@@ -941,7 +984,7 @@ flutter build windows --release
 
 - **队列/播放模式**：四种模式的 next/previous、随机可回退、首曲 previous 环绕、3 秒规则。**已落地**（2026-11-29，`app/test/playback/playback_queue_test.dart`，13 条，纯逻辑不碰 DLL）：`PlaybackQueue` 在 `lib/playback/playback_queue.dart`，§6.3 的队列规则全在这一层——`next({auto})` 区分自然播完与手动 ⏭（单曲循环只拦前者）、shuffle 保存序列所以 previous 原路回退、`requestPrevious(positionMs)` 裁定 3 秒规则。PlayerService（M3）拿它驱动 media_kit，不再各自实现一遍规则。
 - **Provider**：`PlayerService`、`JamendoSource`（用录制的 JSON 固定样本）。
-- **Widget**：空状态、列表行、播放栏、下载队列；`golden` 仅用于关键页面，避免维护成本。**已落地的第一批**（2026-11-29，`app/test/ui/songs_page_test.dart` + `app/test/widget_test.dart`）：空状态、扫描后的列表行、表头排序往返，对着真 DLL + 临时目录跑（同下面「契约」一节的立场）；外加 main.dart 启动错误分支两条。**M4 的第二批**（2026-11-29，`app/test/ui/playlist_pages_test.dart`）：点红心 → 「我喜欢的」出现该曲、⋯ 菜单新建歌单 → 详情 → 移除条目、播放历史（同一首两遍）→ 折叠成一行且最近在前 → 清空回空状态，同样对真 DLL；拖拽排序不在 widget 层测（手势模拟脆，moveItem 的邻居语义在 `repositories_test` 的数据层用例里验）。**M6 的一条**（2026-11-29，`app/test/ui/transcode_dialog_test.dart`）：转换对话框表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 构建树里的假 ffmpeg（`transcodeFfmpegPathProvider` 注入）；等 `transcode.done` 事件用 §15.7 陷阱 3 的 `runAsync` 模式——FakeAsync 不泵原生端口消息，纯 `pump` 等不到事件。**M5 的第三批**（2026-11-29，`app/test/ui/discover_page_test.dart` + `app/test/ui/downloads_page_test.dart`，共 8 条）：发现页——推荐流渲染（标题/许可简称/试听灰占位/不可下载置灰）、搜索换结果 + 清空回推荐流（缓存命中不再发请求）、风格标签切换、clientId 没配整块不展示，前四条挂假 HTTP 不加载 DLL（曲源层本来不过 FFI，§6.4）；点下载那条对真 DLL：resolveDownload → enqueue → snackbar，队列里查回 sourceId/remoteId/许可。下载队列页——空队列指引、排队 → 取消 → 删记录（不 configure，start 栅栏关着，全程不碰网络；pause/resume/cancel/remove 不发事件，页面操作后自己 invalidate）、configure 放行 + 死端口 → 失败原因上屏 + 「重试」按钮（等 `download.error` 事件用 §15.7 陷阱 3 的 runAsync 模式）。播放栏的 widget 用例等 M3 的 UI。**M3 的第四批**（2026-11-29，`app/test/playback/player_service_test.dart` 16 条 + `app/test/ui/player_bar_test.dart` 5 条 + 发现页试听 1 条，共 22 条）：PlayerService 状态机全走假后端（`test/playback/fake_audio_backend.dart`，立场见 §6.3 落地注——和 CoreClient 不建 fake 相反，这里的分歧风险是状态机不是跨语言契约）——点行入队 loading→playing/记历史、startIndex、toggle 暂停写断点、3 秒规则两分支、手动 next 穿透单曲循环、sequential 播完即停、进度 5s 节流（4999 不写 5000 写）、resolvePath 为 null（曲目移出库）→ 通知 + 自动下一首、open 两种失败形态（抛 / errors 流——后者是 media_kit 真行为）、连环失败跳到队列尽头停 error、播放中途解码错误、切歌即写断点 + lastSession、restoreSession 停在断点不自动播、音量 v² 映射 + 越界钳制、试听清队列不记历史。播放栏 widget 5 条：空态（四个控制全禁用）、播放中图标切换 + toggle + 下一首、模式按钮四态循环、进度/时长 mm:ss、队列面板点行跳曲——FakePlayer（`test/fake_player.dart`）把假后端 service 做成 overrides 共享件，AppShell 级的旧用例（songs/playlist/transcode）也拼上它（壳挂了播放栏，不 override 会去构造真 media_kit Player）。发现页的试听 1 条：点试听 → `playStream` 把流地址交给后端（§6.4：不走队列/历史）。
+- **Widget**：空状态、列表行、播放栏、下载队列；`golden` 仅用于关键页面，避免维护成本。**已落地的第一批**（2026-11-29，`app/test/ui/songs_page_test.dart` + `app/test/widget_test.dart`）：空状态、扫描后的列表行、表头排序往返，对着真 DLL + 临时目录跑（同下面「契约」一节的立场）；外加 main.dart 启动错误分支两条。**M4 的第二批**（2026-11-29，`app/test/ui/playlist_pages_test.dart`）：点红心 → 「我喜欢的」出现该曲、⋯ 菜单新建歌单 → 详情 → 移除条目、播放历史（同一首两遍）→ 折叠成一行且最近在前 → 清空回空状态，同样对真 DLL；拖拽排序不在 widget 层测（手势模拟脆，moveItem 的邻居语义在 `repositories_test` 的数据层用例里验）。**M6 的一条**（2026-11-29，`app/test/ui/transcode_dialog_test.dart`）：转换对话框表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 构建树里的假 ffmpeg（`transcodeFfmpegPathProvider` 注入）；等 `transcode.done` 事件用 §15.7 陷阱 3 的 `runAsync` 模式——FakeAsync 不泵原生端口消息，纯 `pump` 等不到事件。**M5 的第三批**（2026-11-29，`app/test/ui/discover_page_test.dart` + `app/test/ui/downloads_page_test.dart`，共 8 条）：发现页——推荐流渲染（标题/许可简称/试听灰占位/不可下载置灰）、搜索换结果 + 清空回推荐流（缓存命中不再发请求）、风格标签切换、clientId 没配整块不展示，前四条挂假 HTTP 不加载 DLL（曲源层本来不过 FFI，§6.4）；点下载那条对真 DLL：resolveDownload → enqueue → snackbar，队列里查回 sourceId/remoteId/许可。下载队列页——空队列指引、排队 → 取消 → 删记录（不 configure，start 栅栏关着，全程不碰网络；pause/resume/cancel/remove 不发事件，页面操作后自己 invalidate）、configure 放行 + 死端口 → 失败原因上屏 + 「重试」按钮（等 `download.error` 事件用 §15.7 陷阱 3 的 runAsync 模式）。播放栏的 widget 用例等 M3 的 UI。**M3 的第四批**（2026-11-29，`app/test/playback/player_service_test.dart` 16 条 + `app/test/ui/player_bar_test.dart` 5 条 + 发现页试听 1 条，共 22 条）：PlayerService 状态机全走假后端（`test/playback/fake_audio_backend.dart`，立场见 §6.3 落地注——和 CoreClient 不建 fake 相反，这里的分歧风险是状态机不是跨语言契约）——点行入队 loading→playing/记历史、startIndex、toggle 暂停写断点、3 秒规则两分支、手动 next 穿透单曲循环、sequential 播完即停、进度 5s 节流（4999 不写 5000 写）、resolvePath 为 null（曲目移出库）→ 通知 + 自动下一首、open 两种失败形态（抛 / errors 流——后者是 media_kit 真行为）、连环失败跳到队列尽头停 error、播放中途解码错误、切歌即写断点 + lastSession、restoreSession 停在断点不自动播、音量 v² 映射 + 越界钳制、试听清队列不记历史。播放栏 widget 5 条：空态（四个控制全禁用）、播放中图标切换 + toggle + 下一首、模式按钮四态循环、进度/时长 mm:ss、队列面板点行跳曲——FakePlayer（`test/fake_player.dart`）把假后端 service 做成 overrides 共享件，AppShell 级的旧用例（songs/playlist/transcode）也拼上它（壳挂了播放栏，不 override 会去构造真 media_kit Player）。发现页的试听 1 条：点试听 → `playStream` 把流地址交给后端（§6.4：不走队列/历史）。**M5 收尾的第五批**（2026-11-30，共 17 条）：`app/test/ui/app_shell_mobile_test.dart` 4 条对真 DLL——窄屏四 Tab（发现/音乐库/播放列表/我的，播放栏压在导航栏上）、音乐库 ChoiceChip 切 歌曲/专辑/艺术家、发现/播放列表两个 Tab 的页面、我的四入口 push 详情页 → BackButton 回来落地页还在；`app/test/ui/player_bar_test.dart` 加 1 条——点播放栏封面进全屏播放页（覆盖路由下栏还在树里，同文案两份是预期），pageBack + 泵完出栈动画后回一首；`app/test/config/app_config_test.dart` 7 条纯逻辑不碰 DLL——全字段默认值、坏 JSON 给默认且首次 save 修复、全字段往返落盘、未知键与兄弟键原样保留、错类型回默认、并发钳 1–6、forTesting 空操作；`app/test/ui/settings_page_test.dart` 4 条不加载 DLL（SettingsPage watch 的 FutureProvider 没有 override 时进错误视图，页面照常 build，不断言那两块）——clientId / 音质档位 / ffmpeg 路径 / 启动扫描，每条都断言「改了 → 重新 load 盘上真有」（`AppConfig.save()` 同步 IO 的红利，§15.7 陷阱 4），视口 800×2400 竖长让整页 ListView 全量建行（ListView 折叠线以下的行不 build，finder 摸不到）；`app/test/ui/transcode_dialog_test.dart` 加 1 条对真 DLL——对话框默认值取 config.json 上次的选择（mp3 种进去开在 MP3 上），开始后写回 flac（FLAC 不动 quality 字段）——`FakePlayer.overridesWith(config)` 注入真文件 AppConfig。
 - **契约**：`CoreClient` 的 JSON 编解码与错误映射。
 
 关于最后一条：v0.1 写的是「FFI 层用 fake core 实现」，实现时**没有建 fake**，分成了两类用例：
@@ -979,9 +1022,9 @@ flutter build windows --release
 
 > 顺序原则：先把「库 + 播放」打磨到位，再加在线与下载；同步只预留 schema，不提前实现。
 
-**进度（2026-11-29）**：M0 ✅；M1 的核心侧 ✅（CMake、`yx_init/yx_call`、FFI 打通、Dart 接入层、按需日志——`util/log` 的轮转文件日志已落地，`yx_init` 传 `logDir` 即启用，配置那一半仍留在 Dart 侧 §8.2，见 §14/§15），`app.info` 已经能从 Dart 调通；Flutter 已升到 3.50.1，`flutter analyze` 零 issue、`flutter test` 194 条全绿，M1 代码侧完结，只差开「开发者模式」后 `flutter run -d windows` 的盖章（§13.3）；M2 的核心侧 ✅（扫描、标签、封面、SQLite、三种视图、搜索、增量全部实现并有用例），**UI 第一版也已落地**——§7.1 壳（桌面导航栏 + 移动端底部 Tab）、§7.3 深色主题 token、歌曲/专辑/艺术家/文件夹/设置五页、providers 联动（`library.changed` → 自动刷新）、§7.4 空状态 + 侧边栏扫描进度，**专辑网格也已接真封面**（2026-11-29 给 `cover.get` 补了 coverId 分支，`Album.coverId` 直取 160px 缩略图，`albumCoverProvider` 按 id family 化，取不到落 §6.2 第四级占位图）；M2 UI 还欠的：无——**M2 的 UI 收尾完成**（2026-11-29：`library.tracks.query` 的 filter 补了专辑/艺术家精确键，专辑详情页大头图 + 曲目表、艺术家详情页按专辑分组的曲目列表都已落地）；M3 的核心侧只做了播放历史与断点（播放器本身在 Dart 侧）；**M3 已整块落地**（2026-11-29：`lib/playback/audio_backend.dart` 把 media_kit 关在 `AudioBackend` 抽象后面，`MediaKitAudioBackend` 是唯一真实现、测试用假后端（立场注见 §6.3）；`lib/playback/player_service.dart` 的状态机（Idle/Loading/Playing/Paused/Error）拿 `PlaybackQueue` 驱动，进度 5s 节流 + 切歌/暂停/退出即写，音量线性存储 + 播放器侧 v² 映射，open 失败（抛 / errors 流两种形态——后者是 media_kit 真行为）→ 通知 + 自动下一首、连环失败循环跳到底，`playStream` 是 §6.4 试听入口；`lib/config/app_config.dart` 落了 §8.2 的最小字段（version/volume/playMode/lastSession，未知键透传保留、写盘 tmp+rename、坏文件给默认值），`main.dart` 启动期 `MediaKit.ensureInitialized` + `AppConfig.load` + override + `restoreSession`（停在断点不自动播）；`lib/playback/player_providers.dart` 拼装真后端 + 三个持久化回调（recordPlay 后 invalidate 最近播放——history 不发事件）+ `playTrackList` 共用入口；`ui/playback/player_bar.dart` §7.1 播放栏（封面 160 档/标题/⏮▶⏭/四态模式循环按钮/可拖进度/桌面音量拖完才写 config/队列面板点行跳曲），桌面挂在内容列末端、窄屏压在底部 Tab 上，notices 提示流在壳里接 SnackBar；桌面快捷键（空格 toggle、Ctrl+←/→ 切歌，CallbackShortcuts + autofocus，输入框有焦点时按键先被输入框吃掉）；点行播放接了六个列表——歌曲页（表格式行 + 窄屏两行式）、专辑详情、艺术家详情、我喜欢的、最近播放、歌单详情（在线占位条目不可点，本地条目按视图序入队）；发现页试听按钮接通 `playStream`；16 条状态机 + 5 条播放栏 + 1 条试听用例见 §10.2）；**M4 的核心侧 ✅（收藏、歌单、分数索引排序），UI 也已落地**（2026-11-29：我喜欢的页、歌单列表页、歌单详情页（`ReorderableListView` 拖拽 → `playlist.moveItem` 的 before/after 邻居语义）、歌曲页红心列 + ⋯ 菜单「加入歌单」对话框，壳的 rail/导航已接；`favorite.*`/`playlist.*` 不发事件，UI 改完显式 invalidate（`features/playlist/providers.dart` 文件头有落地注）；widget 级端到端 2 条：红心 → 我喜欢的、⋯ → 新建歌单 → 详情 → 移除）；**M4 的「最近播放」页也已落地**（2026-11-29：`features/playback/providers.dart` 的 `recentPlaysProvider` 读 `history.list`（倒序）+ 逐条 `tracks.get`，同曲折叠是展示层决策（核心只追加不去重，`repo_history` 注释里明确留给 UI），已移出库的条目跳过；`ui/playlist/recent_page.dart` 列出曲目 + 最近播放时间（当年省年份），「清空」走 `history.clear` + 显式 invalidate（`history.*` 同样不发事件）；widget 端到端 1 条：同一首记两遍 + 另一首一遍 → 折成两行且最近的在前 → 清空回空状态）；**M6 的 UI 也已落地**（2026-11-29：`ui/transcode/transcode_dialog.dart` 转换对话框——格式（FLAC/MP3/AAC 分段选择）/质量（有损按格式换默认档）/FLAC 级别/输出目录（file_selector）/覆盖开关，开始后进度（LinearProgressIndicator + 当前文件）、完成总结（成功/跳过/失败/用时 + 逐文件失败前几条）、「打开输出目录」（explorer/xdg-open/open）；`_RunTracker` 保证订阅先于 start（broadcast 流 + fake ffmpeg 毫秒级完成的竞态，缓冲回放）；三个入口都接了：歌曲行 ⋯ 菜单（单文件）、专辑详情 AppBar（整专辑文件列表）、文件夹树行（目录递归，rootPath + 相对 path 拼绝对）；`Track.path` 是相对 root 的，新增 `absoluteTrackPath` helper 统一拼回绝对；`transcodeFfmpegPathProvider` 是 ffmpeg 路径的注入口（§6.6 允许 App 指定，生产留给设置页，测试注假 ffmpeg）；widget 端到端 1 条：表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 假 ffmpeg，等 done 事件用 §15.7 陷阱 3 的 runAsync 模式）；**M6 的非 UI 部分 ✅**——`yinxia-convert` 按 `docs/transcode.md` 全量实现（§14.7），`transcode.start` / `cancel` / `list` 三个 FFI 方法也已经接上（§6.6 改成了进程内调用，不再监管子进程），Dart 侧有 `TranscodeRepository`（§15.6）；**M5 的下载器部分 ✅**——队列持久化、并发闸门、断点续传、暂停/取消/删除、落盘后写标签与入库、许可 sidecar 全部实现（§14.6 / §6.5 的落地说明），七个 `download.*` FFI 方法与 `DownloadRepository` 都已接上；M5 验收里的「文件带标签封面」这一条由 `meta/tag_writer`（§14.4）兑现：落盘后把曲源元数据补进文件缺的字段，没有内嵌封面时顺带把 `coverUrl` 那张下回来嵌进去。曲源的数据层已落地——`JamendoSource` + 限速/缓存/许可展示的整层（§6.4 落地说明），libcurl 已 vendor（§16.5），下载链路在完整构建里走真 curl，无网络的降级构建才会 `unsupported`（§16.6）；**M5 的 UI 也已落地**（2026-11-29：发现页 `ui/discover/discover_page.dart`——搜索框（300ms 防抖）+ 风格标签条（`kDiscoverTags` 八个）+ 结果行（封面缩略图 / 艺术家·专辑·时长·许可简称副标题 / 「查看来源」开系统浏览器 / 试听按钮灰占位等 M3 / 下载按钮按 `canDownload` 置灰并提示仅可试听）；搜索/浏览状态机在 `features/discover/providers.dart` 的 `DiscoverSearchController`（竞态令牌 + browse 无 offset 不翻页），clientId 注入点是 `jamendoClientIdProvider`（--dart-define，config.json §8.2 落地后换它）；下载队列页 `ui/downloads/downloads_page.dart`——订阅 download.progress/done/error 三个事件流 → invalidate `downloadsProvider` 重查（§15.7 陷阱 3 的 runAsync 模式），行内状态文案 + 进度条（总大小未知上不确定的那种）+ 速度（事件里的 bps）+ 失败原因（列表只有机器码，人话从 error 事件攒）+ 暂停/继续/取消/重试/删记录（这四个不发事件，操作后自己 invalidate，`downloads_page` 的 _actions 注释）；`main.dart` 启动期 `download.configure`（§6.5 的 start 栅栏，落盘目录 Windows `%USERPROFILE%\Music\Yinxia`），实际生效的设置经 `downloadSettingsProvider` 注入给设置页；壳的 rail 接了「发现」「下载」（§7.1 顺序）。M5 剩下的：移动端导航重构（发现/音乐库/播放列表/我的）、config.json §8.2 的其余字段（theme/roots/download/transcode/sources 接设置页）——试听已随 M3 接通（发现页按钮 → `playStream`）。
+**进度（2026-11-30）**：M0 ✅；M1 的核心侧 ✅（CMake、`yx_init/yx_call`、FFI 打通、Dart 接入层、按需日志——`util/log` 的轮转文件日志已落地，`yx_init` 传 `logDir` 即启用，配置那一半仍留在 Dart 侧 §8.2，见 §14/§15），`app.info` 已经能从 Dart 调通；Flutter 已升到 3.50.1，`flutter analyze` 零 issue、`flutter test` 211 条全绿，M1 代码侧完结，只差开「开发者模式」后 `flutter run -d windows` 的盖章（§13.3）；M2 的核心侧 ✅（扫描、标签、封面、SQLite、三种视图、搜索、增量全部实现并有用例），**UI 第一版也已落地**——§7.1 壳（桌面导航栏 + 移动端底部 Tab）、§7.3 深色主题 token、歌曲/专辑/艺术家/文件夹/设置五页、providers 联动（`library.changed` → 自动刷新）、§7.4 空状态 + 侧边栏扫描进度，**专辑网格也已接真封面**（2026-11-29 给 `cover.get` 补了 coverId 分支，`Album.coverId` 直取 160px 缩略图，`albumCoverProvider` 按 id family 化，取不到落 §6.2 第四级占位图）；M2 UI 还欠的：无——**M2 的 UI 收尾完成**（2026-11-29：`library.tracks.query` 的 filter 补了专辑/艺术家精确键，专辑详情页大头图 + 曲目表、艺术家详情页按专辑分组的曲目列表都已落地）；M3 的核心侧只做了播放历史与断点（播放器本身在 Dart 侧）；**M3 已整块落地**（2026-11-29：`lib/playback/audio_backend.dart` 把 media_kit 关在 `AudioBackend` 抽象后面，`MediaKitAudioBackend` 是唯一真实现、测试用假后端（立场注见 §6.3）；`lib/playback/player_service.dart` 的状态机（Idle/Loading/Playing/Paused/Error）拿 `PlaybackQueue` 驱动，进度 5s 节流 + 切歌/暂停/退出即写，音量线性存储 + 播放器侧 v² 映射，open 失败（抛 / errors 流两种形态——后者是 media_kit 真行为）→ 通知 + 自动下一首、连环失败循环跳到底，`playStream` 是 §6.4 试听入口；`lib/config/app_config.dart` 落了 §8.2 的最小字段（version/volume/playMode/lastSession，未知键透传保留、写盘 tmp+rename、坏文件给默认值），`main.dart` 启动期 `MediaKit.ensureInitialized` + `AppConfig.load` + override + `restoreSession`（停在断点不自动播）；`lib/playback/player_providers.dart` 拼装真后端 + 三个持久化回调（recordPlay 后 invalidate 最近播放——history 不发事件）+ `playTrackList` 共用入口；`ui/playback/player_bar.dart` §7.1 播放栏（封面 160 档/标题/⏮▶⏭/四态模式循环按钮/可拖进度/桌面音量拖完才写 config/队列面板点行跳曲），桌面挂在内容列末端、窄屏压在底部 Tab 上，notices 提示流在壳里接 SnackBar；桌面快捷键（空格 toggle、Ctrl+←/→ 切歌，CallbackShortcuts + autofocus，输入框有焦点时按键先被输入框吃掉）；点行播放接了六个列表——歌曲页（表格式行 + 窄屏两行式）、专辑详情、艺术家详情、我喜欢的、最近播放、歌单详情（在线占位条目不可点，本地条目按视图序入队）；发现页试听按钮接通 `playStream`；16 条状态机 + 5 条播放栏 + 1 条试听用例见 §10.2）；**M4 的核心侧 ✅（收藏、歌单、分数索引排序），UI 也已落地**（2026-11-29：我喜欢的页、歌单列表页、歌单详情页（`ReorderableListView` 拖拽 → `playlist.moveItem` 的 before/after 邻居语义）、歌曲页红心列 + ⋯ 菜单「加入歌单」对话框，壳的 rail/导航已接；`favorite.*`/`playlist.*` 不发事件，UI 改完显式 invalidate（`features/playlist/providers.dart` 文件头有落地注）；widget 级端到端 2 条：红心 → 我喜欢的、⋯ → 新建歌单 → 详情 → 移除）；**M4 的「最近播放」页也已落地**（2026-11-29：`features/playback/providers.dart` 的 `recentPlaysProvider` 读 `history.list`（倒序）+ 逐条 `tracks.get`，同曲折叠是展示层决策（核心只追加不去重，`repo_history` 注释里明确留给 UI），已移出库的条目跳过；`ui/playlist/recent_page.dart` 列出曲目 + 最近播放时间（当年省年份），「清空」走 `history.clear` + 显式 invalidate（`history.*` 同样不发事件）；widget 端到端 1 条：同一首记两遍 + 另一首一遍 → 折成两行且最近的在前 → 清空回空状态）；**M6 的 UI 也已落地**（2026-11-29：`ui/transcode/transcode_dialog.dart` 转换对话框——格式（FLAC/MP3/AAC 分段选择）/质量（有损按格式换默认档）/FLAC 级别/输出目录（file_selector）/覆盖开关，开始后进度（LinearProgressIndicator + 当前文件）、完成总结（成功/跳过/失败/用时 + 逐文件失败前几条）、「打开输出目录」（explorer/xdg-open/open）；`_RunTracker` 保证订阅先于 start（broadcast 流 + fake ffmpeg 毫秒级完成的竞态，缓冲回放）；三个入口都接了：歌曲行 ⋯ 菜单（单文件）、专辑详情 AppBar（整专辑文件列表）、文件夹树行（目录递归，rootPath + 相对 path 拼绝对）；`Track.path` 是相对 root 的，新增 `absoluteTrackPath` helper 统一拼回绝对；`transcodeFfmpegPathProvider` 是 ffmpeg 路径的注入口（§6.6 允许 App 指定，生产留给设置页，测试注假 ffmpeg）；widget 端到端 1 条：表单 → MP3 → 开始 → 完成总结 → 关闭，对真 DLL + 假 ffmpeg，等 done 事件用 §15.7 陷阱 3 的 runAsync 模式）；**M6 的非 UI 部分 ✅**——`yinxia-convert` 按 `docs/transcode.md` 全量实现（§14.7），`transcode.start` / `cancel` / `list` 三个 FFI 方法也已经接上（§6.6 改成了进程内调用，不再监管子进程），Dart 侧有 `TranscodeRepository`（§15.6）；**M5 的下载器部分 ✅**——队列持久化、并发闸门、断点续传、暂停/取消/删除、落盘后写标签与入库、许可 sidecar 全部实现（§14.6 / §6.5 的落地说明），七个 `download.*` FFI 方法与 `DownloadRepository` 都已接上；M5 验收里的「文件带标签封面」这一条由 `meta/tag_writer`（§14.4）兑现：落盘后把曲源元数据补进文件缺的字段，没有内嵌封面时顺带把 `coverUrl` 那张下回来嵌进去。曲源的数据层已落地——`JamendoSource` + 限速/缓存/许可展示的整层（§6.4 落地说明），libcurl 已 vendor（§16.5），下载链路在完整构建里走真 curl，无网络的降级构建才会 `unsupported`（§16.6）；**M5 的 UI 也已落地**（2026-11-29：发现页 `ui/discover/discover_page.dart`——搜索框（300ms 防抖）+ 风格标签条（`kDiscoverTags` 八个）+ 结果行（封面缩略图 / 艺术家·专辑·时长·许可简称副标题 / 「查看来源」开系统浏览器 / 试听按钮灰占位等 M3 / 下载按钮按 `canDownload` 置灰并提示仅可试听）；搜索/浏览状态机在 `features/discover/providers.dart` 的 `DiscoverSearchController`（竞态令牌 + browse 无 offset 不翻页），clientId 注入点是 `jamendoClientIdProvider`（M5 收尾后按 §8.2 落地注取 `--dart-define` 盖板 > config.json）；下载队列页 `ui/downloads/downloads_page.dart`——订阅 download.progress/done/error 三个事件流 → invalidate `downloadsProvider` 重查（§15.7 陷阱 3 的 runAsync 模式），行内状态文案 + 进度条（总大小未知上不确定的那种）+ 速度（事件里的 bps）+ 失败原因（列表只有机器码，人话从 error 事件攒）+ 暂停/继续/取消/重试/删记录（这四个不发事件，操作后自己 invalidate，`downloads_page` 的 _actions 注释）；`main.dart` 启动期 `download.configure`（§6.5 的 start 栅栏，落盘目录 Windows `%USERPROFILE%\Music\Yinxia`），实际生效的设置经 `downloadSettingsProvider` 注入给设置页；壳的 rail 接了「发现」「下载」（§7.1 顺序）。**M5 收尾也已落地**（2026-11-30：移动端导航重构——§7.1 落地注，窄屏四 Tab + 音乐库 ChoiceChip 子分区 + 我的落地页，宽屏 rail 与移动端状态互不干扰；全屏播放页 `ui/playback/player_page.dart`，点播放栏封面/标题进入；config.json §8.2 其余字段全量接线——§8.2 落地注，设置页加在线曲源/音质档位/转码/启动扫描四张卡，main 启动期接 download.configure 与 scanOnStart 开扫；AppConfig typed 存取 + 未知键透传，`save()` 同步 IO 的理由见 §15.7 陷阱 4）——试听已随 M3 接通（发现页按钮 → `playStream`）。
 
-> 也就是说 **M1–M6 全部完成且端到端可用（核心 + 数据 + UI；M3 含 media_kit 封装、播放栏、快捷键、状态恢复、六个列表的点行播放与发现页试听，194 条 Dart 用例里含 UI 端到端）**。接下来依次是：M5 收尾（移动端导航重构、config.json §8.2 其余字段 + 设置页接线）、M7 打磨（真机验收：连续 100 首无中断、进度/音量正确——开 Windows 开发者模式后 `flutter run -d windows` 盖章）。
+> 也就是说 **M1–M6 全部完成且端到端可用（核心 + 数据 + UI；M3 含 media_kit 封装、播放栏、快捷键、状态恢复、六个列表的点行播放与发现页试听，211 条 Dart 用例里含 UI 端到端）**，M5 收尾（移动端导航、全屏播放页、config.json §8.2 接线 + 设置页）也已完成。接下来是：M7 打磨（真机验收：连续 100 首无中断、进度/音量正确——开 Windows 开发者模式后 `flutter run -d windows` 盖章）。
 
 ---
 
@@ -1074,7 +1117,7 @@ GET https://api.jamendo.com/v3.0/tracks/
 - `tools/gen_gb18030_table/`：`core/src/meta/gb18030_table.inc` 的生成器（一次性工具，产物已提交，构建不依赖它；见 §14.4）
 - `core/third_party/curl/`：libcurl 8.23.0 源码快照已 vendor（§16.5；Windows 上 TLS 走 Schannel，无 OpenSSL），`test_http_client.cpp` 用本地 HTTP 服务器覆盖了真链路（§14.6）
 - `core/tests/`：491 个用例，`ctest` 全绿（§14.2 有分层明细）
-- `app/lib/core/ffi/`：手写绑定 + `CoreClient` + 事件流，39 个方法全部接上；Dart 侧 194 条用例（§15；含 `features/discover/` 的在线曲源层 45 条、UI widget 用例 23 条（12 条不加载 DLL）、队列/播放模式 13 条、PlayerService 状态机 16 条）
+- `app/lib/core/ffi/`：手写绑定 + `CoreClient` + 事件流，39 个方法全部接上；Dart 侧 211 条用例（§15；含 `features/discover/` 的在线曲源层 45 条、UI widget 用例 33 条（17 条不加载 DLL）、队列/播放模式 13 条、PlayerService 状态机 16 条、AppConfig 7 条）
 - `app/lib/features/discover/data/`：§6.4 的 `MusicSource` 抽象 + `JamendoSource`（限速/缓存/许可展示，45 条用例零真实流量，见 §6.4 落地说明）
 - `app/lib/main.dart` + `app/test/widget_test.dart`：计数器模板换成了 M1 验收页（空状态卡 + `app.info` 展示 + 启动错误卡）；`pubspec.yaml` 加了 `path_provider`。语法层过了解析（`dart format`），`flutter run` 验证待 Flutter 升级
 - `cli/main.cpp` + `core/src/transcode/`：`yinxia-convert` 已可用，退出码与 NDJSON 事件流按 `docs/transcode.md` 落地（§14.7）
@@ -1431,7 +1474,7 @@ Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt
 ## 15. Dart 侧的核心接入层
 
 > **已落盘并实测通过**（2026-11-29）。本节和 §16 一样只讲**设计意图与约束**，不复制文件内容——真实内容以 `app/lib/core/` 和 `app/lib/features/*/data/` 为准，避免文档和代码两边漂移。
-> 本节描述的全部代码由 `flutter test` 验证（Flutter 3.50.1）：**194 个用例全绿，0 跳过**（67 条对真的 `libyinxia_core.dll` 跑端到端——56 条数据层 + 11 条 UI widget；127 条不加载 DLL——99 条纯逻辑（其中 45 条属于 `features/discover/` 的在线曲源层、13 条属于 `lib/playback/playback_queue.dart` 的队列/播放模式规则、16 条属于 `lib/playback/player_service.dart` 的状态机，这三层不过 FFI，见 §6.4 与 §6.3 的落地说明）、5 条发现页 widget（假 HTTP，同样不碰 DLL）+ 2 条 main.dart 启动错误分支 + 5 条播放栏 widget（`FakePlayer` 假后端））。
+> 本节描述的全部代码由 `flutter test` 验证（Flutter 3.50.1）：**211 个用例全绿，0 跳过**（72 条对真的 `libyinxia_core.dll` 跑端到端——56 条数据层 + 16 条 UI widget；139 条不加载 DLL——122 条纯逻辑（其中 45 条属于 `features/discover/` 的在线曲源层、13 条属于 `lib/playback/playback_queue.dart` 的队列/播放模式规则、16 条属于 `lib/playback/player_service.dart` 的状态机、7 条属于 `AppConfig` 的 §8.2 存取，这几层不过 FFI，见 §6.4 与 §6.3 的落地说明）、5 条发现页 widget（假 HTTP，同样不碰 DLL）+ 2 条 main.dart 启动错误分支 + 6 条播放栏/播放页 widget（`FakePlayer` 假后端）+ 4 条设置页 widget（真 `AppConfig` 落盘断言，§15.7 陷阱 4））。
 
 分层是固定的四层，上层只许依赖下层：
 
@@ -1529,7 +1572,7 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 
 `DownloadTask.progress` 和 `DownloadProgress.fraction` 在总大小未知时返回 **null 而不是 0.0**：前者让 UI 画不确定进度条，后者会让进度条停在最左边装死。核心那边"未知"有两种写法——`download.list` 里是 JSON `null`，`download.progress` 事件里是 `-1`（那一侧是个 `int64_t`）——模型负责把它们统一掉。`get`/`active` 要拉全表，`limit` 用 **500**：核心对 `download.list` 的合法区间是 [1, 500]，传再大会被 `invalid_arg` 拒掉（这条就是 2026-11-29 从一组被静默跳过的用例里炸出来的，见 §15.2 的第三个坑）。
 
-M3 的播放层（2026-11-29）在 Repository 之上另立一层：`lib/playback/player_providers.dart` 的 `playerServiceProvider`（ChangeNotifierProvider）拼装 `MediaKitAudioBackend` + 三个持久化回调（recordPlay → `PlaybackRepository.recordPlay` 并 invalidate `recentPlaysProvider`，savePosition → `playstate.set`，persistSession → `AppConfig.setLastSession` + 落盘）+ resolvePath（`getTrack` + `absoluteTrackPath`，曲目不在库里返回 null 走「通知 + 自动下一首」）；`nowPlayingProvider` watch `service.currentId` 的 select——只有换曲才重查 `getTrack`，进度 tick 不动它；`playTrackList(ref, tracks, index)` 是六个列表页点行播放的共用入口。**AppShell 级 widget 用例都得拼 `fakePlayerOverrides()`（`test/fake_player.dart`）**：壳挂了播放栏，不 override 会去构造真 media_kit `Player`（`MediaKit.ensureInitialized` 没跑，测试里也起不来）——`appConfigProvider` 一并给测试实例（`AppConfig.forTesting()`，save 空操作）。播放栏本身的用例直接拿 `FakePlayer` 拼自己的 overrides，断言走假后端的 `opened`/`seeks`。
+M3 的播放层（2026-11-29）在 Repository 之上另立一层：`lib/playback/player_providers.dart` 的 `playerServiceProvider`（ChangeNotifierProvider）拼装 `MediaKitAudioBackend` + 三个持久化回调（recordPlay → `PlaybackRepository.recordPlay` 并 invalidate `recentPlaysProvider`，savePosition → `playstate.set`，persistSession → `AppConfig.setLastSession` + 落盘）+ resolvePath（`getTrack` + `absoluteTrackPath`，曲目不在库里返回 null 走「通知 + 自动下一首」）；`nowPlayingProvider` watch `service.currentId` 的 select——只有换曲才重查 `getTrack`，进度 tick 不动它；`playTrackList(ref, tracks, index)` 是六个列表页点行播放的共用入口。**AppShell 级 widget 用例都得拼 `fakePlayerOverrides()`（`test/fake_player.dart`）**：壳挂了播放栏，不 override 会去构造真 media_kit `Player`（`MediaKit.ensureInitialized` 没跑，测试里也起不来）——`appConfigProvider` 一并给测试实例（`AppConfig.forTesting()`，save 空操作）。播放栏本身的用例直接拿 `FakePlayer` 拼自己的 overrides，断言走假后端的 `opened`/`seeks`。M5 收尾加了 `FakePlayer.overridesWith(config)` 变体（`test/fake_player.dart`）——给的是真文件 `AppConfig` 而不是 `forTesting()`，转码对话框「默认值/写回 config.json」那条用它；设置页用例更进一步只 override `appConfigProvider`（不加载 DLL，页面 watch 的 FutureProvider 无 override 时进错误视图照常 build），断言「改了 → 重新 load 盘上真有」。
 
 M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/providers.dart` 的 `musicSourceProvider` 把 `JamendoSource` 包在 `ThrottledSourceHttpClient`（§6.4 合规层）里暴露给 UI，`DiscoverSearchController` 是歌曲页 `TrackQueryController` 的同款骨架（竞态令牌 + copyWith 状态机），browse 没有 offset 所以翻页判据在搜索模式才有效；`features/downloads/providers.dart` 只放仓库 provider 和 `downloadsProvider`（FutureProvider，事件到了 invalidate 重查）——**事件订阅刻意放在页面层而不是 provider 里**（文件头的取舍）：没页面看着的下载没人刷新是无所谓的，队列真相在 `downloads` 表里，重开一次 `list()` 拿全量。两处坑：**pause/resume/cancel/remove 不发事件**（和 `favorite.*` 同款问题），下载页的操作按钮在 await 之后自己 invalidate，别等一个永远不来的事件；**排队中的行不能画不确定进度条**——无限动画会让 `pumpAndSettle` 系的用例挂死（转码对话框那条的教训反过来用），进度条只在 running 时画。
 
@@ -1537,17 +1580,18 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 
 `NativeCallable`（§15.3 的第 3 步）是 **Dart 3.1** 才有的 API，对应 **Flutter ≥ 3.13**。`app/pubspec.yaml` 的 `environment.sdk` 因此写死 `>=3.1.0 <4.0.0`：版本不够时 `pub get` 会给出一句话就能看懂的失败，比让 `analyze` 报一堆「NativeCallable 未定义」强。
 
-**Flutter 已于 2026-11-29 升到 3.50.1**（Dart 3.50），`flutter analyze` 零 issue、`flutter test` 194 条全绿。`scripts/dart_check.sh` 由此**功成身退**（它自己的文档里就写了「Flutter 升到 ≥3.13 之后这个脚本就可以删掉」），已随 2026-11-29 的首次提交删除。两个升级后才知道的坑：
+**Flutter 已于 2026-11-29 升到 3.50.1**（Dart 3.50），`flutter analyze` 零 issue、`flutter test` 211 条全绿（2026-11-30，M5 收尾后）。`scripts/dart_check.sh` 由此**功成身退**（它自己的文档里就写了「Flutter 升到 ≥3.13 之后这个脚本就可以删掉」），已随 2026-11-29 的首次提交删除。两个升级后才知道的坑：
 
 - **material 拆包**：`package:flutter/material.dart` 弃用（还能用，但 analyze 会唠叨），新写法是 `package:material_ui/material_ui.dart` + pubspec 里的 `material_ui` 依赖。本仓库全部 Dart 文件已切到新 import。
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
 - **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。
 
-**testWidgets + 真 CoreClient 的三个 FakeAsync 陷阱**（2026-11-29 排查过，`CoreFixture.open` 的注释里有完整机制）：
+**testWidgets + 真 CoreClient 的四个 FakeAsync 陷阱**（2026-11-29/30 排查过，`CoreFixture.open` 的注释里有完整机制）：
 
 1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
 2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描要循环「`call` 查状态 + `tester.pump(50ms)`」——pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。
 3. **`NativeCallable.listener` 的事件不 pump**（2026-11-29 写转码对话框用例时踩到）。核心的 progress/done 事件经原生端口消息回到 Dart isolate，FakeAsync 只管 timer 和微任务，**端口消息要真实事件循环转一圈才送达**——`tester.pump` 一百次也等不到。要收事件的用例得在每个循环里 `await tester.runAsync(() => Future.delayed(50ms))` 让真实循环转起来，再 `pump` 送帧。此前所有 widget 用例都走「轮询查状态 + 手动 invalidate」，没踩过这条；M5 下载页的用例用这个模式。**M3 播放栏反而不需要**（2026-11-29 落地时确认）：假后端的事件是纯 Dart `StreamController`（微任务投递），FakeAsync 的 `pump` 就能收到——这条坑只锁原生端口消息，别把它扩大化。
+4. **真异步文件 IO 永远悬着**（2026-11-30 写设置页用例时踩到，陷阱 3 的近亲）。`await File.writeAsString(...)` / `File.rename(...)` 这类真异步 IO 在 FakeAsync 里**永远不完成**——它等的是真实事件循环的完成通知，`pump`/`pumpAndSettle` 都驱动不了。症状极具迷惑性：按钮回调全 fired、内存里的 config 断言全过，**挂死的偏偏是「重新 load 读回来」那一步**，而且 no-op（看起来什么都没发生）而不是超时红条。解法是釜底抽薪：`AppConfig.save()` 改用 `writeAsStringSync` + `renameSync`（`load` 同款，文件就几 KB 不构成卡顿）——于是 widget 用例可以直接断言「点了保存 → 盘上真的有」（`test/ui/settings_page_test.dart` 的重载断言就吃这个红利）。反过来说：**业务代码里要等真异步 IO 的路径，别指望 testWidgets 能等到**，要么同步化，要么用例里 `runAsync`。
 
 ---
 

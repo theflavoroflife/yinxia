@@ -1,8 +1,13 @@
-// §8.2 config.json 的最小落地：M3 需要的字段（version / volume /
-// playMode / lastSession）先接上，其余键（theme / roots / download / …）
-// 原样透传保留——等设置页和 M5 收尾时逐个搬进来，结构不再变。
-//
-// §8.2 的三条规矩都遵守：
+// §8.2 config.json：typed 存取集中在这一层。M3 接了 version / volume /
+// playMode / lastSession；M5 收尾接 scanOnStart / download（dir /
+// concurrency / qualityTier）/ transcode（ffmpeg / format / quality /
+// jobs）/ sources.jamendo.clientId。theme / roots / sync 没接：
+//   · theme：App 只有暗色主题（ui/theme），亮色是 P1 打磨，先透传；
+//   · roots：库根目录的唯一真源是 library.db（设置页读核心），再写一份
+//     进 config 会两头真源打架；
+//   · sync：M8（yinxiad）的事，透传。
+// download.wifiOnly / quotaBytes 是移动端计费/限额的位（P2），同样只
+// 透传不消费。§8.2 其余三条规矩都遵守：
 //  · 写入「临时文件 + rename」，断电不留半截 JSON；
 //  · 未知字段保留（前向兼容）：整份 map 原样在手，typed getter/setter
 //    只动自己那几个键；
@@ -118,12 +123,134 @@ class AppConfig {
     };
   }
 
+  // —— 启动扫描（§8.2 scanOnStart） ——
+
+  bool get scanOnStart {
+    final v = _json['scanOnStart'];
+    return v is bool ? v : true; // §8.2 示例值当默认。
+  }
+
+  set scanOnStart(bool value) => _json['scanOnStart'] = value;
+
+  // —— 下载（§8.2 download）。设置页（§7.2）不含下载条目：dir /
+  // concurrency 没有控件，手编 config.json 于下次启动生效；qualityTier
+  // 由设置页「音质档位」写。 ——
+
+  /// 子对象不存在就建一个挂上去（save() 会连着整份 _json 一起落盘）。
+  Map<String, dynamic> _group(String key) {
+    final v = _json[key];
+    if (v is Map<String, dynamic>) return v;
+    final m = <String, dynamic>{};
+    _json[key] = m;
+    return m;
+  }
+
+  /// 落盘根目录。空 = 用 App 的平台默认（main 的 defaultDownloadDir）。
+  String get downloadDir {
+    final v = _group('download')['dir'];
+    return v is String ? v : '';
+  }
+
+  set downloadDir(String value) => _group('download')['dir'] = value;
+
+  /// 并发槽位（1–6）。null = 没配，main 不传给 download.configure、
+  /// 由核心取自己的默认——免得「没写就是 3」覆盖掉核心以后换的默认值。
+  int? get downloadConcurrency {
+    final v = _group('download')['concurrency'];
+    if (v is int && v >= 1 && v <= 6) return v;
+    return null;
+  }
+
+  set downloadConcurrency(int? value) {
+    if (value == null) {
+      _group('download').remove('concurrency');
+      return;
+    }
+    _group('download')['concurrency'] = value.clamp(1, 6);
+  }
+
+  /// 音质档位的线上值（losslessFirst / compact / auto）。消费侧用
+  /// `QualityTier.parse`（features/discover/data/music_source.dart）容错。
+  String get downloadQualityTier {
+    final v = _group('download')['qualityTier'];
+    return v is String ? v : 'losslessFirst'; // §8.2 示例值当默认。
+  }
+
+  set downloadQualityTier(String value) =>
+      _group('download')['qualityTier'] = value;
+
+  // —— 转码（§8.2 transcode）：「转换格式…」对话框的默认值。真正生效
+  // 的是 transcode.start 的入参（§8.2 的立场），这里只存上次的选择。 ——
+
+  /// ffmpeg 可执行文件路径。空 = 按 transcode.md §2.1 自动查找。
+  String get transcodeFfmpeg {
+    final v = _group('transcode')['ffmpeg'];
+    return v is String ? v : '';
+  }
+
+  set transcodeFfmpeg(String value) => _group('transcode')['ffmpeg'] = value;
+
+  /// 上次用的目标格式（flac / mp3 / aac）。缺省 flac——对话框 v1 的
+  /// 初始选择就是它（§8.2 示例里的 mp3 是示例不是默认）。
+  String get transcodeFormat {
+    final v = _group('transcode')['format'];
+    return v is String ? v : 'flac';
+  }
+
+  set transcodeFormat(String value) => _group('transcode')['format'] = value;
+
+  /// 上次用的有损质量（320k / 256k / …，线上值见 TranscodeQuality）。
+  String get transcodeQuality {
+    final v = _group('transcode')['quality'];
+    return v is String ? v : '320k'; // §8.2 示例值当默认。
+  }
+
+  set transcodeQuality(String value) => _group('transcode')['quality'] = value;
+
+  /// 并发作业数。缺省 4（§8.2 示例值）。
+  int get transcodeJobs {
+    final v = _group('transcode')['jobs'];
+    if (v is int && v >= 1) return v;
+    return 4;
+  }
+
+  set transcodeJobs(int value) =>
+      _group('transcode')['jobs'] = value < 1 ? 1 : value;
+
+  // —— 在线曲源（§8.2 sources.jamendo.clientId） ——
+
+  /// Jamendo clientId。空 = 没配，发现页整块不展示（§6.4 unconfigured）。
+  String get jamendoClientId {
+    final v = _json['sources'];
+    if (v is Map<String, dynamic>) {
+      final jamendo = v['jamendo'];
+      if (jamendo is Map<String, dynamic>) {
+        final id = jamendo['clientId'];
+        if (id is String) return id;
+      }
+    }
+    return '';
+  }
+
+  set jamendoClientId(String value) {
+    final sources = _group('sources');
+    final jamendo = sources['jamendo'];
+    final m =
+        jamendo is Map<String, dynamic> ? jamendo : <String, dynamic>{};
+    m['clientId'] = value;
+    sources['jamendo'] = m;
+  }
+
   /// 落盘：临时文件 + rename（§8.2）。同一目录下 rename 是原子的，
   /// 断电只可能丢这一次写，不可能留半截。测试实例（没有文件）是空操作。
+  ///
+  /// IO 用同步接口（load 同款）：真异步 IO 在 testWidgets 的 FakeAsync 里
+  /// 永远悬着（§15.7 陷阱 4），widget 用例就没法断言「点了保存 → 盘上
+  /// 真的有」；文件就几 KB，同步写不构成卡顿。
   Future<void> save() async {
     if (_path.isEmpty) return;
     final tmp = File('$_path.tmp');
-    await tmp.writeAsString(const JsonEncoder().convert(_json));
-    await tmp.rename(_path);
+    tmp.writeAsStringSync(const JsonEncoder().convert(_json));
+    tmp.renameSync(_path);
   }
 }

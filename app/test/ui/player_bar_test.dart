@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_service.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
+import 'package:yinxia/ui/playback/player_page.dart';
 
 import '../fake_player.dart';
 
@@ -130,5 +131,36 @@ void main() {
     await tester.pumpAndSettle();
     // 跳到 c：同一份 ids 重新 playQueue、startIndex=2。
     expect(player.service.currentId, 'c');
+  });
+
+  testWidgets('点封面进全屏播放页（§7.1 播放页）', (tester) async {
+    final player = playablePlayer();
+    await pumpBar(tester, player);
+    await player.service.playQueue(['a']);
+    await tester.pump();
+
+    // 封面占位图标（Track 查不到 → coverId null → 音符占位）。
+    await tester.tap(find.byIcon(Icons.music_note).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byType(PlayerPage), findsOneWidget);
+    expect(find.text('正在播放'), findsOneWidget);
+    // 'a' 两处：页面大标题（Track 查不到回退到 id）+ 栏上小标题
+    // （路由盖上来但树里还在）。
+    expect(find.text('a'), findsNWidgets(2));
+    expect(find.text('歌词（后续版本）'), findsOneWidget);
+
+    // 返回后回到播放栏。路由退场动画要泵完路由才从树里摘掉。
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 1),
+    );
+    expect(find.byType(PlayerPage), findsNothing);
+    // 播放栏还在（MiniPlayer 常驻），标题回退 id 的 'a' 又可见。
+    expect(find.text('a'), findsOneWidget);
   });
 }

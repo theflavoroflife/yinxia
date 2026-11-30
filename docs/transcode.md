@@ -113,6 +113,8 @@ final p = await Process.start('yinxia-convert', [
 p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(handleEvent);
 ```
 
+> **落地注（2026-11-30）**：App 侧实际没走「拉起 CLI 子进程」这条路，改成了**进程内 FFI 调用**（`transcode.start` / `cancel` / `list`，取舍见 design.md §6.6/§15.6）——同一份核心转码代码，少一层进程监管；本节描述的 CLI 仍是独立工具与行为基准，第 2–5 节的契约对两条路径同样成立。App 对话框（design.md §7）的持久化细节：上次选的格式/质量写回 config.json §8.2（`transcode.format` / `transcode.quality`，下次打开对话框作为默认值）；ffmpeg 路径由 config.json `transcode.ffmpeg` + `transcodeFfmpegPathProvider` 注入，没配就走 §2.1 的自动查找。
+
 ## 5. 行为细节
 
 - **递归保留目录结构**（`--structure flat` 时只保留文件名，冲突时自动加 ` (2)` 后缀）

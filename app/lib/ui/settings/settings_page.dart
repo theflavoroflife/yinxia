@@ -1,11 +1,19 @@
-// §7.2 的「设置」页，M2 范围：音乐目录（增删 root）+ 关于（app.info）。
-// 其余条目（曲源、音质档位、转码参数、主题、同步、日志导出）跟着各自的
-// 里程碑进来，这里不留「正在开发」的占位行——死设置项比没有更糟。
+// §7.2 的「设置」页：音乐目录（增删 root + 启动扫描开关）、在线曲源
+// （Jamendo clientId）、音质档位、转码（ffmpeg 路径）、关于（app.info）。
+// 主题/同步/日志导出跟着各自的里程碑（P1/M8）进来，不留「正在开发」的
+// 占位行——死设置项比没有更糟。
+//
+// 注意：config.json 的 AppConfig 是**可变对象**，appConfigProvider 是值
+// provider——改它不会触发任何重建。所以下面这几张卡都是 StatefulWidget：
+// 改完 setState 自刷，持久化（save）顺带做掉。
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../config/providers.dart';
 import '../../../core/models/library.dart';
+import '../../../features/discover/data/music_source.dart';
+import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
 import '../../../features/settings/providers.dart';
 import '../common/views.dart';
@@ -52,9 +60,20 @@ class SettingsPage extends ConsumerWidget {
                   ],
                 ),
               ),
+              const Divider(height: 1),
+              const _ScanOnStartTile(),
             ],
           ),
         ),
+        const SizedBox(height: 24),
+        const _SectionTitle('在线曲源'),
+        const _SourceCard(),
+        const SizedBox(height: 24),
+        const _SectionTitle('音质档位'),
+        const _QualityTierCard(),
+        const SizedBox(height: 24),
+        const _SectionTitle('转码'),
+        const _TranscodeCard(),
         const SizedBox(height: 24),
         const _SectionTitle('曲库统计'),
         Card(
@@ -92,6 +111,221 @@ class SettingsPage extends ConsumerWidget {
             .showSnackBar(SnackBar(content: Text('加不进来：$e')));
       }
     }
+  }
+}
+
+/// 启动扫描开关（§8.2 scanOnStart，缺省开）。写在「音乐目录」卡里——
+/// 它说的就是扫描这些目录。
+class _ScanOnStartTile extends ConsumerStatefulWidget {
+  const _ScanOnStartTile();
+
+  @override
+  ConsumerState<_ScanOnStartTile> createState() => _ScanOnStartTileState();
+}
+
+class _ScanOnStartTileState extends ConsumerState<_ScanOnStartTile> {
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    return SwitchListTile(
+      value: config.scanOnStart,
+      onChanged: (v) async {
+        config.scanOnStart = v;
+        await config.save();
+        // AppConfig 可变但 provider 是值注入，改完自己刷。
+        if (mounted) setState(() {});
+      },
+      title: const Text('启动时自动扫描'),
+      subtitle: const Text('追平 App 关着期间外部动过的文件（按修改时间增量）'),
+    );
+  }
+}
+
+/// 在线曲源（§7.2 的「曲源」）：v1 只有 Jamendo 的 clientId。改完顺手
+/// invalidate 曲源 provider——发现页的 unconfigured 视图和搜索控制器
+/// 都挂在它下面。
+class _SourceCard extends ConsumerStatefulWidget {
+  const _SourceCard();
+
+  @override
+  ConsumerState<_SourceCard> createState() => _SourceCardState();
+}
+
+class _SourceCardState extends ConsumerState<_SourceCard> {
+  late final TextEditingController _clientId = TextEditingController(
+      text: ref.read(appConfigProvider).jamendoClientId);
+
+  @override
+  void dispose() {
+    _clientId.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final config = ref.read(appConfigProvider);
+    config.jamendoClientId = _clientId.text.trim();
+    await config.save();
+    ref.invalidate(jamendoClientIdProvider);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('已保存。发现页可以用曲源了。')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Jamendo clientId',
+                style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 4),
+            const Text(
+              '开放曲库的免费 key（jamendo.com/dev 注册就有）。填了「发现」页才有内容。',
+              style: TextStyle(color: YxColors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _clientId,
+                    decoration: const InputDecoration(
+                      labelText: 'clientId',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _save,
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 音质档位（§7.2 / §4.4 三档）：发现页「下载」按钮按这里选的档位解析
+/// 下载地址（discover_page 的 resolveDownload）。
+class _QualityTierCard extends ConsumerStatefulWidget {
+  const _QualityTierCard();
+
+  @override
+  ConsumerState<_QualityTierCard> createState() => _QualityTierCardState();
+}
+
+class _QualityTierCardState extends ConsumerState<_QualityTierCard> {
+  static const _labels = {
+    QualityTier.losslessFirst: ('优先无损', 'FLAC 优先，没有无损的曲目退回有损'),
+    QualityTier.compact: ('紧凑', '有损小文件，省流量省磁盘'),
+    QualityTier.auto: ('跟随曲源', '曲源给哪档用哪档'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    final tier = QualityTier.parse(config.downloadQualityTier);
+    // 3.50 起 RadioListTile 的 groupValue/onChanged 弃用，改用 RadioGroup
+    // 祖先统一管组。
+    return Card(
+      child: RadioGroup<QualityTier>(
+        groupValue: tier,
+        onChanged: (v) async {
+          if (v == null) return;
+          config.downloadQualityTier = v.wireName;
+          await config.save();
+          if (mounted) setState(() {});
+        },
+        child: Column(
+          children: [
+            for (final t in QualityTier.values)
+              RadioListTile<QualityTier>(
+                value: t,
+                title: Text(_labels[t]!.$1),
+                subtitle: Text(_labels[t]!.$2),
+                dense: true,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 转码（§7.2 的「转码参数」v1 只摆 ffmpeg 路径）：格式/质量的默认值走
+/// 「转换格式…」对话框自己记住上次的选择（§8.2 transcode.format/
+/// quality），不在设置页重复摆一份——两处入口只会打架。
+class _TranscodeCard extends ConsumerStatefulWidget {
+  const _TranscodeCard();
+
+  @override
+  ConsumerState<_TranscodeCard> createState() => _TranscodeCardState();
+}
+
+class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
+  late final TextEditingController _ffmpeg = TextEditingController(
+      text: ref.read(appConfigProvider).transcodeFfmpeg);
+
+  @override
+  void dispose() {
+    _ffmpeg.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final config = ref.read(appConfigProvider);
+    config.transcodeFfmpeg = _ffmpeg.text.trim();
+    await config.save();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('已保存')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('ffmpeg 位置', style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 4),
+            const Text(
+              '转码（「转换格式…」）靠 ffmpeg。装了但不在 PATH 里、或想指定版本时'
+              '填完整路径；留空 = 自动查找。',
+              style: TextStyle(color: YxColors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _ffmpeg,
+                    decoration: const InputDecoration(
+                      labelText: 'ffmpeg.exe 完整路径',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _save,
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
