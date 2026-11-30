@@ -1,0 +1,289 @@
+#include "desktop_host.h"
+
+#include <flutter/standard_method_codec.h>
+
+#include "resource.h"
+
+namespace {
+
+constexpr char kChannelName[] = "yinxia/desktop";
+
+// Tray icon callback (legacy NOTIFYICON version: lParam is the mouse
+// message). WM_APP + 1 is ours alone: FlutterWindow does not use WM_APP.
+constexpr UINT kTrayCallback = WM_APP + 1;
+constexpr UINT kTrayIconId = 1;
+
+// Menu command ids are Dart ids shifted by this, so 0 ("menu dismissed"
+// from TrackPopupMenu) can never collide with a real item.
+constexpr UINT kMenuIdBase = 1000;
+
+std::wstring Utf16FromUtf8(const std::string& utf8) {
+  if (utf8.empty()) {
+    return std::wstring();
+  }
+  int length = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                     static_cast<int>(utf8.size()), nullptr, 0);
+  if (length <= 0) {
+    return std::wstring();
+  }
+  std::wstring out(length, L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                        out.data(), length);
+  return out;
+}
+
+const flutter::EncodableValue* Field(const flutter::EncodableMap& map,
+                                     const char* key) {
+  auto it = map.find(flutter::EncodableValue(std::string(key)));
+  return it == map.end() ? nullptr : &it->second;
+}
+
+std::wstring StringField(const flutter::EncodableMap& map, const char* key) {
+  const flutter::EncodableValue* value = Field(map, key);
+  if (value == nullptr) {
+    return std::wstring();
+  }
+  const auto* s = std::get_if<std::string>(value);
+  return s == nullptr ? std::wstring() : Utf16FromUtf8(*s);
+}
+
+bool BoolField(const flutter::EncodableMap& map, const char* key,
+               bool fallback) {
+  const flutter::EncodableValue* value = Field(map, key);
+  if (value == nullptr) {
+    return fallback;
+  }
+  const auto* b = std::get_if<bool>(value);
+  return b == nullptr ? fallback : *b;
+}
+
+int IntField(const flutter::EncodableMap& map, const char* key) {
+  const flutter::EncodableValue* value = Field(map, key);
+  if (value == nullptr) {
+    return -1;
+  }
+  if (const auto* i = std::get_if<int32_t>(value)) {
+    return *i;
+  }
+  if (const auto* l = std::get_if<int64_t>(value)) {
+    return static_cast<int>(*l);
+  }
+  return -1;
+}
+
+// Fills a fixed-size NOTIFYICONDATAW buffer, truncating instead of failing.
+template <size_t N>
+void CopyTruncated(wchar_t (&dest)[N], const std::wstring& src) {
+  wcsncpy_s(dest, N, src.c_str(), _TRUNCATE);
+}
+
+NOTIFYICONDATAW BaseIconData(HWND window) {
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = window;
+  nid.uID = kTrayIconId;
+  return nid;
+}
+
+}  // namespace
+
+DesktopHost::DesktopHost(flutter::BinaryMessenger* messenger, HWND window)
+    : window_(window),
+      channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          messenger, kChannelName,
+          &flutter::StandardMethodCodec::GetInstance())),
+      taskbar_created_(::RegisterWindowMessageW(L"TaskbarCreated")) {
+  icon_ = static_cast<HICON>(::LoadImageW(
+      ::GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+      ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON),
+      LR_DEFAULTCOLOR));
+  channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) { HandleMethodCall(call, std::move(result)); });
+}
+
+DesktopHost::~DesktopHost() {
+  channel_->SetMethodCallHandler(nullptr);
+  RemoveIcon();
+  if (icon_ != nullptr) {
+    ::DestroyIcon(icon_);
+  }
+}
+
+// static
+UINT DesktopHost::ActivateMessage() {
+  static const UINT message = ::RegisterWindowMessageW(L"Yinxia.Activate");
+  return message;
+}
+
+// static
+void DesktopHost::RestoreWindow(HWND window) {
+  ::ShowWindow(window, ::IsIconic(window) ? SW_RESTORE : SW_SHOW);
+  ::SetForegroundWindow(window);
+}
+
+std::optional<LRESULT> DesktopHost::HandleMessage(HWND hwnd, UINT message,
+                                                  WPARAM wparam,
+                                                  LPARAM lparam) {
+  if (message == kTrayCallback) {
+    switch (LOWORD(lparam)) {
+      case WM_LBUTTONUP:
+        RestoreWindow(hwnd);
+        break;
+      case WM_RBUTTONUP:
+        ShowMenu();
+        break;
+    }
+    return 0;
+  }
+  if (message == ActivateMessage()) {
+    RestoreWindow(hwnd);
+    return 0;
+  }
+  if (message == taskbar_created_ && taskbar_created_ != 0) {
+    // Explorer restarted and took every tray icon with it.
+    icon_added_ = false;
+    if (icon_wanted_) {
+      AddIcon();
+    }
+    return std::nullopt;  // Let others see it too.
+  }
+  return std::nullopt;
+}
+
+void DesktopHost::HandleMethodCall(
+    const flutter::MethodCall<flutter::EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  static const flutter::EncodableMap kEmpty;
+  const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+  const flutter::EncodableMap& map = args != nullptr ? *args : kEmpty;
+  const std::string& method = call.method_name();
+
+  if (method == "showTray") {
+    tooltip_ = StringField(map, "tooltip");
+    icon_wanted_ = true;
+    result->Success(flutter::EncodableValue(AddIcon()));
+  } else if (method == "removeTray") {
+    icon_wanted_ = false;
+    RemoveIcon();
+    result->Success();
+  } else if (method == "setTooltip") {
+    tooltip_ = StringField(map, "tooltip");
+    UpdateTooltip();
+    result->Success();
+  } else if (method == "setMenu") {
+    menu_.clear();
+    const flutter::EncodableValue* items = Field(map, "items");
+    const auto* list =
+        items != nullptr ? std::get_if<flutter::EncodableList>(items) : nullptr;
+    if (list != nullptr) {
+      for (const auto& entry : *list) {
+        const auto* item = std::get_if<flutter::EncodableMap>(&entry);
+        if (item == nullptr) {
+          continue;
+        }
+        MenuItem m;
+        m.separator = BoolField(*item, "separator", false);
+        m.id = IntField(*item, "id");
+        m.label = StringField(*item, "label");
+        m.enabled = BoolField(*item, "enabled", true);
+        menu_.push_back(std::move(m));
+      }
+    }
+    result->Success();
+  } else if (method == "notify") {
+    ShowBalloon(StringField(map, "title"), StringField(map, "body"));
+    result->Success();
+  } else if (method == "hideWindow") {
+    ::ShowWindow(window_, SW_HIDE);
+    result->Success();
+  } else if (method == "showWindow") {
+    RestoreWindow(window_);
+    result->Success();
+  } else {
+    result->NotImplemented();
+  }
+}
+
+bool DesktopHost::AddIcon() {
+  if (icon_added_) {
+    UpdateTooltip();
+    return true;
+  }
+  NOTIFYICONDATAW nid = BaseIconData(window_);
+  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  nid.uCallbackMessage = kTrayCallback;
+  nid.hIcon = icon_;
+  CopyTruncated(nid.szTip, tooltip_);
+  // Fails when Explorer is not up yet (autostart at logon); TaskbarCreated
+  // retries once it is.
+  icon_added_ = ::Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+  return icon_added_;
+}
+
+void DesktopHost::RemoveIcon() {
+  if (!icon_added_) {
+    return;
+  }
+  NOTIFYICONDATAW nid = BaseIconData(window_);
+  ::Shell_NotifyIconW(NIM_DELETE, &nid);
+  icon_added_ = false;
+}
+
+void DesktopHost::UpdateTooltip() {
+  if (!icon_added_) {
+    return;
+  }
+  NOTIFYICONDATAW nid = BaseIconData(window_);
+  nid.uFlags = NIF_TIP;
+  CopyTruncated(nid.szTip, tooltip_);
+  ::Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+void DesktopHost::ShowBalloon(const std::wstring& title,
+                              const std::wstring& body) {
+  if (!icon_added_) {
+    return;
+  }
+  NOTIFYICONDATAW nid = BaseIconData(window_);
+  nid.uFlags = NIF_INFO;
+  nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+  CopyTruncated(nid.szInfoTitle, title);
+  CopyTruncated(nid.szInfo, body);
+  ::Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+void DesktopHost::ShowMenu() {
+  if (menu_.empty()) {
+    return;
+  }
+  HMENU menu = ::CreatePopupMenu();
+  if (menu == nullptr) {
+    return;
+  }
+  for (const MenuItem& item : menu_) {
+    if (item.separator) {
+      ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    } else if (item.id >= 0) {
+      ::AppendMenuW(menu, MF_STRING | (item.enabled ? 0 : MF_GRAYED),
+                    kMenuIdBase + item.id, item.label.c_str());
+    }
+  }
+  POINT cursor;
+  ::GetCursorPos(&cursor);
+  // Without the foreground switch the menu does not close when the user
+  // clicks elsewhere; the WM_NULL afterwards is the documented companion
+  // (KB135788).
+  ::SetForegroundWindow(window_);
+  UINT command = static_cast<UINT>(::TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, cursor.x, cursor.y,
+      0, window_, nullptr));
+  ::PostMessageW(window_, WM_NULL, 0, 0);
+  ::DestroyMenu(menu);
+  if (command >= kMenuIdBase) {
+    channel_->InvokeMethod(
+        "menuSelected", std::make_unique<flutter::EncodableValue>(
+                            static_cast<int32_t>(command - kMenuIdBase)));
+  }
+}

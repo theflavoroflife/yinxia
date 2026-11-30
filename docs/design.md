@@ -863,6 +863,61 @@ abstract class MusicSource {
 >   之上），没有它 Esc 事件从 scope 往上冒，到不了 body 里的绑定——「点封面进全屏
 >   播放页」用例的收尾就是这条的回归（按 Esc 出页面，全程不在页里点任何东西）。
 
+### 7.6 系统托盘（Windows 桌面）
+
+托盘图标常驻（16×16 取 `app_icon.ico`），右键菜单：
+
+| 项 | 行为 |
+|---|---|
+| 显示音匣 | 显示并前置主窗口（和二次启动同一个动作） |
+| 播放 / 暂停 | 文案跟着当前状态变；队列为空时置灰 |
+| 上一首 / 下一首 | 同上，队列为空置灰 |
+| 退出 | 和 `Ctrl+Q` 同一条关停路径（断点落盘完才 `exit(0)`） |
+
+- 提示文字：「标题 - 艺术家\n音匣」，没在播只有「音匣」。上限是
+  `NOTIFYICONDATAW.szTip` 的 128 个 UTF-16 码元（含结尾 0），截到 127 并补
+  `…`；切点落在一对代理对中间时退回一位（emoji 不劈成半个）。
+- **关窗即最小化到托盘**（`desktop.closeToTray`，默认开）：窗口隐藏、播放继续；
+  第一次发生时弹一次气泡「音匣仍在后台运行，从托盘图标回到窗口」（记账
+  `desktop.trayHintShown`）。设置页「桌面」卡可关掉——关掉后关窗 = 退出。
+  托盘图标没挂上（Explorer 没起来）时也照常退出，不把用户关在无窗口的进程里。
+- 真正退出只有两条：托盘「退出」和 `Ctrl+Q`。
+- 单实例：第二次启动的进程找到已有窗口，发 `Yinxia.Activate` 注册消息后自己
+  退出 0；已有实例把窗口显示出来并前置。
+
+> **落地注（2026-11-30，M7 托盘）**：
+>
+> - 原生一半是 `windows/runner/desktop_host.{h,cpp}`，**没有引
+>   tray_manager / window_manager**：插件在引擎跑起来之后才注册通道，而这里
+>   要拿的窗口句柄（关窗拦截、单实例恢复）在 `OnCreate` 就现成；自写还能把
+>   「二次启动把窗口叫出来」和托盘放同一处。通道 `yinxia/desktop`，方法
+>   `showTray/removeTray/setTooltip/setMenu/notify/hideWindow/showWindow`，
+>   反向事件 `menuSelected(id)`。参数键名由
+>   `app/test/platform/desktop_host_test.dart` 用 mock messenger 钉住。
+> - Dart 一半：`lib/platform/desktop_host.dart`（通道封装，`supported` 默认按
+>   `Platform.isWindows`；`MissingPluginException` 静默返回）+
+>   `lib/platform/tray_controller.dart`（菜单状态、tooltip 去重、关窗记账）。
+>   菜单 id 就是 `TrayAction` 的下标，原生只认「下标 + 1000」，0 是「点了空白
+>   处取消」；播放器每个 tick 都会发状态事件，菜单只在「在播 / 有队列」变化时
+>   重推，否则每秒一次 `setMenu` 纯属白烧。
+> - 关窗拦截走 `AppLifecycleListener.onExitRequested`（桌面关窗钩子）：返回
+>   `AppExitResponse.cancel` 拦住默认退出——先 `hideWindow` 再 cancel；关掉
+>   closeToTray 或托盘没挂上时返回 `exit`，走原来的 `_shutdown()`。
+> - 原生的坑集中在 `desktop_host.cpp`：回调消息用 `WM_APP+1`（LOWORD 才是鼠标
+>   消息）；弹菜单前 `SetForegroundWindow`，`TrackPopupMenu` 带
+>   `TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY`，之后再
+>   `PostMessage(WM_NULL)`——少了这一对，点菜单外面不消失（KB135788）；气泡用
+>   `NIF_INFO` + `NIIF_NOSOUND`，别响；Explorer 重启会发 `TaskbarCreated`
+>   注册消息，收到就重新 Add。
+> - Runner 的 C++ 源码保持纯 ASCII（dev 机 zh-CN 936 代码页 + `/WX`，非 ASCII
+>   注释直接 C4819），中文一律 `\uXXXX` 字面量或留在 Flutter 侧。
+> - 测试：`test/platform/tray_controller_test.dart`（tooltip 截断/代理对、菜单
+>   启用态、点击分发、关窗首次气泡、dispose、无托盘平台空操作）、
+>   `test/platform/desktop_host_test.dart`（线上格式）、
+>   `test/fake_desktop_host.dart`（记账假件）。`FakeDesktopHost` 继承真类，
+>   构造时要挂 `MethodCallHandler`，所以用例开头得
+>   `TestWidgetsFlutterBinding.ensureInitialized()`。
+
 ---
 
 ## 8. 文件与配置
@@ -922,6 +977,7 @@ Android:
   },
   "sources": { "jamendo": { "enabled": true, "clientId": "" } },
   "sync": { "enabled": false, "server": "", "cursor": 0 },
+  "desktop": { "closeToTray": true, "trayHintShown": false },
   "lastSession": { "trackId": "", "positionMs": 0 }
 }
 ```
@@ -943,7 +999,9 @@ Android:
 > 选择上，「开始转换」时写回；缺省 `flac`——和对话框 v1 的内置默认一致，
 > §8.2 示例里的 `mp3` 是示例不是默认）；`transcode.jobs`（对话框 start 时
 > 随请求发给核心，不摆 UI）；`sources.jamendo.clientId`（设置页「在线曲源」
-> 写；`jamendoClientIdProvider` 的优先级是 `--dart-define` 盖板 > config）。
+> 写；`jamendoClientIdProvider` 的优先级是 `--dart-define` 盖板 > config）；
+> `desktop.closeToTray`/`desktop.trayHintShown`（M7 托盘，§7.6：设置页「桌面」
+> 卡写前者，`TrayController` 读前者、第一次藏窗口时写后者）。
 > **没接的**：`theme`（App 只有暗色主题，亮色 P1，透传）、`roots`（库根
 > 目录的唯一真源是 library.db，再写一份进 config 会两头真源打架）、
 > `download.wifiOnly`/`quotaBytes`（移动端计费/限额，P2，透传）、
@@ -1072,6 +1130,45 @@ flutter build windows --release
 - Android：签名 APK 侧载；`applicationId = com.yinxia.app`。
 - iOS：P1，XCFramework + 自签；免费证书需 7 天重签，见需求 §9.1。
 - Web/NAS：`yinxiad` 单文件 + 静态资源。
+
+> **落地注（2026-11-30，M9 安装包 + 图标）**
+>
+> - 脚本：`app/installer/yinxia.iss`（UTF-8 **带 BOM**，Inno 6 才认；文中
+>   中文全是界面文案，别存成 GBK）。`PrivilegesRequired=lowest` + 
+>   `ArchitecturesAllowed=x64compatible`（Inno 6.3 起的写法）：纯用户安装、
+>   不弹 UAC，卸载条目也在 HKCU。开始菜单项用 `{group}`（`DisableProgramGroupPage=yes`
+>   时它就是 `{autoprograms}\音匣`）；桌面图标和开机自启各是一个可选任务，
+>   都**默认不勾**；自启写 `HKCU\...\Run`，任务没选就不写、卸载时
+>   `uninsdeletevalue` 删掉。
+> - 升级 / 卸载前先 `taskkill /F /IM yinxia.exe`（`[Code]` 的
+>   `PrepareToInstall` / `CurUninstallStepChanged`）：这是常驻托盘的库里唯一
+>   一个自己占着 exe 的进程，不结束它 Inno 只能弹「文件正在使用」。`[Setup]`
+>   里 `CloseApplications=no`——Restart Manager 不认识它，交给它只会多一次
+>   「请关闭程序」。
+> - **不碰用户数据**：`%APPDATA%\Yinxia`（library.db、config.json、logs\、
+>   crash\、下载目录）在升级 / 重装 / 卸载后原样保留，`[UninstallDelete]`
+>   一项都没写。彻底清理让用户自己删这个目录，安装包不替用户做这个决定。
+> - 版本号不写死在脚本里：`#define AppVersion` 缺省 `1.0.0`，CI 从
+>   `app/pubspec.yaml` 取 `version:` 的 `+` 前半段，用 `/DAppVersion=` 传进去；
+>   产物 `app/build/installer/yinxia-<版本>-setup.exe`。`BundleDir` 同理
+>   （缺省 `..\build\windows\x64\runner\Release`，相对 `.iss` 所在目录）。
+> - 本机没装 Inno Setup（安装它要管理员），所以**编译验证放在 CI**：
+>   `windows.yml` 每次 push 都 `choco install innosetup -y` 然后跑一遍 ISCC
+>   （报语法错就在这次 push 上红，而不是等到打 tag），安装包始终作为
+>   Artifact `yinxia-windows-installer` 上传，只有 `v*` 标签才挂进 Release。
+> - CI 里还有一遍**静默安装冒烟**：`/VERYSILENT` 装到 runner 的
+>   `%LOCALAPPDATA%`，断言 exe 落位、启动后进程活着、`%APPDATA%\Yinxia\yinxia.log`
+>   写出，再静默卸载断言 exe 没了。没用界面点击，runner 上也没别的实例干扰。
+> - 应用图标：`app/tool/gen_icon.dart`（纯 Dart，`dart run tool/gen_icon.dart`）
+>   画绿色圆角方块 + 白均衡器条，8×8 超采样、预乘 alpha，一次生成
+>   `windows/runner/resources/app_icon.ico`（16/20/24/32/40/48/64/256，≤48 走
+>   32-bpp DIB、256 走 PNG 条目）和 Android 五档 mipmap；小尺寸换 3 根粗条、
+>   去内边距，不然 16px 下糊成一片。改了配色调 `gen_icon.dart` 顶部常量再跑，
+>   别手改二进制。
+> - ffmpeg **暂不随包**（`ffmpeg` 那条约 80 MB 的依赖还没定版本与再分发授权）：
+>   转码目前要求用户自备，设置页可填路径（§6.6）；补进来的位置是 `[Files]`
+>   加一行。
+
 
 ### 9.3 开发约定
 

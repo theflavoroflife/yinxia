@@ -89,6 +89,62 @@ jobs:
           path: app/build/windows/x64/runner/Release/
           if-no-files-found: error
 
+      # ---- 安装包（M9，§9.2 落地注）：每次 push 都编一遍，语法/路径问题
+      # 当次就红，不用等打 tag。ISCC 从 choco 装（runner 是管理员）。
+      - name: 版本号（pubspec 的 + 前半段）
+        id: version
+        run: |
+          $v = (Select-String -Path app\pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
+          echo "app=$v" >> $env:GITHUB_OUTPUT
+          echo "音匣 $v"
+
+      - name: 安装 Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: 打安装包（ISCC）
+        run: |
+          $bundle = (Resolve-Path app\build\windows\x64\runner\Release).Path
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+            "/DAppVersion=${{ steps.version.outputs.app }}" `
+            "/DBundleDir=$bundle" `
+            app\installer\yinxia.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC 失败：$LASTEXITCODE" }
+
+      # 静默装 → 启动 → 核心日志写出 → 静默卸载，全程不点界面。
+      - name: 安装包冒烟（静默装/启动/卸载）
+        run: |
+          $setup = Get-ChildItem app\build\installer\yinxia-*-setup.exe | Select-Object -First 1
+          $target = "$env:LOCALAPPDATA\Programs\Yinxia"
+          $exe = Join-Path $target 'yinxia.exe'
+
+          Start-Process -Wait -FilePath $setup.FullName `
+            -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-'
+          if (-not (Test-Path $exe)) { throw '安装后找不到 yinxia.exe' }
+          if (-not (Test-Path (Join-Path $target 'data\flutter_assets'))) { throw 'flutter data 没进安装目录' }
+
+          $p = Start-Process -PassThru -FilePath $exe
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "启动后立刻退出：$($p.ExitCode)" }
+          $log = "$env:APPDATA\Yinxia\yinxia.log"
+          if (-not (Test-Path $log)) { throw '核心日志没写出' }
+          Get-Content $log -Tail 5
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 2
+
+          Start-Process -Wait -FilePath (Join-Path $target 'unins000.exe') `
+            -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          # uninstaller 会先把工作交给临时目录里的副本再退出，等它真删完。
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Test-Path $exe) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Seconds 1 }
+          if (Test-Path $exe) { throw '卸载后 yinxia.exe 还在' }
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: yinxia-windows-installer
+          path: app/build/installer/*.exe
+          if-no-files-found: error
+
       - name: 打 zip（仅 tag）
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -99,4 +155,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: yinxia-windows-x64-${{ github.ref_name }}.zip
+          files: |
+            yinxia-windows-x64-${{ github.ref_name }}.zip
+            app/build/installer/yinxia-${{ steps.version.outputs.app }}-setup.exe

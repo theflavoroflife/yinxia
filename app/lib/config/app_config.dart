@@ -1,7 +1,8 @@
 // §8.2 config.json：typed 存取集中在这一层。M3 接了 version / volume /
 // playMode / lastSession；M5 收尾接 scanOnStart / download（dir /
 // concurrency / qualityTier）/ transcode（ffmpeg / format / quality /
-// jobs）/ sources.jamendo.clientId。theme / roots / sync 没接：
+// jobs）/ sources.jamendo.clientId；M7 接 desktop（closeToTray /
+// trayHintShown，§7.6 托盘）。theme / roots / sync 没接：
 //   · theme：App 只有暗色主题（ui/theme），亮色是 P1 打磨，先透传；
 //   · roots：库根目录的唯一真源是 library.db（设置页读核心），再写一份
 //     进 config 会两头真源打架；
@@ -243,6 +244,26 @@ class AppConfig {
     m['clientId'] = value;
     sources['jamendo'] = m;
   }
+
+  // —— 桌面（§8.2 desktop，§7.6 托盘）：只有 Windows 消费，别的平台透传。 ——
+
+  /// 点 ×（关窗）是缩到托盘而不是退出。缺省开——音乐播放器的通行做法，
+  /// 关窗不该掐断正在放的歌；真退出走托盘菜单「退出」或 Ctrl+Q。
+  bool get closeToTray {
+    final v = _group('desktop')['closeToTray'];
+    return v is bool ? v : true;
+  }
+
+  set closeToTray(bool value) => _group('desktop')['closeToTray'] = value;
+
+  /// 「音匣仍在运行」的托盘气泡提示过没有。只在第一次缩到托盘时弹一次
+  /// ——每次都弹就成了骚扰。
+  bool get trayHintShown {
+    final v = _group('desktop')['trayHintShown'];
+    return v is bool ? v : false;
+  }
+
+  set trayHintShown(bool value) => _group('desktop')['trayHintShown'] = value;
 
   /// 落盘：临时文件 + rename（§8.2）。同一目录下 rename 是原子的，
   /// 断电只可能丢这一次写，不可能留半截。测试实例（没有文件）是空操作。

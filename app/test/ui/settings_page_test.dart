@@ -106,13 +106,33 @@ void main() {
 
     expect(config.scanOnStart, isTrue);
 
-    await tester.tap(find.byType(SwitchListTile));
+    // 按文案定位：桌面那张卡里也有一个 SwitchListTile（§7.6 托盘）。
+    await tester.tap(find.widgetWithText(SwitchListTile, '启动时自动扫描'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(config.scanOnStart, isFalse);
     final reloaded = await AppConfig.load(dir.path);
     expect(reloaded.scanOnStart, isFalse);
+  });
+
+  testWidgets('桌面：关窗缩到托盘默认开，关掉落盘（§7.6）', (tester) async {
+    // 没有托盘可回来的平台上这张卡换成一句说明，开关不出现。
+    if (!Platform.isWindows) {
+      await pumpPage(tester);
+      expect(find.text('当前平台没有系统托盘。'), findsOneWidget);
+      return;
+    }
+    await pumpPage(tester);
+
+    expect(config.closeToTray, isTrue);
+    await tester.tap(find.widgetWithText(SwitchListTile, '关闭窗口时最小化到托盘'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(config.closeToTray, isFalse);
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.closeToTray, isFalse);
   });
 
   group('日志卡（M7 日志导出）', () {

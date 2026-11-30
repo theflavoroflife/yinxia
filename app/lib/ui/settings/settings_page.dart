@@ -15,6 +15,7 @@ import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
 import '../../../features/settings/providers.dart';
+import '../../../platform/desktop_host.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -77,6 +78,9 @@ class SettingsPage extends ConsumerWidget {
         const _SectionTitle('转码'),
         const _TranscodeCard(),
         const SizedBox(height: 24),
+        const _SectionTitle('桌面'),
+        const _DesktopCard(),
+        const SizedBox(height: 24),
         const _SectionTitle('日志'),
         const _LogCard(),
         const SizedBox(height: 24),
@@ -127,6 +131,45 @@ class _ScanOnStartTileState extends ConsumerState<_ScanOnStartTile> {
       },
       title: const Text('启动时自动扫描'),
       subtitle: const Text('追平 App 关着期间外部动过的文件（按修改时间增量）'),
+    );
+  }
+}
+
+/// 桌面行为（§7.6 托盘）：关窗缩到托盘。没有托盘（非 Windows）时整卡
+/// 不出现——写了也没人消费的设置项比没有更糟。
+class _DesktopCard extends ConsumerStatefulWidget {
+  const _DesktopCard();
+
+  @override
+  ConsumerState<_DesktopCard> createState() => _DesktopCardState();
+}
+
+class _DesktopCardState extends ConsumerState<_DesktopCard> {
+  @override
+  Widget build(BuildContext context) {
+    if (!ref.read(desktopHostProvider).supported) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text('当前平台没有系统托盘。',
+            style: TextStyle(color: YxColors.textSecondary)),
+      );
+    }
+    final config = ref.watch(appConfigProvider);
+    return Card(
+      child: Column(
+        children: [
+          SwitchListTile(
+            value: config.closeToTray,
+            onChanged: (v) async {
+              config.closeToTray = v;
+              await config.save();
+              if (mounted) setState(() {});
+            },
+            title: const Text('关闭窗口时最小化到托盘'),
+            subtitle: const Text('关闭时继续播放；从托盘菜单或 Ctrl+Q 才真正退出'),
+          ),
+        ],
+      ),
     );
   }
 }
