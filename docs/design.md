@@ -1035,6 +1035,13 @@ cmake --build build/core --config Release -j
 > - `app/windows/CMakeLists.txt` 的 install 段把核心 dll 拷进 bundle（和 `yinxia.exe` 同目录，§15.5 loader 的「裸库名」候选直接命中）。默认取 `build-release/core/libyinxia_core.dll`，没有就退到 `build/core/`；都没有只打 WARNING 不失败（`flutter run` 从 `app/` 起，loader 还会回退 `../build/core`）。要换别的产物用 `-DYINXIA_CORE_DLL=<路径>`（缓存变量）。
 > - 产出的 `app/build/windows/x64/runner/Release/` 是自包含的：2026-11-30 把整个目录拷到仓库外的临时目录直接双击，核心加载成功（数据目录建库、`yinxia.log` 写出「core: 已启动」）、空状态页正常。
 > - MSVC 那条路（上面的代码块）没删：Inno Setup 正式打包（M9）时再定用哪个工具链出 dll；loader 两个文件名都认（§15.5）。
+>
+> **CI（2026-11-30 落地，`.github/workflows/windows.yml`）**：GitHub Actions 把上面这套原样搬上 `windows-2022` runner。
+>
+> - 触发：push 到 `main`、PR、手动（workflow_dispatch）；推 `v*` 标签（`git tag v0.1.0 && git push origin v0.1.0`）额外把包打成 `yinxia-windows-x64-<tag>.zip` 挂到 GitHub Release。同一 ref 连推只跑最后一次（concurrency）。
+> - 步骤：MSYS2 UCRT64（GCC + CMake + Ninja，和开发机同一套 UCRT 工具链）→ `build/` Debug 跑 ctest → `build-release/` 出打包 dll → Flutter 3.50.1 `analyze` + `test` → `flutter build windows --release` → 上传 Release 目录为 Artifact `yinxia-windows-x64`（压缩后约 24 MB，Actions 运行页底部下载）。全程约 16 分钟。
+> - `flutter test` 用 `YINXIA_CORE_LIB` 显式指向 `build/core/libyinxia_core.dll`：显式路径不回退（§15.5），dll 缺了直接报错，而不是让端到端组按 `coreLibraryAvailable` 静默整组跳过。PATH 垫 `ucrt64/bin` 是给假 ffmpeg 的（它动态链 libstdc++）。
+> - 首跑暴露的两处「只在开发机上碰巧成立」，都已修：① vendored curl 的 `USE_NGHTTP2` 默认 ON 且找到就用，MSYS2 装 cmake 时顺带装了 nghttp2 → 动态导入链接失败，现已显式关（`core/CMakeLists.txt`，可选依赖全部显式关，构建结果不随机器变）；② 假 ffmpeg 用 `main(char**)` + `ofstream(string)`，按 ANSI 代码页解释参数和路径，zh-CN(936) 上中文碰巧能过、runner 的 en-US(1252) 上变 `?`，改成 `GetCommandLineW` + 宽路径（`core/tests/fake/fake_ffmpeg.cpp` 文件头）。**教训：核心里任何接触命令行/文件路径的代码都要走宽字符 API，别依赖系统代码页**——CI 的 1252 环境正好是这条规则的守门员。
 
 **Flutter**
 
@@ -1791,7 +1798,7 @@ Android 交叉编译时，Flutter 的 Gradle 插件通过 `externalNativeBuild` 
 
 Catch2 经 FetchContent 按 tag 引入，`file(GLOB_RECURSE ... *.cpp)` 收集全部用例编成 `yinxia_core_tests`，链接 `yinxia_core_static`。`catch_discover_tests` 需要 `DL_PATHS` 参数，理由见 §16.7。
 
-对应 §10 的测试策略：`ctest` 一条命令跑完全部 C++ 单测，以后如果加 CI 可以直接复用这个目标。当前已有 `test_ffi.cpp`，覆盖 M1 验收标准（`yx_init` → `yx_call("app.info")` → `yx_shutdown` 全链路、未知方法的错误信封、非法 `paths_json` 的失败路径）。
+对应 §10 的测试策略：`ctest` 一条命令跑完全部 C++ 单测，CI 直接复用这个目标（§9.2「CI」落地注）。当前已有 `test_ffi.cpp`，覆盖 M1 验收标准（`yx_init` → `yx_call("app.info")` → `yx_shutdown` 全链路、未知方法的错误信封、非法 `paths_json` 的失败路径）。
 
 ### 16.4 `cli/CMakeLists.txt`（`yinxia-convert`）
 
