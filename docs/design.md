@@ -1161,6 +1161,14 @@ flutter build windows --release
 >   写出（§8.1 轮转日志的真实位置；**不是** `%APPDATA%\Yinxia\yinxia.log`，
 >   2026-11-30 第二次跑 CI 就栽在这少掉的一层 `logs\` 上），再静默卸载断言
 >   exe 没了。没用界面点击，runner 上也没别的实例干扰。
+> - 冒烟顺带逼出一条**打包期真问题**（2026-11-30 第三次跑 CI）：进程活着、
+>   窗口都在，核心却报「找不到核心库」，而 `libyinxia_core.dll` 明明和
+>   `yinxia.exe` 并排。原因是 `library_loader` 当时只给**裸库名**，能不能
+>   找到全看 Windows 的 DLL 搜索顺序（cwd / 应用目录 / PATH）——从资源管理器
+>   双击时 cwd 恰好是 exe 目录所以本机没事，换个拉起方式就翻车。现在
+>   Windows 上第一候选是 `resolvedExecutable` 旁边的绝对路径，裸名退到后面
+>   只留给 Android 的 nativeLibraryDir；`CoreLibraryNotFound` 也改成逐条列出
+>   每个候选各自的失败原因（只看最后一条会把人带到开发目录上去）。
 > - 中文语言文件入库（`app/installer/languages/ChineseSimplified.isl`，取自
 >   jrsoftware/issrc，见同目录 README）：Inno 的静默安装只装编译器本体、
 >   **不带** `Languages\*.isl`，引用 `compiler:Languages\...` 在这类机器上直接

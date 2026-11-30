@@ -121,6 +121,9 @@ jobs:
             -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-'
           if (-not (Test-Path $exe)) { throw '安装后找不到 yinxia.exe' }
           if (-not (Test-Path (Join-Path $target 'data\flutter_assets'))) { throw 'flutter data 没进安装目录' }
+          # 核心 dll 必须和 exe 并排——library_loader 的发布形态就是按这个
+          # 绝对路径找的，少一层目录都会在启动时变成「找不到核心库」。
+          if (-not (Test-Path (Join-Path $target 'libyinxia_core.dll'))) { throw '核心 dll 没进安装目录' }
 
           # 子进程的 stdout/stderr 落文件：runner 是非交互会话，Flutter 起不来
           # 只能从这两份里看（引擎日志全在 stderr）。
