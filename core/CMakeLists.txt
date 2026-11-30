@@ -141,6 +141,11 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
   set(USE_LIBIDN2 OFF)
   set(CURL_USE_LIBSSH2 OFF)
   set(CURL_USE_LIBPSL OFF)   # cookie 的公共后缀列表，另一个"默认要找"的可选依赖
+  # HTTP/2 同理：curl 默认 USE_NGHTTP2=ON 且是「找到就用」——开发机上没装所以
+  # 一直没事，CI 的 MSYS2 装 cmake 时顺带装了 nghttp2，curl 捡起来就成了
+  # 动态导入（__imp_nghttp2_*）→ 链接失败（2026-11-30 首跑踩的）。下载走
+  # HTTP/1.1 足够；可选依赖都显式关，构建结果才不随机器上装了什么变。
+  set(USE_NGHTTP2 OFF)
   if(WIN32)
     # TLS 走系统自带的 Schannel：证书也在系统库里，不拖 OpenSSL，也不需要
     # 随包分发 CA bundle（§16.6 的降级测试机没装任何 SSL 开发库也照常可用）。
