@@ -7,8 +7,10 @@
 
 namespace yinxia::db::embedded {
 
-inline constexpr int kLatestVersion = 1;
+inline constexpr int kLatestVersion = 2;
 
 inline constexpr const char* kMigration001Init = R"YINXIA_SQL(@YINXIA_MIGRATION_001_SQL@)YINXIA_SQL";
+
+inline constexpr const char* kMigration002SyncPending = R"YINXIA_SQL(@YINXIA_MIGRATION_002_SQL@)YINXIA_SQL";
 
 } // namespace yinxia::db::embedded

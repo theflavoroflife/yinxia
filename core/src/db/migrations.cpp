@@ -20,6 +20,7 @@ struct Migration {
 // 这张表和落在用户机器上的 user_version 是强绑定的。
 constexpr Migration kMigrations[] = {
     {1, embedded::kMigration001Init},
+    {2, embedded::kMigration002SyncPending},
 };
 
 void execScript(sqlite3* raw, const char* sql) {

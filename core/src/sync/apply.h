@@ -1,0 +1,87 @@
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "db/connection.h"
+#include "sync/change.h"
+
+namespace yinxia::sync {
+
+using db::Database;
+
+// design.md §6.7：把一批远端变更合进本机库（LWW）。客户端和服务器用的是同一个
+// 函数——星型拓扑里只有「客户端 ↔ 服务器」一种合并关系，两边都拿对方的变更
+// 和自己的行比 updated_at / device_id（sync/change.h 的 compareVersions）。
+//
+// 两端的差别只在 ApplyOptions::echoToLog：
+//   - 客户端（false）：只改业务表，**不写**本机 change_log——写进去会被下一次
+//     推送原样推回服务器，来回打转；
+//   - 服务器（true）：赢了 / 新增的变更原样追加进自己的 change_log（保留来源
+//     设备的 rev / updated_at / device_id / payload），别的客户端才能拉到。
+//     推送方重复推同一条（同 entity + entity_id + device_id + rev）直接判重复。
+//
+// 身份：playlists / playlist_items 的 id 是 UUIDv7，跟着变更走，两边一样；
+// favorites 的 entity_id 是来源设备的 track_id，本机对不上，所以每条收藏变更
+// 的 payload 都带 track hint，靠 db/track_identity.h 的三级匹配找回本机的行。
+// 本机库里还没有那首歌时进挂起队列（sync_pending 表），retryPending 再试。
+
+enum class ApplyStatus {
+  kApplied,    // 落库了
+  kStale,      // 本机的行更新（或同一时刻但 device_id 更大），远端的输了
+  kDuplicate,  // 同一条变更已经有过了（幂等重推）
+  kUnresolved, // 收藏 / 歌单项指向的曲目本机库里没有，进了挂起队列
+  kFailed,     // 形状不对、歌单不存在……看 error
+};
+const char* toString(ApplyStatus s);
+
+struct ApplyOutcome {
+  size_t index = 0; // 在入参 changes 里的下标
+  ApplyStatus status = ApplyStatus::kApplied;
+  std::string entityId;
+  std::string error; // 只有 kFailed 才有
+};
+
+struct ApplyOptions {
+  bool echoToLog = false;
+  // 非空时在同一个事务里写进 pull 游标（见下）：变更落库和游标推进要么都成
+  // 要么都不成，不然崩在中间就会跳过一段变更。
+  std::optional<int64_t> pullCursor;
+};
+
+struct ApplyReport {
+  int64_t applied = 0;
+  int64_t stale = 0;
+  int64_t duplicate = 0;
+  int64_t unresolved = 0;
+  int64_t failed = 0;
+  std::vector<ApplyOutcome> outcomes; // 和入参一一对应
+};
+
+// 整批一个事务；单条抛出的异常（外键约束、坏 payload）只把那一条记成
+// kFailed，不拖累其余。调用方不要自己开事务。
+ApplyReport applyChanges(Database& db,
+                         const std::vector<Change>& changes,
+                         const ApplyOptions& opts = {});
+
+// 挂起队列：把还没解析出曲目的变更再过一遍三级匹配，能落地的落地。
+// 返回这次落地（含 stale / duplicate——行早已是新状态也算解决了）的条数。
+// 每次同步后和每次扫描完成后调一次。
+int64_t retryPending(Database& db);
+int64_t pendingCount(Database& db);
+
+// 游标（meta 表）。v1 只配对一台服务器，所以不按服务器分键：
+//   pull_cursor  已经应用的、服务器 change_log 的最大 seq
+//   push_cursor  已经推给服务器的、本机 change_log 的最大 seq
+inline constexpr std::string_view kMetaPullCursor = "sync_pull_cursor";
+inline constexpr std::string_view kMetaPushCursor = "sync_push_cursor";
+int64_t getPullCursor(Database& db);
+int64_t getPushCursor(Database& db);
+void setPullCursor(Database& db, int64_t seq); // 不开事务
+void setPushCursor(Database& db, int64_t seq);
+// 两个游标归零 + 清空挂起队列（换服务器 / 「重新同步」）。不动业务表。
+void resetSyncState(Database& db);
+
+} // namespace yinxia::sync

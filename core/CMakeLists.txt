@@ -43,6 +43,7 @@ set_property(TARGET stb PROPERTY POSITION_INDEPENDENT_CODE ON)
 # App 一起分发到一个可预测的文件系统路径。migrations/0xx_*.sql 仍然是唯一
 # 真相（供人读、供 review），这一步只是把它的内容搬进生成的头文件。
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/001_init.sql YINXIA_MIGRATION_001_SQL)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/002_sync_pending.sql YINXIA_MIGRATION_002_SQL)
 configure_file(src/db/migrations/migrations_data.h.in generated/db/migrations_data.h @ONLY)
 
 # ---- 可选依赖 ----

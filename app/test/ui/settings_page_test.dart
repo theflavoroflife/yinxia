@@ -14,8 +14,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
+import 'package:yinxia/core/models/sync.dart';
 import 'package:yinxia/features/settings/providers.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
+import 'package:yinxia/features/sync/data/sync_repository.dart';
+import 'package:yinxia/features/sync/data/sync_server.dart';
+import 'package:yinxia/features/sync/providers.dart';
+import 'package:yinxia/features/sync/sync_engine.dart';
 
 void main() {
   late Directory dir;
@@ -111,8 +116,7 @@ void main() {
   testWidgets('转码：填 ffmpeg 路径保存', (tester) async {
     await pumpPage(tester);
 
-    await tester.enterText(
-        find.widgetWithText(TextField, 'ffmpeg.exe 完整路径'),
+    await tester.enterText(find.widgetWithText(TextField, 'ffmpeg.exe 完整路径'),
         r'C:\tools\ffmpeg.exe');
     await tester.tap(saveButtonIn(find.text('ffmpeg 位置')));
     await tester.pump();
@@ -161,8 +165,7 @@ void main() {
     // 点「导出日志…」会开系统目录选择器（平台通道），testWidgets 里走
     // 不到那一步——搬运逻辑在 diagnostics_test 里按纯 IO 测，这里只测
     // 卡片的可用/禁用两个形态。
-    Finder exportButton() =>
-        find.widgetWithText(OutlinedButton, '导出日志…');
+    Finder exportButton() => find.widgetWithText(OutlinedButton, '导出日志…');
 
     testWidgets('app.info 给出 dataDir 时可导出', (tester) async {
       await pumpPage(tester, overrides: [
@@ -171,8 +174,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text('运行日志与崩溃记录'), findsOneWidget);
-      final button =
-          tester.widget<OutlinedButton>(exportButton());
+      final button = tester.widget<OutlinedButton>(exportButton());
       expect(button.onPressed, isNotNull);
     });
 
@@ -183,4 +185,121 @@ void main() {
       expect(button.onPressed, isNull);
     });
   });
+
+  group('同步卡（P1，design.md §6.7）', () {
+    // 配对走 syncServerFactoryProvider（换成假的，不连网）；「立即同步」走
+    // syncEngineProvider（假引擎，回一份固定的账）。两边都只验卡片把它们
+    // 串对了——合并逻辑在 sync_engine_test 里对着真核心测。
+    testWidgets('填配对码 → 配对 → 显示已配对 → 立即同步报账', (tester) async {
+      final fakeServer = _FakePairingServer();
+      await pumpPage(tester, overrides: [
+        syncServerFactoryProvider.overrideWithValue((_) => fakeServer),
+        syncEngineProvider.overrideWithValue(_FakeEngine(config)),
+      ]);
+      await tester.enterText(
+          find.widgetWithText(TextField, '服务器地址（如 http://nas:8720）'),
+          'http://nas:8720');
+      await tester.enterText(find.widgetWithText(TextField, '配对码'), '123456');
+      await tester.tap(find.widgetWithText(FilledButton, '配对'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(fakeServer.pairedWith, ('123456', '音匣'));
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.syncServer, 'http://nas:8720');
+      expect(reloaded.syncToken, 'tok-fake');
+      expect(find.textContaining('已配对 · 上次同步'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '立即同步'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, '立即同步'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // 配对那条 SnackBar 还在，第二条排队：先让它播完（入场动画 + 4s 停留 +
+      // 出场动画，每段都要单独推进时钟）。
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('收到 2 条'), findsOneWidget);
+      expect(find.textContaining('上次同步'), findsOneWidget);
+    });
+
+    testWidgets('已配对的配置直接显示同步态；解除配对清 token', (tester) async {
+      config.syncServer = 'http://nas:8720';
+      config.syncToken = 'tok-existing';
+      config.syncLastSyncAt = 0;
+      await config.save();
+      await pumpPage(tester, overrides: [
+        syncEngineProvider.overrideWithValue(_FakeEngine(config)),
+      ]);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('已配对 · 上次同步：从未同步'), findsOneWidget);
+      expect(find.widgetWithText(TextField, '服务器地址（如 http://nas:8720）'),
+          findsOneWidget);
+
+      await tester.tap(find.widgetWithText(OutlinedButton, '解除配对'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.syncToken, isEmpty);
+      expect(find.widgetWithText(FilledButton, '配对'), findsOneWidget);
+    });
+  });
+}
+
+class _FakePairingServer implements SyncServer {
+  (String, String)? pairedWith;
+
+  @override
+  Future<void> checkHealth() async {}
+
+  @override
+  Future<PairingResult> pair(String code, String deviceName) async {
+    pairedWith = (code, deviceName);
+    return const PairingResult(token: 'tok-fake');
+  }
+
+  @override
+  Future<SyncChanges> pull(int cursor,
+          {int limit = SyncApplyReport.kPullLimit,
+          String? excludeDevice}) async =>
+      const SyncChanges(changes: [], nextSeq: 0, latestSeq: 0);
+
+  @override
+  Future<SyncApplyReport> push(List<Map<String, dynamic>> changes) async =>
+      const SyncApplyReport(
+          applied: 0, stale: 0, duplicate: 0, unresolved: 0, failed: 0);
+}
+
+/// 假引擎：拿着**真的** AppConfig，syncOnce 回一份固定的账并记时间；unpair
+/// 走父类的真实实现（清 token → save → repo.reset，repo 是不会连核心的空壳）。
+class _FakeEngine extends SyncEngine {
+  _FakeEngine(this.config) : super(_NoRepo(), _FakePairingServer(), config);
+  final AppConfig config;
+
+  @override
+  Future<SyncReport> syncOnce() async {
+    config.syncLastSyncAt = DateTime.now().millisecondsSinceEpoch;
+    return const SyncReport(
+      pulled: 2,
+      pushed: 1,
+      applied: 2,
+      stale: 0,
+      duplicate: 0,
+      unresolved: 0,
+      failed: 0,
+      pending: 0,
+    );
+  }
+}
+
+class _NoRepo implements SyncRepository {
+  @override
+  Future<void> reset() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }

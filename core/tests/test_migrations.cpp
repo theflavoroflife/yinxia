@@ -35,7 +35,7 @@ TEST_CASE("migrations: fresh database reaches latest version with expected table
 
   migrate(db);
 
-  CHECK(currentSchemaVersion(db) == 1);
+  CHECK(currentSchemaVersion(db) == 2);
   CHECK(tableExists(db, "meta"));
   CHECK(tableExists(db, "roots"));
   CHECK(tableExists(db, "tracks"));
@@ -67,10 +67,10 @@ TEST_CASE("migrations: running migrate twice is idempotent", "[migrations]") {
 
 TEST_CASE("migrations: smaller targetVersion than current is a no-op, not a downgrade", "[migrations]") {
   Database db = Database::open(":memory:");
-  migrate(db); // -> version 1
+  migrate(db); // -> 最新版本
 
   REQUIRE_NOTHROW(migrate(db, 0));
-  CHECK(currentSchemaVersion(db) == 1); // 没有被降级
+  CHECK(currentSchemaVersion(db) == 2); // 没有被降级
   CHECK(tableExists(db, "tracks"));     // 表还在
 }
 

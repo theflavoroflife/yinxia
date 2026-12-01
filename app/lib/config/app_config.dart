@@ -6,7 +6,7 @@
 //   · theme：App 只有暗色主题（ui/theme），亮色是 P1 打磨，先透传；
 //   · roots：库根目录的唯一真源是 library.db（设置页读核心），再写一份
 //     进 config 会两头真源打架；
-//   · sync：M8（yinxiad）的事，透传。
+//   · sync：P1 接上（server / token / deviceName / lastSyncAt，§6.7）；游标在核心。
 // download.wifiOnly 在 M8 接上（Android，§18.9）；quotaBytes 是移动端
 // 限额的位（P2），只透传不消费。§8.2 其余三条规矩都遵守：
 //  · 写入「临时文件 + rename」，断电不留半截 JSON；
@@ -320,6 +320,43 @@ class AppConfig {
 
   set sourceOrder(List<String> value) =>
       _group('sources')['order'] = List<String>.of(value);
+
+  // —— 同步（§8.2 sync，design.md §6.7）：L1 元数据同步的服务器与配对状态。 ——
+
+  /// 服务器地址，形如 `http://nas:8720`。空 = 没配置。
+  String get syncServer {
+    final v = _group('sync')['server'];
+    return v is String ? v : '';
+  }
+
+  set syncServer(String value) => _group('sync')['server'] = value;
+
+  /// 配对时服务器签发的设备 token。空 = 没配对。§8.2 的 `enabled` 就是它：
+  /// 有 token 才同步。
+  String get syncToken {
+    final v = _group('sync')['token'];
+    return v is String ? v : '';
+  }
+
+  set syncToken(String value) => _group('sync')['token'] = value;
+
+  /// 在服务器「已配对设备」列表里显示的名字。缺省「音匣」。
+  String get syncDeviceName {
+    final v = _group('sync')['deviceName'];
+    return v is String && v.isNotEmpty ? v : '音匣';
+  }
+
+  set syncDeviceName(String value) =>
+      _group('sync')['deviceName'] = value.trim();
+
+  /// 上次同步成功的时刻（unix 毫秒）。0 = 从没同步过。游标不在这里——
+  /// 它们在核心的 meta 表，和变更同一个事务落地（§6.7）。
+  int get syncLastSyncAt {
+    final v = _group('sync')['lastSyncAt'];
+    return v is int ? v : 0;
+  }
+
+  set syncLastSyncAt(int value) => _group('sync')['lastSyncAt'] = value;
 
   // —— 桌面（§8.2 desktop，§7.6 托盘）：只有 Windows 消费，别的平台透传。 ——
 

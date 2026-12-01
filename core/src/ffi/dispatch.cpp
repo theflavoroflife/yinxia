@@ -9,6 +9,7 @@
 #include "handlers_library.h"
 #include "handlers_playback.h"
 #include "handlers_playlist.h"
+#include "handlers_sync.h"
 #include "handlers_transcode.h"
 #include "yx/ffi.h"
 
@@ -75,6 +76,12 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"transcode.start", handleTranscodeStart},
       {"transcode.cancel", handleTranscodeCancel},
       {"transcode.list", handleTranscodeList},
+      {"sync.changes", handleSyncChanges},
+      {"sync.apply", handleSyncApply},
+      {"sync.markPushed", handleSyncMarkPushed},
+      {"sync.status", handleSyncStatus},
+      {"sync.retryPending", handleSyncRetryPending},
+      {"sync.reset", handleSyncReset},
   };
   return table;
 }

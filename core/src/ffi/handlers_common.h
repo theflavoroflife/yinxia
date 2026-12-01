@@ -51,6 +51,23 @@ inline int64_t intOr(const Json& obj, const char* key, int64_t fallback) {
   return it->get<int64_t>();
 }
 
+inline std::optional<int64_t> optInt(const Json& obj, const char* key) {
+  if (!obj.is_object()) return std::nullopt;
+  auto it = obj.find(key);
+  if (it == obj.end() || it->is_null()) return std::nullopt;
+  if (!it->is_number_integer()) {
+    throw std::runtime_error(std::string("invalid_arg: ") + key + " must be an integer");
+  }
+  return it->get<int64_t>();
+}
+
+// 必填整数：缺失或为 null 都算参数错误。
+inline int64_t requireInt(const Json& obj, const char* key) {
+  auto v = optInt(obj, key);
+  if (!v) throw std::runtime_error(std::string("invalid_arg: ") + key + " is required");
+  return *v;
+}
+
 inline bool boolOr(const Json& obj, const char* key, bool fallback) {
   if (!obj.is_object()) return fallback;
   auto it = obj.find(key);

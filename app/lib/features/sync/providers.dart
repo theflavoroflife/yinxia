@@ -1,0 +1,38 @@
+// 同步（design.md §6.7）的 Riverpod 层。
+//
+// AppConfig 是可变对象、appConfigProvider 是值 provider：配对之后 token 变了，
+// 这里不会自己重建——设置页在配对 / 解除配对之后要 `ref.invalidate` 这组
+// provider（sync_engine 的注释里有写）。
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../config/providers.dart' show appConfigProvider;
+import '../library/providers.dart' show coreClientProvider;
+import 'data/sync_repository.dart';
+import 'data/sync_server.dart';
+import 'sync_engine.dart';
+
+final syncRepositoryProvider = Provider<SyncRepository>(
+  (ref) => SyncRepository(ref.watch(coreClientProvider)),
+);
+
+/// 没填服务器地址 = null（设置页据此显示「未配置」）。用例 override 成假的。
+final syncServerProvider = Provider<SyncServer?>((ref) {
+  final config = ref.watch(appConfigProvider);
+  if (config.syncServer.isEmpty) return null;
+  return HttpSyncServer(baseUrl: config.syncServer, token: config.syncToken);
+});
+
+final syncEngineProvider = Provider<SyncEngine?>((ref) {
+  final server = ref.watch(syncServerProvider);
+  if (server == null) return null;
+  return SyncEngine(
+    ref.watch(syncRepositoryProvider),
+    server,
+    ref.watch(appConfigProvider),
+  );
+});
+
+/// 按地址造一个**未配对**的客户端（配对时还没有 token）。抽成 provider 只为
+/// 用例能换成假的——不然配对那条路在测试里会真去连网。
+final syncServerFactoryProvider = Provider<SyncServer Function(String baseUrl)>(
+    (ref) => (url) => HttpSyncServer(baseUrl: url));

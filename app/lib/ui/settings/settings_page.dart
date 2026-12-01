@@ -13,11 +13,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_version.dart';
 import '../../../config/providers.dart';
+import '../../../config/app_config.dart';
 import '../../../core/models/library.dart';
 import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
 import '../../../features/settings/providers.dart';
+import '../../features/sync/data/sync_server.dart';
+import '../../features/sync/providers.dart';
 import '../../../platform/desktop_host.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
@@ -95,6 +98,10 @@ class SettingsPage extends ConsumerWidget {
           const _DesktopCard(),
           const SizedBox(height: 24),
         ],
+        // 多端同步（§6.7，P1）：收藏 / 歌单经局域网里的 yinxiad 同步。
+        const _SectionTitle('同步'),
+        const _SyncCard(),
+        const SizedBox(height: 24),
         const _SectionTitle('日志'),
         const _LogCard(),
         const SizedBox(height: 24),
@@ -634,6 +641,221 @@ class _AboutCard extends ConsumerWidget {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 「同步」（design.md §6.7）：收藏 / 歌单经局域网里的 yinxiad 在各设备间同步。
+/// 没配对时：服务器地址 + 配对码 + 设备名；配对后：状态行 + 立即同步 / 解除配对。
+/// AppConfig 是可变对象、provider 不会自己重建，所以配对 / 解除之后要
+/// invalidate（providers.dart 文件头）；本卡自己 setState 刷新。
+class _SyncCard extends ConsumerStatefulWidget {
+  const _SyncCard();
+
+  @override
+  ConsumerState<_SyncCard> createState() => _SyncCardState();
+}
+
+class _SyncCardState extends ConsumerState<_SyncCard> {
+  late final TextEditingController _server =
+      TextEditingController(text: ref.read(appConfigProvider).syncServer);
+  late final TextEditingController _code = TextEditingController();
+  late final TextEditingController _deviceName =
+      TextEditingController(text: ref.read(appConfigProvider).syncDeviceName);
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _server.dispose();
+    _code.dispose();
+    _deviceName.dispose();
+    super.dispose();
+  }
+
+  AppConfig get _config => ref.read(appConfigProvider);
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _run(Future<void> Function() op) async {
+    setState(() => _busy = true);
+    try {
+      await op();
+    } on SyncServerException catch (e) {
+      _toast(e.message);
+    } on Object catch (e) {
+      _toast('同步失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveServer() async {
+    _config.syncServer = _server.text.trim();
+    _config.syncDeviceName = _deviceName.text.trim();
+    await _config.save();
+    ref.invalidate(syncServerProvider);
+    ref.invalidate(syncEngineProvider);
+    if (!mounted) return;
+    setState(() {});
+    _toast('已保存');
+  }
+
+  Future<void> _pair() async {
+    final code = _code.text.trim();
+    if (code.isEmpty) {
+      _toast('先填 NAS 上显示的 6 位配对码');
+      return;
+    }
+    await _run(() async {
+      _config.syncServer = _server.text.trim();
+      _config.syncDeviceName = _deviceName.text.trim();
+      final server = ref.read(syncServerFactoryProvider)(_config.syncServer);
+      final r = await server.pair(code, _config.syncDeviceName);
+      _config.syncToken = r.token;
+      await _config.save();
+      ref.invalidate(syncServerProvider);
+      ref.invalidate(syncEngineProvider);
+      if (!mounted) return;
+      _code.clear();
+      setState(() {});
+      _toast('已配对。点「立即同步」把收藏和歌单同步过来。');
+    });
+  }
+
+  Future<void> _syncNow() async {
+    final engine = ref.read(syncEngineProvider);
+    if (engine == null) return;
+    await _run(() async {
+      final report = await engine.syncOnce();
+      if (!mounted) return;
+      setState(() {});
+      _toast(report.summary());
+    });
+  }
+
+  Future<void> _unpair() async {
+    final engine = ref.read(syncEngineProvider);
+    await _run(() async {
+      await engine?.unpair();
+      ref.invalidate(syncServerProvider);
+      ref.invalidate(syncEngineProvider);
+      if (!mounted) return;
+      setState(() {});
+      _toast('已解除配对。本机的收藏和歌单保留。');
+    });
+  }
+
+  String _lastSyncText(int ms) {
+    if (ms == 0) return '从未同步';
+    final t = DateTime.fromMillisecondsSinceEpoch(ms);
+    final now = DateTime.now();
+    final sameDay =
+        t.year == now.year && t.month == now.month && t.day == now.day;
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    return sameDay ? '今天 $hh:$mm' : '${t.year}-${t.month}-${t.day} $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final paired = _config.syncToken.isNotEmpty;
+    const secondary = TextStyle(color: YxColors.textSecondary);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('多端同步', style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 4),
+            Text(
+              paired
+                  ? '已配对 · 上次同步：${_lastSyncText(_config.syncLastSyncAt)}'
+                  : '在 NAS 上运行 yinxiad，输入它显示的配对码。收藏、歌单会在'
+                      '各设备间同步；只在局域网内，不走任何第三方服务器。',
+              style: secondary,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _server,
+                    enabled: !paired && !_busy,
+                    decoration: const InputDecoration(
+                      labelText: '服务器地址（如 http://nas:8720）',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                if (!paired) ...[
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _busy ? null : _saveServer,
+                    child: const Text('保存'),
+                  ),
+                ],
+              ],
+            ),
+            if (!paired) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  SizedBox(
+                    width: 120,
+                    child: TextField(
+                      controller: _code,
+                      enabled: !_busy,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                          labelText: '配对码', isDense: true),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _deviceName,
+                      enabled: !_busy,
+                      decoration: const InputDecoration(
+                          labelText: '本机名称', isDense: true),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _pair,
+                    icon: const Icon(Icons.link, size: 18),
+                    label: const Text('配对'),
+                  ),
+                ],
+              ),
+            ] else ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _syncNow,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.sync, size: 18),
+                    label: const Text('立即同步'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _busy ? null : _unpair,
+                    child: const Text('解除配对'),
+                  ),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
     );

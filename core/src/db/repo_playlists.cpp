@@ -3,6 +3,7 @@
 #include <stdexcept>
 
 #include "db/repo_changelog.h"
+#include "db/track_identity.h"
 #include "util/uuidv7.h"
 
 namespace yinxia::db {
@@ -63,6 +64,36 @@ int64_t currentItemRev(Database& db, std::string_view id) {
   return stmt.columnInt64(0);
 }
 
+// design.md §6.7：随 change_log 走的快照。同步的接收方只拿得到 change_log 里的
+// 这一行，所以 upsert 必须带整行的业务列；delete 也带——歌单的墓碑行要
+// name/sort_key 才能插得进去（sync/apply.h）。rev / updated_at / device_id 不在
+// 快照里，它们本来就是 change_log 自己的列。
+Json playlistSnapshot(const PlaylistRecord& p) {
+  return Json{{"id", p.id}, {"name", p.name}, {"sortKey", p.sortKey}, {"createdAt", p.createdAt}};
+}
+
+Json itemSnapshot(Database& db, const PlaylistItemRecord& i) {
+  Json p{{"id", i.id},
+         {"playlistId", i.playlistId},
+         {"trackId", i.trackId ? Json(*i.trackId) : Json(nullptr)},
+         {"trackRef", i.trackRef ? Json(*i.trackRef) : Json(nullptr)},
+         {"sortKey", i.sortKey},
+         {"addedAt", i.addedAt}};
+  // 跨设备身份靠 hint（db/track_identity.h）；曲目已被物理删掉（track_id 被外键
+  // 置空）就没有 hint，接收方只能靠 trackRef 字符串兜底。
+  if (i.trackId) {
+    if (auto hint = trackHintOf(db, *i.trackId)) p["track"] = *hint;
+  }
+  return p;
+}
+
+std::optional<PlaylistItemRecord> findItem(Database& db, std::string_view id) {
+  auto stmt = db.prepare(std::string("SELECT ") + kItemColumns + " FROM playlist_items WHERE id = ?");
+  stmt.bindText(1, id);
+  if (!stmt.step()) return std::nullopt;
+  return rowToItem(stmt);
+}
+
 } // namespace
 
 std::string createPlaylist(Database& db,
@@ -82,7 +113,8 @@ std::string createPlaylist(Database& db,
   ins.bindText(6, deviceId);
   ins.step();
 
-  append(db, "playlists", id, ChangeOp::kUpsert, 0, now, deviceId);
+  append(db, "playlists", id, ChangeOp::kUpsert, 0, now, deviceId,
+         Json{{"id", id}, {"name", name}, {"sortKey", sortKey}, {"createdAt", now}});
   return id;
 }
 
@@ -91,7 +123,10 @@ void renamePlaylist(Database& db,
                      std::string_view newName,
                      int64_t now,
                      std::string_view deviceId) {
+  // 先查 rev：不存在时抛的是这里（用例盯着这个异常），快照那行解引用才安全。
   int64_t newRev = currentPlaylistRev(db, playlistId) + 1;
+  auto snapshot = playlistSnapshot(*getPlaylistById(db, playlistId));
+  snapshot["name"] = newName;
   auto upd = db.prepare(
       "UPDATE playlists SET name = ?, rev = ?, updated_at = ?, device_id = ? WHERE id = ?");
   upd.bindText(1, newName);
@@ -101,7 +136,7 @@ void renamePlaylist(Database& db,
   upd.bindText(5, playlistId);
   upd.step();
 
-  append(db, "playlists", std::string(playlistId), ChangeOp::kUpsert, newRev, now, deviceId);
+  append(db, "playlists", std::string(playlistId), ChangeOp::kUpsert, newRev, now, deviceId, snapshot);
 }
 
 void movePlaylist(Database& db,
@@ -110,6 +145,8 @@ void movePlaylist(Database& db,
                    int64_t now,
                    std::string_view deviceId) {
   int64_t newRev = currentPlaylistRev(db, playlistId) + 1;
+  auto snapshot = playlistSnapshot(*getPlaylistById(db, playlistId));
+  snapshot["sortKey"] = newSortKey;
   auto upd = db.prepare(
       "UPDATE playlists SET sort_key = ?, rev = ?, updated_at = ?, device_id = ? WHERE id = ?");
   upd.bindText(1, newSortKey);
@@ -119,7 +156,7 @@ void movePlaylist(Database& db,
   upd.bindText(5, playlistId);
   upd.step();
 
-  append(db, "playlists", std::string(playlistId), ChangeOp::kUpsert, newRev, now, deviceId);
+  append(db, "playlists", std::string(playlistId), ChangeOp::kUpsert, newRev, now, deviceId, snapshot);
 }
 
 void deletePlaylist(Database& db,
@@ -127,6 +164,7 @@ void deletePlaylist(Database& db,
                      int64_t now,
                      std::string_view deviceId) {
   int64_t newRev = currentPlaylistRev(db, playlistId) + 1;
+  auto snapshot = playlistSnapshot(*getPlaylistById(db, playlistId));
   auto upd = db.prepare(
       "UPDATE playlists SET deleted_at = ?, rev = ?, updated_at = ?, device_id = ? WHERE id = ?");
   upd.bindInt64(1, now);
@@ -136,7 +174,7 @@ void deletePlaylist(Database& db,
   upd.bindText(5, playlistId);
   upd.step();
 
-  append(db, "playlists", std::string(playlistId), ChangeOp::kDelete, newRev, now, deviceId);
+  append(db, "playlists", std::string(playlistId), ChangeOp::kDelete, newRev, now, deviceId, snapshot);
 }
 
 std::optional<PlaylistRecord> getPlaylistById(Database& db, std::string_view id) {
@@ -178,7 +216,8 @@ std::string addItem(Database& db,
   ins.bindText(8, deviceId);
   ins.step();
 
-  append(db, "playlist_items", id, ChangeOp::kUpsert, 0, now, deviceId);
+  append(db, "playlist_items", id, ChangeOp::kUpsert, 0, now, deviceId,
+         itemSnapshot(db, *findItem(db, id)));
   return id;
 }
 
@@ -186,6 +225,7 @@ void removeItem(Database& db,
                 std::string_view itemId,
                 int64_t now,
                 std::string_view deviceId) {
+  auto snapshot = itemSnapshot(db, *findItem(db, itemId));
   int64_t newRev = currentItemRev(db, itemId) + 1;
   auto upd = db.prepare(
       "UPDATE playlist_items SET deleted_at = ?, rev = ?, updated_at = ?, device_id = ? WHERE id = ?");
@@ -196,7 +236,7 @@ void removeItem(Database& db,
   upd.bindText(5, itemId);
   upd.step();
 
-  append(db, "playlist_items", std::string(itemId), ChangeOp::kDelete, newRev, now, deviceId);
+  append(db, "playlist_items", std::string(itemId), ChangeOp::kDelete, newRev, now, deviceId, snapshot);
 }
 
 void moveItem(Database& db,
@@ -204,6 +244,8 @@ void moveItem(Database& db,
               std::string_view newSortKey,
               int64_t now,
               std::string_view deviceId) {
+  auto snapshot = itemSnapshot(db, *findItem(db, itemId));
+  snapshot["sortKey"] = newSortKey;
   int64_t newRev = currentItemRev(db, itemId) + 1;
   auto upd = db.prepare(
       "UPDATE playlist_items SET sort_key = ?, rev = ?, updated_at = ?, device_id = ? WHERE id = ?");
@@ -214,7 +256,7 @@ void moveItem(Database& db,
   upd.bindText(5, itemId);
   upd.step();
 
-  append(db, "playlist_items", std::string(itemId), ChangeOp::kUpsert, newRev, now, deviceId);
+  append(db, "playlist_items", std::string(itemId), ChangeOp::kUpsert, newRev, now, deviceId, snapshot);
 }
 
 std::vector<PlaylistItemRecord> listItems(Database& db, std::string_view playlistId) {

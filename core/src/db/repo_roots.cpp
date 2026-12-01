@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <unordered_set>
 
+#include "db/repo_favorites.h"
 #include "db/repo_tracks.h"
 #include "util/uuidv7.h"
 
@@ -49,6 +50,22 @@ void removeRoot(Database& db,
   }
 
   if (deleteTracks) {
+    // 先给该根下曲目的收藏打墓碑（design.md §12.1「刻意没改」的第一条，随 L1
+    // 同步一起补上）：favorites.track_id 是 ON DELETE CASCADE，roots 行一删它们
+    // 就被物理带走，不先记一笔别的设备上的收藏永远留着。必须排在
+    // softDeleteMissing 之前——快照里的 track hint 只对存活曲目生成。
+    // 歌单项不记：playlist_items.track_id 是 SET NULL，条目还在（变成「不可用
+    // 条目」），那是用户资料，不该因为这台机器移除了目录就在别的设备上消失。
+    std::vector<std::string> favoriteIds;
+    {
+      auto st = db.prepare(
+          "SELECT f.track_id FROM favorites f JOIN tracks t ON t.id = f.track_id "
+          "WHERE t.root_id = ? AND f.deleted_at IS NULL");
+      st.bindText(1, rootId);
+      while (st.step()) favoriteIds.push_back(st.columnText(0));
+    }
+    for (const auto& trackId : favoriteIds) removeFavorite(db, trackId, now, deviceId);
+
     // 空的 seenPaths = "这次扫描一个文件都没见到"，正好等价于"把这个根下的
     // 曲目全部打墓碑"。墓碑本身随后会被外键 cascade 带走，但 change_log 里的
     // 删除记录留下来了——这正是 deleteTracks=true 要的效果（见头文件）。

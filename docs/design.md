@@ -477,6 +477,16 @@ CREATE TABLE change_log (          -- 同步流水（v1 写入，P1 读取）
   payload    TEXT
 );
 CREATE INDEX ix_changelog_entity ON change_log(entity, entity_id);
+
+CREATE TABLE sync_pending (      -- 迁移 002（2026-12-01，§6.7 落地注）：L1 同步的挂起队列
+  entity     TEXT NOT NULL,      -- 一行 = 一个实体的最新一条「本机库里还没有那首歌」的变更
+  entity_id  TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  device_id  TEXT NOT NULL,
+  payload    TEXT NOT NULL,      -- 完整的 Change JSON
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (entity, entity_id)
+);
 ```
 
 **迁移**：`PRAGMA user_version` 记录 schema 版本；启动时按 `migrations/NNN_*.sql` 顺序执行，每步一个事务，失败回滚并拒绝启动，提示「数据库版本过旧/过新」。
@@ -684,6 +694,21 @@ abstract class MusicSource {
 | `GET` | `/api/v1/library/...` | 服务模式下的浏览/搜索 |
 
 安全：局域网 + TLS（自签证书，配对时固定指纹）；Bearer token；DS712+ 禁止公网暴露；不做内置穿透。
+
+> **落地注（2026-12-01，P1 第一块：核心合并逻辑 + Dart 客户端；`yinxiad` 见 §17）**
+>
+> - **范围**：L1 只同步 `favorites` / `playlists` / `playlist_items`。`change_log` 里 `tracks` 的行不出拉取结果（那是本机文件系统镜像，另一台设备上 root / path 对不上）；`play_history` / `play_state` 本来就不写 change_log（`db/repo_history.h` 头注），暂不同步。
+> - **线格式 `Change`**（`core/src/sync/change.h`）：`{seq, entity, entityId, op, rev, updatedAt(ms), deviceId, payload}`。upsert 的 payload 是整行业务快照，delete 也带（收藏 / 歌单项的 delete 靠它定位本机的行）。为此 `repo_favorites` / `repo_playlists` 的每次 `append()` 都带快照（以前只有 tracks 带）。
+> - **跨设备身份**（`db/track_identity.h`，§5.1 三级）：`track_ref` 列格式 `cid:<hex>` / `src:<source>:<remote>` / `fp:<album_artist>|<album>|<title>|<round(sec)>`；快照里另带拆开字段的 `track` hint，接收方 `resolveTrack` 按 content_id → source+remote → 指纹（时长 ±2s）在本机库里找回自己的 track id。收藏 / 加歌单时 handler 现在会把 `trackRefOf()` 落进 `track_ref` 列（以前一直是 NULL）。
+> - **合并 `sync::applyChanges`**（`sync/apply.h`）：整批一个事务，逐条 LWW（`updated_at` 大者胜，相同比 `device_id` 字典序，都相同 = duplicate），单条失败（歌单不存在、坏 payload）只记 `failed` 不拖累其余。状态五种：applied / stale / duplicate / unresolved / failed。
+>   - `playlists` / `playlist_items` 按 id（UUIDv7 随变更走）合并；delete 时本机没有行就落墓碑（歌单）或跳过（歌单项：id 每次新建，旧 upsert 复活不了）。
+>   - `favorites` 的 entity_id 是来源设备的 track id，本机对不上——每条都先按 hint 解析到本机 track 再合并；解析出来的收藏 delete 也落墓碑，挡住第三台设备离线期间更早的 upsert。
+>   - **挂起队列 `sync_pending`**（迁移 002）：解析不出曲目的变更不丢也不挡道，按 `(entity, entity_id)` 只留最新一条（队列内也 LWW）。歌单项同时以 `track_id = NULL` 的占位行落库（保留位置 = 「不可用条目」）。`sync.retryPending` 在每次同步后重试；`removeRoot(deleteTracks=true)` 时先给该根下的收藏打墓碑 + 写 change_log（§12.1 那条「刻意没改」），歌单项不动（SET NULL 保住条目）。
+>   - **`echoToLog`**：客户端模式只改业务表、**不写**本机 change_log（否则下次推送原样推回去打转）；服务器（或临时充当 hub 的桌面端，§8.1）赢了 / 新增的变更原样追加进自己的 change_log（保留来源的 rev / updated_at / device_id / payload），同一 `(entity, entity_id, device_id, rev)` 重复推送判 duplicate。
+> - **游标**（meta 表 `sync_pull_cursor` / `sync_push_cursor`，v1 单服务器不分键）：pull 游标和变更同一事务落地；push 游标在服务器确认一页后推进，断网不丢、重推幂等。
+> - **FFI `sync.*`**（`ffi/handlers_sync.cpp`）：`changes{afterSeq?,limit?,entities?,excludeDevice?}` / `apply{changes,cursor?,echo?}` / `markPushed{seq}` / `status` / `retryPending` / `reset`。
+> - **Dart**（`features/sync/`）：`SyncRepository`（FFI）、`HttpSyncServer`（§17.2 四条路由，`dart:io`）、`SyncEngine.syncOnce`（health → 按页拉 → 按页推 → retryPending → 记 `sync.lastSyncAt`）；设置页「同步」卡：服务器地址 + 配对码 + 本机名称 → 配对 → 立即同步 / 解除配对。config `sync.{server,token,deviceName,lastSyncAt}`（§8.2 的 `enabled` = token 非空，`cursor` 不用——游标在核心）。
+> - **刻意没做**：TLS + 证书指纹固定（要加 `crypto` 包算指纹，等 `yinxiad` 出 TLS 再做）；定时 / 启动自动同步；播放历史与进度同步；change_log 裁剪与墓碑 90 天清理（v1 不裁——客户端的 pull 游标可能落后很多）；`content_id` 的实际计算（`cid:` 目前只是预留）。
 
 ### 6.8 服务模式 `yinxiad`（P1）
 
@@ -1449,7 +1474,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 - 推迟：`CoreClient` 挪到辅助 isolate（架构级）；收藏/最近播放的 N+1 查询（要核心先出批量 `tracks.get`）。
 
 **刻意没改的**
-- `removeRoot` 物理删 roots 行时，`favorites` / `playlist_items` 跟着 cascade 走而不写 change_log。同步层（P1）还没有，现在改等于替一个不存在的消费者定协议；做 `sync.*` 时一并设计。
+- ~~`removeRoot` 物理删 roots 行时，`favorites` / `playlist_items` 跟着 cascade 走而不写 change_log。~~ **随 L1 同步补上（2026-12-01）**：`deleteTracks=true` 时先给该根下的收藏打墓碑 + 写 change_log（必须赶在曲目打墓碑之前，快照里的 track hint 只对存活曲目生成）；歌单项不写——`SET NULL` 保住条目，那是用户资料，不该因为这台机器移除了目录就在别的设备上消失。`deleteTracks=false` 仍什么都不写（§14.2 `repo_roots.h` 头注的语义）。
 - 分数索引（sort_key）反复插在同一位置会无限变长：要几千次同位插入才有感，留到歌单拖拽体验验收时再看。
 - 转码重名去重的整体设计（flat 模式下跨目录同名）和 POSIX 下 fork 后分配内存：前者是行为变更需要另议，后者桌面版只在 Windows 上跑。
 - 封面解码内存上限、扫描 needs_meta 计数口径：未确认是实际问题，先不动。
@@ -1898,12 +1923,17 @@ Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt
 
 `sha1` 是自己实现的（几十行），不链 OpenSSL/CryptoAPI——核心要原样编进 Android/iOS，多拖一个平台相关依赖不值当。它**只用于内容寻址**（封面 `cover_id`，将来还有 `tracks.content_id`），抗碰撞强度不进入威胁模型：能构造碰撞的人也只能让自己的两张封面共用一个缓存文件。真要换 SHA-256，走一次迁移、把 `cover_id` 带上算法前缀即可。用例的期望值全部取自 RFC 3174 的测试向量和 `sha1sum` 的独立输出，不是从自己的实现里抄的；55/56/64 字节三个长度专门盯着补位块那条最容易写错的分支。
 
-### 14.9 `sync/`（P1，v1 阶段只建空壳，不实现网络部分）
+### 14.9 `sync/`（P1，✅ 核心合并逻辑已落地 2026-12-01；不含网络）
 
 | 文件 | 职责 |
 |---|---|
-| `sync_client.h/.cpp` | §6.7 的 pull/push 逻辑 |
-| `pairing.h/.cpp` | 配对码、token、证书指纹校验 |
+| `change.h/.cpp` | `Change` 线格式（§6.7 落地注）、L1 实体清单、LWW 裁决 `compareVersions` |
+| `pull.h/.cpp` | `pullChanges`：按 seq 增量导出 change_log（实体过滤 / 排除设备 / limit） |
+| `apply.h/.cpp` | `applyChanges`（LWW + 幂等 + 回声）、挂起队列 `sync_pending`、游标、`resetSyncState` |
+| `ffi/handlers_sync.cpp` | `sync.*` 六个方法的 FFI 入口 |
+| `db/track_identity.{h,cpp}` | 跨设备身份：`trackRefOf` / `trackHintOf` / `resolveTrack`（§5.1 三级） |
+
+配对码 / token / TLS 指纹那一半在 `server/`（§17），不在核心里。用例：`tests/test_sync.cpp`（合并逻辑 15 条）、`tests/test_ffi_sync.cpp`（FFI 3 条）。
 
 ---
 
@@ -1996,6 +2026,7 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 | `features/playback/data/playback_repository.dart` | `history.*` + `playstate.*` | — |
 | `features/transcode/data/transcode_repository.dart` | `transcode.start` / `cancel` / `list` | `progress` / `done` |
 | `features/downloads/data/download_repository.dart` | `download.enqueue` / `pause` / `resume` / `cancel` / `remove` / `removeAlbum`（整组删除，键是原始 artist/album 串，返回 `AlbumRemovalResult` 三计数实账） / `list` / `configure` | `progress` / `done` / `errors`（`removeAlbum` 同样不发事件，UI 操作后自己 invalidate） |
+| `features/sync/data/sync_repository.dart` | `sync.changes` / `apply` / `markPushed` / `status` / `retryPending` / `reset`（§6.7 落地注） | — |
 
 `TrackSortField` 是 enum，但带一个 `wireName`，和核心 `parseSortField` 认的字符串一一对应——排序字段是闭集合，适合 enum；错误码（§4.4）是开集合，所以反过来用 String。`TranscodeFormat` / `Quality` / `Structure` / `Preset` 同理；但 `TranscodeJob.format` 这类**回显**字段仍然是 String，核心哪天多支持一种格式，旧版 App 不该因为认不出来就崩在 `fromJson` 里。
 
@@ -2007,6 +2038,8 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 - **暂停不算结局**，`run()` 会一直等到超时。暂停是用户的决定，谁按的谁知道该怎么办，这一层替他决定只会猜错。
 
 `DownloadTask.progress` 和 `DownloadProgress.fraction` 在总大小未知时返回 **null 而不是 0.0**：前者让 UI 画不确定进度条，后者会让进度条停在最左边装死。核心那边"未知"有两种写法——`download.list` 里是 JSON `null`，`download.progress` 事件里是 `-1`（那一侧是个 `int64_t`）——模型负责把它们统一掉。`get`/`active` 要拉全表，`limit` 用 **500**：核心对 `download.list` 的合法区间是 [1, 500]，传再大会被 `invalid_arg` 拒掉（这条就是 2026-11-29 从一组被静默跳过的用例里炸出来的，见 §15.2 的第三个坑）。
+
+同步的 Dart 侧（2026-12-01，P1）分三层：`features/sync/data/sync_repository.dart`（FFI，变更原样透传成 `Map`，不建类——Dart 不读里面的字段）、`data/sync_server.dart`（`HttpSyncServer`：§17.2 的 health / pair.confirm / sync.pull / sync.push，`dart:io` + Bearer token；`SyncServerException.code` 是 HTTP 状态码，0 = 没连上）、`sync_engine.dart`（`SyncEngine.syncOnce`：health → 按页拉（500/页，带 `excludeDevice` 省掉自己刚推的）→ 按页推（200/页，服务器确认一页才推进一页游标）→ retryPending → 记 `sync.lastSyncAt`；`pair` / `unpair` 管 token）。`providers.dart` 里 `syncServerProvider` / `syncEngineProvider` 依赖可变的 AppConfig，配对后设置页要 `invalidate` 它们；`syncServerFactoryProvider` 只是给用例换假服务器的口子。用例：`test/features/sync/sync_engine_test.dart`（`FakeHub` 拿另一个真核心当服务器，echo 模式，A 推 → hub 转发 → B 拉的端到端）、`sync_server_test.dart`（dart:io 起假 yinxiad，验 URL / 头 / 参数 / 错误码）、`test/ui/settings_page_test.dart` 的同步卡两条。
 
 M3 的播放层（2026-11-29）在 Repository 之上另立一层：`lib/playback/player_providers.dart` 的 `playerServiceProvider`（ChangeNotifierProvider）拼装 `MediaKitAudioBackend` + 三个持久化回调（recordPlay → `PlaybackRepository.recordPlay` 并 invalidate `recentPlaysProvider`，savePosition → `playstate.set`，persistSession → `AppConfig.setLastSession` + 落盘）+ resolvePath（`getTrack` + `absoluteTrackPath`，曲目不在库里返回 null 走「通知 + 自动下一首」）；`nowPlayingProvider` watch `service.currentId` 的 select——只有换曲才重查 `getTrack`，进度 tick 不动它；`playTrackList(ref, tracks, index)` 是六个列表页点行播放的共用入口。**AppShell 级 widget 用例都得拼 `fakePlayerOverrides()`（`test/fake_player.dart`）**：壳挂了播放栏，不 override 会去构造真 media_kit `Player`（`MediaKit.ensureInitialized` 没跑，测试里也起不来）——`appConfigProvider` 一并给测试实例（`AppConfig.forTesting()`，save 空操作）。播放栏本身的用例直接拿 `FakePlayer` 拼自己的 overrides，断言走假后端的 `opened`/`seeks`。M5 收尾加了 `FakePlayer.overridesWith(config)` 变体（`test/fake_player.dart`）——给的是真文件 `AppConfig` 而不是 `forTesting()`，转码对话框「默认值/写回 config.json」那条用它；设置页用例更进一步只 override `appConfigProvider`（不加载 DLL，页面 watch 的 FutureProvider 无 override 时进错误视图照常 build），断言「改了 → 重新 load 盘上真有」。
 

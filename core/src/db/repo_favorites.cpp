@@ -3,6 +3,7 @@
 #include <stdexcept>
 
 #include "db/repo_changelog.h"
+#include "db/track_identity.h"
 
 namespace yinxia::db {
 namespace {
@@ -20,6 +21,20 @@ FavoriteRecord rowToFavorite(const Statement& stmt) {
   r.deviceId = stmt.columnText(5);
   r.deletedAt = stmt.columnIsNull(6) ? std::nullopt : std::optional<int64_t>(stmt.columnInt64(6));
   return r;
+}
+
+// design.md §6.7：随 change_log 走的快照。收藏的跨设备身份不是 track_id（本机
+// UUID），而是 track hint——所以 upsert 和 delete 都带上，接收方两种变更都要
+// 靠它在本机库里找回自己的 track 行（sync/apply.h）。
+Json snapshot(Database& db,
+              std::string_view trackId,
+              const std::optional<std::string_view>& trackRef,
+              int64_t addedAt) {
+  Json p{{"trackId", std::string(trackId)},
+         {"trackRef", trackRef ? Json(std::string(*trackRef)) : Json(nullptr)},
+         {"addedAt", addedAt}};
+  if (auto hint = trackHintOf(db, trackId)) p["track"] = *hint;
+  return p;
 }
 
 } // namespace
@@ -78,7 +93,8 @@ int64_t addFavorite(Database& db,
     upd.step();
   }
 
-  append(db, "favorites", std::string(trackId), ChangeOp::kUpsert, newRev, now, deviceId);
+  append(db, "favorites", std::string(trackId), ChangeOp::kUpsert, newRev, now, deviceId,
+         snapshot(db, trackId, trackRef, now));
   return newRev;
 }
 
@@ -87,13 +103,17 @@ void removeFavorite(Database& db,
                      int64_t now,
                      std::string_view deviceId) {
   int64_t newRev = 0;
+  int64_t addedAt = 0;
+  std::optional<std::string> trackRef;
   {
-    auto find = db.prepare("SELECT rev FROM favorites WHERE track_id = ?");
+    auto find = db.prepare("SELECT rev, added_at, track_ref FROM favorites WHERE track_id = ?");
     find.bindText(1, trackId);
     if (!find.step()) {
       throw std::runtime_error("repo_favorites: favorite not found: " + std::string(trackId));
     }
     newRev = find.columnInt64(0) + 1;
+    addedAt = find.columnInt64(1);
+    if (!find.columnIsNull(2)) trackRef = find.columnText(2);
   }
 
   auto upd = db.prepare(
@@ -106,7 +126,8 @@ void removeFavorite(Database& db,
   upd.bindText(5, trackId);
   upd.step();
 
-  append(db, "favorites", std::string(trackId), ChangeOp::kDelete, newRev, now, deviceId);
+  append(db, "favorites", std::string(trackId), ChangeOp::kDelete, newRev, now, deviceId,
+         snapshot(db, trackId, trackRef, addedAt));
 }
 
 bool isFavorite(Database& db, std::string_view trackId) {

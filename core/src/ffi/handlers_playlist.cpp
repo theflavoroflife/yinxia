@@ -9,6 +9,7 @@
 #include "db/repo_favorites.h"
 #include "db/repo_playlists.h"
 #include "db/repo_tracks.h"
+#include "db/track_identity.h"
 #include "handlers_common.h"
 
 namespace yinxia::core::ffi {
@@ -157,8 +158,10 @@ Json handlePlaylistAddItems(CoreContext& ctx, const Json& args) {
     // 批量插入时每插一条就把 prev 推进到刚生成的 key，保证这一批之间也保持
     // 入参顺序，而不是全挤在同一个区间里互相覆盖。
     std::string key = next.empty() ? db::keyAfter(prev) : db::keyBetween(prev, next);
-    auto itemId = db::addItem(db, id, std::string_view(trackId), std::nullopt, key, now,
-                              ctx.deviceId());
+    // track_ref 是跨设备身份（design.md §5.1），同步时接收方靠它 + hint 找回
+    // 自己的曲目；这里不留空，省得同步流水里出现一条没法定位的条目。
+    auto itemId = db::addItem(db, id, std::string_view(trackId), db::trackRefOf(db, trackId),
+                              key, now, ctx.deviceId());
     itemIds.push_back(itemId);
     prev = key;
   }
@@ -250,7 +253,7 @@ Json handleFavoriteSet(CoreContext& ctx, const Json& args) {
   }
   const int64_t now = CoreContext::nowMs();
   if (value) {
-    db::addFavorite(db, trackId, std::nullopt, now, ctx.deviceId());
+    db::addFavorite(db, trackId, db::trackRefOf(db, trackId), now, ctx.deviceId());
   } else if (db::getFavorite(db, trackId)) {
     // 取消收藏是幂等的：从没收藏过就什么都不做（repo 层会抛，但对"把它设成
     // 未收藏"这个意图来说，结果已经满足了）。

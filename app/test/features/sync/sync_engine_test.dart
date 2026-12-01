@@ -1,0 +1,203 @@
+// 同步（design.md §6.7）的 Dart 侧：SyncRepository 对着真核心，SyncEngine 用一个
+// 「拿另一个真核心当服务器」的假 SyncServer（echo 模式）跑端到端——A 推、hub
+// 转发、B 拉，和 yinxiad 的行为一致，只是少了 HTTP 那一层（那层在
+// sync_server_test 里单独测）。
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/core/models/sync.dart';
+import 'package:yinxia/features/sync/data/sync_repository.dart';
+import 'package:yinxia/features/sync/data/sync_server.dart';
+import 'package:yinxia/features/sync/sync_engine.dart';
+
+import '../../core_test_util.dart';
+
+typedef ChangeBatch = List<Map<String, dynamic>>;
+
+/// 拿一个真核心当服务器：pull = 读它的 change_log，push = 以 echo 模式合进
+/// 它的库（赢了的变更进它的 change_log，别的客户端才拉得到）。
+class FakeHub implements SyncServer {
+  FakeHub(this.repo, {this.acceptsCode = '123456'});
+  final SyncRepository repo;
+  final String acceptsCode;
+  final pushed = <ChangeBatch>[];
+  bool up = false;
+
+  @override
+  Future<void> checkHealth() async {
+    if (!up) throw const SyncServerException('连不上服务器：refused');
+  }
+
+  @override
+  Future<PairingResult> pair(String code, String deviceName) async {
+    if (code != acceptsCode) {
+      throw const SyncServerException('配对码不对或已过期', code: 403);
+    }
+    return PairingResult(token: 'tok-${deviceName.hashCode.abs()}');
+  }
+
+  @override
+  Future<SyncChanges> pull(int cursor,
+          {int limit = SyncApplyReport.kPullLimit, String? excludeDevice}) =>
+      repo.changes(
+          afterSeq: cursor, limit: limit, excludeDevice: excludeDevice);
+
+  @override
+  Future<SyncApplyReport> push(List<Map<String, dynamic>> changes) {
+    pushed.add(changes);
+    return repo.apply(changes, echo: true);
+  }
+}
+
+void main() {
+  group('sync repository',
+      skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
+    test('status 的缺省值；playlist.create 进本机流水；apply 落外部歌单', () async {
+      final f = await CoreFixture.open();
+      final repo = SyncRepository(f.core);
+      final s0 = await repo.status();
+      expect(s0.deviceId, isNotEmpty);
+      expect(s0.latestSeq, 0);
+      expect(s0.pushCursor, 0);
+      expect(s0.pullCursor, 0);
+      expect(s0.pending, 0);
+
+      await f.core.call('playlist.create', {'name': '本地'});
+      final changes = await repo.changes();
+      expect(changes.changes, hasLength(1));
+      expect(changes.changes.first['entity'], 'playlists');
+      expect(changes.changes.first['payload']['name'], '本地');
+      expect(changes.nextSeq, 1);
+
+      final foreign = <String, dynamic>{
+        'entity': 'playlists',
+        'entityId': 'p-from-phone',
+        'op': 'upsert',
+        'rev': 0,
+        'updatedAt': 1000,
+        'deviceId': 'dev-phone',
+        'payload': {
+          'id': 'p-from-phone',
+          'name': '来自手机',
+          'sortKey': 'A0',
+          'createdAt': 1000
+        },
+      };
+      final rep = await repo.apply([foreign], cursor: 7);
+      expect(rep.applied, 1);
+      expect((await repo.status()).pullCursor, 7);
+      // 客户端模式不回声：本机流水仍只有自己那一条。
+      expect((await repo.status()).latestSeq, 1);
+      final lists = await f.core.call('playlist.list');
+      expect((lists['items'] as List).map((e) => e['name']),
+          containsAll(['本地', '来自手机']));
+
+      // 同一条再 apply：duplicate；坏变更只记 failed。
+      final again = await repo.apply([foreign]);
+      expect(again.duplicate, 1);
+      final bad = Map<String, dynamic>.from(foreign)
+        ..['entity'] = 'playlist_items';
+      final mixed = await repo.apply([bad, foreign]);
+      expect(mixed.failed, 1);
+      expect(mixed.results.first['status'], 'failed');
+
+      await repo.markPushed(1);
+      expect((await repo.changes()).changes, isEmpty);
+      await repo.reset();
+      final s1 = await repo.status();
+      expect(s1.pushCursor, 0);
+      expect(s1.pullCursor, 0);
+    });
+  });
+
+  group('sync engine', skip: coreLibraryAvailable ? null : kNoCoreLibraryReason,
+      () {
+    late CoreFixture a, hub, b;
+    setUp(() async {
+      a = await CoreFixture.open();
+      hub = await CoreFixture.open();
+      b = await CoreFixture.open();
+    });
+
+    Future<SyncEngine> engine(CoreFixture client, SyncServer server) async =>
+        SyncEngine(SyncRepository(client.core), server, AppConfig.forTesting());
+
+    Future<List<String>> playlistNames(CoreFixture f) async {
+      final lists = await f.core.call('playlist.list');
+      return [
+        for (final e in (lists['items'] as List)) (e as Map)['name'] as String,
+      ];
+    }
+
+    test('A 建歌单 → 推到 hub → B 拉到；再同步是空操作', () async {
+      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      await a.core.call('playlist.create', {'name': 'Road'});
+      await b.core.call('playlist.create', {'name': 'B 自己的'});
+
+      final r1 = await (await engine(a, fake)).syncOnce();
+      expect(r1.pushed, 1);
+      expect(r1.pulled, 0);
+      expect(fake.pushed, hasLength(1));
+      expect(await playlistNames(hub), contains('Road'));
+
+      final r2 = await (await engine(b, fake)).syncOnce();
+      expect(r2.pulled, 1);
+      expect(r2.applied, 1);
+      expect(r2.pushed, 1); // B 自己的歌单也推上去了
+      expect(await playlistNames(b), containsAll(['Road', 'B 自己的']));
+      expect(await playlistNames(hub), containsAll(['Road', 'B 自己的']));
+
+      // A 再同步：把 B 的歌单拉下来，然后没有东西可推。
+      final r3 = await (await engine(a, fake)).syncOnce();
+      expect(r3.pulled, 1);
+      expect(r3.pushed, 0);
+      expect(await playlistNames(a), containsAll(['Road', 'B 自己的']));
+
+      final r4 = await (await engine(a, fake)).syncOnce();
+      expect(r4.pulled, 0);
+      expect(r4.pushed, 0);
+      expect(r4.summary(), contains('已是最新'));
+      // 自己推上去的不会被还回来（excludeDevice）。
+      expect(fake.pushed, hasLength(2));
+    });
+
+    test('B 改名 → 推 → A 拉到新名字', () async {
+      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      await a.core.call('playlist.create', {'name': 'Road'});
+      await (await engine(a, fake)).syncOnce();
+      await (await engine(b, fake)).syncOnce();
+      final hubLists = await hub.core.call('playlist.list');
+      final id = ((hubLists['items'] as List).first as Map)['id'] as String;
+      await b.core.call('playlist.rename', {'id': id, 'name': 'Road trip'});
+      await (await engine(b, fake)).syncOnce();
+      await (await engine(a, fake)).syncOnce();
+      expect(await playlistNames(a), ['Road trip']);
+      expect(await playlistNames(hub), ['Road trip']);
+    });
+
+    test('连不上服务器就抛，游标原地不动', () async {
+      final fake = FakeHub(SyncRepository(hub.core))..up = false;
+      await a.core.call('playlist.create', {'name': 'Road'});
+      await expectLater((await engine(a, fake)).syncOnce(),
+          throwsA(isA<SyncServerException>()));
+      expect((await SyncRepository(a.core).status()).pushCursor, 0);
+    });
+
+    test('配对换 token；解除配对清游标但留着歌单', () async {
+      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      final e = await engine(a, fake);
+      await expectLater(e.pair('000000'), throwsA(isA<SyncServerException>()));
+      await e.pair('123456');
+      final config = AppConfig.forTesting();
+      final e2 = SyncEngine(SyncRepository(a.core), fake, config);
+      await e2.pair('123456');
+      expect(config.syncToken, isNotEmpty);
+      await a.core.call('playlist.create', {'name': 'Road'});
+      await e2.syncOnce();
+      expect((await SyncRepository(a.core).status()).pushCursor, 1);
+      await e2.unpair();
+      expect(config.syncToken, isEmpty);
+      expect((await SyncRepository(a.core).status()).pushCursor, 0);
+      expect(await playlistNames(a), ['Road']);
+    });
+  });
+}

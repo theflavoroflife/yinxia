@@ -5,7 +5,7 @@
 // 成常量之后，拼写错误变成编译错误，而且 [kAllMethods] 让测试能把 Dart 这边
 // 的名单和核心 dispatch 表对齐（见 test/core/ffi/core_methods_test.dart）。
 //
-// 这里只列**已经实现**的方法。§4.2 里 sync.* 等核心还没落地，先不写——
+// 这里只列**已经实现**的方法。核心还没落地的方法先不写——
 // 写了就等于对调用方承诺它能用。
 abstract final class CoreMethods {
   // —— app ——
@@ -82,6 +82,20 @@ abstract final class CoreMethods {
   static const transcodeCancel = 'transcode.cancel';
   static const transcodeList = 'transcode.list';
 
+  // —— sync（§4.2 / §6.7 L1 同步）：本机库那一半，HTTP 在 features/sync ——
+  /// `{afterSeq?, limit?, entities?, excludeDevice?}` -> `{changes, nextSeq, latestSeq}`。
+  /// 本机 change_log 里 push 游标之后的变更（客户端当推送队列用）。
+  static const syncChanges = 'sync.changes';
+
+  /// `{changes:[Change], cursor?, echo?}` -> `{applied, stale, duplicate,
+  /// unresolved, failed, results, cursor}`。把拉下来的变更按 LWW 合进本机库；
+  /// `echo` 只有充当 hub 的桌面端才开（design.md §8.1）。
+  static const syncApply = 'sync.apply';
+  static const syncMarkPushed = 'sync.markPushed';
+  static const syncStatus = 'sync.status';
+  static const syncRetryPending = 'sync.retryPending';
+  static const syncReset = 'sync.reset';
+
   /// 核心 dispatch 表应当恰好包含这些方法，不多不少。
   static const List<String> kAllMethods = [
     appInfo,
@@ -125,6 +139,12 @@ abstract final class CoreMethods {
     transcodeStart,
     transcodeCancel,
     transcodeList,
+    syncChanges,
+    syncApply,
+    syncMarkPushed,
+    syncStatus,
+    syncRetryPending,
+    syncReset,
   ];
 }
 

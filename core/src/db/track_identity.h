@@ -1,0 +1,37 @@
+#pragma once
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "db/connection.h"
+#include "util/json.h"
+
+namespace yinxia::db {
+
+// 跨设备身份（design.md §5.1「跨端身份」）。tracks.id 是本机 UUIDv7，同一首歌
+// 在另一台设备上是另一个 id，所以收藏 / 歌单项要跟着同步流水走，身上得带一个
+// 两边都认得的身份。两种形态：
+//
+//   track_ref 列（字符串，给人和日志看）：
+//     cid:<hex>                         content_id（文件 SHA-256，最可靠；扫描暂不计算，预留）
+//     src:<source_id>:<remote_id>       在线曲目（下载来的），跨端最稳
+//     fp:<album_artist>|<album>|<title>|<round(sec)>   指纹兜底
+//   track hint（JSON 对象，随同步 payload 走）：字段拆开的
+//     {contentId, sourceId, remoteId, title, artist, album, albumArtist, durationMs}
+//   接收方直接按字段做三级匹配，不用把全库每一行的 ref 拼出来比字符串。
+//
+// 三级匹配（resolveTrack）：content_id → source_id + remote_id → 指纹
+// （album_artist + album + title + 时长 ±2s）。都不中返回 nullopt，由调用方
+// 决定是记成「不可用条目」还是挂起等下次（sync/apply.h）。
+
+// 本机曲目 [trackId] 的 track_ref；曲目不存在（或已打墓碑）返回 nullopt。
+std::optional<std::string> trackRefOf(Database& db, std::string_view trackId);
+
+// 本机曲目 [trackId] 的 hint 对象；曲目不存在（或已打墓碑）返回 nullopt。
+std::optional<Json> trackHintOf(Database& db, std::string_view trackId);
+
+// 接收方：按 [hint] 在本机库里找回自己的 track id。hint 不是对象、或三级都
+// 不中，返回 nullopt。
+std::optional<std::string> resolveTrack(Database& db, const Json& hint);
+
+} // namespace yinxia::db
