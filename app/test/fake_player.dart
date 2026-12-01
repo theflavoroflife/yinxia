@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/playback/player_providers.dart';
+import 'package:yinxia/features/library/providers.dart'
+    show folderWatcherProvider;
 import 'package:yinxia/playback/player_service.dart';
 
 import 'playback/fake_audio_backend.dart';
@@ -36,6 +38,9 @@ class FakePlayer {
         playerServiceProvider.overrideWith((ref) => service),
         // load() 是文件 IO：测试实例连文件都没有（save 是空操作）。
         appConfigProvider.overrideWithValue(AppConfig.forTesting()),
+        // 壳会 watch 监视文件夹的 provider（§13.1）：真表会去 watch 真目录、
+        // 留下 pending timer；用例里一律不建。
+        folderWatcherProvider.overrideWithValue(null),
       ];
 
   /// 同上，但把 forTesting 的 AppConfig 换成调用方给的（要真文件落盘的
@@ -43,6 +48,7 @@ class FakePlayer {
   List<Override> overridesWith(AppConfig config) => [
         playerServiceProvider.overrideWith((ref) => service),
         appConfigProvider.overrideWithValue(config),
+        folderWatcherProvider.overrideWithValue(null),
       ];
 }
 

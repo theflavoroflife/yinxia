@@ -24,6 +24,7 @@
 //     mediaButton   name(String)      媒体键 / 浮窗按钮：play/pause/stop/
 //                                     next/previous（别的按钮原生直接丢）
 //     mediaSeek     positionMs(int)   浮窗进度条拖动（Win11 才有进度条）
+//     audioDeviceChanged {}            默认音频输出设备变了（拔耳机等，FR-5.6；仅 Windows）
 //   托盘左键单击、第二个实例启动都由原生直接唤回窗口，不经 Dart。
 //
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
@@ -190,6 +191,12 @@ class DesktopHost {
   /// 系统媒体浮窗请求跳到的位置（毫秒）。
   Stream<int> get mediaSeeks => _mediaSeeks.stream;
 
+  final _audioDeviceChanges = StreamController<void>.broadcast();
+
+  /// 默认音频输出设备变了（FR-5.6：拔耳机 / 插耳机 / 用户切换）。Windows
+  /// 的 MMDevice 通知（runner/audio_devices.cpp）；Android 不发这个。
+  Stream<void> get audioDeviceChanges => _audioDeviceChanges.stream;
+
   Future<Object?> _onCall(MethodCall call) async {
     final args = call.arguments;
     switch (call.method) {
@@ -200,6 +207,8 @@ class DesktopHost {
         if (button != null) _mediaButtons.add(button);
       case 'mediaSeek' when args is int:
         _mediaSeeks.add(args);
+      case 'audioDeviceChanged':
+        _audioDeviceChanges.add(null);
     }
     return null;
   }

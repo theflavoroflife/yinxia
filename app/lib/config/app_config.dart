@@ -114,6 +114,25 @@ class AppConfig {
 
   set playbackGapless(bool value) => _group('playback')['gapless'] = value;
 
+  /// 默认音频输出设备变了（拔耳机）时暂停（FR-5.6，仅 Windows 有通知）。
+  /// 缺省开——手机上的行为一样，桌面别反着来。
+  bool get playbackPauseOnUnplug {
+    final v = _group('playback')['pauseOnUnplug'];
+    return v is bool ? v : true;
+  }
+
+  set playbackPauseOnUnplug(bool value) =>
+      _group('playback')['pauseOnUnplug'] = value;
+
+  /// 淡入淡出（FR-5.7）：开头 600ms 淡入、结尾 1.5s 淡出，音量斜坡做（§6.3）。
+  /// 缺省关——大多数人要的是原样放。
+  bool get playbackFade {
+    final v = _group('playback')['fade'];
+    return v is bool ? v : false;
+  }
+
+  set playbackFade(bool value) => _group('playback')['fade'] = value;
+
   /// 均衡器开关。缺省关：默认声音就是录音师给的。
   bool get eqEnabled {
     final v = _group('playback')['eqEnabled'];
@@ -198,6 +217,19 @@ class AppConfig {
   }
 
   set scanOnStart(bool value) => _json['scanOnStart'] = value;
+
+  /// 监视音乐文件夹，文件变了自动增量扫（design.md §13.1）。null = 没设过，
+  /// 按平台缺省：桌面开、移动端关（电池 / SAF 路径不一定能 watch）。
+  bool? get watchFolders {
+    final v = _json['watchFolders'];
+    return v is bool ? v : null;
+  }
+
+  set watchFolders(bool? value) => _json['watchFolders'] = value;
+
+  /// 实际生效的值（平台缺省算进去）。
+  bool get watchFoldersEffective =>
+      watchFolders ?? !(Platform.isAndroid || Platform.isIOS);
 
   // —— 下载（§8.2 download）。设置页（§7.2）不含下载条目：dir /
   // concurrency 没有控件，手编 config.json 于下次启动生效；qualityTier

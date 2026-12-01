@@ -549,6 +549,8 @@ commit（单写线程）
 
 **性能目标**：1 万首 / 200 GB，SSD 首次 < 90s；二次启动仅 stat，< 3s。
 
+> **落地注 · 监视文件夹（2026-12-01，§13.1 原定 v1.1）**：`features/library/folder_watcher.dart` 对每个库根 `Directory.watch(recursive: true)`（Windows 是 ReadDirectoryChangesW，不轮询），事件 2s 防抖后 `library.scan.start(rootIds: [那个根])`；扫描进行中再来事件就记脏、`scan.done` 后补一次（核心只允许一个扫描；按 mtime/size 增量，重扫很便宜）。根的增删靠对账：启动、每 30s、每次补扫后比一次 `library.roots()`，新加的订、没了的退；目录不存在（U 盘没插）的跳过下次再试。`folderWatcherProvider` 非 autoDispose，壳和设置页的开关都 watch 它；config `watchFolders` 为 null 时按平台缺省（桌面开、移动端关），设置页「音乐目录」卡「监视音乐文件夹」切完 invalidate（旧表停、新表起，不用重启）。**壳级 widget 用例要 `folderWatcherProvider.overrideWithValue(null)`**（`fakePlayerOverrides()` 已带），不然真表去 watch 真目录、留下 pending timer。用例 `test/features/library/folder_watcher_test.dart`（真核心 + 真文件系统 + 真 watch，纯 test() 跑真时间）。
+
 ### 6.2 元数据与封面
 
 - TagLib 覆盖 ID3v1/v2、Vorbis Comment、MP4、APE、WAV INFO。
@@ -579,7 +581,9 @@ Idle ──play(track)──> Loading ──ready──> Playing ──pause─�
 - 倍速（FR-5.3，P1）：`setRate(0.5..2.0)`，档位 0.5 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0；变速不变调（mpv 的 `speed` + 缺省开的 scaletempo2）；是播放器级属性，换曲沿用、跨会话保留（config `playbackRate`）。入口：全屏播放页标题栏、桌面宽屏播放栏音量条右侧（`PlayerRateButton`，原速灰字、变速高亮）。MediaSession 的 `PlaybackState` 速度跟着给真实倍速（`media` 通道多带一个 `rate` 键），否则 Android 通知栏进度按 1× 外推、和声音对不上；Windows SMTC 不读这个键。
 - 后台：`audio_service` 暴露 MediaSession（Android 通知栏、iOS 锁屏）。Windows 的 SMTC + 键盘媒体键已自写落地（不经 audio_service），见 §7.7。
 - **无缝播放 / 均衡器（FR-5.7 / FR-5.8，P2 提前做，2026-12-01）**：都走 mpv 属性——media_kit 的 `Player.platform as NativePlayer` 有 `setProperty`（`NativePlayer` 从 `package:media_kit` 直接导出）。`AudioBackend` 加了 `setGapless(bool)` / `setEqualizer(List<double>? gains)`（默认实现给假后端：当成功）和 `equalizerSupported` 流；`PlayerService` 透传；`player_providers` 构造时按 config 打一遍。
-  - 无缝：`gapless-audio=yes`（mpv 缺省 `weak` 只对同格式无缝）；关 = 回 `weak`。config `playback.gapless`，缺省开。**淡入淡出没做**——mpv 没有 crossfade，要做得叠两个播放器自己混音，先听无缝够不够。
+  - 无缝：`gapless-audio=yes`（mpv 缺省 `weak` 只对同格式无缝）；关 = 回 `weak`。config `playback.gapless`，缺省开。
+  - **淡入淡出（2026-12-01 补）**：`PlayerService` 的**音量斜坡**——开头 [kFadeInMs]=600ms 淡入、结尾 [kFadeOutMs]=1500ms 淡出，33ms 一跳，只动后端音量（`_volume² × _ramp`），用户音量不变；曲子比「淡入 + 淡出 + 1s」还短就不淡出。不能用 mpv 的 `afade`：它和均衡器一样靠 libavfilter，随包的 libmpv 没有。恢复播放重新淡入、暂停停在当前倍率、seek 进淡出区由进度事件把表再起来。config `playback.fade`，缺省关；设置页「播放」卡开关。真·交叉淡化（两首叠着放）没做——要两个播放器。用例 `test/playback/player_service_test.dart`「淡入淡出」组 4 条（真时间）。
+  - **拔耳机暂停（FR-5.6，2026-12-01，Windows）**：`windows/runner/audio_devices.cpp` 用 MMDevice 的 `IMMNotificationClient`（WRL `RuntimeClass<ClassicCom, FtmBase, IMMNotificationClient>`，纯 ASCII）盯默认输出设备，变了就 `PostMessage(WM_APP+4)`；`DesktopHost::HandleMessage` 转成通道事件 `audioDeviceChanged`（`desktop_host.dart` 的 `audioDeviceChanges` 流）；`MediaControlsController.start()` 订阅：播放中 → `player.pause()`（新加的只暂停不恢复），没在播不动。config `playback.pauseOnUnplug` 缺省开，设置页「播放」卡「拔耳机时暂停」只在 Windows 出。系统按 role（console / multimedia）各报一次，一次拔插可能来两条——pause 幂等，无所谓。用例 `test/platform/media_controls_test.dart` 2 条（`FakeDesktopHost.unplugAudio()`）。Android 那一半早就在 `MediaBridge.kt`（BECOMING_NOISY）。
   - 均衡器：`af=lavfi=[equalizer=f=<Hz>:t=q:w=1:g=<dB>,…]`，7 段（`kEqBands` = 60 / 150 / 400 / 1k / 2.4k / 6k / 16k，±12 dB），关 = `af=''`。config `playback.eqEnabled`（缺省关）/ `eqGains`。设置页「播放」卡：开关 + 8 个预设（`kEqPresets`）+ 7 个竖滑块，改完立刻打后端 + 落盘。**坑**：随包的 `media_kit_libs_*_audio` 版 libmpv **没带 libavfilter**（`app/tool/mpv_probe.dart` 探针实测：`'aresample' filter not present` → `Disabling filter lavfi`），所以均衡器现在设了也不出声——mpv 不向调用方报错，只在出声那一刻记一条 error 日志，后端盯 `Player.stream.log` 里的 `Disabling filter lavfi` 发 `equalizerSupported=false`，设置卡显示「这个版本的解码库没带均衡器滤镜」。要让它真能用，得换 `media_kit_libs_*_video`（体积大一截，NFR-2 要重算），**这是个待拍板的产品决定**。
   - 用例：`test/ui/settings_page_test.dart` 播放卡一条（开关 / 预设经假后端验打到 + config 落盘）、`app_config_test` 缺省与回读。
 - 错误：解码失败 → SnackBar「无法播放 <标题>（格式不支持），可右键转换为 MP3」→ 自动下一首。
@@ -1138,6 +1142,7 @@ Android:
 > `volume`/`playMode`/`lastSession`（M3，PlayerService 启动恢复）；
 > `playbackRate`（P1 倍速，0.5–2.0，越界/坏值回 1.0；倍速按钮写，provider 构造时接上）；
 > `scanOnStart`（main：有根目录就开扫，缺省开）；
+> `watchFolders`（§8.2 表外的键，null = 按平台缺省：桌面开、移动端关；`folderWatcherProvider` 读，§6.1 落地注「监视」）；`playback.gapless`（缺省开）/ `playback.fade`（缺省关）/ `playback.pauseOnUnplug`（缺省开）/ `playback.autoSync` 不存在——自动同步的键是 `sync.autoSync`（§6.7 补遗）——这四个都是 `player_providers.dart` / `MediaControlsController` 构造时接上，设置页「播放」卡写；
 > `download.dir`/`download.concurrency`（main：交给 `download.configure`，
 > 没配就分别走平台默认 / 核心默认——手编 config.json 下次启动生效）；
 > `download.qualityTier`（设置页「音质档位」写，发现页下载按钮读）；
@@ -1522,7 +1527,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | requirements.md §11.9 | 扩展标签范围 | v1 只索引标题/艺术家/专辑/专辑艺术家/音轨号/碟号/年份/风格；其余标签原样读出随 `track` 对象透传，不建索引、不可搜索 |
 | design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；Windows 媒体键与 SMTC 也已在 M7 落地（§7.7）；Android 通知栏/锁屏随 M8 走 audio_service |
 | design.md §12 未决 4 | 歌词 | M7 做本地 `.lrc` 解析 + 滚动高亮；不做在线歌词抓取 |
-| design.md §12 未决 5 | 监视文件夹自动更新 | 不做 v1；v1 只在启动时和手动触发时增量扫描 |
+| design.md §12 未决 5 | 监视文件夹自动更新 | ~~不做 v1~~ **已做（2026-12-01）**：`features/library/folder_watcher.dart`，见 §6.1 落地注「监视」段 |
 | design.md §12 未决 6 | 浅色主题 | 不做 v1；`theme.qss`/色彩 token 已按双主题预留，v1.1 再补浅色值 |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。

@@ -60,6 +60,7 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   // 无缝播放 / 均衡器（FR-5.7 / FR-5.8）：mpv 缺省 gapless=weak，所以关着也
   // 要显式设一次；均衡器关着就不碰 af 属性。
   unawaited(service.setGapless(config.playbackGapless));
+  unawaited(service.setFade(config.playbackFade));
   if (config.eqEnabled) {
     unawaited(service.setEqualizer(config.eqGains));
   }

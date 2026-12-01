@@ -116,7 +116,10 @@ DesktopHost::DesktopHost(flutter::BinaryMessenger* messenger, HWND window)
           messenger, kChannelName,
           &flutter::StandardMethodCodec::GetInstance())),
       taskbar_created_(::RegisterWindowMessageW(L"TaskbarCreated")),
-      media_(window) {
+      media_(window),
+      audio_devices_(window) {
+  // Headphone-unplug watch (FR-5.6). Failure just means no notifications.
+  audio_devices_.Start();
   icon_ = static_cast<HICON>(::LoadImageW(
       ::GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
       ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON),
@@ -173,6 +176,13 @@ std::optional<LRESULT> DesktopHost::HandleMessage(HWND hwnd, UINT message,
     channel_->InvokeMethod("mediaSeek",
                            std::make_unique<flutter::EncodableValue>(
                                static_cast<int64_t>(lparam)));
+    return 0;
+  }
+  if (message == AudioDeviceWatcher::kDeviceChangedMessage) {
+    // Default render device changed (unplug / plug / user switch). Dart
+    // decides whether to pause; no payload needed.
+    channel_->InvokeMethod("audioDeviceChanged",
+                           std::make_unique<flutter::EncodableValue>());
     return 0;
   }
   if (message == ActivateMessage()) {

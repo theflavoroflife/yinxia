@@ -14,6 +14,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -23,6 +24,10 @@ import 'playback_queue.dart';
 /// 倍速范围（FR-5.3：0.5×–2×）。
 const kMinRate = 0.5;
 const kMaxRate = 2.0;
+
+/// 淡入淡出（FR-5.7）的时长：开头 [kFadeInMs] 淡入、结尾 [kFadeOutMs] 淡出。
+const kFadeInMs = 600;
+const kFadeOutMs = 1500;
 
 /// §6.3 的状态机。
 enum PlayerStatus {
@@ -104,6 +109,19 @@ class PlayerService extends ChangeNotifier {
   double _rate = 1.0;
   double get rate => _rate;
 
+  /// 淡入淡出（FR-5.7）。用音量斜坡做——mpv 的 afade 滤镜和均衡器一样靠
+  /// libavfilter，随包的 libmpv 没有；真·交叉淡化（两首叠着放）要两个播放器，
+  /// 不在 v1。斜坡只动后端音量，[volume]（用户设的）不变。
+  bool _fade = false;
+  bool get fade => _fade;
+
+  /// 当前后端音量相对用户音量的倍率（0..1）。
+  double _ramp = 1.0;
+  Timer? _rampTimer;
+
+  /// 本曲（或这次恢复）开始出声的时刻；null = 还没开始，不出淡入。
+  int? _fadeStartedAt;
+
   /// 每次打开的令牌：open 是 await 链，用户在 loading 期间连点下一首时，
   /// 慢的那条链回来必须能认出自己已过期（TrackQueryController 的同款思路）。
   int _openToken = 0;
@@ -167,6 +185,12 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
+  /// 只暂停不恢复（拔耳机、系统媒体控制这类「该停了」的场合）：没在播就
+  /// 什么都不做——和 toggle 的区别就在这儿。
+  Future<void> pause() async {
+    if (_status == PlayerStatus.playing) await _backend.pause();
+  }
+
   /// 手动 ⏭：单曲循环也拦不住（§6.3 模式语义）。
   Future<void> next() {
     _userAction();
@@ -201,7 +225,73 @@ class PlayerService extends ChangeNotifier {
   Future<void> setVolume(double value) async {
     _volume = value < 0 ? 0 : (value > 1 ? 1 : value);
     notifyListeners();
-    await _backend.setVolume(_volume * _volume);
+    await _applyVolume();
+  }
+
+  /// 用户音量 × 斜率，v² 映射在后端音量上（§6.3）。
+  Future<void> _applyVolume() => _backend.setVolume(_volume * _volume * _ramp);
+
+  /// 淡入淡出开关（FR-5.7）。关掉立刻恢复满音量；开着且正在播就从现在起淡入。
+  Future<void> setFade(bool value) async {
+    if (_fade == value) return;
+    _fade = value;
+    if (!_fade) {
+      _stopRamp();
+      _ramp = 1.0;
+      await _applyVolume();
+    } else if (_status == PlayerStatus.playing) {
+      _beginFadeIn();
+      _startRamp();
+    }
+  }
+
+  void _beginFadeIn() {
+    _fadeStartedAt = DateTime.now().millisecondsSinceEpoch;
+    _ramp = 0.0;
+    // 立刻压到 0：_rampTick 看到倍率没变（都是 0）不会再推一次后端。
+    unawaited(_applyVolume());
+  }
+
+  void _startRamp() {
+    _rampTimer ??=
+        Timer.periodic(const Duration(milliseconds: 33), (_) => _rampTick());
+    _rampTick();
+  }
+
+  void _stopRamp() {
+    _rampTimer?.cancel();
+    _rampTimer = null;
+  }
+
+  /// 每 33ms 算一次倍率：淡入看开始出声后过了多久，淡出看离结尾还剩多少
+  /// （进度事件 ~100ms 一条，所以淡出是分段的，15 级左右，够平滑）。
+  /// 两个都取最小。曲子太短（不够淡入 + 淡出）就不淡出，免得整首都在斜坡上。
+  void _rampTick() {
+    if (!_fade || _status != PlayerStatus.playing) {
+      _stopRamp();
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final startedAt = _fadeStartedAt;
+    var factor = startedAt == null
+        ? 1.0
+        : ((now - startedAt) / kFadeInMs).clamp(0.0, 1.0);
+    var fadingOut = false;
+    if (_durationMs > kFadeInMs + kFadeOutMs + 1000 && _positionMs > 0) {
+      final remaining = _durationMs - _positionMs;
+      if (remaining < kFadeOutMs) {
+        fadingOut = true;
+        factor = math.min(factor, (remaining / kFadeOutMs).clamp(0.0, 1.0));
+      }
+    }
+    if ((factor - _ramp).abs() >= 0.01) {
+      _ramp = factor;
+      unawaited(_applyVolume());
+    }
+    if (factor >= 1.0 && !fadingOut) {
+      // 淡入完了：停表，进淡出区时进度事件会再把表起来。
+      _stopRamp();
+    }
   }
 
   /// 倍速，夹到 [kMinRate]–[kMaxRate]（FR-5.3）。
@@ -248,6 +338,7 @@ class PlayerService extends ChangeNotifier {
   void dispose() {
     // 退出时立即写（§6.3）：断点和 lastSession 都落。
     unawaited(_saveNow());
+    _stopRamp();
     unawaited(_backend.dispose());
     unawaited(_notices.close());
     super.dispose();
@@ -388,12 +479,19 @@ class PlayerService extends ChangeNotifier {
     if (playing) {
       if (_status != PlayerStatus.playing) {
         _status = PlayerStatus.playing;
+        // 刚开始（或恢复）出声：淡入从头起。
+        if (_fade) {
+          _beginFadeIn();
+          _startRamp();
+        }
         notifyListeners();
       }
       _maybeRecordPlay();
     } else if (_status == PlayerStatus.playing) {
-      // libmpv 的 pause。手动 pause 也走这里，状态归一。
+      // libmpv 的 pause。手动 pause 也走这里，状态归一。斜坡停在当前值，
+      // 恢复时重新淡入。
       _status = PlayerStatus.paused;
+      _stopRamp();
       unawaited(_saveNow());
       notifyListeners();
     }
@@ -425,6 +523,14 @@ class PlayerService extends ChangeNotifier {
   void _onPosition(int ms) {
     _positionMs = ms;
     notifyListeners();
+    // 快进到淡出区（或淡入完之后自然播到）：把斜坡表再起来。
+    if (_fade &&
+        _status == PlayerStatus.playing &&
+        _rampTimer == null &&
+        _durationMs > kFadeInMs + kFadeOutMs + 1000 &&
+        _durationMs - ms < kFadeOutMs + 300) {
+      _startRamp();
+    }
     // 每 5s 落一次库（§6.3）。回绕（ms 比上次小）说明换了新曲：重置
     // 基准再判。只在播放中写——暂停后的尾巴事件不值得落库。
     if (_status != PlayerStatus.playing) return;

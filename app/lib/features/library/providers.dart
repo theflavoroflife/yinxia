@@ -13,7 +13,9 @@ import '../../../core/ffi/core_client.dart';
 import '../../../core/models/json.dart';
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
+import '../../../config/providers.dart' show appConfigProvider;
 import 'data/library_repository.dart';
+import 'folder_watcher.dart';
 
 /// 由 main 启动时 override 注入；测试里 override 成真核心（临时目录）
 /// 或者一个会抛错的替身（「核心没起来」的用例）。直接读它等于拿到
@@ -33,13 +35,15 @@ final libraryChangedProvider = StreamProvider.autoDispose<String>((ref) {
 });
 
 /// 根目录列表。扫描结束（library.changed）会自动重查。
-final libraryRootsProvider = FutureProvider.autoDispose<List<LibraryRoot>>((ref) async {
+final libraryRootsProvider =
+    FutureProvider.autoDispose<List<LibraryRoot>>((ref) async {
   ref.watch(libraryChangedProvider);
   return ref.watch(libraryRepositoryProvider).roots();
 });
 
 /// 全库统计，同上自动刷新。
-final libraryStatsProvider = FutureProvider.autoDispose<LibraryStats>((ref) async {
+final libraryStatsProvider =
+    FutureProvider.autoDispose<LibraryStats>((ref) async {
   ref.watch(libraryChangedProvider);
   return ref.watch(libraryRepositoryProvider).stats();
 });
@@ -153,7 +157,9 @@ class AlbumKey {
 
   @override
   bool operator ==(Object other) =>
-      other is AlbumKey && other.album == album && other.albumArtist == albumArtist;
+      other is AlbumKey &&
+      other.album == album &&
+      other.albumArtist == albumArtist;
 
   @override
   int get hashCode => Object.hash(album, albumArtist);
@@ -205,7 +211,8 @@ final foldersProvider =
 class TrackQueryState {
   const TrackQueryState({
     this.filter = const TrackFilter(),
-    this.sort = const TrackSort(field: TrackSortField.addedAt, descending: true),
+    this.sort =
+        const TrackSort(field: TrackSortField.addedAt, descending: true),
     this.items = const <Track>[],
     this.total = 0,
     this.loading = false,
@@ -259,7 +266,8 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
     final s = (search == null || search.trim().isEmpty) ? null : search.trim();
     if (s == state.filter.search) return;
     await _load(
-      state.copyWith(filter: TrackFilter(rootId: state.filter.rootId, search: s)),
+      state.copyWith(
+          filter: TrackFilter(rootId: state.filter.rootId, search: s)),
       append: false,
     );
   }
@@ -315,12 +323,24 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
 /// 歌曲列表。autoDispose + keepAlive 由页面挂载决定；重建时用
 /// refresh() 重新查（library.changed 事件会让 roots/stats 失效，但
 /// 歌曲列表自己监听的是这个 provider 的重建）。
-final trackQueryProvider = StateNotifierProvider.autoDispose<TrackQueryController, TrackQueryState>(
+final trackQueryProvider =
+    StateNotifierProvider.autoDispose<TrackQueryController, TrackQueryState>(
   (ref) {
-    final controller = TrackQueryController(ref.watch(libraryRepositoryProvider));
+    final controller =
+        TrackQueryController(ref.watch(libraryRepositoryProvider));
     // library.changed → 曲库内容变了：整页重查。
     ref.listen(libraryChangedProvider, (_, __) => controller.refresh());
     controller.refresh();
     return controller;
   },
 );
+
+/// 监视文件夹（design.md §13.1）：config 关着 = null。设置页改开关后 invalidate，
+/// 旧的 dispose 时停表，新的起来时重新对 roots。
+final folderWatcherProvider = Provider<FolderWatcher?>((ref) {
+  if (!ref.watch(appConfigProvider).watchFoldersEffective) return null;
+  final watcher = FolderWatcher(ref.watch(libraryRepositoryProvider));
+  ref.onDispose(watcher.stop);
+  unawaited(watcher.start());
+  return watcher;
+});

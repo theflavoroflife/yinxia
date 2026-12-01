@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 581 条（含 `server/tests` 12 条）、Dart `flutter test` 415 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 581 条（含 `server/tests` 12 条）、Dart `flutter test` 424 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -54,10 +54,10 @@
 
 1. ~~**标签编辑写回文件**（FR-1.9）~~ **已做（2026-12-01）**：`library.tracks.updateTags` + `ui/library/tag_edit_dialog.dart`（歌曲行 ⋯「编辑标签…」、专辑详情页「编辑专辑信息…」）。规则见 design.md §6.2 落地注：先拷副本改再替换、写失败整批不落库、手机上只改库、只发改过的字段。
 2. ~~**浅色主题**~~ **已做（2026-12-01）**：`YxPalette` ThemeExtension + `YxColors.of(context)`，设置页「外观」深 / 浅 / 跟随系统（config `theme`，缺省深色）。页面里别再写 `YxColors.xxx` 静态色。
-3. ~~**无缝播放 / 淡入淡出**（FR-5.7）~~ **无缝已做（2026-12-01）**：`gapless-audio=yes`，设置页「播放」卡开关（config `playback.gapless`，缺省开）。**淡入淡出没做**（mpv 没有 crossfade，要叠两个播放器；先听无缝够不够）。
+3. ~~**无缝播放 / 淡入淡出**（FR-5.7）~~ **都做了（2026-12-01）**：无缝 `gapless-audio=yes`（config `playback.gapless`，缺省开）；淡入淡出是 `PlayerService` 的音量斜坡（开头 600ms / 结尾 1.5s，config `playback.fade`，缺省关；随包 libmpv 没有 lavfi 的 afade，所以不能走滤镜）。真·交叉淡化（两首叠着放）没做。
 4. ~~**均衡器**（FR-5.8）~~ **代码已做（2026-12-01），但当前构建里不出声**：`af=lavfi=[equalizer…]`、7 段、预设、设置卡都齐了；随包的 `media_kit_libs_*_audio` 版 libmpv **没有 libavfilter**（`app/tool/mpv_probe.dart` 实测），设置卡会显示「没带均衡器滤镜」。**换 `_video` flavor 也试过，一样没有**（libmpv 14.8 → 28.4 MB，还是 aresample 缺席；已回退）。要真能用只能自己带一份完整 ffmpeg 的 libmpv（Windows 可拿社区构建替换插件下载的那份，Android 得 NDK 自编）——独立的工程决定，没拍板前别动。
 5. ~~**备份 / 恢复**（FR-6.5）~~ **已做（2026-12-01）**：核心 `core/src/backup/`（导出 / 合并，和同步共用身份与 LWW，导入的东西会继续同步出去）、FFI `backup.export / import`、Dart `features/backup/`、设置页「备份与恢复」卡。规则见 design.md §6.9。
-6. 监视文件夹自动更新（v1.1）；Windows 端「耳机拔出暂停」。
+6. ~~监视文件夹自动更新；Windows 端「耳机拔出暂停」~~ **都做了（2026-12-01）**：`features/library/folder_watcher.dart`（`Directory.watch` 递归 + 2s 防抖 → 增量扫那个根；config `watchFolders` 桌面缺省开 / 移动端缺省关，设置页「音乐目录」卡开关）；拔耳机暂停走 `windows/runner/audio_devices.cpp`（MMDevice `IMMNotificationClient` → WM_APP+4 → 通道 `audioDeviceChanged` → `MediaControlsController` 调 `player.pause()`，config `playback.pauseOnUnplug` 缺省开）。规则见 design.md §6.1 / §7.7 落地注。**PC 清单到此清空。**
 
 ### 4. 工程债（不面向用户）
 

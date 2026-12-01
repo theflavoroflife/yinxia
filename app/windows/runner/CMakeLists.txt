@@ -7,6 +7,7 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "audio_devices.cpp"
   "desktop_host.cpp"
   "flutter_window.cpp"
   "main.cpp"
@@ -39,6 +40,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # media_session.cpp (system media controls): WinRT activation, the
 # IStream -> IRandomAccessStream bridge, and SHCreateMemStream.
 target_link_libraries(${BINARY_NAME} PRIVATE "runtimeobject.lib" "shcore.lib" "shlwapi.lib")
+# audio_devices.cpp (headphone unplug): CoCreateInstance(MMDeviceEnumerator).
+target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

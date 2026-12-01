@@ -17,6 +17,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include "audio_devices.h"
 #include "media_session.h"
 
 #include <memory>
@@ -72,6 +73,8 @@ class DesktopHost {
   std::vector<MenuItem> menu_;
   UINT taskbar_created_ = 0;
   MediaSession media_;
+  // Default audio output device changes (headphones unplugged, FR-5.6).
+  AudioDeviceWatcher audio_devices_;
 };
 
 #endif  // RUNNER_DESKTOP_HOST_H_

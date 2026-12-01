@@ -45,6 +45,8 @@ void main() {
     expect(config.syncAutoSync, isTrue);
     expect(config.syncAutoSyncMinutes, 15);
     expect(config.syncCarryPlaylists, isEmpty);
+    expect(config.playbackFade, isFalse);
+    expect(config.playbackPauseOnUnplug, isTrue);
     expect(config.theme, AppThemeMode.dark);
     expect(config.playbackGapless, isTrue);
     expect(config.eqEnabled, isFalse);
@@ -86,6 +88,8 @@ void main() {
     config.syncAutoSync = false;
     config.syncAutoSyncMinutes = 60;
     config.syncCarryPlaylists = ['p1', 'p2'];
+    config.playbackFade = true;
+    config.playbackPauseOnUnplug = false;
     expect(config.toggleCarryPlaylist('p2'), isFalse);
     config.theme = AppThemeMode.light;
     config.playbackGapless = false;
@@ -114,6 +118,8 @@ void main() {
     expect(reloaded.syncAutoSync, isFalse);
     expect(reloaded.syncAutoSyncMinutes, 60);
     expect(reloaded.syncCarryPlaylists, ['p1']);
+    expect(reloaded.playbackFade, isTrue);
+    expect(reloaded.playbackPauseOnUnplug, isFalse);
     expect(reloaded.theme, AppThemeMode.light);
     expect(reloaded.playbackGapless, isFalse);
     expect(reloaded.eqEnabled, isTrue);

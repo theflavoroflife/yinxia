@@ -21,7 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import '../config/providers.dart';
 import '../core/models/track.dart';
 import '../features/library/providers.dart'
-    show coreClientProvider, libraryRepositoryProvider;
+    show coreClientProvider, libraryRepositoryProvider, folderWatcherProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/providers.dart' show syncSchedulerProvider;
@@ -127,6 +127,9 @@ class _AppShellState extends ConsumerState<AppShell> {
       player: ref.read(playerServiceProvider),
       coverPath: (track) =>
           ref.read(libraryRepositoryProvider).coverPath(track.id, px: 320),
+      // FR-5.6：拔耳机暂停，设置页「播放」卡可关。
+      pauseOnDeviceChange: () =>
+          ref.read(appConfigProvider).playbackPauseOnUnplug,
     );
     unawaited(_media.start());
     // 托盘提示 / 系统媒体浮窗跟着换曲走（nowPlaying 只在 currentId 变时
@@ -245,6 +248,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 定时同步（§6.7 补遗）要活到 App 退出：非 autoDispose 的 provider 读一次
     // 就常驻，壳是天然的宿主。配对了才建得出来，没配对是 null。
     ref.watch(syncSchedulerProvider);
+    // 监视文件夹（§13.1）同理：非 autoDispose，壳读一次活到退出。
+    ref.watch(folderWatcherProvider);
     // §7.1 底部播放栏：桌面放在内容列末端（rail 全高）；窄屏见下面
     // bottomNavigationBar。
     final body = Column(

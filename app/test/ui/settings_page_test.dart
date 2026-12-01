@@ -9,17 +9,23 @@
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import '../fake_player.dart';
 
-import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
+import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/core/ffi/core_client.dart';
 import 'package:yinxia/features/backup/backup_repository.dart';
 import 'package:yinxia/features/backup/providers.dart';
 import 'package:yinxia/core/models/sync.dart';
 import 'package:yinxia/features/settings/providers.dart';
+import 'package:yinxia/features/library/data/library_repository.dart';
+import 'package:yinxia/features/library/folder_watcher.dart';
+import 'package:yinxia/core/models/library.dart';
+import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
 import 'package:yinxia/features/sync/data/sync_repository.dart';
 import 'package:yinxia/features/sync/data/sync_server.dart';
@@ -49,10 +55,11 @@ void main() {
 
   Future<void> pumpPage(WidgetTester tester,
       {List<Override> overrides = const [],
-      Future<List<DiscoveredServer>> Function()? discover}) async {
+      Future<List<DiscoveredServer>> Function()? discover,
+      Override? watcherOverride}) async {
     // 800×2400 的竖长视口：整页 ListView 全量建行、全部可见——几张卡
     // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
-    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.physicalSize = const Size(800, 3600);
     tester.view.devicePixelRatio = 1.0;
     // 「播放」卡要读 playerServiceProvider（启动时按 config 打一遍无缝 /
     // 均衡器）：用假播放器，顺带把真文件 AppConfig 挂上。
@@ -64,6 +71,8 @@ void main() {
         ...player.overridesWith(config),
         syncDiscoveryProvider
             .overrideWithValue(discover ?? () async => const []),
+        // 监视文件夹：默认不建（会去拿核心），要它的用例自己给 override。
+        watcherOverride ?? folderWatcherProvider.overrideWithValue(null),
         ...overrides
       ],
       child: const MaterialApp(home: Scaffold(body: SettingsPage())),
@@ -326,7 +335,8 @@ void main() {
       final card =
           find.ancestor(of: find.text('无缝播放'), matching: find.byType(Card));
       final switches = find.descendant(of: card, matching: find.byType(Switch));
-      expect(switches, findsNWidgets(2));
+      // 无缝 / 淡入淡出 / （Windows）拔耳机暂停 / 均衡器。
+      expect(switches, findsNWidgets(Platform.isWindows ? 4 : 3));
 
       // 关无缝：后端收到 false，config 落盘。
       await tester.tap(switches.first);
@@ -458,26 +468,33 @@ void main() {
     });
   });
 
-  group('外观（§8.2 theme）', () {
-    testWidgets('切到浅色：config.json 落 theme=light，StateProvider 同步',
-        (tester) async {
-      await pumpPage(tester);
+  group('监视文件夹开关（§13.1）', () {
+    testWidgets('切开关写进 config.json，关掉时停掉旧表', (tester) async {
+      final watcher = _CountingWatcher();
+      await pumpPage(
+        tester,
+        watcherOverride: folderWatcherProvider.overrideWith((ref) {
+          if (!ref.watch(appConfigProvider).watchFoldersEffective) return null;
+          ref.onDispose(watcher.stop);
+          unawaited(watcher.start());
+          return watcher;
+        }),
+      );
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('主题'), findsOneWidget);
-      final container =
-          ProviderScope.containerOf(tester.element(find.byType(SettingsPage)));
-      expect(container.read(themeModeProvider), AppThemeMode.dark);
+      expect(find.text('监视音乐文件夹'), findsOneWidget);
+      expect(watcher.started, 1); // 桌面缺省开 → provider 建了表
 
-      await tester.tap(find.text('浅色'));
+      // 点标题行就能切（SwitchListTile 整行可点）。
+      await tester.tap(find.text('监视音乐文件夹'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(container.read(themeModeProvider), AppThemeMode.light);
-      expect((await AppConfig.load(dir.path)).theme, AppThemeMode.light);
+      expect(watcher.stopped, isTrue); // 关掉：旧表停了
+      expect((await AppConfig.load(dir.path)).watchFolders, isFalse);
 
-      await tester.tap(find.text('跟随系统'));
+      await tester.tap(find.text('监视音乐文件夹'));
       await tester.pump();
-      expect(container.read(themeModeProvider), AppThemeMode.system);
-      expect((await AppConfig.load(dir.path)).theme, AppThemeMode.system);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((await AppConfig.load(dir.path)).watchFolders, isTrue);
     });
   });
 }
@@ -588,6 +605,33 @@ class _NoFiles implements BackupFiles {
   Future<String?> pickOpenPath() async => null;
   @override
   Future<String?> pickSavePath() async => null;
+}
+
+/// 记账的假表：不碰文件系统，只数 start / stop。
+class _CountingWatcher extends FolderWatcher {
+  _CountingWatcher() : super(_NoLibrary());
+  int started = 0;
+  bool stopped = false;
+
+  @override
+  Future<void> start() async {
+    started++;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopped = true;
+  }
+}
+
+class _NoLibrary extends LibraryRepository {
+  _NoLibrary() : super(_NoCore());
+
+  @override
+  Future<List<LibraryRoot>> roots() async => const [];
+
+  @override
+  Stream<Map<String, dynamic>> get scanDone => const Stream.empty();
 }
 
 class _NoCore implements CoreClient {

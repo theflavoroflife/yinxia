@@ -31,6 +31,14 @@ class FakeDesktopHost extends DesktopHost {
   @override
   Stream<int> get mediaSeeks => _seeks.stream;
 
+  final _devices = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get audioDeviceChanges => _devices.stream;
+
+  /// 模拟拔耳机（默认输出设备变了）。
+  void unplugAudio() => _devices.add(null);
+
   /// 模拟按了媒体键 / 系统媒体浮窗上的按钮。
   void press(MediaButton button) => _buttons.add(button);
 

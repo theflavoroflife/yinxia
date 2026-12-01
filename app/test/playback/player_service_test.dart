@@ -340,4 +340,78 @@ void main() {
     await pumpEventQueue();
     expect(service.status, PlayerStatus.idle);
   });
+
+// ---- 淡入淡出（FR-5.7）：音量斜坡，用户音量不变 ----
+
+  group('淡入淡出', () {
+    test('缺省关：后端音量就是用户音量的 v²，没有斜坡', () async {
+      await service.setVolume(0.5); // provider 构造时就会接上用户音量
+      await startPlaying(['a']);
+      expect(backend.lastVolumeLinear, 0.25);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(backend.lastVolumeLinear, 0.25);
+    });
+
+    test('开着：开始出声时从 0 淡入，600ms 后到满；用户音量不动', () async {
+      await service.setFade(true);
+      await startPlaying(['a']);
+      expect(backend.lastVolumeLinear, 0.0);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final midway = backend.lastVolumeLinear!;
+      expect(midway, greaterThan(0.0));
+      expect(midway, lessThan(1.0));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(backend.lastVolumeLinear!, greaterThan(0.98));
+      // 斜坡只动后端：service.volume 还是用户设的。
+      expect(service.volume, 1.0);
+
+      // 播放中关掉：立刻回满音量。
+      await service.setFade(false);
+      expect(backend.lastVolumeLinear, 1.0);
+    });
+
+    test('快进到结尾 1.5s 内：按剩余时间淡出到 0', () async {
+      await service.setFade(true);
+      await startPlaying(['a']);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      backend.tick(200000 - 750);
+      await pumpEventQueue();
+      expect(backend.lastVolumeLinear, closeTo(0.5, 0.06));
+      backend.tick(200000 - 150);
+      await pumpEventQueue();
+      // 斜坡表 33ms 一跳，等它跑一拍。
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(backend.lastVolumeLinear!, lessThan(0.15));
+      // 暂停：斜坡停在当前值，不再变。
+      backend.setPlaying(false);
+      await pumpEventQueue();
+      final held = backend.lastVolumeLinear;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(backend.lastVolumeLinear, held);
+      // 恢复：从 0 重新淡入（位置还在淡出区，所以不会回到满）。
+      backend.setPlaying(true);
+      await pumpEventQueue();
+      expect(backend.lastVolumeLinear, 0.0);
+    });
+
+    test('太短的曲子不淡出（不然整首都在斜坡上）', () async {
+      final short = FakeAudioBackend(trackDurationMs: 3000);
+      final s = PlayerService(
+        backend: short,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_, __) async {},
+        resolvePath: (id) async => '/music/$id.mp3',
+      );
+      await s.setFade(true);
+      await s.playQueue(['a']);
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(short.lastVolumeLinear!, greaterThan(0.98));
+      short.tick(2999);
+      await pumpEventQueue();
+    expect(short.lastVolumeLinear!, greaterThan(0.98));
+      s.dispose();
+    });
+  });
 }

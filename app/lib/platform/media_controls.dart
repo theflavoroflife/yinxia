@@ -28,6 +28,7 @@ class MediaControlsController {
     required this.host,
     required this.player,
     required this.coverPath,
+    this.pauseOnDeviceChange,
   });
 
   final DesktopHost host;
@@ -37,7 +38,13 @@ class MediaControlsController {
   /// LibraryRepository.coverPath，320 档。
   final Future<String?> Function(Track track) coverPath;
 
+  /// 默认输出设备变了时要不要暂停（FR-5.6）。null / 返回 true = 暂停；
+  /// 设置页「拔耳机时暂停」关着时壳传一个返回 false 的。只在播放中生效——
+  /// 没在播时插拔耳机不该把播放状态弄乱。
+  final bool Function()? pauseOnDeviceChange;
+
   StreamSubscription<MediaButton>? _buttonSub;
+  StreamSubscription<void>? _deviceSub;
   StreamSubscription<int>? _seekSub;
   bool _started = false;
 
@@ -61,6 +68,12 @@ class MediaControlsController {
     _started = true;
     _buttonSub = host.mediaButtons.listen(_onButton);
     _seekSub = host.mediaSeeks.listen(_onSeek);
+    // FR-5.6：默认输出设备变了（拔耳机）就暂停。没在播时插拔不动状态。
+    _deviceSub = host.audioDeviceChanges.listen((_) {
+      if (player.status != PlayerStatus.playing) return;
+      if (pauseOnDeviceChange != null && !pauseOnDeviceChange!()) return;
+      unawaited(player.pause());
+    });
     player.addListener(_onPlayer);
     await _push(force: true);
   }
@@ -91,6 +104,7 @@ class MediaControlsController {
     player.removeListener(_onPlayer);
     await _buttonSub?.cancel();
     await _seekSub?.cancel();
+    await _deviceSub?.cancel();
     _buttonSub = null;
     _seekSub = null;
     if (!closed) {
@@ -108,8 +122,7 @@ class MediaControlsController {
       PlayerStatus.paused || PlayerStatus.error => MediaStatus.paused,
       // 空队列的 idle = 什么都没有（刚启动、试听停了），撤下会话把媒体键
       // 还给别的应用；sequential 播完停在队尾还能 ▶ 从头来，留着。
-      PlayerStatus.idle =>
-        hasQueue ? MediaStatus.stopped : MediaStatus.closed,
+      PlayerStatus.idle => hasQueue ? MediaStatus.stopped : MediaStatus.closed,
     };
     if (status == MediaStatus.closed) return MediaState.closed;
     final track = _track;
@@ -144,8 +157,8 @@ class MediaControlsController {
       final sameButPosition = next.withPosition(0) == last.withPosition(0);
       if (sameButPosition) {
         final drift = (next.positionMs - last.positionMs).abs();
-        final due = next.status == MediaStatus.playing &&
-            drift >= timelineRefreshMs;
+        final due =
+            next.status == MediaStatus.playing && drift >= timelineRefreshMs;
         if (!timeline && !due) return;
       }
     }
@@ -174,9 +187,8 @@ class MediaControlsController {
   void _onSeek(int positionMs) {
     final duration = player.durationMs;
     if (duration <= 0) return;
-    final clamped = positionMs < 0
-        ? 0
-        : (positionMs > duration ? duration : positionMs);
+    final clamped =
+        positionMs < 0 ? 0 : (positionMs > duration ? duration : positionMs);
     unawaited(player.seek(clamped));
   }
 }

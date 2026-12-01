@@ -13,7 +13,8 @@ import 'package:yinxia/playback/player_service.dart';
 import '../fake_desktop_host.dart';
 import '../playback/fake_audio_backend.dart';
 
-Track _track(String id, String title, {String artist = '', String album = ''}) =>
+Track _track(String id, String title,
+        {String artist = '', String album = ''}) =>
     Track(
       id: id,
       rootId: 'r',
@@ -329,5 +330,44 @@ void main() {
     await media.setNowPlaying(_track('a', 'A'));
     await media.dispose();
     expect(unsupported.calls, isEmpty);
+  });
+
+  // FR-5.6：默认输出设备变了（拔耳机）→ 播放中暂停；没在播不动；开关关着不动。
+  test('拔耳机：播放中暂停，暂停时不受影响', () async {
+    final media = build();
+    await media.start();
+    await player.playQueue(['a']);
+    expect(player.status, PlayerStatus.playing);
+
+    host.unplugAudio();
+    await pumpEventQueue();
+    expect(player.status, PlayerStatus.paused);
+
+    // 已经暂停：再插拔一次也不恢复。
+    host.unplugAudio();
+    await pumpEventQueue();
+    expect(player.status, PlayerStatus.paused);
+    await media.dispose();
+  });
+
+  test('拔耳机暂停可以在设置里关掉', () async {
+    var enabled = false;
+    final media = MediaControlsController(
+      host: host,
+      player: player,
+      coverPath: (_) async => null,
+      pauseOnDeviceChange: () => enabled,
+    );
+    await media.start();
+    await player.playQueue(['a']);
+    host.unplugAudio();
+    await pumpEventQueue();
+    expect(player.status, PlayerStatus.playing); // 关着：不暂停
+
+    enabled = true;
+    host.unplugAudio();
+    await pumpEventQueue();
+    expect(player.status, PlayerStatus.paused);
+    await media.dispose();
   });
 }

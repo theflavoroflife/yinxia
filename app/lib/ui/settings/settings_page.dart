@@ -79,6 +79,8 @@ class SettingsPage extends ConsumerWidget {
               ),
               const Divider(height: 1),
               const _ScanOnStartTile(),
+              const Divider(height: 1),
+              const _WatchFoldersTile(),
             ],
           ),
         ),
@@ -173,6 +175,37 @@ class _ScanOnStartTileState extends ConsumerState<_ScanOnStartTile> {
       },
       title: const Text('启动时自动扫描'),
       subtitle: const Text('追平 App 关着期间外部动过的文件（按修改时间增量）'),
+    );
+  }
+}
+
+/// 监视文件夹（design.md §13.1，`watchFolders`）：文件增删改后等 2 秒自动
+/// 增量扫那个根。桌面缺省开、移动端缺省关；改完 invalidate provider，旧表
+/// 停、新表起，不用重启。
+class _WatchFoldersTile extends ConsumerStatefulWidget {
+  const _WatchFoldersTile();
+
+  @override
+  ConsumerState<_WatchFoldersTile> createState() => _WatchFoldersTileState();
+}
+
+class _WatchFoldersTileState extends ConsumerState<_WatchFoldersTile> {
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    // 壳已经 watch 着它；这里再 watch 一次：设置页单独 pump 时（用例）它也要起来，
+    // invalidate 之后也要能重算。
+    ref.watch(folderWatcherProvider);
+    return SwitchListTile(
+      value: config.watchFoldersEffective,
+      onChanged: (v) async {
+        config.watchFolders = v;
+        await config.save();
+        ref.invalidate(folderWatcherProvider);
+        if (mounted) setState(() {});
+      },
+      title: const Text('监视音乐文件夹'),
+      subtitle: const Text('文件增删改后自动增量扫描（等 2 秒防抖）'),
     );
   }
 }
@@ -1115,6 +1148,7 @@ class _PlaybackCardState extends ConsumerState<_PlaybackCard> {
     final config = _config;
     final service = ref.read(playerServiceProvider);
     unawaited(service.setGapless(config.playbackGapless));
+    unawaited(service.setFade(config.playbackFade));
     unawaited(service.setEqualizer(config.eqEnabled ? config.eqGains : null));
     await config.save();
   }
@@ -1141,6 +1175,31 @@ class _PlaybackCardState extends ConsumerState<_PlaybackCard> {
                 await _apply();
               },
             ),
+            // 淡入淡出（FR-5.7）：音量斜坡，不是两首叠着放的交叉淡化。
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('淡入淡出'),
+              subtitle: Text('开头淡入、结尾淡出（各 0.6 秒 / 1.5 秒）', style: secondary),
+              value: config.playbackFade,
+              onChanged: (v) async {
+                config.playbackFade = v;
+                setState(() {});
+                await _apply();
+              },
+            ),
+            // FR-5.6：只有 Windows 发「默认输出设备变了」的通知，别的平台整行不出。
+            if (Platform.isWindows)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('拔耳机时暂停'),
+                subtitle: Text('默认音频输出设备断开或切换时暂停播放', style: secondary),
+                value: config.playbackPauseOnUnplug,
+                onChanged: (v) async {
+                  config.playbackPauseOnUnplug = v;
+                  setState(() {});
+                  await config.save();
+                },
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('均衡器'),
