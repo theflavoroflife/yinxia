@@ -48,7 +48,7 @@
 - ~~**L2 音频文件同步**（requirements §8.4）~~ **已做（2026-12-01）**：歌单详情页「随身携带」开关 → `features/sync/l2_sync.dart` 按三级身份把歌单里的占位项对到服务器曲库 → 缺的入下载队列（`kind=l2`，带 Authorization）→ 落盘入库 → 挂起项自动解析。每轮 L1 同步后跟着规划；`download.wifiOnly` 开着时计费网络不入队。**没做**：本地配额淘汰、让服务器转码后再传（§8.4 说默认关）、按 content_id 的去重传输（身份三级里 `cid:` 仍是预留，实际靠 source+remote 和指纹）。规则见 design.md §6.7「L2 落地注」。
 - **共享模式**（音乐放 NAS，客户端走 SMB/WebDAV 读）：Windows 上 SMB 直接是 UNC 路径，核心已支持（§14.8）；缺的是 Android 端（§18.8）和 WebDAV。
 - **iOS**：requirements.md §9.1 的签名决策（免费证书每周重签 vs 付费）要用户先拍板，开工前问。
-- **更多曲源**（Musopen / Pixabay）：没有合规的官方 API，接之前先确认接口（§13.1）。
+- **更多曲源**（Musopen / Pixabay）：没有公开 API，接之前先找到可用接口（§13.1）。
 
 ### 3. PC 端 P2 清单（2026-12-01 和用户定下的顺序：标签编辑 → 浅色主题 → 无缝 + 均衡器 → 备份恢复）
 

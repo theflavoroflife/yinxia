@@ -39,8 +39,7 @@
 
 **非目标**
 
-- ~~付费流媒体音频抓取、加密容器解析、DRM 绕过~~——**2026-12-01 按用户要求撤销**（requirements D5），不再是项目的非目标，项目对曲源与歌词来源不设限。撤销的是约束不是现状：`.mflac` / `.mgg` / `.qmc*` / `.ncm` 扫描时仍然只计数、跳过（§6.1），转码判 `drm_protected`（§6.6 / `docs/transcode.md`），核心没有解析 / 解密能力，要支持得另起设计。
-- 在线曲库版权内容的分发、二次上传、公开分享。
+- ~~付费流媒体音频抓取、加密容器解析、DRM 绕过~~ / ~~在线曲库版权内容的分发、二次上传、公开分享~~——**2026-12-01 按用户要求撤销**（requirements D5、§10），不再是项目的非目标：项目对曲源与歌词来源不设限，文档里也不再保留版权 / 破解方面的约束。撤销的是约束不是现状：`.mflac` / `.mgg` / `.qmc*` / `.ncm` 扫描时仍然只计数、跳过（§6.1），转码判 `drm_protected`（§6.6 / `docs/transcode.md`），核心没有解析 / 解密能力，要支持得另起设计。
 - 账号体系、社交、评论。
 - 音频编辑、DAW 类功能。
 
@@ -609,7 +608,7 @@ abstract class MusicSource {
 - v1 只实现 `JamendoSource`：`/tracks`（关键词、tag、limit/offset）、`/albums`、`/artists`。
 - 强制：每次请求带 `client_id` 与自定义 UA；客户端限速 **≤1 req/s**、并发 ≤2；错误重试 1 次，指数退避。
 - 搜索结果内存缓存 2 分钟；同一关键词 24h 内不重复请求。
-- 展示必须包含：标题、艺术家、时长、封面、**许可协议**、源站链接。
+- 展示包含：标题、艺术家、时长、封面、**许可协议**、源站链接。
 - 试听：直接流式给 media_kit（不落盘）；可选 30s 预览。
 - 失败降级：网络错误显示「曲源暂不可用」并保留本地库功能；配额/429 显示「今日额度用尽」。
 
@@ -1522,7 +1521,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 | 来源 | 问题 | 默认做法 |
 |---|---|---|
-| requirements.md §11.6 | 曲源优先级 | v1 只接 Jamendo；**P1 已接 Internet Archive**（2026-11-30，缺省顺序 Jamendo > IA，设置页可调、可关，§6.4）；Musopen / Pixabay 仍待定（Musopen 无公开 API，Pixabay 音乐无官方 API——接之前先确认有合规的接口） |
+| requirements.md §11.6 | 曲源优先级 | v1 只接 Jamendo；**P1 已接 Internet Archive**（2026-11-30，缺省顺序 Jamendo > IA，设置页可调、可关，§6.4）；Musopen / Pixabay 仍待定（Musopen 无公开 API，Pixabay 音乐无官方 API——接之前先找到可用接口） |
 | requirements.md §11.8 / design.md §7.3 | NAS 是否独立下载 | v1 不做；下载只发生在客户端，NAS 只共享已下载的库 |
 | requirements.md §11.9 | 扩展标签范围 | v1 只索引标题/艺术家/专辑/专辑艺术家/音轨号/碟号/年份/风格；其余标签原样读出随 `track` 对象透传，不建索引、不可搜索 |
 | design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；Windows 媒体键与 SMTC 也已在 M7 落地（§7.7）；Android 通知栏/锁屏随 M8 走 audio_service |
@@ -1552,7 +1551,7 @@ GET https://api.jamendo.com/v3.0/tracks/
 
 **落地到 `SourceTrack`**：`sourceId="jamendo"`、`remoteId=id`、`license=license_ccurl`、`pageUrl=shareurl`、`downloadUrl` 仅在 `audiodownload_allowed=true` 时填充，否则下载按钮置灰并提示「该曲目不提供下载，仅可试听」。
 
-**限速与合规**（对应 requirements.md FR-2.5）：客户端节流 ≤1 req/s、并发 ≤2；UA 固定为 `Yinxia/<app-version> (+<项目主页或联系方式>)`；搜索结果缓存 2 分钟、同关键词 24 小时内不重复请求；界面上每条结果必须展示 `license_ccurl` 对应的许可简称（如 "CC BY-NC-ND"）与指向 `shareurl` 的来源链接。
+**限速与合规**（对应 requirements.md FR-2.5）：客户端节流 ≤1 req/s、并发 ≤2；UA 固定为 `Yinxia/<app-version> (+<项目主页或联系方式>)`；搜索结果缓存 2 分钟、同关键词 24 小时内不重复请求；界面上每条结果展示 `license_ccurl` 对应的许可简称（如 "CC BY-NC-ND"）与指向 `shareurl` 的来源链接。
 
 > 落地（2026-11-29）：`JamendoSource` 见 `app/lib/features/discover/data/jamendo_source.dart`，字段映射按上表写死在 `_parseTrack` 里；两个缓存数的冲突怎么取舍、`headers.status` 非 success 怎么归类，见 §6.4 的落地说明。用假 HTTP 顶替后 45 条用例零真实流量。**真接 Jamendo 联调时**若字段名对不上（上表自认是"起点不是最终真源"），改 `_parseTrack` 和本表一起改。
 

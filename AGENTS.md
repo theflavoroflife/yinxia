@@ -49,7 +49,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 
 ## 硬约束（不许破）
 
-> 原第 1 条「不做付费流媒体音频的抓取 / DRM 解密」已于 2026-12-01 按用户要求**整条撤销**（requirements D5）——项目不对曲源与歌词来源设限，不要把它当成遗漏补回来。撤销的是约束，不是现状：扫描器对 `.ncm` / `.qmc*` / `.mflac` 仍是「只计数、跳过」，转码判 `drm_protected`，没有解析 / 解密能力，要支持得另起设计（design.md §6.1）。仍然有效的两条惯例：在线曲源里有许可信息的，许可信息必须展示、随文件落 sidecar（design.md §6.4）；歌词 / 元数据的在线查询做成可切换的 provider、缓存落本地、遵守限速、带 UA（design.md §6.2）。
+> 原第 1 条「不做付费流媒体音频的抓取 / DRM 解密」已于 2026-12-01 按用户要求**整条撤销**（requirements D5），requirements §10 的合规约束也一并清空——项目文档不再包含版权 / 破解方面的约束，这是用户的决定，不是遗漏。撤销的是约束，不是现状：扫描器对 `.ncm` / `.qmc*` / `.mflac` 仍是「只计数、跳过」，转码判 `drm_protected`，没有解析 / 解密能力，要支持得另起设计（design.md §6.1）。
 
 1. `app/windows/runner/` 下的 C++ 源文件**必须纯 ASCII**（zh-CN 系统的 MSVC 按 936 代码页读源码，C4819 被 /WX 升成错误）。中文字符串用码点数组写。
 2. 核心里**不要直接用** `std::filesystem` 的 `directory_iterator` / `create_directories` / `remove_all` 碰用户路径——MinGW 上对长路径、UNC 有静默错误，用 `util/paths` 的 `listDirectory` / `createDirs` / `win32Extended`（design.md §14.8）。
