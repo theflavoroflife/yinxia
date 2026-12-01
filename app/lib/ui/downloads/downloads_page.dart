@@ -379,14 +379,21 @@ class _TaskTile extends ConsumerWidget {
     // widget 字段不做 null 提升：取局部变量再判空。
     final progress = latest;
 
-    // 跑着的那行：已下 / 总大小 · 速度。总大小未知（DownloadTask.progress
-    // 的注释）时至少把已下字节数给出来，速度只在事件里有（bps）。
+    // 跑着的那行：已下 / 总大小 · 速度 · 剩余时间（FR-3.4）。总大小未知
+    // （DownloadTask.progress 的注释）时至少把已下字节数给出来，速度和剩余
+    // 时间只在事件里有（bps）——剩余 = 剩余字节 / 瞬时速度，前几秒会很跳，
+    // 所以 10 秒以内不显示。
+    final int? etaMs =
+        (task.bytesTotal != null && progress != null && progress.bps > 0)
+            ? ((task.bytesTotal! - task.bytesDone) * 1000 ~/ progress.bps)
+            : null;
     final String runningText = [
       if (task.bytesTotal != null)
         '${formatSize(task.bytesDone)} / ${formatSize(task.bytesTotal!)}'
       else if (progress != null)
         formatSize(progress.bytes),
       if (progress != null && progress.bps > 0) '${formatSize(progress.bps)}/s',
+      if (etaMs != null && etaMs >= 10000) '剩余 ${formatDuration(etaMs)}',
     ].join(' · ');
 
     final subtitle = switch (task.state) {

@@ -311,12 +311,26 @@ TEST_CASE("yinxiad: --tls serves HTTPS with a self-signed cert and reports its f
   yinxia::server::registerRoutes(svr, ctx, store, opts);
   int port = svr.bind_to_any_port("127.0.0.1");
   REQUIRE(port > 0);
-  std::thread thread([&] { svr.listen_after_bind(); });
+  // 服务器线程用 RAII 收：REQUIRE 中途挂了也要 stop + join，不然 std::thread
+  // 析构时 std::terminate，用例就成了 abort 而不是一条清楚的失败。
+  struct ServerGuard {
+    httplib::Server& svr;
+    std::thread thread;
+    ServerGuard(httplib::Server& s) : svr(s), thread([this] { svr.listen_after_bind(); }) {}
+    ~ServerGuard() {
+      svr.stop();
+      if (thread.joinable()) thread.join();
+    }
+  } guard(svr);
 
-  httplib::Client cli("https://127.0.0.1", port);
+  // 必须带 scheme：`Client(host, port)` 那个重载默认 http://，会拿明文去撞 TLS 端口
+  // （Linux CI 首跑就是这么挂的）。
+  httplib::Client cli("https://127.0.0.1:" + std::to_string(port));
   // 自签证书本来就过不了系统信任链；客户端靠指纹固定（Dart 侧做），这里只验连通。
   cli.enable_server_certificate_verification(false);
   auto res = cli.Get("/api/v1/health");
+  INFO("https GET error: " << (res ? std::string("status ") + std::to_string(res->status)
+                                   : httplib::to_string(res.error())));
   REQUIRE(res);
   CHECK(res->status == 200);
   auto j = Json::parse(res->body);
@@ -337,9 +351,6 @@ TEST_CASE("yinxiad: --tls serves HTTPS with a self-signed cert and reports its f
   auto pull = cli.Get("/api/v1/sync/pull?cursor=0", bearer(token));
   REQUIRE(pull);
   CHECK(pull->status == 200);
-
-  svr.stop();
-  thread.join();
 }
 #else
 TEST_CASE("yinxiad: built without TLS, --tls is refused", "[server][tls]") {
