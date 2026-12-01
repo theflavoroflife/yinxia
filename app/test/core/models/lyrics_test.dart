@@ -71,4 +71,112 @@ void main() {
       expect(activeLyricRange(lines, 5000), isNull);
     });
   });
+
+  group('译文 / 音译 / 逐字', () {
+    test('kind defaults to original and unknown values fall back to it', () {
+      final l = Lyrics.fromJson({
+        'source': 'sidecar',
+        'synced': true,
+        'lines': [
+          {'timeMs': 1000, 'text': 'Hello'},
+          {'timeMs': 1000, 'text': '你好', 'kind': 'translation'},
+          {'timeMs': 1000, 'text': 'Ni hao', 'kind': 'transliteration'},
+          {'timeMs': 2000, 'text': 'odd', 'kind': 'something-else'},
+        ],
+      });
+      expect(l.lines[0].kind, LyricKind.original);
+      expect(l.lines[0].isOriginal, isTrue);
+      expect(l.lines[1].kind, LyricKind.translation);
+      expect(l.lines[1].isOriginal, isFalse);
+      expect(l.lines[2].kind, LyricKind.transliteration);
+      expect(l.lines[3].kind, LyricKind.original);
+    });
+
+    test('word timings are optional', () {
+      final plain = LyricLine.fromJson({'timeMs': 1000, 'text': 'a'});
+      expect(plain.hasWords, isFalse);
+
+      final l = Lyrics.fromJson({
+        'source': 'online',
+        'synced': true,
+        'lines': [
+          {
+            'timeMs': 1000,
+            'text': 'Hello world',
+            'words': [
+              {'timeMs': 1000, 'text': 'Hello '},
+              {'timeMs': 1500.0, 'text': 'world'},
+            ],
+          },
+        ],
+        'provider': 'qq',
+        'providerName': 'QQ 音乐',
+      });
+      expect(l.isOnline, isTrue);
+      expect(l.provider, 'qq');
+      expect(l.providerName, 'QQ 音乐');
+      expect(l.lines.single.hasWords, isTrue);
+      expect(l.lines.single.words[1].timeMs, 1500);
+      expect(l.lines.single.words[1].text, 'world');
+      // 核心没给 kind / words 键时一样读得出来。
+      expect(Lyrics.none.provider, isNull);
+    });
+
+    test('a group of original + translation lights up together', () {
+      // 译文行的时间戳已经对齐到原文（核心做的），所以只要相等比较。
+      final lines = [
+        const LyricLine(timeMs: 1000, text: 'Hello'),
+        const LyricLine(timeMs: 1000, text: '你好', kind: LyricKind.translation),
+        const LyricLine(timeMs: 3000, text: 'World'),
+      ];
+      expect(activeLyricRange(lines, 2500), (start: 0, end: 2));
+      expect(activeLyricRange(lines, 3500), (start: 2, end: 3));
+    });
+  });
+
+  group('toLrcText', () {
+    test('writes timestamps with two decimals and truncates', () {
+      expect(lrcTimestamp(0), '[00:00.00]');
+      expect(lrcTimestamp(65432), '[01:05.43]');
+      expect(lrcTimestamp(59997), '[00:59.99]');
+      expect(lrcTimestamp(-5), '[00:00.00]');
+      expect(lrcTimestamp(6000000), '[100:00.00]');
+    });
+
+    test('round-trips plain, word-timed and translated lines', () {
+      const lyrics = Lyrics(source: 'online', synced: true, lines: [
+        LyricLine(timeMs: 1000, text: 'Hello world', words: [
+          LyricWord(timeMs: 1000, text: 'Hello '),
+          LyricWord(timeMs: 1500, text: 'world'),
+        ]),
+        LyricLine(timeMs: 1000, text: '你好世界', kind: LyricKind.translation),
+        LyricLine(timeMs: 3000, text: ''),
+      ]);
+      expect(
+        toLrcText(lyrics),
+        '[00:01.00]<00:01.00>Hello <00:01.50>world\n'
+        '[00:01.00]你好世界\n'
+        '[00:03.00]\n',
+      );
+    });
+
+    test('unsynced lyrics come out one line each without timestamps', () {
+      const lyrics = Lyrics(source: 'online', synced: false, lines: [
+        LyricLine(timeMs: null, text: 'first'),
+        LyricLine(timeMs: null, text: 'second'),
+      ]);
+      expect(toLrcText(lyrics), 'first\nsecond\n');
+    });
+  });
+
+  test('withProvider keeps everything else', () {
+    const base = Lyrics(source: 'online', synced: true, lines: [
+      LyricLine(timeMs: 1, text: 'x'),
+    ]);
+    final tagged = base.withProvider(id: 'lrclib', name: 'LRCLIB');
+    expect(tagged.source, 'online');
+    expect(tagged.lines, same(base.lines));
+    expect(tagged.provider, 'lrclib');
+    expect(tagged.providerName, 'LRCLIB');
+  });
 }

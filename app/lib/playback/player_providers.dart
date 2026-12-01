@@ -18,6 +18,9 @@ import '../config/providers.dart';
 import '../core/models/lyrics.dart';
 import '../core/models/track.dart';
 import '../features/library/data/library_repository.dart';
+import '../features/lyrics/lyric_match.dart' show LyricsQuery;
+import '../features/lyrics/providers.dart'
+    show lyricsOnlineProvider, lyricsServiceProvider;
 import '../features/library/providers.dart';
 import '../features/playback/providers.dart';
 import 'audio_backend.dart';
@@ -99,9 +102,28 @@ final queueTrackProvider =
 
 /// 播放页的歌词（§6.2）。按 trackId 缓存在 provider 里：播放页开着时
 /// 进度 tick 不会重查，关页（autoDispose）再开才重新读文件。
+///
+/// 本地优先：同名 .lrc / 内嵌歌词带时间轴就用它。本地没有、或只有不带
+/// 时间轴的纯文本，而且在线歌词开着（§6.2「在线歌词」），再拿歌名 / 歌手
+/// 去网上找；网上也没有就还是本地那一份（可能是空）。在线这条路上的任何
+/// 失败都退回本地——锦上添花的功能不该让播放页报错。
 final lyricsProvider =
-    FutureProvider.autoDispose.family<Lyrics, String>((ref, trackId) {
-  return ref.watch(libraryRepositoryProvider).lyrics(trackId);
+    FutureProvider.autoDispose.family<Lyrics, String>((ref, trackId) async {
+  // ref 只在第一个 await 之前用：autoDispose 的 provider 可能在等 IO 的
+  // 时候已经被放掉了，那之后再碰 ref 是错的。
+  final repo = ref.watch(libraryRepositoryProvider);
+  final service = ref.watch(lyricsOnlineProvider)
+      ? ref.watch(lyricsServiceProvider.future)
+      : null;
+  final local = await repo.lyrics(trackId);
+  if (local.synced || service == null) return local;
+  try {
+    final track = await repo.getTrack(trackId);
+    final online = await (await service).lookup(LyricsQuery.of(track));
+    return online ?? local;
+  } on Object {
+    return local;
+  }
 });
 
 /// 列表页点行播放的共用入口（§6.3 队列规则：整个视图顺序入队，从

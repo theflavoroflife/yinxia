@@ -42,6 +42,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       // 试听不走队列，currentId 是 null 但播放器并不闲着。
       isPreview:
           service.currentId == null && service.status != PlayerStatus.idle,
+      // 逐字高亮在两次进度更新之间按墙钟往前推，要知道在不在播、多快。
+      playing: service.status == PlayerStatus.playing,
+      rate: service.rate,
     );
 
     final Widget body;

@@ -1,0 +1,142 @@
+// LRCLIB 的歌词接口（design.md §6.2「在线歌词」，契约见 §13.6）。
+//
+// LRCLIB（lrclib.net）是开放社区维护的歌词库：公开 JSON 接口、不用登录，
+// 欧美 / 独立音乐覆盖面好，一部分曲目带逐字时间（增强型 LRC）和英译。
+// 中文流行歌很少——所以它排在 QQ 音乐后面兜底，而不是反过来。
+//
+// 两条路，先精确后模糊：
+//   1. `/api/get`：艺人、曲名要一字不差（不分大小写），时长 ±2 秒。先带专辑
+//      名问一次（更准），404 再不带专辑问一次；
+//   2. `/api/search`：模糊搜索，结果过一遍 lyric_match 的打分。
+// 只给纯文本（没有时间轴）的条目也收——_service 那头会拿它垫底，前面的源
+// 要是给出了带时间轴的就用前面的。
+library;
+
+import 'dart:convert';
+
+import '../discover/data/source_http.dart';
+import 'lyric_match.dart';
+import 'online_lyrics.dart';
+
+class LrclibSource implements OnlineLyricsProvider {
+  LrclibSource({required SourceHttpClient http, required String appVersion})
+      : _http = http,
+        _userAgent = 'Yinxia/$appVersion';
+
+  static const base = 'https://lrclib.net';
+
+  final SourceHttpClient _http;
+  final String _userAgent;
+
+  @override
+  String get id => 'lrclib';
+
+  @override
+  String get name => 'LRCLIB';
+
+  Map<String, String> get _headers => {'User-Agent': _userAgent};
+
+  @override
+  Future<OnlineLyrics?> lookup(LyricsQuery query) async {
+    // 1) 精确。
+    if (query.durationMs > 0) {
+      final params = <String, String>{
+        'artist_name': query.artist,
+        'track_name': query.title,
+        'duration': (query.durationMs / 1000).round().toString(),
+      };
+      if (query.album.isNotEmpty) {
+        final withAlbum =
+            await _get({...params, 'album_name': query.album}, query);
+        if (withAlbum != null) return withAlbum;
+      }
+      final plain = await _get(params, query);
+      if (plain != null) return plain;
+    }
+
+    // 2) 模糊。
+    final search = await _http.get(
+      Uri.parse('$base/api/search').replace(queryParameters: {
+        if (query.artist.isNotEmpty) 'artist_name': query.artist,
+        'track_name': query.title,
+      }),
+      headers: _headers,
+    );
+    if (search.status != 200) return null;
+    List<dynamic> items;
+    try {
+      items = jsonArray(jsonDecode(search.body)) ?? const [];
+    } on FormatException {
+      return null;
+    }
+    final usable = [
+      for (final item in items)
+        if (_hasLyrics(item)) item,
+    ];
+    // 带时间轴的优先；都只有纯文本时才拿纯文本的。
+    final synced = [
+      for (final item in usable)
+        if (jsonString(jsonObject(item)?['syncedLyrics']).trim().isNotEmpty)
+          item,
+    ];
+    final best = bestCandidate<dynamic>(synced, query, _describe) ??
+        bestCandidate<dynamic>(usable, query, _describe);
+    if (best == null) return null;
+    final map = jsonObject(best);
+    if (map == null) return null;
+    return OnlineLyrics(
+      provider: id,
+      providerName: name,
+      text: _firstNonBlank(map['syncedLyrics'], map['plainLyrics']),
+      translation: jsonString(map['translatedLyrics']).trim(),
+    );
+  }
+
+  /// `/api/get`：200 是一个对象，404 是没找到。接口按它的规矩匹配（曲名艺人
+  /// 一字不差 + 时长 ±2 秒），回来还要再过一遍打分——带专辑那次是靠专辑名
+  /// 兜底的，不带的话同名不同人的歌可能撞上来。
+  Future<OnlineLyrics?> _get(
+      Map<String, String> params, LyricsQuery query) async {
+    final response = await _http.get(
+      Uri.parse('$base/api/get').replace(queryParameters: params),
+      headers: _headers,
+    );
+    if (response.status != 200) return null;
+    try {
+      final item = jsonObject(jsonDecode(response.body));
+      if (item == null || !_hasLyrics(item)) return null;
+      if (matchScore(query, _describe(item)) == null) return null;
+      return OnlineLyrics(
+        provider: id,
+        providerName: name,
+        text: _firstNonBlank(item['syncedLyrics'], item['plainLyrics']),
+        translation: jsonString(item['translatedLyrics']).trim(),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static bool _hasLyrics(dynamic item) {
+    final map = jsonObject(item);
+    return _firstNonBlank(map?['syncedLyrics'], map?['plainLyrics']).isNotEmpty;
+  }
+
+  /// 增强型 LRC 放在 syncedLyrics 里（`<mm:ss.xx>` 内联）；没有就退纯文本。
+  static String _firstNonBlank(Object? a, Object? b) {
+    final sa = jsonString(a).trim();
+    return sa.isNotEmpty ? sa : jsonString(b).trim();
+  }
+
+  /// 一条结果 → 候选。`duration` 是秒（浮点）。
+  static LyricsCandidate _describe(dynamic item) {
+    final map = jsonObject(item);
+    final artists = jsonString(map?['artistName']);
+    return LyricsCandidate(
+      title: jsonString(map?['trackName']),
+      artists: artists.isEmpty ? const [] : [artists],
+      album: jsonString(map?['albumName']),
+      durationMs: secondsToMs(map?['duration']),
+    );
+  }
+}

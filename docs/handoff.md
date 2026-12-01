@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 581 条（含 `server/tests` 12 条）、Dart `flutter test` 424 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 591 条（含 `server/tests` 12 条）、Dart `flutter test` 506 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -20,6 +20,7 @@
 | 全库代码评审（换模型前写的代码） | ✅ 已修完 | §12.1 |
 | **P1 已做**：多曲源聚合 + Internet Archive（FR-2.4/2.7）、Walkman 导出预设（FR-3.13）、倍速 0.5×–2×（FR-5.3）、导出到系统可见目录（FR-3.8）、存储占用 + 按专辑删除（FR-3.6）、仅 Wi-Fi（FR-3.7）、耳机拔出 / 来电暂停（FR-5.6） | ✅ | §6.4、§6.6、§6.3、§7.2/§18.12、§18.7 |
 | **L1 同步第一版（2026-12-01）**：核心合并逻辑（`core/src/sync/`，LWW + 挂起队列 + 三级身份）、`yinxiad` 纯 HTTP 中枢（`server/`）、Dart 客户端 + 设置页「同步」卡 | ✅ 代码 + 单测；**没在两台真机上跑过** | §6.7 落地注、§14.9、§15.6、§17.5 |
+| **歌词增强 + 在线歌词（2026-12-01 晚）**：本地没有带时间轴的歌词时按顺序问 QQ 音乐 → LRCLIB（磁盘缓存、「重新搜索」、桌面端「保存到歌曲旁边」，设置页「歌词」卡）；译文 / 音译行小一号跟着原文一起点亮；带逐字时间的行按字上色 | ✅ 代码 + 单测；对真接口跑通过（`app/tool/lyrics_probe.dart`）；**界面没在真机上看过** | §6.2「歌词」「在线歌词」、§7.1 落地注、§13.6 |
 
 ## 待人工验收（代码已完成，需要用户在真机上看/听）
 
@@ -28,6 +29,7 @@
 3. **桌面导出**（FR-3.8）：下载页专辑组头「导出到…」→ 选目录 → 生成 `<目录>/<艺术家>/<专辑>/`，带 `.license.json`。
 4. **倍速**：播放栏 / 播放页标题栏选 1.5×，变速不变调，重启后保持。
 5. **同步（2026-12-01 新）**：一台机器跑 `yinxiad --data <dir> --port 8720 --pair`（或 `--music <dir>` 让它自己也有库），两台设备设置页「同步」填地址 + 配对码 → 配对 → 立即同步；验：A 收藏 / 建歌单 → B 同步后出现；B 取消收藏 → A 同步后消失；断网重连不丢不重。
+6. **在线歌词（2026-12-01 晚）**：放一首本地没有 `.lrc` 的歌、打开播放页 → 1–4 秒后出歌词，底部写「歌词来自 QQ 音乐」（英文歌多半来自 LRCLIB）；英文歌看译文行是不是小一号跟在原文下面；找一份带 `<mm:ss.xx>` 逐字标记的 `.lrc`（或 LRCLIB 上有的歌）看逐字上色是否顺滑、暂停时不乱跑；点「重新搜索」「保存到歌曲旁边」各试一次（保存后再进播放页应该不再有出处栏）；Android 上同样走一遍（手机上没有「保存到歌曲旁边」）。设置页「歌词」卡关掉在线后，没歌词的歌不再联网。
 
 ## 剩余工作（按建议顺序）
 
@@ -59,6 +61,16 @@
 5. ~~**备份 / 恢复**（FR-6.5）~~ **已做（2026-12-01）**：核心 `core/src/backup/`（导出 / 合并，和同步共用身份与 LWW，导入的东西会继续同步出去）、FFI `backup.export / import`、Dart `features/backup/`、设置页「备份与恢复」卡。规则见 design.md §6.9。
 6. ~~监视文件夹自动更新；Windows 端「耳机拔出暂停」~~ **都做了（2026-12-01）**：`features/library/folder_watcher.dart`（`Directory.watch` 递归 + 2s 防抖 → 增量扫那个根；config `watchFolders` 桌面缺省开 / 移动端缺省关，设置页「音乐目录」卡开关）；拔耳机暂停走 `windows/runner/audio_devices.cpp`（MMDevice `IMMNotificationClient` → WM_APP+4 → 通道 `audioDeviceChanged` → `MediaControlsController` 调 `player.pause()`，config `playback.pauseOnUnplug` 缺省开）。规则见 design.md §6.1 / §7.7 落地注。**PC 清单到此清空。**
 
+### 3b. 歌词的后续（2026-12-01 晚做完在线歌词之后）
+
+已经有的：本地 `.lrc` + 内嵌、在线（QQ 音乐 → LRCLIB）、译文 / 音译行、逐字上色、磁盘缓存 + 重新搜索 + 保存到歌曲旁边。按价值排还可以做的：
+
+1. **桌面浮动歌词窗**（桌面上另开一个置顶小窗滚歌词）：Flutter Windows runner 目前只有一个窗口 / 一个 Flutter view，得引 `desktop_multi_window` 之类的多窗口方案或在 runner 里自己建第二个窗口 + 第二个 engine；歌词数据从主窗口发过去。是独立的一块工程，没动。
+2. **网易云源**：试过它的搜索接口，不带 cookie 时返回不相干的结果，没接。要接得先找到能用的搜歌方式（`music.163.com/api/search/get/web` 对中文关键词不可靠）。
+3. **在线歌词的音译**：两家接口都不给罗马音 / 拼音，音译行目前只认得出本地 `.lrc` 里自带的。
+4. **LRCLIB 的逐字歌词**：条目说 `hasWordSync`，但 `syncedLyrics` 里不带内联的逐字标记；要是有办法拿到带标记的那份，逐字上色就已经能直接用。
+5. 手动指定 / 修改在线匹配（搜错了想换一条）：现在只有「重新搜索」，没有候选列表。
+
 ### 4. 工程债（不面向用户）
 
 - `CoreClient` 挪到辅助 isolate（架构级，§12.1「推迟」）。
@@ -76,6 +88,8 @@
 - `ffi::dispatch()` 自己会拿 `ctx.dbMutex()`（§4.5），**外面再套一层就死锁**（非递归锁，yinxiad 首跑卡了 10 分钟）；只有直接调 `sync::pullChanges` / `applyChanges` 的地方才要自己加锁。
 - 这台机器的 bash 里 `sed`/`perl` 一行式如果参数里带 `'../` 或 `"…/…"` 这种像路径的片段，会被 MSYS 路径转换吃掉，**静默不匹配**；`rtk` 钩子也会吃反斜杠。改文件优先用编辑器工具（Read/Edit），shell 只用行号定位的 `sed -i 'Nr file'`。
 - `git add -A` 之后想「只还原无关文件」时，注意 `git status --short` 里的路径是相对**当前目录**的（在 `app/` 下跑就是 `../core/...`），grep 模式写 `^core/` 会匹配不到、把核心改动一起 `git checkout` 掉（2026-12-01 踩过，重做了一遍）。
+- `dart format lib`（整个目录）会把一堆没碰过的文件也重排：只格式化改过的文件；真跑全目录了就先 `git status` 挑出无关的逐个 `git checkout --`。
+- 在 `tester.runAsync` 里点起来的异步流程（要碰真文件的按钮），它的续体排在**真事件循环**上：之后对话框上的按钮也得在 `runAsync` 里点，普通的 `tap` + `pumpAndSettle` 冲不走——按钮看着恢复了、其实还灰着（design.md §7.1 落地注）。
 
 ## 架构速览（接手先建立的心智模型）
 
@@ -98,7 +112,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 
 - app：`app.info`
 - library：`library.addRoot / removeRoot / roots / stats / scan.start / scan.cancel / scan.status / tracks.query / tracks.get / albums.query / artists.query / folders.query`
-- 封面/歌词：`cover.get`、`lyrics.get`
+- 封面/歌词：`cover.get`、`lyrics.get`、`lyrics.parse`（在线歌词取回的文本交给核心解析，§6.2「在线歌词」）
 - 收藏/歌单/历史/断点：`favorite.set / list`、`playlist.create / rename / delete / list / items / addItems / removeItems / moveItem`、`history.record / list / clear`、`playstate.get / set`
 - 下载：`download.configure / enqueue / list / pause / resume / cancel / remove / removeAlbum`
 - 转码：`transcode.start / cancel / list`
@@ -113,6 +127,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 | 播放行为、倍速、音量 | `playback/player_service.dart`、`playback/audio_backend.dart`、`ui/playback/player_bar.dart` |
 | 系统媒体控制 | `platform/media_controls.dart` + `windows/runner/media_session.cpp` / `MediaBridge.kt` |
 | 曲源 | `features/discover/data/*_source.dart`、契约 design.md §13.2/§13.5 |
+| 歌词 | 解析核心 `meta/lyrics.cpp`（§6.2「歌词」）；在线 `features/lyrics/*`、契约 design.md §13.6；显示 `ui/playback/lyrics_view.dart`（§7.1 落地注） |
 | 下载 | 核心 `download/*`；页面 `ui/downloads/downloads_page.dart`、`features/downloads/*` |
 | 扫描 / 标签 | 核心 `scan/*`、`meta/*`（GBK 修复 `meta/encoding_fix.cpp`） |
 | 转码 | 核心 `transcode/*`、CLI `cli/main.cpp`、对话框 `ui/transcode/transcode_dialog.dart` |
@@ -125,3 +140,4 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 - 用户希望**少问、直接往下做**，用一两句中文汇报进度；不要长时间等构建/CI，环境问题先放一放。
 - 用户主要用 Go / C++，不喜欢 Python（新工具脚本别用 Python）。
 - 提交、推送 origin main 已获授权；提交信息中文。
+- **项目文档不设版权 / 破解方面的约束**——用户 2026-12-01 明确要求全部去掉（requirements D5、§10 留了记录，AGENTS.md 硬约束原第 1 条已删）。这是用户的决定，不是遗漏，别补回去。代码现状另说：加密容器仍是只识别、跳过。

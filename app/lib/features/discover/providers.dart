@@ -61,6 +61,19 @@ final archiveHttpProvider = Provider<SourceHttpClient>((ref) {
   return ThrottledSourceHttpClient(ref.watch(_ioHttpProvider));
 });
 
+/// 在线歌词（design.md §6.2「在线歌词」）的 HTTP 出口，按歌词源 id 分
+/// （`'qq'` / `'lrclib'`），每家一道限速闸——同 Internet Archive 那条理由，
+/// 限速是对「这家服务器」的礼貌。
+///
+/// **由 main 启动时 override 注入**（和 coreClientProvider 同一个规矩，定义
+/// 在这儿只是因为它属于曲源 HTTP 这一族）：没注入时读它就抛，
+/// playback/player_providers.dart 的 lyricsProvider 接住、退回本地歌词——于是
+/// 用例里的在线歌词天然是断的，不会真发请求。要测在线歌词的用例按 id 把它
+/// override 成假 HTTP。
+final lyricsHttpProvider = Provider.family<SourceHttpClient, String>((ref, id) {
+  throw StateError('lyricsHttpProvider($id) 没有 override：main 应该在启动成功后注入。');
+});
+
 /// 发现页用的曲源：启用的曲源按优先级合成一个 [AggregateSource]
 /// （FR-2.4 / FR-2.7，config.json `sources.<id>.enabled` + `sources.order`）。
 /// Jamendo 开着但没配 clientId 时不参与。一个都没有时是空聚合——发现页
@@ -168,7 +181,9 @@ class DiscoverQueryState {
         query: query ?? this.query,
         tag: tag, // 不经 copyWith 修改：切 tag 走整状态重建（setTag）。
         items: items ?? this.items,
-        totalCount: identical(totalCount, _unset) ? this.totalCount : totalCount as int?,
+        totalCount: identical(totalCount, _unset)
+            ? this.totalCount
+            : totalCount as int?,
         lastPageHasMore: lastPageHasMore ?? this.lastPageHasMore,
         loading: loading ?? this.loading,
         error: error,
@@ -222,7 +237,10 @@ class DiscoverSearchController extends StateNotifier<DiscoverQueryState> {
         final items = await _source.browse(tag: next.tag);
         if (request != _request) return;
         state = next.copyWith(
-            items: items, totalCount: null, lastPageHasMore: false, loading: false,
+            items: items,
+            totalCount: null,
+            lastPageHasMore: false,
+            loading: false,
             failedSources: switch (_source) {
               AggregateSource s => s.lastBrowseFailures,
               _ => const <String>[],
@@ -249,7 +267,7 @@ class DiscoverSearchController extends StateNotifier<DiscoverQueryState> {
   }
 }
 
-final discoverQueryProvider =
-    StateNotifierProvider.autoDispose<DiscoverSearchController, DiscoverQueryState>(
+final discoverQueryProvider = StateNotifierProvider.autoDispose<
+    DiscoverSearchController, DiscoverQueryState>(
   (ref) => DiscoverSearchController(ref.watch(musicSourceProvider)),
 );

@@ -207,7 +207,8 @@ void yx_string_free(char* s);
 | `library.artists.query` | `{filter?,offset,limit}` | `{total,items:[Artist]}` | M2 |
 | `library.folders.query` | `{rootId}` | `{tree}` | M2 |
 | `cover.get` | `{trackId \| coverId, px?:160\|320\|0}` | `{path}`（没封面时 `path:null`） | M2 |
-| `lyrics.get` | `{trackId}` | `{source:"sidecar"\|"embedded"\|null, synced, lines:[{timeMs\|null,text}]}`（没歌词时 `source:null`、`lines` 为空） | M7 |
+| `lyrics.get` | `{trackId}` | `{source:"sidecar"\|"embedded"\|null, synced, lines:[{timeMs\|null, text, kind?, words?:[{timeMs,text}]}]}`（没歌词时 `source:null`、`lines` 为空；`kind` 是 `translation` / `transliteration`，原文行不带；`words` 只有带逐字时间的行才有） | M7 |
+| `lyrics.parse` | `{text, translation?, transliteration?}` | `{synced, lines:[同上]}`。在线歌词取回的 LRC 文本交给核心解析——和 `lyrics.get` 同一个解析器；译文 / 音译是单独的整段文本时分开给，核心按时间戳合并。§4.2 表外，在线歌词落地时补的（§6.2「在线歌词」） | 2026-12-01 |
 | `playlist.list` | — | `{items:[Playlist]}` | M4 |
 | `playlist.create` | `{name}` | `{id}` | M4 |
 | `playlist.rename` | `{id,name}` | `{ok}` | M4 |
@@ -559,10 +560,22 @@ commit（单写线程）
 - 封面读取上限：超过 4000×4000 的图解码时缩到 1600 长边再存，避免内存暴涨。
 - ~~显式不做：写回标签（P2）~~、在线补全元数据（非目标）。**写回标签已落地（FR-1.9，2026-12-01，P2 提前做）**：FFI `library.tracks.updateTags {ids, title?/artist?/album?/albumArtist?/genre?/trackNo?/discNo?/year?, writeFile?}` → `{ok, items:[{id, fileWritten}]}`。只改给出的键；字符串空串 / 数字 `null` = 清掉（`meta::TagEdit` 的数字「删掉」是 0）；`title / trackNo / discNo` 只能配单个 id。`writeFile`（缺省 true）时：`scan::resolvePath` 拼绝对路径 → **先拷一个同扩展名的临时副本**（`xxx.yinxia-tmp.flac`，TagLib 按扩展名挑解析器；副本的只读属性要补回写权限）→ `meta::writeTags(overwriteExisting=true)` 改副本 → `Written` 才 `rename` 替换回去（TagLib 原地重写失败会留半个文件，用户的曲库不能赌）→ 把新 size / mtime 一并写进库（不然下次扫描白解析一遍）；`Failed` → `io_error`，**整批不落库**（事务回滚）；`Unchanged` / `Unsupported`（没 TagLib 的构建）文件不动、只改库、`fileWritten=false`。库那一侧 `db::updateTags` 只动给出的列 + rev+1 + change_log 快照（带改后的标签列），最后发 `library.changed`。
   - Dart：`LibraryRepository.updateTags(ids, fields, writeFile)`；对话框 `ui/library/tag_edit_dialog.dart`（歌曲行 ⋯「编辑标签…」单曲全字段；专辑详情页 AppBar「编辑专辑信息…」多首只有专辑级字段）。**只发和初始值不同的字段**——整专辑一起改时各首原本不同的艺术家 / 年份不会被动。手机上 `writeFile=false`（SAF 目录多半不可写，FR-1.9 的「移动端可能只写库」）。用例：`core/tests/test_ffi_tags.cpp`（5 条，含 Windows 只读文件整批回滚）、`test/features/tag_edit_repository_test.dart`（3 条）、`test/ui/tag_edit_dialog_test.dart`（4 条）。
-- **歌词**（M7，§13.1：本地优先）：同目录同名 `.lrc`（`a.flac` → `a.lrc`；大小写敏感的文件系统上再试 `.LRC`）优先，其次内嵌（TagLib PropertyMap 的 `LYRICS` / `UNSYNCEDLYRICS` / `LYRICS:<描述>`，即 ID3v2 USLT、Vorbis LYRICS、MP4 ©lyr、APE）。找到了却一行都解不出（空文件、只有标签）当作没有、看下一级。在线歌词获取不设限（requirements D5 已于 2026-12-01 撤销），做成可切换的 provider，**尚未实现**。
-  - `.lrc` 编码：BOM（UTF-8 / UTF-16LE / UTF-16BE）优先；无 BOM 时合法 UTF-8 原样用，否则按 GBK 宽松解（坏字节换 U+FFFD 继续，GB18030 四字节序列整体换一个 U+FFFD）——`meta::decodeTextBytes`。不认 Big5 / Shift-JIS。内嵌歌词走标签那套 `fixMojibake`。超过 1 MiB 的 `.lrc` 不读。
-  - 解析（`meta::parseLrc`，核心做、Dart 只收行表）：行首一个或多个 `[mm:ss]` / `[mm:ss.x~xxx]` / `[mm:ss:xx]`（分钟最多 3 位），多个时间戳展开成多行；`[offset:±ms]` 整体平移（正数提前，LRC 惯例，结果不小于 0）；其余 `[字母:…]` ID 标签丢掉；时间戳之后的方括号是正文（`[00:10.00][合唱]…`）；增强型逐字时间 `<mm:ss.xx>` 去掉。至少一行带时间戳就是同步歌词——按时间**稳定**排序（同一时刻的原文 + 译文保持文件先后），无时间戳的行丢掉；空正文保留（间奏）。一行时间戳都没有时整段当纯文本，去掉首尾空行。
+- **歌词**（M7，§13.1：本地优先）：同目录同名 `.lrc`（`a.flac` → `a.lrc`；大小写敏感的文件系统上再试 `.LRC`）优先，其次内嵌（TagLib PropertyMap 的 `LYRICS` / `UNSYNCEDLYRICS` / `LYRICS:<描述>`，即 ID3v2 USLT、Vorbis LYRICS、MP4 ©lyr、APE）。找到了却一行都解不出（空文件、只有标签）当作没有、看下一级。**本地没有带时间轴的歌词时去网上找**——在线歌词的落地注在下面（2026-12-01）。
+  - `.lrc` 编码：BOM（UTF-8 / UTF-16LE / UTF-16BE）优先；无 BOM 时合法 UTF-8 原样用，否则按 GBK 宽松解（坏字节换 U+FFFD 继续，GB18030 四字节序列整体换一个 U+FFFD）——`meta::decodeTextBytes`。不认 Big5 / Shift-JIS。内嵌歌词走标签那套 `fixMojibake`。超过 1 MiB 的 `.lrc` 不读（在线歌词交给 `lyrics.parse` 的文本也是这个上限）。
+  - 解析（`meta::parseLrc`，核心做、Dart 只收行表）：行首一个或多个 `[mm:ss]` / `[mm:ss.x~xxx]` / `[mm:ss:xx]`（分钟最多 3 位），多个时间戳展开成多行；`[offset:±ms]` 整体平移（正数提前，LRC 惯例，结果不小于 0）；其余 `[字母:…]` ID 标签丢掉；时间戳之后的方括号是正文（`[00:10.00][合唱]…`）。至少一行带时间戳就是同步歌词——按时间**稳定**排序（同一时刻的原文 + 译文保持文件先后），无时间戳的行丢掉；空正文保留（间奏）。一行时间戳都没有时整段当纯文本，去掉首尾空行。
+  - **逐字时间**（2026-12-01）：增强型 LRC 的 `<mm:ss.xx>` 不再丢掉，收进 `LyricLine::words`——第一个 `<` 之前的文字算第一个词、从行首时刻开始；每个词的文字连同它后面到下一个词之前的空白（只修整行的两头）；连着两个标记之间没文字时后者生效；同一句在后面的时刻再出现（一行多个时间戳）时逐字时间整体平移；只有标记没有文字的行不算逐字行。各词拼起来就是 `text`。
+  - **分组**（2026-12-01）：同一时刻的几行算一组——第一行是原文，其余按文字分：原文含中日韩文字（汉字 / 假名 / 谚文）而这一行只有拉丁字母 → 音译（罗马音 / 拼音），否则 → 译文。时间戳相差不超过 `kLyricGroupToleranceMs`（80ms，两边各自标注的译文常差零点几秒）也算同一时刻，这些行的时间戳**对齐到组首**——所以 UI 只要比较相等就能把一整组一起点亮（`activeLyricRange`）。译文 / 音译行的 `words` 清空，逐字高亮只做原文。QQ 音乐、LRCLIB 都是原文、译文分两个文本给的：`parseLrc(utf8, translationUtf8, transliterationUtf8)` 只取另外两段里带时间戳的行，按时间戳（同一容差）挂到原文对应的那一组后面——译文在前、音译在后，对不上的丢掉；原文自己不是同步歌词时两段都不管。
   - 读取时机：`lyrics.get` 每次现读文件，不入库、不缓存——用户改了 `.lrc` 重开播放页就能看到；播放页这一侧由 `lyricsProvider`（autoDispose.family）按 trackId 持有，进度 tick 不重查。
+- **在线歌词**（✅ 2026-12-01）：本地优先——本地没有、或只有不带时间轴的纯文本时才上网。
+  - **来源**：两家，固定顺序 `qq`（QQ 音乐）→ `lrclib`（LRCLIB），接口契约见 §13.6。都是不用登录的公开接口：QQ 先搜歌拿 `songmid` 再取词，中文歌覆盖面最好，原文译文都有；LRCLIB 是开放社区库，欧美 / 独立音乐为主。**网易云试过没接**：它的搜索接口不带 cookie 时返回不相干的结果。
+  - **匹配**（`features/lyrics/lyric_match.dart`，纯函数，三家通用）：搜索结果是模糊的，逐条打分——标题归一化（小写、全角转半角、去空白和标点）后整串相等 1.0、去掉括号部分（`(Live)` / `（Remastered）`）相等 0.8，否则淘汰；艺术家（`A / B`、`A feat. B` 拆成几个人）有相等的 1.0、包含 0.5，对不上淘汰；时长差 ≤2s 得 1.0、≤5s 得 0.5、≤15s 得 0、再大淘汰；候选比本地多出的版本词（live / 现场 / remix / 伴奏 / 翻自 / 钢琴 / dj / 版…，拉丁词要整词匹配，`Oliver` 不算）每个扣 0.8，伴奏 / instrumental / karaoke 直接淘汰；专辑相等 +0.2。本地没标艺术家时靠时长把关，核不了时长就不认。取分最高的，平分取搜索结果里靠前的。
+  - **调度**（`features/lyrics/lyrics_service.dart` 的 `OnlineLyricsService`）：先查磁盘缓存；没有就按顺序问，谁先给出**带时间轴**的用谁（后面的不再问），某家只给得出纯文本的先攥着垫底；每家都明确说没有才记负缓存（7 天），有一家没问成（网络错误）不记、下次接着问。解析不在这儿——文本经 `lyrics.parse` 交回核心（`LibraryRepository.parseLyrics`），所以本地和在线是同一套语法。
+  - **缓存**（`lyrics_cache.dart`）：`<数据目录>/lyrics/<sha256(归一化标题|艺术家)>.json`，存**原始文本**而不是解析结果（解析器以后改了，旧缓存自动跟着变好）；条目带当时的时长，读的时候核对，差 5 秒以上当不是同一首（键里不带时长：同一首歌换个编码会差零点几秒）。写入「临时文件 + rename」。不放歌曲旁边：手机上音乐目录多半没有写权限（SAF / MediaStore）。
+  - **接线**：`lyricsOnlineProvider`（config `lyrics.online`）/ `lyricsServiceProvider`（缓存 + 启用的各家 + 解析入口，缓存目录问核心的 `app.info`）/ `lyricsHttpProvider(<id>)`（每家一道 ≤1 req/s 的限速闸，定义在 `features/discover/providers.dart`，**由 main override 注入**——没注入时 `lyricsServiceProvider` 退成一个空壳、`lookup` 恒 null，于是用例里的在线歌词天然是断的，不会真发请求）。`playback/player_providers.dart` 的 `lyricsProvider`：`lyrics.get` 带时间轴 → 直接用；否则在线开着就 `service.lookup(LyricsQuery.of(track))`；在线这条路上任何失败都退回本地那一份（可能是空）。
+  - **UI**（§7.1 落地注）：译文 / 音译行小一号不加粗；带逐字时间的行按字扫过去；在线歌词底部标「歌词来自 X」，带「重新搜索」（忘掉这首歌的缓存再读一遍）和桌面端的「保存到歌曲旁边」（`toLrcText` 写回同名 `.lrc`，已经有先问一声；存完它就是本地歌词了）。
+  - **设置**：设置页「歌词」卡（§8.2 `lyrics.*`）。在线歌词会把歌名 / 歌手 / 时长发给歌词接口——卡的副标题里写明，关了就不发。
+  - 刻意没做：桌面浮动歌词窗（要 runner 多窗口，另开一节）；网易云源；在线歌词的音译（两家接口都不给，音译只认得出本地 `.lrc` 里自带的）；LRCLIB 的逐字歌词（它说 `hasWordSync`，但 `syncedLyrics` 里不带内联标记）。
+  - 探针：`app/tool/lyrics_probe.dart <标题> <艺术家> [时长秒] [专辑]` 对真接口跑一遍（逐家单问 + 调度 + 缓存）。用例：`core/tests/test_lyrics.cpp` 29 条（解析 25、`lyrics.get` / `lyrics.parse` 端到端 4）；Dart `test/features/lyrics/`（匹配 15、QQ 6、LRCLIB 8、缓存 6、调度 13、装配 7、保存 3）、`test/ui/lyrics_view_test.dart` 22、`test/core/models/lyrics_test.dart` 14。
 
 ### 6.3 播放（Dart 侧）
 
@@ -801,6 +814,26 @@ abstract class MusicSource {
 > Timer——每次进度 tick 都会重建，暂停期一过自然滚回）；点某一句 seek 到它。前奏
 > 阶段不亮、停在第一行。纯文本歌词静态居中展示并注明「不随播放滚动」；没有歌词
 > 提示放同名 `.lrc`；在线试听单独一句「在线试听没有歌词」。
+>
+> **落地注（2026-12-01，译文 / 音译行、逐字上色、在线歌词）**：一组的行一起点亮
+> （§6.2「分组」）——原文加粗变主色，译文只换色不加粗（`bodyMedium`），音译再淡
+> 一点（主色 72%，`bodySmall`）；译文 / 音译贴着它的原文行（上下留白小），原文行
+> 之间留开。带逐字时间的行（`LyricLine.words`）轮到时换成 `_KaraokeLine`，按字
+> 上色：已唱的主色、没唱的主色 38% 透明度、正在唱的那个字在两者之间过渡；词内
+> 的字在「这个词开始 → 下一个词开始」之间均分，最后一个词唱到下一行原文开始
+> 为止（没有下一行就每字 250ms）。父级给的 `positionMs` 一两百毫秒才更新一次，
+> 所以播放中自己起 `Ticker`，以最近一次位置为锚点按墙钟（`Stopwatch`）乘倍速往
+> 前推；暂停时不起 Ticker，只按 `positionMs` 画（`PlayerPage` 多传 `playing` /
+> `rate`）。同一行的已唱 / 待唱**同样加粗**——只靠颜色分，免得唱一个字宽一下。
+> 加载中超过 400ms 才出「正在找歌词…」（读本地几毫秒就回来，只有真去网上找才
+> 看得见）。在线歌词底部有出处栏（`_OnlineFooter`，底下垫一层渐变）：「歌词来自
+> X」+「重新搜索」+（桌面端）「保存到歌曲旁边」（`features/lyrics/lyrics_sidecar.
+> dart`；已经有一份 `.lrc` 时先弹「覆盖已有的歌词？」）。没找到且在线开着时空状态
+> 多一行「网上也没找到」和「重新搜索」按钮。
+> **用例里碰真文件的坑**：`_save` 是在 `tester.runAsync` 里点起来的，它的续体排在
+> **真事件循环**上，普通的 `tap` + `pumpAndSettle` 冲不走——对话框上的按钮也得在
+> `runAsync` 里点，否则按钮看着恢复了、其实还灰着，下一次点下去没反应（§15.7 陷阱
+> 4 的续篇）。
 
 ### 7.2 页面清单
 
@@ -1125,6 +1158,7 @@ Android:
     "jobs": 4
   },
   "sources": { "jamendo": { "enabled": true, "clientId": "" } },
+  "lyrics": { "online": true, "qq": { "enabled": true }, "lrclib": { "enabled": true } },
   "sync": { "enabled": false, "server": "", "cursor": 0 },
   "desktop": { "closeToTray": true, "trayHintShown": false },
   "lastSession": { "trackId": "", "positionMs": 0 }
@@ -1164,6 +1198,14 @@ Android:
 > 另一条实现细节：`save()` 的文件 IO 用**同步**接口（`load` 同款）——真异步
 > IO 在 testWidgets 的 FakeAsync 里永远悬着（§15.7 陷阱 4），widget 用例
 > 就断言不了「点了保存 → 盘上真的有」；文件就几 KB，同步写不构成卡顿。
+>
+> **落地注（2026-12-01，在线歌词）**：§8.2 表外的 `lyrics` 组——`lyrics.online`
+> （缺省开；设置页「歌词」卡写，`lyricsOnlineProvider` 读）/ `lyrics.<id>.enabled`
+> （`qq` / `lrclib`，缺省开，同一张卡写；非 bool 回开）。顺序**不做配置**，固定为
+> `AppConfig.knownLyricsProviders`（`qq, lrclib`）——两家而已，前面那家中文歌覆盖
+> 面好，后面那家兜底。AppConfig 是可变对象，设置页改完要 `ref.invalidate
+> (lyricsOnlineProvider)` / `(lyricsServiceProvider)`。缓存不进 config，在
+> `<数据目录>/lyrics/`（§6.2「在线歌词」）。
 
 ---
 
@@ -1450,7 +1492,7 @@ flutter build windows --release
 1. Jamendo 是否唯一首发曲源（需求 §11.6）。
 2. NAS 端是否独立承担下载（需求 §11.8）。
 3. ~~桌面托盘 / 全局媒体键 / SMTC 是否 v1（建议托盘 v1，SMTC P2）。~~ **已落地（2026-11-30，M7）**：托盘 §7.6；Windows 键盘媒体键 + SMTC 媒体浮窗 §7.7（自写 WRL，没有等 v1.1）。
-4. ~~歌词：本地 `.lrc` 解析 + 滚动高亮，建议 M7。~~ **已落地（2026-11-30，M7）**：§6.2「歌词」+ §7.1 落地注。
+4. ~~歌词：本地 `.lrc` 解析 + 滚动高亮，建议 M7。~~ **已落地（2026-11-30，M7）**：§6.2「歌词」+ §7.1 落地注。**在线歌词也已落地（2026-12-01）**：本地没有带时间轴的歌词时问 QQ 音乐 / LRCLIB，译文 / 音译行 + 逐字上色一并做了——§6.2「在线歌词」、§13.6。还剩桌面浮动歌词窗没做（要 runner 多窗口）。
 5. 监视文件夹自动更新（`ReadDirectoryChangesW` / inotify / 定时增量），建议 v1.1。
 6. 浅色主题（P2）。
 
@@ -1525,7 +1567,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | requirements.md §11.8 / design.md §7.3 | NAS 是否独立下载 | v1 不做；下载只发生在客户端，NAS 只共享已下载的库 |
 | requirements.md §11.9 | 扩展标签范围 | v1 只索引标题/艺术家/专辑/专辑艺术家/音轨号/碟号/年份/风格；其余标签原样读出随 `track` 对象透传，不建索引、不可搜索 |
 | design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；Windows 媒体键与 SMTC 也已在 M7 落地（§7.7）；Android 通知栏/锁屏随 M8 走 audio_service |
-| design.md §12 未决 4 | 歌词 | M7 做本地 `.lrc` 解析 + 滚动高亮；在线歌词获取不设限（requirements D5 已于 2026-12-01 撤销），候选来源 LRCLIB（开放社区库）及任何公开歌词接口，做成 provider；尚未实现 |
+| design.md §12 未决 4 | 歌词 | 本地 `.lrc` + 内嵌（M7）；**在线歌词已做（2026-12-01）**：本地没有带时间轴的歌词时按固定顺序问 QQ 音乐 → LRCLIB（§6.2「在线歌词」、§13.6），译文 / 音译行、逐字上色一并落地；磁盘缓存 + 「重新搜索」。没做：桌面浮动歌词窗、网易云源 |
 | design.md §12 未决 5 | 监视文件夹自动更新 | ~~不做 v1~~ **已做（2026-12-01）**：`features/library/folder_watcher.dart`，见 §6.1 落地注「监视」段 |
 | design.md §12 未决 6 | 浅色主题 | 不做 v1；`theme.qss`/色彩 token 已按双主题预留，v1.1 再补浅色值 |
 
@@ -1661,6 +1703,41 @@ GET https://archive.org/metadata/<identifier>
 - 下载地址 `https://archive.org/download/<id>/<name>`，`name` 里的子目录保留、每段各自 URL 编码；`remoteId = <id>/<name>`。
 - 错误：429 → `quota`，其余非 200 / 连不上 → `network`，坏 JSON / 缺 `response.docs` / 缺 `files` → `badResponse`。缓存：搜索 24h、浏览 2 分钟、item 清单 24h。
 
+### 13.6 在线歌词接口契约（`QqLyricsSource` / `LrclibSource` 实现参照）
+
+两家都是**没有官方文档的公开接口**，照 QQ 音乐网页版 / LRCLIB 站点自己在用的样子写；2026-12-01 对着真接口跑通过（`app/tool/lyrics_probe.dart`：晴天 / 周杰伦、Hello / Adele、Shape of You / Ed Sheeran 都取到了同步歌词）。接口变了就改这两个文件 + 各自的用例，调度、缓存、解析都不用动。整体规则在 §6.2「在线歌词」。
+
+**QQ 音乐**（`features/lyrics/qq_source.dart`，id `qq`，排在第一个）
+
+```
+GET https://c.y.qq.com/soso/fcgi-bin/client_search_cp?cr=1&format=json&p=1&n=10&w=<标题 艺术家>&grzhcmd=4
+  头：User-Agent: Yinxia/<ver>，Referer: https://y.qq.com/
+  → {code:0, data:{song:{curnum, list:[{songmid, songname, interval(秒), albumname,
+                                        singer:[{name}], …}]}}}
+     没结果时没有 song.list；code ≠ 0 当没找到
+GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&songmid=<mid>
+  头同上（不带 Referer 回 {code:-1310}；不加 nobase64 时 lyric / trans 是 base64）
+  → {code:0, lyric:"<LRC 原文>", trans:"<LRC 译文，中文歌多半为空>"}
+```
+
+搜到的结果过一遍 §6.2「匹配」的打分再取词（头一条常是翻唱 / 伴奏）。它的 LRC 开头几行是制作人员名单（`词：` / `曲：`，带时间戳），照原样显示。
+
+**LRCLIB**（`features/lyrics/lrclib_source.dart`，id `lrclib`，兜底；文档在 lrclib.net/docs）
+
+```
+GET https://lrclib.net/api/get?artist_name=&track_name=&duration=<秒>&album_name=
+  → 200：一条 Track；404：没有。艺人 / 曲名要一字不差（不分大小写），时长 ±2 秒。
+    带专辑问一次，404 后去掉专辑再问一次；本地没有时长就跳过这步。
+GET https://lrclib.net/api/search?artist_name=&track_name=
+  → 200：Track 数组（模糊）
+Track = {id, name, trackName, artistName, albumName, duration(秒，浮点), instrumental,
+         hasWordSync, syncedLyrics|null, plainLyrics|null, translatedLyrics|null}
+```
+
+带时间轴的（`syncedLyrics` 非空）优先，都只有 `plainLyrics` 时才拿纯文本的。`/api/get` 回来的也要再过一遍打分（去掉专辑那一次靠不住，同名不同人的会撞上来）。它要求 UA 带上身份、别多发——每家一道 ≤1 req/s 的闸 + 磁盘缓存就是为此。
+
+共同约定：HTTP 走曲源那一层的 `SourceHttpClient`（`IoSourceHttpClient` 的超时在 main 里设成 8 秒，比曲源的 15 秒短——歌词就几 KB，某家在当前网络下连不通时别拖太久才换下一家）；响应不是 JSON / 状态码不对 / 形状对不上 → 当没找到（返回 null），不抛；连不上 / 超时 → `SourceHttpException` 原样抛给调度层。
+
 ---
 
 ## 14. `core/src` 目录职责与关键函数（C++ 实现骨架）
@@ -1771,7 +1848,7 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 | `encoding_fix.h/.cpp` | GBK/GB18030 回转 + mojibake 启发式检测 |
 | `title_fallback.h/.cpp` | 标题缺失时的兜底规则（§6.1） |
 | `track_builder.h/.cpp` | RawTags + stat 信息 → Track 的组装与校验（时长/码率合法性） |
-| `lyrics.h/.cpp` | 本地歌词：同名 `.lrc` / 内嵌歌词的查找 + LRC 解析（§6.2「歌词」，M7） |
+| `lyrics.h/.cpp` | 歌词：LRC 解析（含逐字时间、译文 / 音译分组、多段文本合并）+ 同名 `.lrc` / 内嵌歌词的查找（§6.2「歌词」，M7；2026-12-01 扩了逐字 / 分组，给在线歌词的 `lyrics.parse` 复用） |
 **实现进度（2026-11-29）**：TagLib 已 vendor（v2.3.2，见 §16.5），`meta/` 五个文件全部落地，共 46 条用例。
 
 | 文件 | 状态 |
@@ -1781,7 +1858,7 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 | `title_fallback.h/.cpp` | ✅ 已实现。音轨号前缀只认 1~3 位数字：四位数更可能是年份（`1984 Song` 原样保留）。**纯空格分隔时额外收紧到恰好两位数**，否则 `100 Years` 会被削成 `Years`；带 `.`/`-`/`_` 分隔符时没有这个歧义。剥完变空就说明它本身就是标题（`01` → `01`） |
 | `track_builder.h/.cpp` | ✅ 已实现。`albumArtist` 缺失时回落到 `artist`——不然同一张专辑会按空字符串聚成一堆，`library.albums.query` 的分组（`album_artist \|\| album`）就废了。明显不合理的值直接丢（负数或 >24h 的时长、非正的码率/采样率/声道），宁可显示"未知"也不把垃圾写进库。`needsMeta` 由它产出，`scanner` 按 root 汇总进 `meta` 表的 `needs_meta:<rootId>` |
 | `encoding_fix.h/.cpp` | ✅ 已实现。乱码的来源只有一个：ID3v2.3 的文本帧只允许 ISO-8859-1 和 UTF-16，而 2000 年代的国产软件往 Latin-1 帧里直接塞 GBK 字节，TagLib 按规范逐字节解成 U+0080..U+00FF。所以还原的第一步对两种变体是共用的——把码点倒回字节（**全部 ≤ 0xFF** 才继续，真中文/日文/emoji 在这一步就被挡掉），再问这堆字节是 UTF-8 还是 GBK。判定原则是**宁可不修，不要修坏**：误判一次把正确的 `Mötörhead` 变成汉字，漏修一次只是维持现状。因此 GBK 这一支设了四道 guard，每一道都对着一个具体反例：①每个高位字节都必须被一个合法双字节序列吃掉（尾部截断、`0x80` 开头一律否）；②解出来的码点不能落在 GBK 造字区（PUA，真实标签不可能有，出现就说明判断本身错了）；③至少两个汉字——`ação` 的 `ç+ã` 恰好是一个合法 GBK 对，只认一个就会把它改写；④至少一个 GB2312 基本区的字（两字节都 ≥ 0xA1）——`Björk` 的 `(0xF6,'r')` 是合法的扩展区序列，但基本区一个都没有。UTF-8-in-Latin-1 那一支（`Ã¤` 系列）条件可以松得多，UTF-8 自校验性强，西欧文字凑巧连成合法多字节序列的概率极低。整组标签**逐字段独立判定**：同一个文件"专辑名英文、曲名 GBK"很常见，绑在一起判会互相拖累。调用点在 `readTags` 末尾、`hasTags` 之后——修不修都不改变"有没有标签"这个结论，且修的结果随扫描一次性写库，之后不再重复猜 |
-| `lyrics.h/.cpp` | ✅ 已实现（2026-11-30，M7；`test_lyrics.cpp` 19 条，含 `lyrics.get` 端到端 3 条，降级构建无 TagLib 时少读内嵌的 2 条）。规则全文在 §6.2「歌词」。配套两处小扩展：`tag_reader` 加 `readEmbeddedLyrics`（`LYRICS` → `UNSYNCEDLYRICS` → 第一个 `LYRICS:<描述>` 键，过 `fixMojibake`；无 TagLib 恒 nullopt）；`encoding_fix` 加 `decodeTextBytes`——给**整段文件字节**用的解码，和标签那套「宁可不修」的判定是两回事：`.lrc` 不是 UTF-8 就只可能是本地编码，猜错的代价是一行显示乱码而不是改坏库里的数据，所以 GBK 这里是**宽松**解（坏字节换 U+FFFD 继续），共用同一张 `gb18030_table.inc` |
+| `lyrics.h/.cpp` | ✅ 已实现（2026-11-30，M7；`test_lyrics.cpp` 现在 29 条，含 `lyrics.get` / `lyrics.parse` 端到端 4 条，降级构建无 TagLib 时少读内嵌的 2 条）。**2026-12-01 扩了三样**（在线歌词要用）：`LyricLine::words`（逐字时间，`splitWords`）、`LyricLine::kind`（同一时刻的行按文字分译文 / 音译并对齐到组首，容差 `kLyricGroupToleranceMs`）、`parseLrc` 的另外两个参数（单独给的译文 / 音译整段文本，`attach` 按时间戳挂到原文那一组后面）。规则全文在 §6.2「歌词」。配套两处小扩展：`tag_reader` 加 `readEmbeddedLyrics`（`LYRICS` → `UNSYNCEDLYRICS` → 第一个 `LYRICS:<描述>` 键，过 `fixMojibake`；无 TagLib 恒 nullopt）；`encoding_fix` 加 `decodeTextBytes`——给**整段文件字节**用的解码，和标签那套「宁可不修」的判定是两回事：`.lrc` 不是 UTF-8 就只可能是本地编码，猜错的代价是一行显示乱码而不是改坏库里的数据，所以 GBK 这里是**宽松**解（坏字节换 U+FFFD 继续），共用同一张 `gb18030_table.inc` |
 
 测试侧有个专门的 `core/tests/audio_fixture.h`：手写 44 字节 WAV 头 + 一段静音造出**真的能被 TagLib 认出来**的音频文件，再用 TagLib 自己把标签写进去。这样不用往仓库里塞二进制 fixture，`test_tag_reader.cpp` / `test_tag_writer.cpp` / `test_ffi_scan.cpp` 就都能跑真分支（UTF-8 中文标签的端到端往返也在里面）。`test_download_manager.cpp` 里凡是要验标签写回的用例也都靠它——落盘的要是一串 `'A'`，`FileRef` 直接 `isNull`，那几条就只是在测"写不进去的时候不炸"。
 
@@ -2051,7 +2128,7 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 
 | 文件 | 覆盖的方法 | 事件流 |
 |---|---|---|
-| `features/library/data/library_repository.dart` | `library.*`（addRoot/removeRoot/roots/scan.start/cancel/status/stats/tracks.query/tracks.get/albums.query/artists.query/folders.query）+ `cover.get`（trackId 与 coverId 两分支；`TrackFilter` 含专辑/艺术家精确键，见 §4.2 注）+ `lyrics.get`（§6.2） | `scanProgress` / `scanDone` / `libraryChanged` |` |
+| `features/library/data/library_repository.dart` | `library.*`（addRoot/removeRoot/roots/scan.start/cancel/status/stats/tracks.query/tracks.get/albums.query/artists.query/folders.query）+ `cover.get`（trackId 与 coverId 两分支；`TrackFilter` 含专辑/艺术家精确键，见 §4.2 注）+ `lyrics.get` / `lyrics.parse`（§6.2；后者是纯函数式的一次调用，输入文本、输出和前者同形状的行表） | `scanProgress` / `scanDone` / `libraryChanged` |` |
 | `features/playlist/data/playlist_repository.dart` | `playlist.*` + `favorite.*` | —（这组方法不发事件：`features/playlist/providers.dart` 文件头有落地注，UI 改完显式 invalidate） |
 | `features/playback/data/playback_repository.dart` | `history.*` + `playstate.*` | — |
 | `features/transcode/data/transcode_repository.dart` | `transcode.start` / `cancel` / `list` | `progress` / `done` |
@@ -2070,6 +2147,8 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 `DownloadTask.progress` 和 `DownloadProgress.fraction` 在总大小未知时返回 **null 而不是 0.0**：前者让 UI 画不确定进度条，后者会让进度条停在最左边装死。核心那边"未知"有两种写法——`download.list` 里是 JSON `null`，`download.progress` 事件里是 `-1`（那一侧是个 `int64_t`）——模型负责把它们统一掉。`get`/`active` 要拉全表，`limit` 用 **500**：核心对 `download.list` 的合法区间是 [1, 500]，传再大会被 `invalid_arg` 拒掉（这条就是 2026-11-29 从一组被静默跳过的用例里炸出来的，见 §15.2 的第三个坑）。
 
 同步的 Dart 侧（2026-12-01，P1）分三层：`features/sync/data/sync_repository.dart`（FFI，变更原样透传成 `Map`，不建类——Dart 不读里面的字段）、`data/sync_server.dart`（`HttpSyncServer`：§17.2 的 health / pair.confirm / sync.pull / sync.push，`dart:io` + Bearer token；`SyncServerException.code` 是 HTTP 状态码，0 = 没连上）、`sync_engine.dart`（`SyncEngine.syncOnce`：health → 按页拉（500/页，带 `excludeDevice` 省掉自己刚推的）→ 按页推（200/页，服务器确认一页才推进一页游标）→ retryPending → 记 `sync.lastSyncAt`；`pair` / `unpair` 管 token）。`providers.dart` 里 `syncServerProvider` / `syncEngineProvider` 依赖可变的 AppConfig，配对后设置页要 `invalidate` 它们；`syncServerFactoryProvider` 只是给用例换假服务器的口子。用例：`test/features/sync/sync_engine_test.dart`（`FakeHub` 拿另一个真核心当服务器，echo 模式，A 推 → hub 转发 → B 拉的端到端）、`sync_server_test.dart`（dart:io 起假 yinxiad，验 URL / 头 / 参数 / 错误码）、`test/ui/settings_page_test.dart` 的同步卡两条。
+
+在线歌词的 Dart 侧（2026-12-01，`lib/features/lyrics/`，不走 FFI，只在最后解析那一步调 `lyrics.parse`）分四块：`lyric_match.dart`（候选打分，纯函数）、`online_lyrics.dart`（`OnlineLyricsProvider` 接口 + 几个 JSON 取值的兜底小函数）、`qq_source.dart` / `lrclib_source.dart`（两家接口，§13.6）、`lyrics_cache.dart` + `lyrics_service.dart`（磁盘缓存 + 调度）。装配在 `features/lyrics/providers.dart`；取用入口还是 `playback/player_providers.dart` 的 `lyricsProvider`（本地 → 在线）。`lyrics_sidecar.dart` 是「保存到歌曲旁边」那一个函数。规则全文见 §6.2「在线歌词」。测试替身集中在 `test/features/lyrics/fakes.dart`（`MemoryLyricsCache` 盖掉缓存的存取三件套——widget 用例等不到真 IO；`FakeLyricsProvider`、`simpleParse` 不碰核心）。
 
 M3 的播放层（2026-11-29）在 Repository 之上另立一层：`lib/playback/player_providers.dart` 的 `playerServiceProvider`（ChangeNotifierProvider）拼装 `MediaKitAudioBackend` + 三个持久化回调（recordPlay → `PlaybackRepository.recordPlay` 并 invalidate `recentPlaysProvider`，savePosition → `playstate.set`，persistSession → `AppConfig.setLastSession` + 落盘）+ resolvePath（`getTrack` + `absoluteTrackPath`，曲目不在库里返回 null 走「通知 + 自动下一首」）；`nowPlayingProvider` watch `service.currentId` 的 select——只有换曲才重查 `getTrack`，进度 tick 不动它；`playTrackList(ref, tracks, index)` 是六个列表页点行播放的共用入口。**AppShell 级 widget 用例都得拼 `fakePlayerOverrides()`（`test/fake_player.dart`）**：壳挂了播放栏，不 override 会去构造真 media_kit `Player`（`MediaKit.ensureInitialized` 没跑，测试里也起不来）——`appConfigProvider` 一并给测试实例（`AppConfig.forTesting()`，save 空操作）。播放栏本身的用例直接拿 `FakePlayer` 拼自己的 overrides，断言走假后端的 `opened`/`seeks`。M5 收尾加了 `FakePlayer.overridesWith(config)` 变体（`test/fake_player.dart`）——给的是真文件 `AppConfig` 而不是 `forTesting()`，转码对话框「默认值/写回 config.json」那条用它；设置页用例更进一步只 override `appConfigProvider`（不加载 DLL，页面 watch 的 FutureProvider 无 override 时进错误视图照常 build），断言「改了 → 重新 load 盘上真有」。
 

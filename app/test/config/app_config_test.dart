@@ -242,4 +242,39 @@ void main() {
     await config.save();
     expect(File(configPath()).existsSync(), isFalse);
   });
+
+  group('歌词（在线歌词，design.md §6.2）', () {
+    test('缺省：开着，两家都启用，顺序 QQ 音乐 → LRCLIB', () async {
+      final config = await AppConfig.load(dir.path);
+      expect(config.lyricsOnline, isTrue);
+      expect(config.lyricsProviderEnabled('qq'), isTrue);
+      expect(config.lyricsProviderEnabled('lrclib'), isTrue);
+      expect(config.enabledLyricsProviders, ['qq', 'lrclib']);
+      expect(config.lyricsProviderEnabled('不认识的一家'), isTrue); // 没设过就是开
+    });
+
+    test('开关落盘、读得回来', () async {
+      final config = await AppConfig.load(dir.path);
+      config.lyricsOnline = false;
+      config.setLyricsProviderEnabled('lrclib', false);
+      await config.save();
+
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.lyricsOnline, isFalse);
+      expect(reloaded.enabledLyricsProviders, ['qq']);
+      expect(reloaded.lyricsProviderEnabled('lrclib'), isFalse);
+
+      reloaded.setLyricsProviderEnabled('lrclib', true);
+      reloaded.lyricsOnline = true;
+      expect(reloaded.enabledLyricsProviders, ['qq', 'lrclib']);
+    });
+
+    test('坏值回缺省', () async {
+      final config = await loadRaw(
+          '{"version":1,"lyrics":{"online":"yes","qq":{"enabled":1},"lrclib":{"enabled":false}}}');
+      expect(config.lyricsOnline, isTrue);
+      expect(config.lyricsProviderEnabled('qq'), isTrue);
+      expect(config.enabledLyricsProviders, ['qq']);
+    });
+  });
 }

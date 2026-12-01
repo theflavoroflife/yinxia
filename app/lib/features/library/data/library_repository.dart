@@ -264,6 +264,23 @@ class LibraryRepository {
     final data = await _core.call(CoreMethods.lyricsGet, {'trackId': trackId});
     return Lyrics.fromJson(data);
   }
+
+  /// `lyrics.parse`：在线歌词取回的 LRC 文本交给核心解析（§6.2「在线歌词」）。
+  /// 和 [lyrics] 同一个解析器、同一个行表形状，只是文本来自调用方；译文 /
+  /// 音译是单独的整段文本时分开给，核心按时间戳合并。结果的 source 固定是
+  /// `online`，来源那家由调用方补（`Lyrics.withProvider`）。
+  Future<Lyrics> parseLyrics({
+    required String text,
+    String translation = '',
+    String transliteration = '',
+  }) async {
+    final data = await _core.call(CoreMethods.lyricsParse, {
+      'text': text,
+      if (translation.isNotEmpty) 'translation': translation,
+      if (transliteration.isNotEmpty) 'transliteration': transliteration,
+    });
+    return Lyrics.fromJson({'source': 'online', ...data});
+  }
 }
 
 /// 曲目的绝对文件路径。[Track.path] 是相对所属 root 的（核心内部自己拼），

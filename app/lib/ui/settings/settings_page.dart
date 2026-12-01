@@ -22,6 +22,7 @@ import '../../features/backup/providers.dart';
 import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
+import '../../../features/lyrics/providers.dart';
 import '../../../features/settings/providers.dart';
 import '../../features/sync/data/sync_server.dart';
 import '../../features/sync/mdns_discovery.dart';
@@ -115,6 +116,10 @@ class SettingsPage extends ConsumerWidget {
         // 播放（FR-5.7 无缝播放 / FR-5.8 均衡器）。
         const _SectionTitle('播放'),
         const _PlaybackCard(),
+        const SizedBox(height: 24),
+        // 歌词（design.md §6.2「在线歌词」）：本地没有带时间轴的歌词时去网上找。
+        const _SectionTitle('歌词'),
+        const _LyricsCard(),
         const SizedBox(height: 24),
         // 外观（§8.2 theme）：深 / 浅 / 跟随系统。
         const _SectionTitle('外观'),
@@ -1294,6 +1299,79 @@ class _PlaybackCardState extends ConsumerState<_PlaybackCard> {
 /// 「备份与恢复」（FR-6.5，design.md §6.9）：把收藏 / 歌单 / 历史 / 进度导出成一个
 /// JSON，或从 JSON 合并回来（不删现有数据）。文件路径走系统对话框
 /// （backupFilesProvider，用例换成临时文件）。
+/// 歌词（design.md §6.2「在线歌词」）：在线歌词的开关 + 用哪几家。关着的时候
+/// 只看本地的 .lrc 和内嵌歌词。顺序固定（QQ 音乐 → LRCLIB），不做拖拽——
+/// 两家而已，前面那家中文歌覆盖面好，后面那家兜底。
+class _LyricsCard extends ConsumerStatefulWidget {
+  const _LyricsCard();
+
+  @override
+  ConsumerState<_LyricsCard> createState() => _LyricsCardState();
+}
+
+class _LyricsCardState extends ConsumerState<_LyricsCard> {
+  AppConfig get _config => ref.read(appConfigProvider);
+
+  static const _notes = {
+    'qq': '中文歌覆盖面最好，原文和译文都有；先问这家',
+    'lrclib': '开放社区维护的歌词库，欧美 / 独立音乐为主，一部分带逐字时间',
+  };
+
+  Future<void> _setOnline(bool value) async {
+    final config = _config;
+    config.lyricsOnline = value;
+    await config.save();
+    // AppConfig 是可变对象，读它的两个 provider 不会自己重算。
+    ref.invalidate(lyricsOnlineProvider);
+    ref.invalidate(lyricsServiceProvider);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleSource(String id, bool value) async {
+    final config = _config;
+    config.setLyricsProviderEnabled(id, value);
+    await config.save();
+    ref.invalidate(lyricsServiceProvider);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final config = _config;
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('在线歌词'),
+              subtitle: Text(
+                '本地没有带时间轴的歌词时，拿歌名、歌手和时长去网上找；会把这三样发给下面的歌词接口',
+                style: secondary,
+              ),
+              value: config.lyricsOnline,
+              onChanged: _setOnline,
+            ),
+            if (config.lyricsOnline)
+              for (final id in AppConfig.knownLyricsProviders)
+                SwitchListTile(
+                  key: ValueKey('lyrics-source-$id'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(AppConfig.lyricsProviderNames[id] ?? id),
+                  subtitle: Text(_notes[id] ?? '', style: secondary),
+                  value: config.lyricsProviderEnabled(id),
+                  onChanged: (v) => _toggleSource(id, v),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _BackupCard extends ConsumerWidget {
   const _BackupCard();
 

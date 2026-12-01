@@ -383,6 +383,46 @@ class AppConfig {
     sources[id] = m;
   }
 
+  // —— 歌词（§8.2 lyrics，design.md §6.2「在线歌词」）——
+
+  /// 本地没有带时间轴的歌词时，拿歌名 / 歌手去网上找。缺省开——放上就有
+  /// 歌词是大家习惯了的样子；介意把歌名 / 歌手 / 时长发出去的人关掉。
+  bool get lyricsOnline {
+    final v = _group('lyrics')['online'];
+    return v is bool ? v : true;
+  }
+
+  set lyricsOnline(bool value) => _group('lyrics')['online'] = value;
+
+  /// 已知歌词源 id，也是缺省顺序（前面的优先，design.md §13.6）。
+  static const knownLyricsProviders = ['qq', 'lrclib'];
+
+  /// 各家的展示名（设置页、歌词区底部「歌词来自 …」）。
+  static const lyricsProviderNames = {'qq': 'QQ 音乐', 'lrclib': 'LRCLIB'};
+
+  /// 某一家用不用（`lyrics.<id>.enabled`，缺省开）。
+  bool lyricsProviderEnabled(String id) {
+    final v = _group('lyrics')[id];
+    if (v is Map<String, dynamic> && v['enabled'] is bool) {
+      return v['enabled'] as bool;
+    }
+    return true;
+  }
+
+  void setLyricsProviderEnabled(String id, bool value) {
+    final lyrics = _group('lyrics');
+    final s = lyrics[id];
+    final m = s is Map<String, dynamic> ? s : <String, dynamic>{};
+    m['enabled'] = value;
+    lyrics[id] = m;
+  }
+
+  /// 启用的那几家，按 [knownLyricsProviders] 的顺序。
+  List<String> get enabledLyricsProviders => [
+        for (final id in knownLyricsProviders)
+          if (lyricsProviderEnabled(id)) id,
+      ];
+
   /// 曲源优先级（§8.2 `sources.order`，前面的优先）。坏值/缺项宽容处理：
   /// 只认 [knownSources] 里的 id、去重，漏掉的按缺省顺序补在后面——新版本
   /// 加了曲源，老配置文件里没有它，不能就此看不见。

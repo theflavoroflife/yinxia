@@ -59,7 +59,9 @@ void main() {
       Override? watcherOverride}) async {
     // 800×2400 的竖长视口：整页 ListView 全量建行、全部可见——几张卡
     // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
-    tester.view.physicalSize = const Size(800, 3600);
+    // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
+    tester.view.physicalSize = const Size(800, 4200);
+    tester.view.physicalSize = const Size(800, 4200);
     tester.view.devicePixelRatio = 1.0;
     // 「播放」卡要读 playerServiceProvider（启动时按 config 打一遍无缝 /
     // 均衡器）：用假播放器，顺带把真文件 AppConfig 挂上。
@@ -495,6 +497,37 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect((await AppConfig.load(dir.path)).watchFolders, isTrue);
+    });
+  });
+
+  group('歌词卡（design.md §6.2「在线歌词」）', () {
+    testWidgets('缺省开着；关掉落盘，两家的开关跟着收起', (tester) async {
+      await pumpPage(tester);
+      expect(config.lyricsOnline, isTrue);
+      expect(find.widgetWithText(SwitchListTile, '在线歌词'), findsOneWidget);
+      expect(find.text('QQ 音乐'), findsOneWidget);
+      expect(find.text('LRCLIB'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(SwitchListTile, '在线歌词'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(config.lyricsOnline, isFalse);
+      expect(find.text('QQ 音乐'), findsNothing);
+      expect(find.text('LRCLIB'), findsNothing);
+
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.lyricsOnline, isFalse);
+    });
+
+    testWidgets('某一家的开关落盘', (tester) async {
+      await pumpPage(tester);
+      await tester.tap(find.widgetWithText(SwitchListTile, 'LRCLIB'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(config.lyricsProviderEnabled('lrclib'), isFalse);
+      expect(config.lyricsProviderEnabled('qq'), isTrue);
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.enabledLyricsProviders, ['qq']);
     });
   });
 }

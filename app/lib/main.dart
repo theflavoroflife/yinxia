@@ -16,6 +16,9 @@ import 'config/app_config.dart';
 import 'config/providers.dart';
 import 'core/ffi/core_client.dart';
 import 'core/models/download.dart';
+import 'features/discover/data/source_http.dart';
+import 'features/discover/data/throttled_http.dart';
+import 'features/discover/providers.dart' show lyricsHttpProvider;
 import 'features/downloads/data/download_repository.dart';
 import 'features/downloads/providers.dart';
 import 'features/library/data/library_repository.dart';
@@ -118,8 +121,16 @@ Future<void> main() async {
   }
   // 闭包里保不住 appConfig 的非空提升，先抓一份。
   final AppConfig? configOrNull = appConfig;
+  // 在线歌词（design.md §6.2「在线歌词」）的 HTTP 出口：每家歌词接口各一道
+  // 限速闸，共用一个连接池。App 活多久它活多久，不用关。超时比曲源短
+  // （默认 15 秒）：歌词就几 KB，某家接口在当前网络下连不通（比如人在国外、
+  // QQ 音乐不通）时，拖满 15 秒才换下一家太久了。
+  final lyricsIo = IoSourceHttpClient(timeout: const Duration(seconds: 8));
   runApp(ProviderScope(
     overrides: [
+      for (final id in AppConfig.knownLyricsProviders)
+        lyricsHttpProvider(id)
+            .overrideWithValue(ThrottledSourceHttpClient(lyricsIo)),
       // 核心没起来时干脆不 override：错误页不会碰任何 provider，
       // 真碰到了 coreClientProvider 自己会给出「谁忘了注入」的说明。
       if (core != null) coreClientProvider.overrideWithValue(core),

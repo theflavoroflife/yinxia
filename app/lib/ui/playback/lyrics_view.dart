@@ -1,18 +1,41 @@
-// §7.1 播放页的歌词区（§6.2「歌词」/ §13.1：只做本地 .lrc + 内嵌）。
+// §7.1 播放页的歌词区（§6.2「歌词」+「在线歌词」）。
 //
 // 同步歌词：当前句高亮并滚到视口正中；用户手动拖过之后暂停跟随几秒，
 // 免得一边翻一边被拽回去；点某一句跳到那个时刻。不同步的纯文本歌词静态展示。
+//  · 一组 = 原文行 + 它的译文 / 音译行（同一时刻，核心分的，lyrics.dart）：
+//    一起点亮；译文 / 音译字号小一档、不加粗。
+//  · 带逐字时间（增强型 LRC 的 `<mm:ss.xx>`）的原文行按字扫过去，卡拉 OK 式。
+//    播放中用墙钟在两次进度更新之间往前推，所以 60fps 都是匀的。
+//
+// 歌词本地优先（同名 .lrc / 内嵌）；本地没有带时间轴的才去网上找（在线歌词，
+// features/lyrics，开关在设置页）。网上找来的在底部标出处，可以「重新搜索」，
+// 桌面端还能「保存到歌曲旁边」——存成 .lrc 之后就变成本地歌词了。
 //
 // 行用 Column + GlobalKey 而不是 ListView.builder：要把「第 i 行」滚到
 // 正中得拿到它的 RenderObject，懒构建的列表里离得远的行根本不存在；
 // 一首歌的歌词也就几十上百行，全建出来没有负担。
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/lyrics.dart';
+import '../../features/library/data/library_repository.dart'
+    show absoluteTrackPath;
+import '../../features/library/providers.dart';
+import '../../features/lyrics/lyric_match.dart' show LyricsQuery;
+import '../../features/lyrics/lyrics_sidecar.dart';
+import '../../features/lyrics/providers.dart';
 import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
+
+/// 「保存到歌曲旁边」只在桌面端给：手机上音乐目录多半没有写权限。
+final _canSaveBeside = !(Platform.isAndroid || Platform.isIOS);
+
+const _sidecarHint = '把同名的 .lrc 文件放在歌曲旁边即可显示';
 
 class LyricsView extends ConsumerStatefulWidget {
   const LyricsView({
@@ -21,6 +44,8 @@ class LyricsView extends ConsumerStatefulWidget {
     required this.positionMs,
     required this.onSeek,
     this.isPreview = false,
+    this.playing = false,
+    this.rate = 1.0,
   });
 
   /// null = 没有库内曲目（没在播，或者在线试听）。
@@ -32,6 +57,12 @@ class LyricsView extends ConsumerStatefulWidget {
 
   /// 在线试听（不进库，没有可找 .lrc 的文件）。只影响空状态的文案。
   final bool isPreview;
+
+  /// 正在播放：逐字高亮按墙钟在两次 [positionMs] 更新之间往前推。
+  final bool playing;
+
+  /// 倍速（逐字高亮往前推的速度）。
+  final double rate;
 
   @override
   ConsumerState<LyricsView> createState() => _LyricsViewState();
@@ -49,12 +80,16 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   int? _followed;
   DateTime? _userScrolledAt;
 
+  /// 「重新搜索」/「保存」进行中：按钮先灰掉。
+  bool _busy = false;
+
   @override
   void didUpdateWidget(LyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trackId != widget.trackId) {
       _followed = null;
       _userScrolledAt = null;
+      _busy = false;
     }
   }
 
@@ -74,18 +109,122 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     if (id == null) {
       return _Message(widget.isPreview ? '在线试听没有歌词' : '暂无歌词');
     }
+    final online = ref.watch(lyricsOnlineProvider);
     return ref.watch(lyricsProvider(id)).when(
-          // 读一个本地小文件，几毫秒的事；给转圈只会闪一下。
-          loading: () => const SizedBox.shrink(),
+          // 读一个本地小文件，几毫秒的事；要是在线去找（几秒）才出「正在找」。
+          loading: () => const _DelayedMessage('正在找歌词…'),
           // 读失败（曲目刚被移出库之类）和「没有歌词」对用户是一回事。
-          error: (_, __) => const _Message('暂无歌词'),
+          error: (_, __) => const _Message('暂无歌词', hints: [_sidecarHint]),
           data: (lyrics) {
             if (lyrics.isEmpty) {
-              return const _Message('暂无歌词', hint: '把同名的 .lrc 文件放在歌曲旁边即可显示');
+              return _Message(
+                '暂无歌词',
+                hints: [if (online) '网上也没找到', _sidecarHint],
+                action: online
+                    ? TextButton(
+                        onPressed: _busy ? null : _refresh,
+                        child: const Text('重新搜索'),
+                      )
+                    : null,
+              );
             }
-            return lyrics.synced ? _buildSynced(lyrics) : _buildPlain(lyrics);
+            final body =
+                lyrics.synced ? _buildSynced(lyrics) : _buildPlain(lyrics);
+            if (!lyrics.isOnline) return body;
+            return Stack(
+              children: [
+                body,
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _OnlineFooter(
+                    providerName: lyrics.providerName ?? lyrics.provider ?? '',
+                    busy: _busy,
+                    onRefresh: _refresh,
+                    onSave: _canSaveBeside ? () => _save(lyrics) : null,
+                  ),
+                ),
+              ],
+            );
           },
         );
+  }
+
+  /// 丢掉这首歌的在线缓存（正负都算）再重读：歌词Provider 重新走一遍
+  /// 「本地 → 在线」。本地本来就有的歌词不受影响。
+  Future<void> _refresh() async {
+    final id = widget.trackId;
+    if (id == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final repo = ref.read(libraryRepositoryProvider);
+      final track = await repo.getTrack(id);
+      // ref 只能在还挂着的时候用：autoDispose 不归这儿管，但曲目等 IO 的
+      // 这一会儿页面可能已经关了。
+      if (!mounted) return;
+      final service = await ref.read(lyricsServiceProvider.future);
+      await service.forget(LyricsQuery.of(track));
+      if (!mounted) return;
+      ref.invalidate(lyricsProvider(id));
+    } on Object {
+      if (mounted) _toast('没能重新搜索，稍后再试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 把在线歌词写回同名 .lrc（features/lyrics/lyrics_sidecar.dart）。已经有
+  /// 一份的话先问一声——那是用户的东西。
+  Future<void> _save(Lyrics lyrics) async {
+    final id = widget.trackId;
+    if (id == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final repo = ref.read(libraryRepositoryProvider);
+      final track = await repo.getTrack(id);
+      final roots = await repo.roots();
+      final target = sidecarPathFor(absoluteTrackPath(track, roots));
+      var overwrite = false;
+      if (await File(target).exists()) {
+        if (!mounted) return;
+        overwrite = await _confirmOverwrite(target) ?? false;
+        if (!overwrite) return;
+      }
+      await saveLyricsBesideTrack(
+          track: track, roots: roots, lyrics: lyrics, overwrite: overwrite);
+      if (!mounted) return;
+      _toast('已保存到歌曲旁边');
+      // 现在它是本地歌词了：重读一遍，之后离线也能看。
+      ref.invalidate(lyricsProvider(id));
+    } on Object {
+      if (mounted) _toast('没保存成功：那个目录可能没有写入权限');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool?> _confirmOverwrite(String path) => showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('覆盖已有的歌词？'),
+          content: Text('歌曲旁边已经有一份 .lrc 了。要用网上找来的这份替换它吗？\n\n$path'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('不替换'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('替换'),
+            ),
+          ],
+        ),
+      );
+
+  void _toast(String text) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(text)));
   }
 
   Widget _buildSynced(Lyrics lyrics) {
@@ -106,17 +245,32 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     }
 
     final theme = Theme.of(context);
-    final normal = theme.textTheme.bodyLarge!
-        .copyWith(color: YxColors.of(context).textSecondary, height: 1.4);
-    final active = normal.copyWith(
-      color: theme.colorScheme.primary,
-      fontWeight: FontWeight.w600,
+    final colors = YxColors.of(context);
+    final text = theme.textTheme;
+    final accent = theme.colorScheme.primary;
+    final original =
+        text.bodyLarge!.copyWith(color: colors.textSecondary, height: 1.4);
+    final translation =
+        text.bodyMedium!.copyWith(color: colors.textSecondary, height: 1.3);
+    final transliteration =
+        text.bodySmall!.copyWith(color: colors.textSecondary, height: 1.3);
+    final styles = (
+      original: original,
+      translation: translation,
+      transliteration: transliteration,
+      // 一组点亮时：原文加粗，译文只换色不加粗，音译再淡一点。
+      activeOriginal:
+          original.copyWith(color: accent, fontWeight: FontWeight.w600),
+      activeTranslation: translation.copyWith(color: accent),
+      activeTransliteration:
+          transliteration.copyWith(color: accent.withValues(alpha: 0.72)),
     );
+    final lines = lyrics.lines;
 
     return LayoutBuilder(builder: (context, constraints) {
       // 上下各留半屏，第一句和最后一句也能滚到正中。
       final pad = (constraints.maxHeight / 2 - 24).clamp(0.0, double.infinity);
-      return NotificationListener<ScrollNotification>(
+      final scroll = NotificationListener<ScrollNotification>(
         onNotification: (n) {
           final dragged =
               (n is ScrollStartNotification && n.dragDetails != null) ||
@@ -130,23 +284,86 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < lyrics.lines.length; i++)
-                _SyncedLine(
-                  key: _keys[i],
-                  line: lyrics.lines[i],
-                  style: range != null && i >= range.start && i < range.end
-                      ? active
-                      : normal,
-                  onTap: () {
-                    _userScrolledAt = null; // 点了就是要跟着走
-                    widget.onSeek(lyrics.lines[i].timeMs ?? 0);
-                  },
+              for (var i = 0; i < lines.length; i++)
+                _line(
+                  context,
+                  lines,
+                  i,
+                  inGroup: range != null && i >= range.start && i < range.end,
+                  styles: styles,
                 ),
             ],
           ),
         ),
       );
+      return scroll;
     });
+  }
+
+  Widget _line(
+    BuildContext context,
+    List<LyricLine> lines,
+    int i, {
+    required bool inGroup,
+    required ({
+      TextStyle original,
+      TextStyle translation,
+      TextStyle transliteration,
+      TextStyle activeOriginal,
+      TextStyle activeTranslation,
+      TextStyle activeTransliteration,
+    }) styles,
+  }) {
+    final line = lines[i];
+    final isOriginal = line.isOriginal;
+    final style = !inGroup
+        ? isOriginal
+            ? styles.original
+            : line.kind == LyricKind.translation
+                ? styles.translation
+                : styles.transliteration
+        : isOriginal
+            ? styles.activeOriginal
+            : line.kind == LyricKind.translation
+                ? styles.activeTranslation
+                : styles.activeTransliteration;
+    // 逐字高亮只给正在唱的那一句；没轮到它时和普通行一样。
+    final Widget child =
+        (inGroup && isOriginal && line.hasWords && line.timeMs != null)
+            ? _KaraokeLine(
+                line: line,
+                lineEndMs: _nextOriginalTime(lines, i),
+                positionMs: widget.positionMs,
+                playing: widget.playing,
+                rate: widget.rate,
+                sungStyle: style,
+                pendingStyle: style.copyWith(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.38)),
+              )
+            : Text(line.text);
+    return _SyncedLine(
+      key: _keys[i],
+      // 译文 / 音译贴着它的原文行；原文行之间留开。
+      padding:
+          EdgeInsets.fromLTRB(8, isOriginal ? 6 : 1, 8, isOriginal ? 6 : 5),
+      style: style,
+      onTap: () {
+        _userScrolledAt = null; // 点了就是要跟着走
+        widget.onSeek(line.timeMs ?? 0);
+      },
+      child: child,
+    );
+  }
+
+  /// 第 i 行之后下一行原文的时刻（逐字高亮推到最后一个词用的「句尾」）。
+  static int? _nextOriginalTime(List<LyricLine> lines, int i) {
+    for (var j = i + 1; j < lines.length; j++) {
+      if (lines[j].isOriginal) return lines[j].timeMs;
+    }
+    return null;
   }
 
   Widget _buildPlain(Lyrics lyrics) {
@@ -195,14 +412,16 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
 class _SyncedLine extends StatelessWidget {
   const _SyncedLine({
     super.key,
-    required this.line,
     required this.style,
+    required this.padding,
     required this.onTap,
+    required this.child,
   });
 
-  final LyricLine line;
   final TextStyle style;
+  final EdgeInsets padding;
   final VoidCallback onTap;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
@@ -210,44 +429,310 @@ class _SyncedLine extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+        padding: padding,
+        // 空行是间奏：留一行高度，高亮落在这儿时上一句就灭了。
         child: AnimatedDefaultTextStyle(
           duration: const Duration(milliseconds: 200),
           style: style,
           textAlign: TextAlign.center,
-          // 空行是间奏：留一行高度，高亮落在这儿时上一句就灭了。
-          child: Text(line.text),
+          child: child,
         ),
       ),
     );
   }
 }
 
-class _Message extends StatelessWidget {
-  const _Message(this.text, {this.hint});
+/// 带逐字时间的一行：按「此刻唱到第几个字」上色。已唱的用 [sungStyle]，
+/// 没唱的用 [pendingStyle]，正在唱的那个字在两种颜色之间过渡。
+///
+/// 父级给的 [positionMs] 每隔一两百毫秒才更新一次，光靠它逐字会一顿一顿的；
+/// 所以播放中自己起一个 Ticker，以最近一次位置为锚点按墙钟往前推（乘倍速）。
+/// 暂停 / 不在播时不起 Ticker，只按 [positionMs] 画。
+class _KaraokeLine extends StatefulWidget {
+  const _KaraokeLine({
+    required this.line,
+    required this.lineEndMs,
+    required this.positionMs,
+    required this.playing,
+    required this.rate,
+    required this.sungStyle,
+    required this.pendingStyle,
+  });
 
-  final String text;
-  final String? hint;
+  final LyricLine line;
+
+  /// 下一行原文的时刻；最后一个词一直唱到这时。null = 这是最后一句。
+  final int? lineEndMs;
+  final int positionMs;
+  final bool playing;
+  final double rate;
+  final TextStyle sungStyle;
+  final TextStyle pendingStyle;
+
+  @override
+  State<_KaraokeLine> createState() => _KaraokeLineState();
+}
+
+class _KaraokeLineState extends State<_KaraokeLine>
+    with SingleTickerProviderStateMixin {
+  /// 最后一句没有「下一行」可参照时，每个词按这个速度唱完。
+  static const _fallbackMsPerChar = 250;
+
+  final _clock = Stopwatch();
+  late final Ticker _ticker;
+
+  /// 每个字开始的时刻，和 `line.text.characters` 一一对应。
+  List<int> _starts = const [];
+  LyricLine? _startsFor;
+  late int _anchorMs;
+  Duration _anchorAt = Duration.zero;
+
+  /// 唱到第几个字了（小数：0.5 = 第一个字唱了一半）。
+  late double _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock.start();
+    _ticker = createTicker(_tick);
+    _anchorMs = widget.positionMs;
+    _progress = _progressAt(widget.positionMs);
+    if (widget.playing) _ticker.start();
+  }
+
+  @override
+  void didUpdateWidget(_KaraokeLine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _anchorMs = widget.positionMs;
+    _anchorAt = _clock.elapsed;
+    _progress = _progressAt(widget.positionMs);
+    if (widget.playing) {
+      if (!_ticker.isActive) _ticker.start();
+    } else if (_ticker.isActive) {
+      _ticker.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _clock.stop();
+    super.dispose();
+  }
+
+  List<int> get _startsOf {
+    final line = widget.line;
+    if (identical(line, _startsFor)) return _starts;
+    final starts = <int>[];
+    final words = line.words;
+    for (var w = 0; w < words.length; w++) {
+      final chars = words[w].text.characters.length;
+      if (chars == 0) continue;
+      // 这个词唱到下一个词（或句尾）开始为止；逐字均分。
+      final next = w + 1 < words.length
+          ? words[w + 1].timeMs
+          : widget.lineEndMs ?? words[w].timeMs + chars * _fallbackMsPerChar;
+      final span = next > words[w].timeMs
+          ? next - words[w].timeMs
+          : chars * _fallbackMsPerChar;
+      for (var i = 0; i < chars; i++) {
+        starts.add(words[w].timeMs + span * i ~/ chars);
+      }
+    }
+    _starts = starts;
+    _startsFor = line;
+    return starts;
+  }
+
+  double _progressAt(int positionMs) {
+    final starts = _startsOf;
+    var k = 0;
+    while (k < starts.length && starts[k] <= positionMs) {
+      k++;
+    }
+    if (k == 0) return 0;
+    if (k == starts.length) return starts.length.toDouble();
+    final prev = starts[k - 1];
+    final cur = starts[k];
+    // 前 k-1 个字唱完了，第 k-1 个字正在唱。
+    return (k - 1) + (positionMs - prev) / (cur - prev);
+  }
+
+  void _tick(Duration _) {
+    if (!widget.playing) return;
+    final elapsed = (_clock.elapsed - _anchorAt).inMilliseconds;
+    final positionMs = _anchorMs + (elapsed * widget.rate).round();
+    final progress = _progressAt(positionMs);
+    // 不到半个字的差别看不出来，不值得为它重建。
+    if ((progress - _progress).abs() < 0.03) return;
+    setState(() => _progress = progress);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chars = widget.line.text.characters.toList();
+    // _starts 和 chars 应该一样长（词拼起来就是 text）；真对不上就整行上色。
+    if (_startsOf.length != chars.length) {
+      return Text(widget.line.text);
+    }
+    final sungColor = widget.sungStyle.color;
+    final pendingColor = widget.pendingStyle.color;
+    final spans = <InlineSpan>[];
+    final buffer = StringBuffer();
+    Color? bufferColor;
+
+    void flush() {
+      if (buffer.isEmpty) return;
+      spans.add(TextSpan(
+        text: buffer.toString(),
+        style: widget.sungStyle.copyWith(color: bufferColor),
+      ));
+      buffer.clear();
+    }
+
+    for (var i = 0; i < chars.length; i++) {
+      // 这个字唱了几成：i < progress < i + 1 时是小数。
+      final double f =
+          i + 1 <= _progress ? 1 : (i < _progress ? _progress - i : 0);
+      final color = f >= 1
+          ? sungColor
+          : f <= 0
+              ? pendingColor
+              : Color.lerp(pendingColor, sungColor, f);
+      if (color != bufferColor) {
+        flush();
+        bufferColor = color;
+      }
+      buffer.write(chars[i]);
+    }
+    flush();
+    return Text.rich(
+      TextSpan(children: spans),
+      textAlign: TextAlign.center,
+    );
+  }
+}
+
+/// 网上找来的歌词：底部标出处，带「重新搜索」和（桌面端）「保存到歌曲旁边」。
+/// 压在滚动区的最下面，底下垫一层渐变，免得歌词从字缝里透出来。
+class _OnlineFooter extends StatelessWidget {
+  const _OnlineFooter({
+    required this.providerName,
+    required this.busy,
+    required this.onRefresh,
+    required this.onSave,
+  });
+
+  final String providerName;
+  final bool busy;
+  final VoidCallback onRefresh;
+  final VoidCallback? onSave;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final background = YxColors.of(context).background;
+    final secondary = YxColors.of(context).textSecondary;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 18, 4, 2),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [background.withValues(alpha: 0), background],
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            providerName.isEmpty ? '在线歌词' : '歌词来自 $providerName',
+            style: theme.textTheme.bodySmall?.copyWith(color: secondary),
+          ),
+          IconButton(
+            tooltip: '重新搜索',
+            visualDensity: VisualDensity.compact,
+            iconSize: 18,
+            icon: const Icon(Icons.refresh),
+            onPressed: busy ? null : onRefresh,
+          ),
+          if (onSave != null)
+            IconButton(
+              tooltip: '保存到歌曲旁边',
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              icon: const Icon(Icons.save_alt),
+              onPressed: busy ? null : onSave,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message(this.text, {this.hints = const [], this.action});
+
+  final String text;
+  final List<String> hints;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final secondary = YxColors.of(context).textSecondary;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(text,
-              style: theme.textTheme.bodyLarge
-                  ?.copyWith(color: YxColors.of(context).textSecondary)),
-          if (hint != null) ...[
+              style: theme.textTheme.bodyLarge?.copyWith(color: secondary)),
+          for (final hint in hints) ...[
             const SizedBox(height: 6),
-            Text(hint!,
+            Text(hint,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: YxColors.of(context).textSecondary)),
+                style: theme.textTheme.bodySmall?.copyWith(color: secondary)),
+          ],
+          if (action != null) ...[
+            const SizedBox(height: 8),
+            action!,
           ],
         ],
       ),
     );
   }
+}
+
+/// 转圈之类会闪：读本地歌词几毫秒就回来了。所以等到 [delay] 之后还在加载
+/// 才出字——只有真的去网上找了（几秒）才看得见它。
+class _DelayedMessage extends StatefulWidget {
+  const _DelayedMessage(this.text);
+
+  final String text;
+
+  @override
+  State<_DelayedMessage> createState() => _DelayedMessageState();
+}
+
+class _DelayedMessageState extends State<_DelayedMessage> {
+  Timer? _timer;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) setState(() => _visible = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _visible ? _Message(widget.text) : const SizedBox.shrink();
 }

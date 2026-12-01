@@ -29,7 +29,7 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 工具链：MinGW-w64 GCC 15（`C:\mingw64`）+ CMake + Ninja；Flutter 3.50.1。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（581 条，含 server/tests 的 12 条）
+# C++ 核心 + yinxiad：Debug + 单测（591 条，含 server/tests 的 12 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：
@@ -38,7 +38,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；424 条）
+# Dart（在 app/ 下；506 条）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -65,6 +65,8 @@ dart format <改过的文件> && flutter analyze && flutter test
   - `testWidgets` 是 FakeAsync：**真异步文件 IO 永远等不到**，核心的原生端口事件也收不到（要 `tester.runAsync`）。纯逻辑用普通 `test()` 测。
   - 壳级 widget 用例要拼 `fakePlayerOverrides()`（`test/fake_player.dart`），不然会去构造真 media_kit Player。
   - ListView 折叠线以下的项不 build，全页交互的用例把视口拉高。
+  - 在 `tester.runAsync` 里点起来的异步流程（要碰真文件的按钮），续体排在**真事件循环**上：之后对话框上的按钮也得在 `runAsync` 里点，普通的 `tap` + `pumpAndSettle` 冲不走（design.md §7.1 落地注）。
+- `dart format` 只跑改过的文件：跑整个 `lib/` 会把一堆没碰过的文件也重排。
 - `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。
 - material 已拆包：`import 'package:material_ui/material_ui.dart'`。

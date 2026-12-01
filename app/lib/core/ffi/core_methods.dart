@@ -32,8 +32,13 @@ abstract final class CoreMethods {
   // —— cover（§6.2）——
   static const coverGet = 'cover.get';
 
-  // —— lyrics（§6.2 / §13.1：只做本地）——
+  // —— lyrics（§6.2）——
   static const lyricsGet = 'lyrics.get';
+
+  /// `{text, translation?, transliteration?}` -> `{synced, lines}`。在线歌词
+  /// provider 取回的 LRC 文本交给核心解析（§6.2「在线歌词」），和 `lyrics.get`
+  /// 同一个解析器。§4.2 的表里没有这一行，是在线歌词落地时补的。
+  static const lyricsParse = 'lyrics.parse';
 
   // —— playlist / favorite（§4.2 M4）——
   static const playlistList = 'playlist.list';
@@ -126,6 +131,7 @@ abstract final class CoreMethods {
     libraryScanStatus,
     coverGet,
     lyricsGet,
+    lyricsParse,
     playlistList,
     playlistCreate,
     playlistRename,
