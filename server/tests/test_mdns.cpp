@@ -296,7 +296,6 @@ TEST_CASE("mdns: the responder answers a multicast querier on this host", "[serv
   ::inet_pton(AF_INET, addrs.front().c_str(), &outIf);
   ::setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&outIf), sizeof(outIf));
   timeval tv{};
-  tv.tv_sec = 3;
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
   sockaddr_in dst{};
   dst.sin_family = AF_INET;
@@ -306,12 +305,28 @@ TEST_CASE("mdns: the responder answers a multicast querier on this host", "[serv
 
   Message m;
   bool got = false;
-  for (int attempt = 0; attempt < 5 && !got; ++attempt) {
-    // 应答器的线程刚起，前一两发可能还没人在听：多发几次。
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(::sendto(fd, reinterpret_cast<const char*>(query.data()),
-                     static_cast<int>(query.size()), 0, reinterpret_cast<sockaddr*>(&dst),
-                     sizeof(dst)) == static_cast<int>(query.size()));
+  // 应答器的线程刚起、CI 机器又忙：按总时限重发（每 200ms 一发），而不是数次数；
+  // recv 的错误（Windows 上偶发的 WSAECONNRESET）当作没收到继续等。
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  auto nextSend = std::chrono::steady_clock::now();
+  while (!got && std::chrono::steady_clock::now() < deadline) {
+    if (std::chrono::steady_clock::now() >= nextSend) {
+      REQUIRE(::sendto(fd, reinterpret_cast<const char*>(query.data()),
+                       static_cast<int>(query.size()), 0, reinterpret_cast<sockaddr*>(&dst),
+                       sizeof(dst)) == static_cast<int>(query.size()));
+      nextSend = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    }
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    timeval tv{};
+    tv.tv_usec = 200 * 1000;
+#ifdef _WIN32
+    const int ready = ::select(0, &set, nullptr, nullptr, &tv);
+#else
+    const int ready = ::select(fd + 1, &set, nullptr, nullptr, &tv);
+#endif
+    if (ready <= 0) continue;
     std::vector<uint8_t> buf(1500);
     const ssize_t n =
         ::recvfrom(fd, reinterpret_cast<char*>(buf.data()), static_cast<int>(buf.size()), 0,
