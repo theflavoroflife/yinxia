@@ -38,7 +38,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；377 条）
+# Dart（在 app/ 下；382 条）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```

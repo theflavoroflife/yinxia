@@ -72,7 +72,18 @@ class SyncEngine {
     await _repo.reset();
   }
 
-  Future<SyncReport> syncOnce() async {
+  Future<void> _tail = Future<void>.value();
+
+  /// 一轮同步。启动 / 定时 / 设置页手动三条路都可能同时来，排成一条队——
+  /// 两轮并发只是把同样的变更拉两遍（合并是幂等的），白费流量还可能交错。
+  Future<SyncReport> syncOnce() {
+    final run = _tail.then((_) => _syncOnce());
+    // 队列的尾巴不带上结果：前一轮失败不该让后面排队的也都失败。
+    _tail = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<SyncReport> _syncOnce() async {
     await _server.checkHealth();
     final status = await _repo.status();
     var cursor = status.pullCursor;

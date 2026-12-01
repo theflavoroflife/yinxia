@@ -22,8 +22,6 @@ import 'features/library/data/library_repository.dart';
 import 'features/library/providers.dart';
 import 'features/settings/diagnostics.dart';
 import 'features/sync/data/sync_repository.dart';
-import 'features/sync/data/sync_server.dart';
-import 'features/sync/sync_engine.dart';
 import 'ui/app_shell.dart';
 import 'ui/theme/theme.dart';
 
@@ -104,24 +102,11 @@ Future<void> main() async {
         debugPrint('启动：scanOnStart 失败：$e');
       }
     }
-    // design.md §6.7：配对过的设备启动时同步一次；之后每次扫描完成重试一遍
-    // 挂起队列——别的设备收藏的歌这时才刚进本机库。两件事都不挡启动，
-    // 失败只记一行（服务器多半是关机的 NAS）。
+    // design.md §6.7：配对过的设备每次扫描完成后重试一遍同步的挂起队列——
+    // 别的设备收藏的歌这时才刚进本机库。不挡启动，失败只记一行。启动 / 定时
+    // 同步不在这里：那是 SyncScheduler（features/sync），由壳 watch 着活到退出。
     if (appConfig.syncToken.isNotEmpty) {
-      // 闭包里保不住 appConfig 的非空提升，先抓一份。
-      final config = appConfig;
       final syncRepo = SyncRepository(core);
-      unawaited(() async {
-        try {
-          await SyncEngine(
-            syncRepo,
-            HttpSyncServer(baseUrl: config.syncServer, token: config.syncToken),
-            config,
-          ).syncOnce();
-        } on Object catch (e) {
-          debugPrint('启动：同步失败：$e');
-        }
-      }());
       unawaited(LibraryRepository(core).scanDone.forEach((_) async {
         try {
           await syncRepo.retryPending();

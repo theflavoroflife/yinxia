@@ -2296,7 +2296,7 @@ void registerRoutes(httplib::Server& svr, CoreContext& ctx, TokenStore& tokens) 
 > **§6.7 补遗（2026-12-01，自查遗漏后补）**
 >
 > - **升级**：同步落地前写的 change_log 行没有快照，接收方合不进去。**迁移 003** 按当前还在的行一次性回填（纯 SQL `json_object`，形状和 C++ 写的一致）；行已级联删掉的（老 `removeRoot` 带走的收藏）补不了，留 NULL——接收方对**没有 hint 的收藏变更报 `failed`**（不再进挂起队列积灰）；歌单项没有 hint 时以占位落库但不挂起（重试多少次也一样）。
-> - **启动同步**：配对过（`sync.token` 非空）的设备 `main.dart` 启动时 `syncOnce()` 一次，并订阅 `scan.done` → `sync.retryPending`（别的设备收藏的歌这时才刚进本机库）。定时同步仍没做。
+> - **启动 / 定时同步**：`features/sync/sync_scheduler.dart` 的 `SyncScheduler`——配对过（`sync.token` 非空）且 `sync.autoSync`（缺省开）时，`start()` 先立刻跑一轮（顶替「启动时同步」）再每 `sync.autoSyncMinutes`（缺省 15，夹在 5–1440）分钟一轮；上一轮没结束就跳过这一次，失败只记一行不弹窗。它挂在 `syncSchedulerProvider`（非 autoDispose）上，壳 `ref.watch` 一次活到退出；设置页「同步」卡的开关 / 间隔下拉改完 `invalidate` 它。三条入口（启动、定时、设置页手动）都走 `SyncEngine.syncOnce()`，引擎内部排成一条队，不并发。`main.dart` 只留 `scan.done` → `sync.retryPending` 的订阅（配对过才订）。
 > - **游标**：拉到空页（都是自己推的 / 不同步的实体）时游标直接跳到服务器的 `latestSeq`，不然每次同步都从老地方重扫。
 > - **Android**：清单加了 `usesCleartextTraffic="true"`（yinxiad 第一版是明文 HTTP；TLS 做完要去掉）。
 

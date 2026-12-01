@@ -24,6 +24,7 @@ import '../features/library/providers.dart'
     show coreClientProvider, libraryRepositoryProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
+import '../features/sync/providers.dart' show syncSchedulerProvider;
 import '../platform/desktop_host.dart';
 import '../platform/media_controls.dart';
 import '../platform/tray_controller.dart';
@@ -105,8 +106,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       return AppExitResponse.exit;
     });
     // 播放栏的提示（§6.3 解码失败等）→ SnackBar。壳常驻，订阅不丢。
-    _noticesSub =
-        ref.read(playerServiceProvider).notices.listen((message) {
+    _noticesSub = ref.read(playerServiceProvider).notices.listen((message) {
       // 事件可能在 shell 拆到一半时才到（dispose 竞态），mounted 先判。
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)
@@ -160,8 +160,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _onAppInfo(Map<String, dynamic> info) {
     final dataDir = info['dataDir']?.toString() ?? '';
     if (dataDir.isEmpty) return;
-    final names =
-        previousCrashes('$dataDir${Platform.pathSeparator}crash');
+    final names = previousCrashes('$dataDir${Platform.pathSeparator}crash');
     if (names.isEmpty) return;
     // appInfo 是异步到的（晚于首帧也常见）：弹窗别跟 build 抢帧。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -243,6 +242,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 900;
+    // 定时同步（§6.7 补遗）要活到 App 退出：非 autoDispose 的 provider 读一次
+    // 就常驻，壳是天然的宿主。配对了才建得出来，没配对是 null。
+    ref.watch(syncSchedulerProvider);
     // §7.1 底部播放栏：桌面放在内容列末端（rail 全高）；窄屏见下面
     // bottomNavigationBar。
     final body = Column(
@@ -268,13 +270,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                   children: [
                     const Icon(Icons.graphic_eq, color: YxColors.primary),
                     const SizedBox(width: 8),
-                    Text('音匣',
-                        style: Theme.of(context).textTheme.titleMedium),
+                    Text('音匣', style: Theme.of(context).textTheme.titleMedium),
                   ],
                 ),
               ),
               // §7.4：扫描进度挂在侧边栏底部，不阻塞浏览。
-              trailing: const Expanded(child: Align(
+              trailing: const Expanded(
+                  child: Align(
                 alignment: Alignment.bottomLeft,
                 child: ScanProgressStrip(),
               )),
@@ -498,8 +500,8 @@ class _AppShellState extends ConsumerState<AppShell> {
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyF, control: true):
                 _focusSearch,
-            const SingleActivator(LogicalKeyboardKey.keyO, control: true):
-                () => addMusicFolder(context, ref),
+            const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
+                addMusicFolder(context, ref),
             const SingleActivator(LogicalKeyboardKey.keyQ, control: true):
                 _quit,
           },

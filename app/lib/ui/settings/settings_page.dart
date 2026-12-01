@@ -659,12 +659,22 @@ class _SyncCard extends ConsumerStatefulWidget {
 }
 
 class _SyncCardState extends ConsumerState<_SyncCard> {
-  late final TextEditingController _server =
-      TextEditingController(text: ref.read(appConfigProvider).syncServer);
-  late final TextEditingController _code = TextEditingController();
-  late final TextEditingController _deviceName =
-      TextEditingController(text: ref.read(appConfigProvider).syncDeviceName);
+  // 在 initState 里建，不用 late final 的惰性初始化：配对态下设备名那个框
+  // 根本不 build，惰性字段到 dispose 时才第一次求值，那时 ref 已经不能用了
+  // （设置页用例里炸过 "Cannot use ref after the widget was disposed"）。
+  late final TextEditingController _server;
+  late final TextEditingController _code;
+  late final TextEditingController _deviceName;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final config = ref.read(appConfigProvider);
+    _server = TextEditingController(text: config.syncServer);
+    _code = TextEditingController();
+    _deviceName = TextEditingController(text: config.syncDeviceName);
+  }
 
   @override
   void dispose() {
@@ -720,6 +730,7 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
       await _config.save();
       ref.invalidate(syncServerProvider);
       ref.invalidate(syncEngineProvider);
+      ref.invalidate(syncSchedulerProvider);
       if (!mounted) return;
       _code.clear();
       setState(() {});
@@ -744,10 +755,26 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
       await engine?.unpair();
       ref.invalidate(syncServerProvider);
       ref.invalidate(syncEngineProvider);
+      ref.invalidate(syncSchedulerProvider);
       if (!mounted) return;
       setState(() {});
       _toast('已解除配对。本机的收藏和歌单保留。');
     });
+  }
+
+  Future<void> _setAutoSync(bool value) async {
+    _config.syncAutoSync = value;
+    await _config.save();
+    ref.invalidate(syncSchedulerProvider);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setAutoSyncMinutes(int? value) async {
+    if (value == null) return;
+    _config.syncAutoSyncMinutes = value;
+    await _config.save();
+    ref.invalidate(syncSchedulerProvider);
+    if (mounted) setState(() {});
   }
 
   String _lastSyncText(int ms) {
@@ -763,6 +790,9 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
 
   @override
   Widget build(BuildContext context) {
+    // 壳已经 watch 着它；这里再 watch 一次是为了用例只 pump 这张卡时调度器
+    // 也能起来（test/ui/settings_page_test.dart 的自动同步那条）。
+    ref.watch(syncSchedulerProvider);
     final paired = _config.syncToken.isNotEmpty;
     const secondary = TextStyle(color: YxColors.textSecondary);
     return Card(
@@ -851,6 +881,27 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
                   OutlinedButton(
                     onPressed: _busy ? null : _unpair,
                     child: const Text('解除配对'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // 自动同步（§6.7 补遗）：开关 + 间隔。改完 invalidate 调度器。
+              Row(
+                children: [
+                  const Text('自动同步'),
+                  const Spacer(),
+                  DropdownButton<int>(
+                    value: _config.syncAutoSyncMinutes,
+                    onChanged: _busy ? null : _setAutoSyncMinutes,
+                    items: [
+                      for (final m in const [15, 30, 60, 180])
+                        DropdownMenuItem(value: m, child: Text('每 $m 分钟')),
+                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  Switch(
+                    value: _config.syncAutoSync,
+                    onChanged: _busy ? null : _setAutoSync,
                   ),
                 ],
               ),

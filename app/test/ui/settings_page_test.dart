@@ -235,7 +235,7 @@ void main() {
       ]);
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.textContaining('已配对 · 上次同步：从未同步'), findsOneWidget);
+      expect(find.textContaining('已配对 · 上次同步：'), findsOneWidget);
       expect(find.widgetWithText(TextField, '服务器地址（如 http://nas:8720）'),
           findsOneWidget);
 
@@ -246,6 +246,56 @@ void main() {
       final reloaded = await AppConfig.load(dir.path);
       expect(reloaded.syncToken, isEmpty);
       expect(find.widgetWithText(FilledButton, '配对'), findsOneWidget);
+    });
+
+    testWidgets('自动同步：配对了就起调度器立刻跑一轮；关掉停、改间隔重起', (tester) async {
+      config.syncServer = 'http://nas:8720';
+      config.syncToken = 'tok-existing';
+      await config.save();
+      _FakeEngine.calls = 0;
+      await pumpPage(tester, overrides: [
+        syncEngineProvider.overrideWithValue(_FakeEngine(config)),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // 壳不在场（这里只 pump 了 SettingsPage），调度器由卡片 watch 起来。
+      expect(find.text('自动同步'), findsOneWidget);
+      expect(_FakeEngine.calls, 1);
+      final autoSwitch = find.descendant(
+        of: find.ancestor(of: find.text('自动同步'), matching: find.byType(Row)),
+        matching: find.byType(Switch),
+      );
+
+      // 关掉自动同步：调度器重建但不 start，不再有新的轮次。
+      await tester.tap(autoSwitch);
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 30));
+      expect((await AppConfig.load(dir.path)).syncAutoSync, isFalse);
+      expect(_FakeEngine.calls, 1);
+
+      // 打开：立刻又一轮。
+      await tester.tap(autoSwitch);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((await AppConfig.load(dir.path)).syncAutoSync, isTrue);
+      expect(_FakeEngine.calls, 2);
+
+      // 改间隔：写进 config，调度器重起（再跑一轮）。
+      await tester.tap(find.text('每 15 分钟'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('每 30 分钟').last);
+      await tester.pump();
+      // 菜单收起有出场动画，让它播完再数。
+      await tester.pump(const Duration(seconds: 1));
+      expect((await AppConfig.load(dir.path)).syncAutoSyncMinutes, 30);
+      expect(_FakeEngine.calls, 3);
+      expect(find.text('每 30 分钟'), findsOneWidget);
+      // 调度器的周期计时器挂在 provider 上，比 widget 树活得久：测试收尾前
+      // 显式停掉，不然 "A Timer is still pending" 断言挂。
+      ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
+          .read(syncSchedulerProvider)
+          ?.stop();
     });
   });
 }
@@ -280,8 +330,12 @@ class _FakeEngine extends SyncEngine {
   _FakeEngine(this.config) : super(_NoRepo(), _FakePairingServer(), config);
   final AppConfig config;
 
+  /// syncOnce 被调了几次（调度器的「立刻一轮」靠它数）。
+  static int calls = 0;
+
   @override
   Future<SyncReport> syncOnce() async {
+    calls++;
     config.syncLastSyncAt = DateTime.now().millisecondsSinceEpoch;
     return const SyncReport(
       pulled: 2,

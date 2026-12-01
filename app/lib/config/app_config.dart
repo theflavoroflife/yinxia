@@ -358,6 +358,25 @@ class AppConfig {
 
   set syncLastSyncAt(int value) => _group('sync')['lastSyncAt'] = value;
 
+  /// 自动同步（配对后按固定间隔在后台跑，§6.7 补遗）。缺省开：配对本来就是
+  /// 为了同步，关掉是少数人的偏好。
+  bool get syncAutoSync {
+    final v = _group('sync')['autoSync'];
+    return v is bool ? v : true;
+  }
+
+  set syncAutoSync(bool value) => _group('sync')['autoSync'] = value;
+
+  /// 自动同步的间隔（分钟），夹在 [5, 1440]。缺省 15。
+  int get syncAutoSyncMinutes {
+    final v = _group('sync')['autoSyncMinutes'];
+    if (v is int && v >= 5 && v <= 1440) return v;
+    return 15;
+  }
+
+  set syncAutoSyncMinutes(int value) =>
+      _group('sync')['autoSyncMinutes'] = value.clamp(5, 1440);
+
   // —— 桌面（§8.2 desktop，§7.6 托盘）：只有 Windows 消费，别的平台透传。 ——
 
   /// 点 ×（关窗）是缩到托盘而不是退出。缺省开——音乐播放器的通行做法，

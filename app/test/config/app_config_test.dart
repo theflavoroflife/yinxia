@@ -38,6 +38,12 @@ void main() {
     expect(config.volume, 0.65);
     expect(config.playMode, PlayMode.repeatAll);
     expect(config.playbackRate, 1.0);
+    expect(config.syncServer, '');
+    expect(config.syncToken, '');
+    expect(config.syncDeviceName, '音匣');
+    expect(config.syncLastSyncAt, 0);
+    expect(config.syncAutoSync, isTrue);
+    expect(config.syncAutoSyncMinutes, 15);
     expect(config.lastTrackId, '');
     expect(config.lastPositionMs, 0);
     expect(config.scanOnStart, isTrue);
@@ -68,6 +74,12 @@ void main() {
     config.volume = 0.8;
     config.playMode = PlayMode.shuffle;
     config.playbackRate = 1.25;
+    config.syncServer = 'http://nas:8720';
+    config.syncToken = 'tok';
+    config.syncDeviceName = '书房';
+    config.syncLastSyncAt = 1700000000000;
+    config.syncAutoSync = false;
+    config.syncAutoSyncMinutes = 60;
     config.setLastSession('track-42', 65000);
     config.scanOnStart = false;
     config.downloadDir = 'D:\\Music';
@@ -84,6 +96,12 @@ void main() {
     expect(reloaded.volume, 0.8);
     expect(reloaded.playMode, PlayMode.shuffle);
     expect(reloaded.playbackRate, 1.25);
+    expect(reloaded.syncServer, 'http://nas:8720');
+    expect(reloaded.syncToken, 'tok');
+    expect(reloaded.syncDeviceName, '书房');
+    expect(reloaded.syncLastSyncAt, 1700000000000);
+    expect(reloaded.syncAutoSync, isFalse);
+    expect(reloaded.syncAutoSyncMinutes, 60);
     expect(reloaded.lastTrackId, 'track-42');
     expect(reloaded.lastPositionMs, 65000);
     expect(reloaded.scanOnStart, isFalse);

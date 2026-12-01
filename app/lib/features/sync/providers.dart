@@ -10,6 +10,7 @@ import '../library/providers.dart' show coreClientProvider;
 import 'data/sync_repository.dart';
 import 'data/sync_server.dart';
 import 'sync_engine.dart';
+import 'sync_scheduler.dart';
 
 final syncRepositoryProvider = Provider<SyncRepository>(
   (ref) => SyncRepository(ref.watch(coreClientProvider)),
@@ -36,3 +37,16 @@ final syncEngineProvider = Provider<SyncEngine?>((ref) {
 /// 用例能换成假的——不然配对那条路在测试里会真去连网。
 final syncServerFactoryProvider = Provider<SyncServer Function(String baseUrl)>(
     (ref) => (url) => HttpSyncServer(baseUrl: url));
+
+/// 定时同步（§6.7 补遗）：配对了才有；`sync.autoSync` 开着就起计时器并立刻跑
+/// 一轮（顶替「启动时同步」）。非 autoDispose，壳 watch 一次就活到 App 退出。
+/// 改开关 / 间隔 / 配对状态后设置页 invalidate 它。
+final syncSchedulerProvider = Provider<SyncScheduler?>((ref) {
+  final engine = ref.watch(syncEngineProvider);
+  final config = ref.watch(appConfigProvider);
+  if (engine == null || config.syncToken.isEmpty) return null;
+  final scheduler = SyncScheduler(engine, minutes: config.syncAutoSyncMinutes);
+  ref.onDispose(scheduler.dispose);
+  if (config.syncAutoSync) scheduler.start();
+  return scheduler;
+});
