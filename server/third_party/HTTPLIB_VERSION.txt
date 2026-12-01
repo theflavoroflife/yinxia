@@ -1,0 +1,4 @@
+cpp-httplib v0.18.3
+来源：https://github.com/yhirose/cpp-httplib （raw: v0.18.3/httplib.h）
+协议：MIT（见 httplib-LICENSE.txt）
+引入日期：2026-12-01（design.md §17.1 vendor 策略）

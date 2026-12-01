@@ -2279,6 +2279,17 @@ void registerRoutes(httplib::Server& svr, CoreContext& ctx, TokenStore& tokens) 
 - `/api/v1/tracks/:id/stream` 返回原始文件，不做按需转码；若要支持按 §8.4 的格式协商在线转码，v1 不实现。
 - TLS：`httplib::SSLServer` 配合自签证书，证书生成与指纹展示放进 `yinxiad` 首次启动流程，不在本节路由骨架范围内。
 
+### 17.5 落地注（2026-12-01，P1：`yinxiad` 第一版，纯 HTTP）
+
+- **目录**：`server/src/http_server.{h,cpp}`（路由 + 鉴权，编成 `yinxiad_lib`）、`pairing_store.{h,cpp}`（配对码 / 设备 token）、`main.cpp`（参数 + listen）；`server/tests/test_yinxiad.cpp` 起一个真的 `httplib::Server` 在回环地址临时端口上打（5 条）。cpp-httplib v0.18.3 vendor 在 `server/third_party/`（`HTTPLIB_VERSION.txt`）。根 CMake 的 `YINXIA_BUILD_SERVER=ON` 才编（Windows CI 已开，和核心用例同一棵 ctest 树）。
+- **核心接入**：直接链 `yinxia_core_static`，拿 `CoreContext`（`openDatabase`）+ `ffi::dispatch()` 跑 library.*，同步路由直接调 `sync::pullChanges` / `sync::applyChanges(echoToLog=true)`（§6.7 落地注）。**`dispatch()` 自己会拿 `dbMutex`，外面不能再套一层**（非递归锁，首跑死锁过）；只有直接调 `sync::*` 的两处要自己加锁。
+- **已实现路由**（和上面 17.2 表的差别：`pair/start` + `pair/confirm` 两条，`sync/pull` + `sync/push`，没有 `sync/changes`）：
+  `GET /api/v1/health`（公开，`{status:"ok", name, version, tracks}`）、`POST /api/v1/pair/start`（公开，签发 6 位码 5 分钟有效，同时只有一个）、`POST /api/v1/pair/confirm {code, deviceName} → {token}`（码不对 / 过期 / 已用过 403）、`GET /api/v1/sync/pull?cursor&limit&excludeDevice`、`POST /api/v1/sync/push {changes}` → apply 报告、`GET /api/v1/tracks`（`library.tracks.query` 透传）、`GET /api/v1/tracks/:id/stream`（原文件，httplib 自带 Range）、`GET /api/v1/devices` / `DELETE /api/v1/devices/:token`。鉴权在 `set_pre_routing_handler` 里统一做：`/api/*` 除 health 和 `pair/*` 外都要 `Authorization: Bearer <token>`（401）。
+- **配对状态**落在 `<dataDir>/paired-devices.json`（tmp + rename），重启不丢；token 是 16 字节随机 hex，明文——它只是局域网门禁，不是密码学秘密（§8.5）。
+- **命令行**：`yinxiad [--data <dir>] [--port 8720] [--bind 0.0.0.0] [--music <dir>] [--pair] [--web <dir>]`。`--music` 把目录登记为库根并开扫（服务器自己有库才能解析别的设备推来的收藏）；`--pair` 启动时打一个配对码（listen 阻塞前必须 `endl` 刷出来）。版本号从 `app/pubspec.yaml` 的 `+` 前半段取（CMake 正则）。
+- **DS712+ / 老 glibc**：`-DYINXIA_SERVER_STATIC=ON` 全静态链（非 Windows）；或按 §6.8 在老发行版容器里编。本机只验过 MinGW 构建 + 回环冒烟。
+- **刻意没做**：TLS + 指纹固定（客户端 `HttpSyncServer` 也只走 `http://`，见 §6.7 落地注）；mDNS 广播（§6.8，客户端先手填地址）；Flutter Web 前端（`--web` 只是挂静态目录的口子）；`/api/v1/library/...` 的浏览 / 搜索（只有 `/tracks`）；L2 文件按需同步。
+
 ---
 
 ## 18. Android 端 Gradle/SAF 集成（对应 FR-1.10）

@@ -1,12 +1,12 @@
-# 交接快照（2026-11-30）
+# 交接快照（2026-12-01）
 
 写给下一个接手的模型 / 开发者。工作约定见仓库根目录的 `AGENTS.md`；这里只记**现在到哪了、接下来做什么**。细节以 `docs/design.md` 的各节「落地注」为准，这份是索引。
 
 ## 基线
 
-- 提交：`main` 上本快照所在的提交（上一个功能提交 `1ec3f71`，FR-3.8 导出）。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 532 条、Dart `flutter test` 368 条全绿；`flutter analyze` 零 issue。
-- CI：`65b0cdc`（含 FR-3.8 导出）Windows + Android 两条 workflow 均已全绿（2026-11-30），Android MediaStore 导出代码编译通过。
+- 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
+- 测试：C++ `ctest` 555 条（含 `server/tests` 5 条）、Dart `flutter test` 377 条全绿；`flutter analyze` 零 issue。
+- CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
 ## 已完成
@@ -18,7 +18,8 @@
 | M8 Android：SAF 选目录、竖屏布局、后台播放 / 通知 / 耳机键 / 返回键退后台、日志分享、HTTPS 下载（Mbed TLS）、仅 Wi-Fi 下载、release 签名、CI 出 APK | ✅（剩真机验收） | §18.5–§18.11 |
 | M9 打包：图标生成器、Inno Setup 安装包、CI 静默装卸冒烟、Release 发版 | ✅ | §9.2 落地注 |
 | 全库代码评审（换模型前写的代码） | ✅ 已修完 | §12.1 |
-| **P1 已做**：多曲源聚合 + Internet Archive（FR-2.4/2.7）、Walkman 导出预设（FR-3.13）、倍速 0.5×–2×（FR-5.3）、导出到系统可见目录（FR-3.8）、存储占用 + 按专辑删除（FR-3.6）、仅 Wi-Fi（FR-3.7）、耳机拔出 / 来电暂停（FR-5.6，Android 端 `MediaBridge.kt` 的 BECOMING_NOISY + 音频焦点） | ✅ | §6.4、§6.6、§6.3、§7.2/§18.12、§18.7 |
+| **P1 已做**：多曲源聚合 + Internet Archive（FR-2.4/2.7）、Walkman 导出预设（FR-3.13）、倍速 0.5×–2×（FR-5.3）、导出到系统可见目录（FR-3.8）、存储占用 + 按专辑删除（FR-3.6）、仅 Wi-Fi（FR-3.7）、耳机拔出 / 来电暂停（FR-5.6） | ✅ | §6.4、§6.6、§6.3、§7.2/§18.12、§18.7 |
+| **L1 同步第一版（2026-12-01）**：核心合并逻辑（`core/src/sync/`，LWW + 挂起队列 + 三级身份）、`yinxiad` 纯 HTTP 中枢（`server/`）、Dart 客户端 + 设置页「同步」卡 | ✅ 代码 + 单测；**没在两台真机上跑过** | §6.7 落地注、§14.9、§15.6、§17.5 |
 
 ## 待人工验收（代码已完成，需要用户在真机上看/听）
 
@@ -26,24 +27,26 @@
 2. **Android**：design.md §18.11 的六条清单，以及 §18.12 导出到公共 Music 后在系统「文件」/别的播放器里能看到、重复导出不产生 `(1)` 副本。
 3. **桌面导出**（FR-3.8）：下载页专辑组头「导出到…」→ 选目录 → 生成 `<目录>/<艺术家>/<专辑>/`，带 `.license.json`。
 4. **倍速**：播放栏 / 播放页标题栏选 1.5×，变速不变调，重启后保持。
+5. **同步（2026-12-01 新）**：一台机器跑 `yinxiad --data <dir> --port 8720 --pair`（或 `--music <dir>` 让它自己也有库），两台设备设置页「同步」填地址 + 配对码 → 配对 → 立即同步；验：A 收藏 / 建歌单 → B 同步后出现；B 取消收藏 → A 同步后消失；断网重连不丢不重。
 
 ## 剩余工作（按建议顺序）
 
-### 1. 同步 L1 + `yinxiad`（P1，最大的一块）
+### 1. 同步的收尾（接着 2026-12-01 的第一版往下）
 
-- 需求：requirements.md §8（星型拓扑，NAS 为中心；§8.3 L1 机制、§8.4 L2、§8.5 身份与配对、§8.6 网络与安全）；设计：design.md §5（schema 里已预留 `rev / updated_at / device_id / deleted_at` + `change_log` + §5.3 分数索引）、§17 路由表与 cpp-httplib 骨架。
-- 现状：`server/` 只有空目录，`core/src/sync/` 只有 README，`cpp-httplib` 还没 vendor。
-- 建议拆法：
-  1. 核心 `sync/`：从 `change_log` 导出增量（since rev）、应用远端变更（按 `updated_at` + `device_id` 的 LWW）、`content_id` 三级匹配同曲不同副本；先只做收藏、歌单、播放历史、播放进度。纯 C++ + 单测，不碰网络。
-  2. 先补 §12.1「刻意没改的」第一条：`removeRoot` 时 `favorites` / `playlist_items` 级联删除不写 `change_log`——做 sync 时一起设计。
-  3. `server/`：vendor `httplib.h` 到 `server/third_party/`，按 §17.2 路由表实现 health / pair / sync pull·push，直接链 `yinxia_core_static` 调 `ffi::dispatch()`；目标机 Synology DS712+（x86_64、DSM 6.2、老 glibc）→ 静态链接（musl 或老 glibc 容器），见 §12 风险表。
-  4. 客户端：FFI `sync.*` + Dart 设置页「同步」卡（配对码输入、手动 / 定时同步、上次同步时间）。
-- 先只做局域网，不做公网穿透。
+第一版做了什么、刻意没做什么，全在 design.md §6.7 / §17.5 两条落地注里。按价值排：
+
+1. **TLS + 证书指纹固定**（requirements §8.6）：`yinxiad` 用 `httplib::SSLServer`（要 OpenSSL 或把 httplib 换成带 `CPPHTTPLIB_OPENSSL_SUPPORT` 的构建），首次启动自签一张证书、把 SHA-256 指纹打在终端；客户端 `HttpSyncServer` 加 `crypto` 包算指纹，`HttpClient.badCertificateCallback` 里比对 config `sync.fingerprint`（配对时用户手输或扫码）。**现在两端都是明文 HTTP，只能在家里局域网用。**
+2. **自动同步**：`sync.enabled` 开关 + 启动时同步一次 + 定时（比如 15 分钟）+ 扫描完成后 `retryPending`（挂在 `scan.done` 事件上）。现在只有设置页的「立即同步」。
+3. **DS712+ 实机**：在老 glibc 容器（Debian 10）里 `-DYINXIA_BUILD_SERVER=ON -DYINXIA_SERVER_STATIC=ON` 编一份，或 musl 全静态；装成 DSM 的任务计划 / 套件。本机只验过 MinGW。
+4. **mDNS 发现**（§6.8，可选）：省掉手填地址。
+5. 播放历史 / 播放进度同步（现在只同步收藏 / 歌单；`play_history` / `play_state` 不写 change_log，要同步得先给它们加 rev + 日志，或在 `sync.apply` 里单独走一条 append-only 的路）。
+6. 已知简化：`content_id` 还没真的算（`cid:` 只是预留，匹配实际靠 `src:` 和指纹）；`change_log` 不裁剪、墓碑不清理（v1 有意）。
 
 ### 2. 其他 P1
 
-- **NAS 服务模式**（Flutter Web 前端访问 `http://nas:port`）：依赖第 1 项的 `yinxiad`。
-- **共享模式**（音乐放 NAS，客户端走 SMB/WebDAV 读）：Windows 上 SMB 直接是 UNC 路径，核心已支持（§14.8 的 UNC 修复）；缺的是 Android 端（SAF 还原不了网络路径，§18.8）和 WebDAV。
+- **NAS 服务模式**（Flutter Web 前端访问 `http://nas:port`）：`yinxiad` 已有 `--web <dir>` 挂静态目录和 `GET /api/v1/tracks`，缺 Web 前端本身和 `/api/v1/library/...` 浏览路由。
+- **L2 音频文件同步**（requirements §8.4）：`GET /api/v1/tracks/:id/stream` 已支持 Range；缺「随身携带」标记、客户端按 content_id 拉取落盘、仅 Wi-Fi、配额淘汰。
+- **共享模式**（音乐放 NAS，客户端走 SMB/WebDAV 读）：Windows 上 SMB 直接是 UNC 路径，核心已支持（§14.8）；缺的是 Android 端（§18.8）和 WebDAV。
 - **iOS**：requirements.md §9.1 的签名决策（免费证书每周重签 vs 付费）要用户先拍板，开工前问。
 - **更多曲源**（Musopen / Pixabay）：没有合规的官方 API，接之前先确认接口（§13.1）。
 
@@ -63,6 +66,9 @@
 - `ReorderableListView` 在 material_ui 3.50 用 `onReorderItem`，newIndex 已调好，别再减 1。
 - media_kit：`open(play:false)` 后立刻 seek 会被丢，`MediaKitAudioBackend.seek` 已经改成等时长出来再 seek（§12.1 Dart 段）。
 - Android CI 撞过 Maven Central 429 → `setup-java` 已开 `cache: gradle`；JDK 必须 21（17 上 release lint 崩）。
+- `ffi::dispatch()` 自己会拿 `ctx.dbMutex()`（§4.5），**外面再套一层就死锁**（非递归锁，yinxiad 首跑卡了 10 分钟）；只有直接调 `sync::pullChanges` / `applyChanges` 的地方才要自己加锁。
+- 这台机器的 bash 里 `sed`/`perl` 一行式如果参数里带 `'../` 或 `"…/…"` 这种像路径的片段，会被 MSYS 路径转换吃掉，**静默不匹配**；`rtk` 钩子也会吃反斜杠。改文件优先用编辑器工具（Read/Edit），shell 只用行号定位的 `sed -i 'Nr file'`。
+- `git add -A` 之后想「只还原无关文件」时，注意 `git status --short` 里的路径是相对**当前目录**的（在 `app/` 下跑就是 `../core/...`），grep 模式写 `^core/` 会匹配不到、把核心改动一起 `git checkout` 掉（2026-12-01 踩过，重做了一遍）。
 
 ## 架构速览（接手先建立的心智模型）
 
@@ -89,6 +95,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 - 收藏/歌单/历史/断点：`favorite.set / list`、`playlist.create / rename / delete / list / items / addItems / removeItems / moveItem`、`history.record / list / clear`、`playstate.get / set`
 - 下载：`download.configure / enqueue / list / pause / resume / cancel / remove / removeAlbum`
 - 转码：`transcode.start / cancel / list`
+- 同步：`sync.changes / apply / markPushed / status / retryPending / reset`（§6.7 落地注；`apply` 的 `echo` 只给当 hub 的桌面端 / yinxiad 用）
 - 事件（原生端口推送）：`library.changed`、扫描进度、`download.progress / done / error`、转码进度。**加新方法**：handlers_*.cpp 注册 → core_methods.dart 加常量 → repository 封装 → 用例两边各一条 → design.md §4 / §14 / §15 补落地注。
 
 ### 改某类功能去哪

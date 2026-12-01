@@ -42,7 +42,8 @@ jobs:
       - name: 核心单测（ctest）
         shell: msys2 {0}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          # SERVER=ON：yinxiad 的用例（server/tests）也编进来跑，和核心用例同一棵 ctest 树。
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON
           cmake --build build -j 4
           ctest --test-dir build -j 4 --output-on-failure
 
