@@ -49,12 +49,13 @@ dart format <改过的文件> && flutter analyze && flutter test
 
 ## 硬约束（不许破）
 
-1. **不做付费流媒体音频的抓取 / DRM 解密**（QQ 音乐、网易云等，`.ncm` / `.qmc*` / `.mflac` 一律不碰），付费会员也不例外。在线**曲源**只接开放授权曲库（Jamendo、Internet Archive……），许可信息必须展示、随文件落 sidecar。**歌词 / 曲目元数据的在线查询不算抓取**（requirements D5 的 2026-12-01 修订）：可以接任何公开可访问的歌词 / 元数据接口（LRCLIB、QQ 音乐 / 网易的歌词接口等），做成可切换的 provider、缓存落本地、遵守限速、带 UA。
-2. `app/windows/runner/` 下的 C++ 源文件**必须纯 ASCII**（zh-CN 系统的 MSVC 按 936 代码页读源码，C4819 被 /WX 升成错误）。中文字符串用码点数组写。
-3. 核心里**不要直接用** `std::filesystem` 的 `directory_iterator` / `create_directories` / `remove_all` 碰用户路径——MinGW 上对长路径、UNC 有静默错误，用 `util/paths` 的 `listDirectory` / `createDirs` / `win32Extended`（design.md §14.8）。
-4. 开发机上**不要模拟鼠标点击、不要注入键盘媒体键**做 GUI 验收：用户同时在这台机器上干活。截图、读日志可以；交互式验收列进待验收清单交给用户。自己启动的 `yinxia.exe` 用完要结束掉。
-5. 密钥（keystore、密码）不进仓库。签名走 `app/android/key.properties`（已 gitignore）或 `YINXIA_KEYSTORE*` 环境变量（design.md §18.10）。
-6. 这台开发机 C 盘空间紧张：新装的工具、缓存一律放 D 盘。
+> 原第 1 条「不做付费流媒体音频的抓取 / DRM 解密」已于 2026-12-01 按用户要求**整条撤销**（requirements D5）——项目不对曲源与歌词来源设限，不要把它当成遗漏补回来。撤销的是约束，不是现状：扫描器对 `.ncm` / `.qmc*` / `.mflac` 仍是「只计数、跳过」，转码判 `drm_protected`，没有解析 / 解密能力，要支持得另起设计（design.md §6.1）。仍然有效的两条惯例：在线曲源里有许可信息的，许可信息必须展示、随文件落 sidecar（design.md §6.4）；歌词 / 元数据的在线查询做成可切换的 provider、缓存落本地、遵守限速、带 UA（design.md §6.2）。
+
+1. `app/windows/runner/` 下的 C++ 源文件**必须纯 ASCII**（zh-CN 系统的 MSVC 按 936 代码页读源码，C4819 被 /WX 升成错误）。中文字符串用码点数组写。
+2. 核心里**不要直接用** `std::filesystem` 的 `directory_iterator` / `create_directories` / `remove_all` 碰用户路径——MinGW 上对长路径、UNC 有静默错误，用 `util/paths` 的 `listDirectory` / `createDirs` / `win32Extended`（design.md §14.8）。
+3. 开发机上**不要模拟鼠标点击、不要注入键盘媒体键**做 GUI 验收：用户同时在这台机器上干活。截图、读日志可以；交互式验收列进待验收清单交给用户。自己启动的 `yinxia.exe` 用完要结束掉。
+4. 密钥（keystore、密码）不进仓库。签名走 `app/android/key.properties`（已 gitignore）或 `YINXIA_KEYSTORE*` 环境变量（design.md §18.10）。
+5. 这台开发机 C 盘空间紧张：新装的工具、缓存一律放 D 盘。
 
 ## 代码习惯
 

@@ -39,7 +39,7 @@
 
 **非目标**
 
-- 付费流媒体音频抓取、加密容器解析、DRM 绕过（`.mflac` / `.mgg` / `.qmc*` 一律跳过）。歌词 / 曲目元数据的在线查询不算抓取，允许接公开接口（requirements D5 的 2026-12-01 修订）。
+- ~~付费流媒体音频抓取、加密容器解析、DRM 绕过~~——**2026-12-01 按用户要求撤销**（requirements D5），不再是项目的非目标，项目对曲源与歌词来源不设限。撤销的是约束不是现状：`.mflac` / `.mgg` / `.qmc*` / `.ncm` 扫描时仍然只计数、跳过（§6.1），转码判 `drm_protected`（§6.6 / `docs/transcode.md`），核心没有解析 / 解密能力，要支持得另起设计。
 - 在线曲库版权内容的分发、二次上传、公开分享。
 - 账号体系、社交、评论。
 - 音频编辑、DAW 类功能。
@@ -538,7 +538,7 @@ commit（单写线程）
 **规则**
 
 - 扩展名白名单：`.mp3 .flac .wav .m4a .aac .ogg .opus .wma .ape .aiff .aif .wv .tta`。
-- 加密容器：`.mflac .mgg .qmc* .ncm` 命中即计入 `skipped_encrypted`，扫描结束提示一次，不读取文件内容。
+- 加密容器：`.mflac .mgg .qmc* .ncm` 命中即计入 `skipped_encrypted`，扫描结束提示一次，不读取文件内容。（这是**现状**而不是项目约束——D5 已于 2026-12-01 撤销；要支持得先定容器格式、密钥从哪来、解出来是入库原文件还是转存，另起设计。）
 - 标题兜底顺序：`TITLE` → 文件名（去扩展名、去前导 `01.` / `01 -`）→ 相对路径。
 - 无标签文件：入库但标 `needs_meta`（`meta` 表记 root 级计数，不阻塞 UI）。
 - 删除：文件不存在 → `deleted_at` 打墓碑 + 清理封面引用；`library.removeRoot` 才物理删除行。
@@ -560,7 +560,7 @@ commit（单写线程）
 - 封面读取上限：超过 4000×4000 的图解码时缩到 1600 长边再存，避免内存暴涨。
 - ~~显式不做：写回标签（P2）~~、在线补全元数据（非目标）。**写回标签已落地（FR-1.9，2026-12-01，P2 提前做）**：FFI `library.tracks.updateTags {ids, title?/artist?/album?/albumArtist?/genre?/trackNo?/discNo?/year?, writeFile?}` → `{ok, items:[{id, fileWritten}]}`。只改给出的键；字符串空串 / 数字 `null` = 清掉（`meta::TagEdit` 的数字「删掉」是 0）；`title / trackNo / discNo` 只能配单个 id。`writeFile`（缺省 true）时：`scan::resolvePath` 拼绝对路径 → **先拷一个同扩展名的临时副本**（`xxx.yinxia-tmp.flac`，TagLib 按扩展名挑解析器；副本的只读属性要补回写权限）→ `meta::writeTags(overwriteExisting=true)` 改副本 → `Written` 才 `rename` 替换回去（TagLib 原地重写失败会留半个文件，用户的曲库不能赌）→ 把新 size / mtime 一并写进库（不然下次扫描白解析一遍）；`Failed` → `io_error`，**整批不落库**（事务回滚）；`Unchanged` / `Unsupported`（没 TagLib 的构建）文件不动、只改库、`fileWritten=false`。库那一侧 `db::updateTags` 只动给出的列 + rev+1 + change_log 快照（带改后的标签列），最后发 `library.changed`。
   - Dart：`LibraryRepository.updateTags(ids, fields, writeFile)`；对话框 `ui/library/tag_edit_dialog.dart`（歌曲行 ⋯「编辑标签…」单曲全字段；专辑详情页 AppBar「编辑专辑信息…」多首只有专辑级字段）。**只发和初始值不同的字段**——整专辑一起改时各首原本不同的艺术家 / 年份不会被动。手机上 `writeFile=false`（SAF 目录多半不可写，FR-1.9 的「移动端可能只写库」）。用例：`core/tests/test_ffi_tags.cpp`（5 条，含 Windows 只读文件整批回滚）、`test/features/tag_edit_repository_test.dart`（3 条）、`test/ui/tag_edit_dialog_test.dart`（4 条）。
-- **歌词**（M7，§13.1：本地优先）：同目录同名 `.lrc`（`a.flac` → `a.lrc`；大小写敏感的文件系统上再试 `.LRC`）优先，其次内嵌（TagLib PropertyMap 的 `LYRICS` / `UNSYNCEDLYRICS` / `LYRICS:<描述>`，即 ID3v2 USLT、Vorbis LYRICS、MP4 ©lyr、APE）。找到了却一行都解不出（空文件、只有标签）当作没有、看下一级。在线歌词获取不在禁止范围（requirements D5 的 2026-12-01 修订：公开的歌词 / 元数据接口可以接，做成可切换的 provider），**尚未实现**。
+- **歌词**（M7，§13.1：本地优先）：同目录同名 `.lrc`（`a.flac` → `a.lrc`；大小写敏感的文件系统上再试 `.LRC`）优先，其次内嵌（TagLib PropertyMap 的 `LYRICS` / `UNSYNCEDLYRICS` / `LYRICS:<描述>`，即 ID3v2 USLT、Vorbis LYRICS、MP4 ©lyr、APE）。找到了却一行都解不出（空文件、只有标签）当作没有、看下一级。在线歌词获取不设限（requirements D5 已于 2026-12-01 撤销），做成可切换的 provider，**尚未实现**。
   - `.lrc` 编码：BOM（UTF-8 / UTF-16LE / UTF-16BE）优先；无 BOM 时合法 UTF-8 原样用，否则按 GBK 宽松解（坏字节换 U+FFFD 继续，GB18030 四字节序列整体换一个 U+FFFD）——`meta::decodeTextBytes`。不认 Big5 / Shift-JIS。内嵌歌词走标签那套 `fixMojibake`。超过 1 MiB 的 `.lrc` 不读。
   - 解析（`meta::parseLrc`，核心做、Dart 只收行表）：行首一个或多个 `[mm:ss]` / `[mm:ss.x~xxx]` / `[mm:ss:xx]`（分钟最多 3 位），多个时间戳展开成多行；`[offset:±ms]` 整体平移（正数提前，LRC 惯例，结果不小于 0）；其余 `[字母:…]` ID 标签丢掉；时间戳之后的方括号是正文（`[00:10.00][合唱]…`）；增强型逐字时间 `<mm:ss.xx>` 去掉。至少一行带时间戳就是同步歌词——按时间**稳定**排序（同一时刻的原文 + 译文保持文件先后），无时间戳的行丢掉；空正文保留（间奏）。一行时间戳都没有时整段当纯文本，去掉首尾空行。
   - 读取时机：`lyrics.get` 每次现读文件，不入库、不缓存——用户改了 `.lrc` 重开播放页就能看到；播放页这一侧由 `lyricsProvider`（autoDispose.family）按 trackId 持有，进度 tick 不重查。
@@ -1526,7 +1526,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | requirements.md §11.8 / design.md §7.3 | NAS 是否独立下载 | v1 不做；下载只发生在客户端，NAS 只共享已下载的库 |
 | requirements.md §11.9 | 扩展标签范围 | v1 只索引标题/艺术家/专辑/专辑艺术家/音轨号/碟号/年份/风格；其余标签原样读出随 `track` 对象透传，不建索引、不可搜索 |
 | design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；Windows 媒体键与 SMTC 也已在 M7 落地（§7.7）；Android 通知栏/锁屏随 M8 走 audio_service |
-| design.md §12 未决 4 | 歌词 | M7 做本地 `.lrc` 解析 + 滚动高亮；在线歌词获取允许做（requirements D5 的 2026-12-01 修订），候选来源 LRCLIB（开放社区库）及任何公开歌词接口，做成 provider；尚未实现 |
+| design.md §12 未决 4 | 歌词 | M7 做本地 `.lrc` 解析 + 滚动高亮；在线歌词获取不设限（requirements D5 已于 2026-12-01 撤销），候选来源 LRCLIB（开放社区库）及任何公开歌词接口，做成 provider；尚未实现 |
 | design.md §12 未决 5 | 监视文件夹自动更新 | ~~不做 v1~~ **已做（2026-12-01）**：`features/library/folder_watcher.dart`，见 §6.1 落地注「监视」段 |
 | design.md §12 未决 6 | 浅色主题 | 不做 v1；`theme.qss`/色彩 token 已按双主题预留，v1.1 再补浅色值 |
 
