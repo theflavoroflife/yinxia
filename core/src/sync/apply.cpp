@@ -128,10 +128,17 @@ void echo(Database& db, const Change& c) {
 
 // ---- favorites ----
 
-ApplyStatus applyFavorite(Database& db, const Change& c, bool echoToLog, std::string& /*error*/) {
+ApplyStatus applyFavorite(Database& db, const Change& c, bool echoToLog, std::string& error) {
+  const Json* hint = trackHint(c);
   std::optional<std::string> localId;
-  if (const Json* hint = trackHint(c)) localId = db::resolveTrack(db, *hint);
+  if (hint) localId = db::resolveTrack(db, *hint);
   if (!localId) {
+    // 没有 hint 的收藏变更永远解析不出来（迁移 003 补不上的旧行、行已级联删掉
+    // 的 delete）：进挂起队列只会积灰，直接报失败让人看见。
+    if (!hint) {
+      error = "favorite change without track hint";
+      return ApplyStatus::kFailed;
+    }
     upsertPending(db, c, nowMs());
     // 服务器自己没有这首曲目也要转发——别的客户端可能有。
     return echoToLog ? ApplyStatus::kApplied : ApplyStatus::kUnresolved;
@@ -386,8 +393,10 @@ ApplyStatus applyPlaylistItem(Database& db,
     ins.bindText(9, c.deviceId);
     ins.step();
   }
-  // 解析不出来：条目先以「不可用」落库（保留位置），同时挂起重试。
-  if (localTrack) clearPending(db, c); else upsertPending(db, c, nowMs());
+  // 解析不出来：条目先以「不可用」落库（保留位置）；有 hint 才挂起重试——
+  // 没有 hint 的（曲目在来源设备上就被删了）重试多少次也一样。
+  if (localTrack) clearPending(db, c);
+  else if (trackHint(c)) upsertPending(db, c, nowMs());
   if (localTrack || echoToLog) return ApplyStatus::kApplied;
   return ApplyStatus::kUnresolved;
 }

@@ -29,7 +29,7 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 工具链：MinGW-w64 GCC 15（`C:\mingw64`）+ CMake + Ninja；Flutter 3.50.1。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（555 条，含 server/tests 的 5 条）
+# C++ 核心 + yinxiad：Debug + 单测（556 条，含 server/tests 的 5 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：
@@ -43,7 +43,7 @@ export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core
 dart format <改过的文件> && flutter analyze && flutter test
 ```
 
-- 不设 `YINXIA_CORE_LIB` 会有约 6 条转码/壳用例红——环境问题，不是回归。
+- 不设 `YINXIA_CORE_LIB` 会有约 6 条转码/壳用例红——环境问题，不是回归。**`PATH` 里没有 `/c/mingw64/bin` 也会让转码用例红**（假 ffmpeg 是 MinGW 编的，缺 libstdc++ 跑不起来，表现为 `succeeded == 0`）。
 - 重编核心 dll 前先 `taskkill //F //IM flutter_tester.exe`，否则 dll 被占用。
 - Android 构建环境变量（工具全在 D 盘）：`MSYS_NO_PATHCONV=1 PUB_CACHE='D:\Android\pub-cache' GRADLE_USER_HOME='D:\Android\gradle-home' ANDROID_USER_HOME='D:\Android\.android' ANDROID_HOME='D:\Android\Sdk' JAVA_HOME='D:\Program Files\Android\Android Studio\jbr'`。Kotlin 改动本地编一次 APK 要几分钟，可以交给 CI（android.yml）验证。
 

@@ -487,6 +487,9 @@ CREATE TABLE sync_pending (      -- 迁移 002（2026-12-01，§6.7 落地注）
   created_at INTEGER NOT NULL,
   PRIMARY KEY (entity, entity_id)
 );
+
+-- 迁移 003（2026-12-01）：给同步落地前写的 change_log 行补快照（见 §6.7 落地注「升级」）
+--   UPDATE change_log SET payload = json_object(...) FROM <当前还在的行> WHERE payload IS NULL
 ```
 
 **迁移**：`PRAGMA user_version` 记录 schema 版本；启动时按 `migrations/NNN_*.sql` 顺序执行，每步一个事务，失败回滚并拒绝启动，提示「数据库版本过旧/过新」。
@@ -2289,6 +2292,14 @@ void registerRoutes(httplib::Server& svr, CoreContext& ctx, TokenStore& tokens) 
 - **命令行**：`yinxiad [--data <dir>] [--port 8720] [--bind 0.0.0.0] [--music <dir>] [--pair] [--web <dir>]`。`--music` 把目录登记为库根并开扫（服务器自己有库才能解析别的设备推来的收藏）；`--pair` 启动时打一个配对码（listen 阻塞前必须 `endl` 刷出来）。版本号从 `app/pubspec.yaml` 的 `+` 前半段取（CMake 正则）。
 - **DS712+ / 老 glibc**：`-DYINXIA_SERVER_STATIC=ON` 全静态链（非 Windows）；或按 §6.8 在老发行版容器里编。本机只验过 MinGW 构建 + 回环冒烟。
 - **刻意没做**：TLS + 指纹固定（客户端 `HttpSyncServer` 也只走 `http://`，见 §6.7 落地注）；mDNS 广播（§6.8，客户端先手填地址）；Flutter Web 前端（`--web` 只是挂静态目录的口子）；`/api/v1/library/...` 的浏览 / 搜索（只有 `/tracks`）；L2 文件按需同步。
+
+> **§6.7 补遗（2026-12-01，自查遗漏后补）**
+>
+> - **升级**：同步落地前写的 change_log 行没有快照，接收方合不进去。**迁移 003** 按当前还在的行一次性回填（纯 SQL `json_object`，形状和 C++ 写的一致）；行已级联删掉的（老 `removeRoot` 带走的收藏）补不了，留 NULL——接收方对**没有 hint 的收藏变更报 `failed`**（不再进挂起队列积灰）；歌单项没有 hint 时以占位落库但不挂起（重试多少次也一样）。
+> - **启动同步**：配对过（`sync.token` 非空）的设备 `main.dart` 启动时 `syncOnce()` 一次，并订阅 `scan.done` → `sync.retryPending`（别的设备收藏的歌这时才刚进本机库）。定时同步仍没做。
+> - **游标**：拉到空页（都是自己推的 / 不同步的实体）时游标直接跳到服务器的 `latestSeq`，不然每次同步都从老地方重扫。
+> - **Android**：清单加了 `usesCleartextTraffic="true"`（yinxiad 第一版是明文 HTTP；TLS 做完要去掉）。
+
 
 ---
 

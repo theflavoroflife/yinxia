@@ -85,7 +85,14 @@ class SyncEngine {
 
     while (true) {
       final page = await _server.pull(cursor, excludeDevice: status.deviceId);
-      if (page.changes.isEmpty || page.nextSeq <= cursor) break;
+      if (page.changes.isEmpty || page.nextSeq <= cursor) {
+        // 没有给我的变更（都是自己推的 / 不同步的实体）：游标直接跳到服务器的
+        // 最大 seq，不然每次同步都从老地方重新扫一遍。
+        if (page.latestSeq > cursor) {
+          await _repo.apply(const [], cursor: page.latestSeq);
+        }
+        break;
+      }
       final rep = await _repo.apply(page.changes, cursor: page.nextSeq);
       pulled += page.changes.length;
       applied += rep.applied;

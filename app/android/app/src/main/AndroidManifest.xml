@@ -20,10 +20,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <!-- requestLegacyExternalStorage：Android 10 上没有它，按路径读共享存储
-         会被分区存储拦下（11+ 走 FUSE 按权限放行，这个属性被忽略）。 -->
+         会被分区存储拦下（11+ 走 FUSE 按权限放行，这个属性被忽略）。
+         usesCleartextTraffic：多端同步（design.md §6.7 / §17.5）的 yinxiad 第一版
+         只有明文 HTTP，局域网内直连；TLS + 指纹固定做完后这行要去掉。 -->
+
     <application
         android:label="音匣"
         android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

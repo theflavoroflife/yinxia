@@ -4,6 +4,7 @@
 //
 // M1 的验收页已经退役：空状态搬进歌曲页（§7.4），app.info 搬进设置页的
 // 「关于」。链路验收不变：起 App → 见空状态 → 设置页里 app.info 四个字段。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,9 @@ import 'features/downloads/providers.dart';
 import 'features/library/data/library_repository.dart';
 import 'features/library/providers.dart';
 import 'features/settings/diagnostics.dart';
+import 'features/sync/data/sync_repository.dart';
+import 'features/sync/data/sync_server.dart';
+import 'features/sync/sync_engine.dart';
 import 'ui/app_shell.dart';
 import 'ui/theme/theme.dart';
 
@@ -100,6 +104,32 @@ Future<void> main() async {
         debugPrint('启动：scanOnStart 失败：$e');
       }
     }
+    // design.md §6.7：配对过的设备启动时同步一次；之后每次扫描完成重试一遍
+    // 挂起队列——别的设备收藏的歌这时才刚进本机库。两件事都不挡启动，
+    // 失败只记一行（服务器多半是关机的 NAS）。
+    if (appConfig.syncToken.isNotEmpty) {
+      // 闭包里保不住 appConfig 的非空提升，先抓一份。
+      final config = appConfig;
+      final syncRepo = SyncRepository(core);
+      unawaited(() async {
+        try {
+          await SyncEngine(
+            syncRepo,
+            HttpSyncServer(baseUrl: config.syncServer, token: config.syncToken),
+            config,
+          ).syncOnce();
+        } on Object catch (e) {
+          debugPrint('启动：同步失败：$e');
+        }
+      }());
+      unawaited(LibraryRepository(core).scanDone.forEach((_) async {
+        try {
+          await syncRepo.retryPending();
+        } on Object {
+          // 下次扫描 / 下次同步再试。
+        }
+      }));
+    }
   }
   runApp(ProviderScope(
     overrides: [
@@ -111,8 +141,7 @@ Future<void> main() async {
       // 的值——和 overrideWithValue 等价，configure 已经在启动期跑完了。
       if (downloadSettings != null)
         // 闭包捕获不做 null 提升，外面的 if 它看不见，得自己补 !。
-        downloadSettingsProvider
-            .overrideWith((ref) async => downloadSettings!),
+        downloadSettingsProvider.overrideWith((ref) async => downloadSettings!),
       if (appConfig != null) appConfigProvider.overrideWithValue(appConfig),
     ],
     child: YinxiaApp(startupError: startupError),
@@ -201,8 +230,8 @@ class _StartupErrorView extends StatelessWidget {
                   const SizedBox(height: 16),
                   Text(
                     '重启 App 会再试一次；持续失败的话把这个错误截图发回来。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                 ],
               ),

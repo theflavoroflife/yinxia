@@ -576,3 +576,62 @@ TEST_CASE("repo_roots: removeRoot without deleteTracks leaves no favorite tombst
   }
   CHECK(favoritesLogged(db) == 1); // 只有收藏时写的那条 upsert
 }
+
+TEST_CASE("migrations: 003 backfills snapshots into change_log rows written before sync", "[sync][migrations]") {
+  // 同步落地之前（schema 2）写的行只有 rev/updated_at，没有 payload。
+  Database db = Database::open(":memory:");
+  migrate(db, 2);
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+  // addTrack 自带事务；歌单 / 收藏那两句共用一个。
+  addTrack(db, "Song", 1000);
+  auto other = addTrack(db, "Other", 2000);
+  {
+    auto txn = db.begin();
+    createPlaylist(db, "Road", "A0", 100, "dev");
+    addFavorite(db, other, std::nullopt, 300, "dev");
+    txn.commit();
+  }
+  // 抹掉 upsert 的快照，模拟旧版本写出来的行。
+  db.prepare("UPDATE change_log SET payload = NULL WHERE entity IN ('favorites', 'playlists')").step();
+  {
+    auto st = db.prepare("SELECT COUNT(*) FROM change_log WHERE entity = 'favorites' AND payload IS NULL");
+    st.step();
+    REQUIRE(st.columnInt64(0) == 1);
+  }
+
+  REQUIRE(currentSchemaVersion(db) == 2);
+  migrate(db);
+  CHECK(currentSchemaVersion(db) == 3);
+
+  auto pulled = pullChanges(db, 0, 500);
+  bool sawPlaylist = false, sawFavorite = false;
+  for (const auto& c : pulled.changes) {
+    REQUIRE(c.payload.has_value());
+    if (c.entity == "playlists") {
+      sawPlaylist = true;
+      CHECK((*c.payload)["name"] == "Road");
+      CHECK((*c.payload)["sortKey"] == "A0");
+      CHECK((*c.payload)["createdAt"] == 100);
+    } else if (c.entity == "favorites") {
+      sawFavorite = true;
+      CHECK((*c.payload)["addedAt"] == 300);
+      CHECK((*c.payload)["track"]["title"] == "Other");
+    }
+  }
+  CHECK(sawPlaylist);
+  CHECK(sawFavorite);
+
+  // 行已经不在的（比如随 root 级联删掉的收藏）补不了：留 NULL，接收方报 failed。
+  db.prepare("INSERT INTO change_log (entity, entity_id, op, rev, updated_at, device_id, payload) "
+             "VALUES ('favorites', 'gone', 'delete', 1, 1, 'dev', NULL)").step();
+  {
+    auto txn = db.begin();
+    db.prepare("PRAGMA user_version = 2").step();
+    txn.commit();
+    REQUIRE_NOTHROW(migrate(db));
+  }
+  auto st = db.prepare("SELECT payload IS NULL FROM change_log WHERE entity_id = 'gone'");
+  REQUIRE(st.step());
+  CHECK(st.columnInt64(0) == 1);
+  CHECK(currentSchemaVersion(db) == 3);
+}

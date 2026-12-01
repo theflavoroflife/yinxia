@@ -156,8 +156,12 @@ void main() {
       expect(r4.pulled, 0);
       expect(r4.pushed, 0);
       expect(r4.summary(), contains('已是最新'));
-      // 自己推上去的不会被还回来（excludeDevice）。
+      // 自己推上去的不会被还回来（excludeDevice）；空页把游标直接推到服务器的
+      // 最大 seq，下次不用再扫这一段。
       expect(fake.pushed, hasLength(2));
+      final aStatus = await SyncRepository(a.core).status();
+      final hubStatus = await SyncRepository(hub.core).status();
+      expect(aStatus.pullCursor, hubStatus.latestSeq);
     });
 
     test('B 改名 → 推 → A 拉到新名字', () async {
