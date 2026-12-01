@@ -107,7 +107,8 @@ void registerRoutes(httplib::Server& svr,
 
   // opts 是按引用进来的参数，lambda 里只能按值抓它里面的东西。
   const std::string version = opts.version;
-  svr.Get("/api/v1/health", [&ctx, version](const httplib::Request&, httplib::Response& res) {
+  const std::string fingerprint = opts.fingerprint;
+  svr.Get("/api/v1/health", [&ctx, version, fingerprint](const httplib::Request&, httplib::Response& res) {
     Json out{{"status", "ok"}, {"name", "yinxiad"}, {"version", version}};
     try {
       auto stats = core::ffi::dispatch(ctx, "library.stats", Json::object());
@@ -115,6 +116,8 @@ void registerRoutes(httplib::Server& svr,
     } catch (const std::exception&) {
       out["tracks"] = 0;
     }
+    // health 也报指纹：客户端可以在配对前先看一眼（明文 HTTP 时是空串）。
+    out["fingerprint"] = fingerprint;
     sendJson(res, 200, out);
   });
 
@@ -124,7 +127,7 @@ void registerRoutes(httplib::Server& svr,
   });
 
   svr.Post("/api/v1/pair/confirm",
-           [&store](const httplib::Request& req, httplib::Response& res) {
+           [&store, fingerprint](const httplib::Request& req, httplib::Response& res) {
              auto body = parseBody(req, res);
              if (res.status == 400) return;
              std::string code = body.value("code", std::string());
@@ -139,7 +142,7 @@ void registerRoutes(httplib::Server& svr,
                return;
              }
              yinxia::util::logInfo("yinxiad: paired device " + name);
-             sendJson(res, 200, Json{{"token", *token}});
+             sendJson(res, 200, Json{{"token", *token}, {"fingerprint", fingerprint}});
            });
 
   svr.Get("/api/v1/sync/pull", [&ctx](const httplib::Request& req, httplib::Response& res) {

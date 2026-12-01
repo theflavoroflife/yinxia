@@ -20,7 +20,11 @@ final syncRepositoryProvider = Provider<SyncRepository>(
 final syncServerProvider = Provider<SyncServer?>((ref) {
   final config = ref.watch(appConfigProvider);
   if (config.syncServer.isEmpty) return null;
-  return HttpSyncServer(baseUrl: config.syncServer, token: config.syncToken);
+  return HttpSyncServer(
+    baseUrl: config.syncServer,
+    token: config.syncToken,
+    pinnedFingerprint: config.syncFingerprint,
+  );
 });
 
 final syncEngineProvider = Provider<SyncEngine?>((ref) {
@@ -36,7 +40,9 @@ final syncEngineProvider = Provider<SyncEngine?>((ref) {
 /// 按地址造一个**未配对**的客户端（配对时还没有 token）。抽成 provider 只为
 /// 用例能换成假的——不然配对那条路在测试里会真去连网。
 final syncServerFactoryProvider = Provider<SyncServer Function(String baseUrl)>(
-    (ref) => (url) => HttpSyncServer(baseUrl: url));
+  // 配对那一次接受任意证书（TOFU），指纹从响应里拿（sync_server.dart 文件头）。
+  (ref) => (url) => HttpSyncServer(baseUrl: url, acceptAnyCertificate: true),
+);
 
 /// 定时同步（§6.7 补遗）：配对了才有；`sync.autoSync` 开着就起计时器并立刻跑
 /// 一轮（顶替「启动时同步」）。非 autoDispose，壳 watch 一次就活到 App 退出。

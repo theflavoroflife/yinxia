@@ -1,23 +1,28 @@
-// yinxiad 的 HTTP 契约（design.md §6.7 / §17.2）。只做局域网、Bearer token。
+// yinxiad 的 HTTP 契约（design.md §6.7 / §17.2）。局域网 + Bearer token；
+// `https://` 时靠**证书指纹固定**（requirements §8.6）而不是系统信任链——NAS 上
+// 是自签证书，没有域名可验证。
 //
 // 四条路由，和 server/src 的实现一一对应：
-//   GET  /api/v1/health                 存活探测
-//   POST /api/v1/pair/confirm           {code, deviceName} → {token}
+//   GET  /api/v1/health                 存活探测（响应带 fingerprint）
+//   POST /api/v1/pair/confirm           {code, deviceName} → {token, fingerprint}
 //   GET  /api/v1/sync/pull?cursor&limit → {changes, nextSeq, latestSeq}
 //   POST /api/v1/sync/push              {changes} → SyncApplyReport 的形状
 //
-// TLS + 证书指纹固定（requirements §8.6）还没做：现在 `http://` 直连，`https://`
-// 走系统信任链（自签证书会被拒）。做之前要给 pubspec 加 `crypto` 包算指纹，
-// 见 docs/handoff.md。
+// 指纹：对证书 DER 算 SHA-256，冒号分隔的大写十六进制（和 yinxiad 终端打出来的、
+// `openssl x509 -fingerprint -sha256` 一个格式）。配对时第一次连接接受任意证书
+// （TOFU），把看到的那张记进 config `sync.fingerprint`；之后每次握手都比对，
+// 不对就拒绝——服务器换了证书（重装、数据目录丢了）得解除配对重新配。
 library;
 
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart' as crypto;
 
 import '../../../core/models/sync.dart';
 
-/// 服务器拒绝 / 连不上。[code] 是 HTTP 状态码（0 = 网络层没通）。
+/// 服务器拒绝 / 连不上。[code] 是 HTTP 状态码（0 = 网络层 / TLS 没通）。
 class SyncServerException implements Exception {
   const SyncServerException(this.message, {this.code = 0});
   final String message;
@@ -28,9 +33,28 @@ class SyncServerException implements Exception {
 }
 
 class PairingResult {
-  const PairingResult({required this.token});
+  const PairingResult({required this.token, this.fingerprint = ''});
+
   final String token;
+
+  /// 配对时看到的服务器证书指纹（明文 HTTP 时是空串）。
+  final String fingerprint;
 }
+
+/// 把证书 DER 的 SHA-256 排成冒号分隔的大写十六进制。
+String formatFingerprint(List<int> der) {
+  final digest = crypto.sha256.convert(der).bytes;
+  final sb = StringBuffer();
+  for (var i = 0; i < digest.length; i++) {
+    if (i > 0) sb.write(':');
+    sb.write(digest[i].toRadixString(16).toUpperCase().padLeft(2, '0'));
+  }
+  return sb.toString();
+}
+
+/// 指纹比对用的归一化：大写、去掉冒号和空白。空串 = 没配。
+String normalizeFingerprint(String fp) =>
+    fp.toUpperCase().replaceAll(RegExp(r'[\s:]'), '');
 
 abstract class SyncServer {
   /// 连得上、是 yinxiad 就返回；否则抛 [SyncServerException]。
@@ -38,7 +62,6 @@ abstract class SyncServer {
 
   Future<PairingResult> pair(String code, String deviceName);
 
-  /// [excludeDevice] 非空时服务器跳过该设备的变更（把自己刚推的还回来是白费流量）。
   Future<SyncChanges> pull(int cursor,
       {int limit = SyncApplyReport.kPullLimit, String? excludeDevice});
 
@@ -46,19 +69,42 @@ abstract class SyncServer {
 }
 
 class HttpSyncServer implements SyncServer {
+  /// [pinnedFingerprint]：`https://` 时只接受这张证书（空 = 不固定，走系统信任链）。
+  /// [acceptAnyCertificate]：配对时用——自签证书过不了信任链，第一次先收下，
+  /// 指纹从 [lastSeenFingerprint] / 配对响应里拿。**只给配对那一次用**，别拿它
+  /// 建长驻的客户端。
   HttpSyncServer({
     required this.baseUrl,
     this.token = '',
+    String pinnedFingerprint = '',
+    bool acceptAnyCertificate = false,
     HttpClient? client,
-  }) : _client = client ?? HttpClient();
+  }) : _client = client ?? HttpClient() {
+    if (Uri.tryParse(baseUrl)?.scheme == 'https') {
+      final pinned = normalizeFingerprint(pinnedFingerprint);
+      _client.badCertificateCallback = (cert, host, port) {
+        lastSeenFingerprint = formatFingerprint(cert.der);
+        if (acceptAnyCertificate) return true;
+        if (pinned.isEmpty) return false; // 没固定过：维持系统信任链的结论（拒绝）
+        final ok = normalizeFingerprint(lastSeenFingerprint) == pinned;
+        if (!ok) _lastPinMismatch = true;
+        return ok;
+      };
+    }
+  }
 
-  /// 形如 `http://nas:8720`，末尾的 `/` 可有可无。
+  /// 形如 `http://nas:8720` 或 `https://nas:8720`，末尾的 `/` 可有可无。
   final String baseUrl;
 
   /// 配对时拿到的设备 token；空 = 还没配对。
   final String token;
 
   final HttpClient _client;
+
+  /// 最近一次握手里看到的证书指纹（配对时据此固定）。
+  String lastSeenFingerprint = '';
+
+  bool _lastPinMismatch = false;
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final base = baseUrl.replaceFirst(RegExp(r'/+$'), '');
@@ -76,6 +122,16 @@ class HttpSyncServer implements SyncServer {
       req = await _client
           .openUrl(method, uri)
           .timeout(const Duration(seconds: 10));
+    } on HandshakeException catch (e) {
+      if (_lastPinMismatch) {
+        _lastPinMismatch = false;
+        throw const SyncServerException(
+          '服务器证书和配对时固定的指纹不一致（NAS 重装或数据目录丢了？）。'
+          '解除配对后重新配对。',
+          code: 0,
+        );
+      }
+      throw SyncServerException('TLS 握手失败：${e.message}', code: 0);
     } on SocketException catch (e) {
       throw SyncServerException('连不上服务器：${e.message}', code: 0);
     } on TimeoutException {
@@ -124,6 +180,12 @@ class HttpSyncServer implements SyncServer {
     if (j['status'] != 'ok') {
       throw const SyncServerException('这个地址不是音匣同步服务', code: 0);
     }
+    // 服务器报的指纹要和我们握手里看到的对得上——对不上说明中间有人。
+    final claimed = normalizeFingerprint(j['fingerprint'] as String? ?? '');
+    final seen = normalizeFingerprint(lastSeenFingerprint);
+    if (claimed.isNotEmpty && seen.isNotEmpty && claimed != seen) {
+      throw const SyncServerException('服务器声称的证书指纹和它实际用的不一致，拒绝继续。', code: 0);
+    }
   }
 
   @override
@@ -138,7 +200,11 @@ class HttpSyncServer implements SyncServer {
     if (token is! String || token.isEmpty) {
       throw SyncServerException(j['error'] as String? ?? '配对失败', code: 0);
     }
-    return PairingResult(token: token);
+    // 优先信握手里看到的那张；明文 HTTP 两边都是空串。
+    var fp = lastSeenFingerprint;
+    final claimed = j['fingerprint'];
+    if (fp.isEmpty && claimed is String) fp = claimed;
+    return PairingResult(token: token, fingerprint: fp);
   }
 
   @override

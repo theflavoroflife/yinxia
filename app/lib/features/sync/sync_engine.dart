@@ -60,6 +60,7 @@ class SyncEngine {
   Future<void> pair(String code) async {
     final r = await _server.pair(code.trim(), _config.syncDeviceName);
     _config.syncToken = r.token;
+    _config.syncFingerprint = r.fingerprint;
     await _config.save();
   }
 
@@ -67,6 +68,7 @@ class SyncEngine {
   /// 是本机资料，不该因为换了个服务器就没了。
   Future<void> unpair() async {
     _config.syncToken = '';
+    _config.syncFingerprint = '';
     _config.syncLastSyncAt = 0;
     await _config.save();
     await _repo.reset();

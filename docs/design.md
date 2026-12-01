@@ -711,7 +711,7 @@ abstract class MusicSource {
 > - **游标**（meta 表 `sync_pull_cursor` / `sync_push_cursor`，v1 单服务器不分键）：pull 游标和变更同一事务落地；push 游标在服务器确认一页后推进，断网不丢、重推幂等。
 > - **FFI `sync.*`**（`ffi/handlers_sync.cpp`）：`changes{afterSeq?,limit?,entities?,excludeDevice?}` / `apply{changes,cursor?,echo?}` / `markPushed{seq}` / `status` / `retryPending` / `reset`。
 > - **Dart**（`features/sync/`）：`SyncRepository`（FFI）、`HttpSyncServer`（§17.2 四条路由，`dart:io`）、`SyncEngine.syncOnce`（health → 按页拉 → 按页推 → retryPending → 记 `sync.lastSyncAt`）；设置页「同步」卡：服务器地址 + 配对码 + 本机名称 → 配对 → 立即同步 / 解除配对。config `sync.{server,token,deviceName,lastSyncAt}`（§8.2 的 `enabled` = token 非空，`cursor` 不用——游标在核心）。
-> - **刻意没做**：TLS + 证书指纹固定（要加 `crypto` 包算指纹，等 `yinxiad` 出 TLS 再做）；定时 / 启动自动同步；播放历史与进度同步；change_log 裁剪与墓碑 90 天清理（v1 不裁——客户端的 pull 游标可能落后很多）；`content_id` 的实际计算（`cid:` 目前只是预留）。
+> - **刻意没做**：播放历史与进度同步；change_log 裁剪与墓碑 90 天清理（v1 不裁——客户端的 pull 游标可能落后很多）；`content_id` 的实际计算（`cid:` 目前只是预留）。（TLS + 指纹固定、启动 / 定时同步当天晚些补上，见本节「补遗」和 §17.5。）
 
 ### 6.8 服务模式 `yinxiad`（P1）
 
@@ -2290,15 +2290,17 @@ void registerRoutes(httplib::Server& svr, CoreContext& ctx, TokenStore& tokens) 
   `GET /api/v1/health`（公开，`{status:"ok", name, version, tracks}`）、`POST /api/v1/pair/start`（公开，签发 6 位码 5 分钟有效，同时只有一个）、`POST /api/v1/pair/confirm {code, deviceName} → {token}`（码不对 / 过期 / 已用过 403）、`GET /api/v1/sync/pull?cursor&limit&excludeDevice`、`POST /api/v1/sync/push {changes}` → apply 报告、`GET /api/v1/tracks`（`library.tracks.query` 透传）、`GET /api/v1/tracks/:id/stream`（原文件，httplib 自带 Range）、`GET /api/v1/devices` / `DELETE /api/v1/devices/:token`。鉴权在 `set_pre_routing_handler` 里统一做：`/api/*` 除 health 和 `pair/*` 外都要 `Authorization: Bearer <token>`（401）。
 - **配对状态**落在 `<dataDir>/paired-devices.json`（tmp + rename），重启不丢；token 是 16 字节随机 hex，明文——它只是局域网门禁，不是密码学秘密（§8.5）。
 - **命令行**：`yinxiad [--data <dir>] [--port 8720] [--bind 0.0.0.0] [--music <dir>] [--pair] [--web <dir>]`。`--music` 把目录登记为库根并开扫（服务器自己有库才能解析别的设备推来的收藏）；`--pair` 启动时打一个配对码（listen 阻塞前必须 `endl` 刷出来）。版本号从 `app/pubspec.yaml` 的 `+` 前半段取（CMake 正则）。
-- **DS712+ / 老 glibc**：`-DYINXIA_SERVER_STATIC=ON` 全静态链（非 Windows）；或按 §6.8 在老发行版容器里编。本机只验过 MinGW 构建 + 回环冒烟。
-- **刻意没做**：TLS + 指纹固定（客户端 `HttpSyncServer` 也只走 `http://`，见 §6.7 落地注）；mDNS 广播（§6.8，客户端先手填地址）；Flutter Web 前端（`--web` 只是挂静态目录的口子）；`/api/v1/library/...` 的浏览 / 搜索（只有 `/tracks`）；L2 文件按需同步。
+- **DS712+ / 老 glibc**：`-DYINXIA_SERVER_STATIC=ON` 全静态链（非 Windows）；或按 §6.8 在老发行版容器里编。本机只验过 MinGW 构建 + 回环冒烟；Linux 版由 `.github/workflows/server.yml` 编 + 跑 server/tests（含 TLS 握手那条），产物 `yinxia-linux-x64` Artifact。
+- **TLS（2026-12-01 第二块）**：`server/src/tls.{h,cpp}`——编译时 `find_package(OpenSSL)`，找到就开 `YINXIA_HAVE_OPENSSL` + `CPPHTTPLIB_OPENSSL_SUPPORT`（PUBLIC，所有 include httplib 的 TU 要一致），找不到出一个只能 `http://` 的版本。`yinxiad --tls`：首次启动自签一对（EC P-256，CN=yinxiad，SAN localhost/127.0.0.1，10 年；`<dataDir>/cert.pem` + `key.pem`，只剩一个文件就全部重生成），把 SHA-256 指纹（冒号分隔大写，和 `openssl x509 -fingerprint -sha256` 一个格式）打在终端；`httplib::SSLServer` 用 **内存版构造函数**（`X509*` / `EVP_PKEY*`，`SSL_CTX_use_*` 各自 up_ref，我们那两份引用用完就还）——路径版构造函数走 `fopen(narrow)`，中文数据目录会打不开。health 和 `pair/confirm` 的响应都带 `fingerprint`。**客户端**（`features/sync/data/sync_server.dart`）：对 `X509Certificate.der` 算 SHA-256（`crypto` 包），`HttpClient.badCertificateCallback` 里比对 config `sync.fingerprint`；配对那一次接受任意证书（TOFU，`acceptAnyCertificate`），指纹从握手里看到的那张取（响应里的 `fingerprint` 只做交叉核对，health 时声称的和看到的不一致就拒绝）；之后不一致 → 明确报「证书和配对时固定的指纹不一致，解除配对重配」。明文 HTTP 两边指纹都是空串，照旧。开发机 MinGW 没带 OpenSSL，TLS 代码只在本机编过降级分支，真握手靠 CI。
+- **刻意没做**：mDNS 广播（§6.8，客户端先手填地址）；Flutter Web 前端（`--web` 只是挂静态目录的口子）；`/api/v1/library/...` 的浏览 / 搜索（只有 `/tracks`）；L2 文件按需同步；客户端校验主机名（没有域名可验，靠指纹就够）。
 
 > **§6.7 补遗（2026-12-01，自查遗漏后补）**
 >
 > - **升级**：同步落地前写的 change_log 行没有快照，接收方合不进去。**迁移 003** 按当前还在的行一次性回填（纯 SQL `json_object`，形状和 C++ 写的一致）；行已级联删掉的（老 `removeRoot` 带走的收藏）补不了，留 NULL——接收方对**没有 hint 的收藏变更报 `failed`**（不再进挂起队列积灰）；歌单项没有 hint 时以占位落库但不挂起（重试多少次也一样）。
 > - **启动 / 定时同步**：`features/sync/sync_scheduler.dart` 的 `SyncScheduler`——配对过（`sync.token` 非空）且 `sync.autoSync`（缺省开）时，`start()` 先立刻跑一轮（顶替「启动时同步」）再每 `sync.autoSyncMinutes`（缺省 15，夹在 5–1440）分钟一轮；上一轮没结束就跳过这一次，失败只记一行不弹窗。它挂在 `syncSchedulerProvider`（非 autoDispose）上，壳 `ref.watch` 一次活到退出；设置页「同步」卡的开关 / 间隔下拉改完 `invalidate` 它。三条入口（启动、定时、设置页手动）都走 `SyncEngine.syncOnce()`，引擎内部排成一条队，不并发。`main.dart` 只留 `scan.done` → `sync.retryPending` 的订阅（配对过才订）。
 > - **游标**：拉到空页（都是自己推的 / 不同步的实体）时游标直接跳到服务器的 `latestSeq`，不然每次同步都从老地方重扫。
-> - **Android**：清单加了 `usesCleartextTraffic="true"`（yinxiad 第一版是明文 HTTP；TLS 做完要去掉）。
+> - **Android**：清单加了 `usesCleartextTraffic="true"`——服务器不带 `--tls` 时是明文 HTTP（家局域网里允许的降级）；只配 HTTPS 的话可以去掉。
+> - **TLS + 指纹固定**：见 §17.5（服务端 `--tls`、客户端 TOFU 固定 `sync.fingerprint`），2026-12-01 第二块。
 
 
 ---

@@ -15,6 +15,11 @@ struct PairingStore;
 
 struct ServerOptions {
   std::string version = "0.1.0";
+
+  /// TLS 证书的 SHA-256 指纹（冒号分隔大写），`--tls` 启动时由 tls.h 算出。
+  /// 配对响应原样带给客户端，客户端固定它（design.md §6.7 的 `{token,fingerprint}`）。
+  /// 空 = 这次没走 TLS（明文 HTTP），响应里 fingerprint 也是空串。
+  std::string fingerprint;
 };
 
 // design.md §17.2 的路由表（已实现的那几条）+ 统一鉴权。不含 main / listen，

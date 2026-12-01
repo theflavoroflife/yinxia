@@ -37,6 +37,7 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             git
+            mingw-w64-ucrt-x86_64-openssl
 
       # build/：Debug + 单测，和开发机的 build/ 同一个形态。
       - name: 核心单测（ctest）

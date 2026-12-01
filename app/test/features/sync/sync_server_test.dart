@@ -135,4 +135,19 @@ void main() {
           .having((e) => e.message, 'message', contains('连不上'))),
     );
   });
+
+  // 指纹（requirements §8.6）：格式和归一化都是纯函数。握手那条路要真证书，
+  // dart:io 造不出来，由 server/tests/test_yinxiad.cpp 在 CI 上验服务端。
+  test('formatFingerprint：空输入的 SHA-256，冒号分隔大写', () {
+    // sha256("") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    expect(formatFingerprint(const []), startsWith('E3:B0:C4:42'));
+    expect(formatFingerprint(const []).length, 32 * 3 - 1);
+  });
+
+  test('normalizeFingerprint：大小写 / 冒号 / 空白都不影响比对', () {
+    const a = 'E3:B0:C4:42';
+    expect(normalizeFingerprint(a), normalizeFingerprint('e3b0c442'));
+    expect(normalizeFingerprint(' e3 b0 c4 42 '), normalizeFingerprint(a));
+    expect(normalizeFingerprint(''), isEmpty);
+  });
 }

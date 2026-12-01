@@ -4,11 +4,30 @@
 # 只有这个目录 include 它。
 find_package(Threads REQUIRED)
 
-add_library(yinxiad_lib STATIC src/http_server.cpp src/pairing_store.cpp)
+# TLS（requirements §8.6）：httplib 的 SSL 要 OpenSSL。找到就带 HTTPS（`--tls`），
+# 找不到照样出一个只能跑 http:// 的 yinxiad——个人自用、局域网内、用户自己接
+# VPN 是允许的降级，但 main 会在 --tls 时明确拒绝。
+find_package(OpenSSL QUIET)
+option(YINXIA_SERVER_TLS "yinxiad 带 TLS（HTTPS + 自签证书，要 OpenSSL）" ON)
+set(YINXIA_TLS_ON OFF)
+if(YINXIA_SERVER_TLS AND OpenSSL_FOUND)
+  set(YINXIA_TLS_ON ON)
+  message(STATUS "yinxiad: TLS on (OpenSSL ${OPENSSL_VERSION})")
+else()
+  message(STATUS "yinxiad: TLS off (OpenSSL not found or YINXIA_SERVER_TLS=OFF)")
+endif()
+
+add_library(yinxiad_lib STATIC src/http_server.cpp src/pairing_store.cpp src/tls.cpp)
 target_include_directories(yinxiad_lib PUBLIC third_party src)
 target_link_libraries(yinxiad_lib PUBLIC yinxia_core_static Threads::Threads)
 if(WIN32)
   target_link_libraries(yinxiad_lib PUBLIC ws2_32)
+endif()
+if(YINXIA_TLS_ON)
+  # CPPHTTPLIB_OPENSSL_SUPPORT 改的是 httplib 的类长什么样，所有 include 它的
+  # TU（lib / main / tests）必须看到同一套宏——PUBLIC。
+  target_compile_definitions(yinxiad_lib PUBLIC YINXIA_HAVE_OPENSSL CPPHTTPLIB_OPENSSL_SUPPORT)
+  target_link_libraries(yinxiad_lib PUBLIC OpenSSL::SSL OpenSSL::Crypto)
 endif()
 
 # 版本号唯一来源是 app/pubspec.yaml 的 + 前半段（AGENTS.md）。

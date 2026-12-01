@@ -727,6 +727,7 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
       final server = ref.read(syncServerFactoryProvider)(_config.syncServer);
       final r = await server.pair(code, _config.syncDeviceName);
       _config.syncToken = r.token;
+      _config.syncFingerprint = r.fingerprint;
       await _config.save();
       ref.invalidate(syncServerProvider);
       ref.invalidate(syncEngineProvider);
@@ -777,6 +778,12 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
     if (mounted) setState(() {});
   }
 
+  /// 指纹只露前 4 组，够和 NAS 终端上的那串对一眼。
+  String _shortFingerprint(String fp) {
+    final groups = fp.split(':');
+    return groups.length <= 4 ? fp : '${groups.take(4).join(':')}…';
+  }
+
   String _lastSyncText(int ms) {
     if (ms == 0) return '从未同步';
     final t = DateTime.fromMillisecondsSinceEpoch(ms);
@@ -806,6 +813,7 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
             Text(
               paired
                   ? '已配对 · 上次同步：${_lastSyncText(_config.syncLastSyncAt)}'
+                      '${_config.syncFingerprint.isEmpty ? '' : '\n证书指纹 ${_shortFingerprint(_config.syncFingerprint)}（和 NAS 终端打的对得上就对）'}'
                   : '在 NAS 上运行 yinxiad，输入它显示的配对码。收藏、歌单会在'
                       '各设备间同步；只在局域网内，不走任何第三方服务器。',
               style: secondary,

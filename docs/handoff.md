@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 556 条（含 `server/tests` 5 条）、Dart `flutter test` 382 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 557 条（含 `server/tests` 6 条）、Dart `flutter test` 384 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -35,7 +35,7 @@
 
 第一版做了什么、刻意没做什么，全在 design.md §6.7 / §17.5 两条落地注里。按价值排：
 
-1. **TLS + 证书指纹固定**（requirements §8.6）：`yinxiad` 用 `httplib::SSLServer`（要 OpenSSL 或把 httplib 换成带 `CPPHTTPLIB_OPENSSL_SUPPORT` 的构建），首次启动自签一张证书、把 SHA-256 指纹打在终端；客户端 `HttpSyncServer` 加 `crypto` 包算指纹，`HttpClient.badCertificateCallback` 里比对 config `sync.fingerprint`（配对时用户手输或扫码）。**现在两端都是明文 HTTP，只能在家里局域网用。**
+1. ~~**TLS + 证书指纹固定**~~ **已做（2026-12-01）**：`yinxiad --tls`（OpenSSL，自签证书，指纹打终端）、客户端配对时 TOFU 固定 `sync.fingerprint`、之后每次握手比对。**开发机编不了 OpenSSL 那支**（MinGW 没带），TLS 握手用例只在 CI（`windows.yml` 装了 ucrt64 openssl，`server.yml` 在 Ubuntu 上）跑——改 `server/src/tls.*` 或 `main.cpp` 的 `#ifdef YINXIA_HAVE_OPENSSL` 段之后一定看 CI。
 2. ~~**自动同步**~~ **已做（2026-12-01）**：`SyncScheduler` 启动立刻一轮 + 每 N 分钟（设置页「自动同步」开关 / 间隔，config `sync.autoSync` / `autoSyncMinutes`）；`scan.done` → `retryPending` 在 `main.dart`。
 3. **DS712+ 实机**：在老 glibc 容器（Debian 10）里 `-DYINXIA_BUILD_SERVER=ON -DYINXIA_SERVER_STATIC=ON` 编一份，或 musl 全静态；装成 DSM 的任务计划 / 套件。本机只验过 MinGW。
 4. **mDNS 发现**（§6.8，可选）：省掉手填地址。

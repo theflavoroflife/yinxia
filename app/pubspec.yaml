@@ -54,6 +54,10 @@ dependencies:
   # 暴露给 UI，业务代码里不出现裸方法名。锁 2.x 是文档定的版本线。
   flutter_riverpod: ^2.6.1
 
+  # 同步服务器的证书指纹（requirements §8.6）：对 X509Certificate.der 算 SHA-256，
+  # dart:io 没有摘要算法，纯 Dart 的这个包最省事（features/sync/data/sync_server.dart）。
+  crypto: ^3.0.3
+
   # §7.4 的「添加音乐文件夹」：系统目录选择对话框。桌面端 getDirectoryPath
   # 各平台都有实现；Android 上走 SAF 也是这个包（M2 先只做桌面）。
   file_selector: ^1.0.3

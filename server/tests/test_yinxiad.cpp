@@ -13,6 +13,7 @@
 #include "httplib.h"
 #include "http_server.h"
 #include "pairing_store.h"
+#include "tls.h"
 #include "util/json.h"
 #include "yx/context.h"
 
@@ -260,3 +261,92 @@ TEST_CASE("pairing store: codes expire, tokens persist across restarts", "[serve
   yinxia::server::PairingStore c(file);
   CHECK_FALSE(c.verify(*token));
 }
+
+#ifdef YINXIA_HAVE_OPENSSL
+// TLS（requirements §8.6）：编译时找到 OpenSSL 才有；开发机的 MinGW 没带，靠 CI
+// （windows.yml 装了 ucrt64 的 openssl，server.yml 在 Linux 上）跑这一条。
+
+TEST_CASE("yinxiad: --tls serves HTTPS with a self-signed cert and reports its fingerprint",
+          "[server][tls]") {
+  namespace fs = std::filesystem;
+  TempDir dir;
+  auto cert = dir.path / "cert.pem";
+  auto key = dir.path / "key.pem";
+  REQUIRE(yinxia::server::tlsAvailable());
+
+  std::string err;
+  REQUIRE(yinxia::server::ensureSelfSignedCert(cert, key, err));
+  REQUIRE(fs::exists(cert));
+  REQUIRE(fs::exists(key));
+  auto fp = yinxia::server::certificateFingerprint(cert);
+  REQUIRE(fp.has_value());
+  CHECK(fp->size() == 32 * 3 - 1); // 32 字节，冒号分隔
+  CHECK(fp->substr(0, 3).find_first_not_of("0123456789ABCDEF:") == std::string::npos);
+
+  // 两个文件都在：不动。
+  auto before = fs::last_write_time(cert);
+  REQUIRE(yinxia::server::ensureSelfSignedCert(cert, key, err));
+  CHECK(fs::last_write_time(cert) == before);
+  CHECK(yinxia::server::certificateFingerprint(cert) == fp);
+
+  // 只剩私钥：全部重生成，指纹变。
+  fs::remove(cert);
+  REQUIRE(yinxia::server::ensureSelfSignedCert(cert, key, err));
+  auto fp2 = yinxia::server::certificateFingerprint(cert);
+  REQUIRE(fp2.has_value());
+  CHECK(*fp2 != *fp);
+
+  // 真起一个 SSLServer：health 和配对都带指纹，之后的请求走 TLS。
+  TempDir dataDir;
+  yinxia::core::CoreContext ctx;
+  ctx.paths.dataDir = dataDir.path.string();
+  ctx.paths.dbPath = (dataDir.path / "yinxia.db").string();
+  ctx.openDatabase();
+  yinxia::server::PairingStore store((dataDir.path / "paired-devices.json").string());
+  yinxia::server::ServerOptions opts;
+  opts.version = "9.9.9";
+  opts.fingerprint = *fp2;
+  httplib::SSLServer svr(cert.string().c_str(), key.string().c_str());
+  REQUIRE(svr.is_valid());
+  yinxia::server::registerRoutes(svr, ctx, store, opts);
+  int port = svr.bind_to_any_port("127.0.0.1");
+  REQUIRE(port > 0);
+  std::thread thread([&] { svr.listen_after_bind(); });
+
+  httplib::Client cli("https://127.0.0.1", port);
+  // 自签证书本来就过不了系统信任链；客户端靠指纹固定（Dart 侧做），这里只验连通。
+  cli.enable_server_certificate_verification(false);
+  auto res = cli.Get("/api/v1/health");
+  REQUIRE(res);
+  CHECK(res->status == 200);
+  auto j = Json::parse(res->body);
+  CHECK(j["status"] == "ok");
+  CHECK(j["fingerprint"] == *fp2);
+
+  auto start = cli.Post("/api/v1/pair/start");
+  REQUIRE(start);
+  REQUIRE(start->status == 200);
+  std::string code = Json::parse(start->body).at("code");
+  auto paired = cli.Post("/api/v1/pair/confirm",
+                         Json{{"code", code}, {"deviceName", "pc"}}.dump(), kJson);
+  REQUIRE(paired);
+  REQUIRE(paired->status == 200);
+  auto pj = Json::parse(paired->body);
+  CHECK(pj["fingerprint"] == *fp2);
+  std::string token = pj.at("token");
+  auto pull = cli.Get("/api/v1/sync/pull?cursor=0", bearer(token));
+  REQUIRE(pull);
+  CHECK(pull->status == 200);
+
+  svr.stop();
+  thread.join();
+}
+#else
+TEST_CASE("yinxiad: built without TLS, --tls is refused", "[server][tls]") {
+  CHECK_FALSE(yinxia::server::tlsAvailable());
+  std::string err;
+  CHECK_FALSE(yinxia::server::ensureSelfSignedCert("cert.pem", "key.pem", err));
+  CHECK_FALSE(err.empty());
+  CHECK_FALSE(yinxia::server::certificateFingerprint("cert.pem").has_value());
+}
+#endif

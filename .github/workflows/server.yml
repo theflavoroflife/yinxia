@@ -1,0 +1,43 @@
+name: yinxiad (Linux)
+
+# yinxiad 的 Linux 构建（design.md §17.5）：NAS 是它真正的部署目标，Linux 版的
+# OpenSSL 头文件也是现成的——TLS 那条用例（server/tests 的 [tls]）只在这里和
+# windows.yml 上跑（开发机的 MinGW 没带 OpenSSL，编的是「没 TLS」的降级版）。
+# 只编 + 只跑 server/tests：核心自己的用例在 windows.yml 上跑，那边才是主战场。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 工具链
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ libssl-dev
+
+      - name: 配置 + 编译（核心静态库 + yinxiad + 它的用例）
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF -DYINXIA_BUILD_SERVER=ON
+          cmake --build build --target yinxiad_tests yinxiad -j 4
+
+      - name: yinxiad 用例（含 TLS 握手）
+        run: ctest --test-dir build -R "yinxiad|pairing store" -j 2 --output-on-failure
+
+      # 动态链 libssl / libcrypto 的 Linux 版：Debian/Ubuntu 系的 NAS、容器、
+      # 「桌面端临时当 hub」都能直接跑。DS712+ 那种老 glibc 要全静态
+      # （-DYINXIA_SERVER_STATIC=ON，在老发行版容器里编），不在这个 job 里。
+      - name: 上传 yinxiad
+        uses: actions/upload-artifact@v4
+        with:
+          name: yinxiad-linux-x64
+          path: |
+            build/server/yinxiad
+          if-no-files-found: error

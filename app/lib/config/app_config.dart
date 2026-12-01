@@ -358,6 +358,15 @@ class AppConfig {
 
   set syncLastSyncAt(int value) => _group('sync')['lastSyncAt'] = value;
 
+  /// 配对时固定的服务器证书指纹（requirements §8.6，`https://` 才有；冒号分隔
+  /// 大写十六进制）。空 = 明文 HTTP 或还没配对。服务器换证书要解除配对重配。
+  String get syncFingerprint {
+    final v = _group('sync')['fingerprint'];
+    return v is String ? v : '';
+  }
+
+  set syncFingerprint(String value) => _group('sync')['fingerprint'] = value;
+
   /// 自动同步（配对后按固定间隔在后台跑，§6.7 补遗）。缺省开：配对本来就是
   /// 为了同步，关掉是少数人的偏好。
   bool get syncAutoSync {
