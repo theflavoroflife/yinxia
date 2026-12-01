@@ -97,10 +97,53 @@ TEST_CASE("parseLrc keeps bracketed text after a timestamp", "[lyrics]") {
   CHECK(textOf(l, 1) == "spaced");
 }
 
-TEST_CASE("parseLrc strips enhanced word timestamps", "[lyrics]") {
+TEST_CASE("parseLrc collects enhanced word timestamps", "[lyrics]") {
+  // 逐字时间不再丢掉（逐字高亮要用）；不是时间戳的尖括号是正文。
   auto l = parseLrc("[00:01.00]<00:01.00>Hel<00:01.50>lo <00:02.00>world <not a time>");
   REQUIRE(l.lines.size() == 1);
   CHECK(textOf(l, 0) == "Hello world <not a time>");
+  const auto& words = l.lines[0].words;
+  REQUIRE(words.size() == 3);
+  CHECK(words[0].timeMs == 1000);
+  CHECK(words[0].text == "Hel");
+  CHECK(words[1].timeMs == 1500);
+  CHECK(words[1].text == "lo ");
+  CHECK(words[2].timeMs == 2000);
+  CHECK(words[2].text == "world <not a time>");
+}
+
+TEST_CASE("parseLrc counts text before the first word tag as the first word", "[lyrics]") {
+  auto l = parseLrc("[00:10.00]Hello <00:11.00>world <00:12.00>!");
+  REQUIRE(l.lines.size() == 1);
+  CHECK(textOf(l, 0) == "Hello world !");
+  const auto& words = l.lines[0].words;
+  REQUIRE(words.size() == 3);
+  CHECK(words[0].timeMs == 10000);
+  CHECK(words[0].text == "Hello ");
+  CHECK(words[1].timeMs == 11000);
+  CHECK(words[1].text == "world ");
+  CHECK(words[2].timeMs == 12000);
+  CHECK(words[2].text == "!");
+}
+
+TEST_CASE("parseLrc shifts word times when a line repeats", "[lyrics]") {
+  // 同一句在 50 秒再出现一次：整行的时刻变了，逐字时间跟着平移。
+  auto l = parseLrc("[00:10.00][00:50.00]la <00:11.00>la");
+  REQUIRE(l.lines.size() == 2);
+  CHECK(timeOf(l, 1) == 50000);
+  REQUIRE(l.lines[1].words.size() == 2);
+  CHECK(l.lines[1].words[0].timeMs == 50000);
+  CHECK(l.lines[1].words[1].timeMs == 51000);
+}
+
+TEST_CASE("parseLrc leaves word lists empty without tags or text", "[lyrics]") {
+  auto l = parseLrc("[00:01.00]plain\n[00:05.00]<00:05.00>\n[00:09.00]  <00:09.00>  ");
+  REQUIRE(l.lines.size() == 3);
+  CHECK(l.lines[0].words.empty());
+  // 只有标记没有文字是间奏，不算逐字行。
+  CHECK(l.lines[1].text.empty());
+  CHECK(l.lines[1].words.empty());
+  CHECK(l.lines[2].words.empty());
 }
 
 TEST_CASE("parseLrc keeps empty synced lines as interludes", "[lyrics]") {
@@ -141,6 +184,100 @@ TEST_CASE("parseLrc returns nothing for empty or tag-only input", "[lyrics]") {
   auto tags = parseLrc("[ti:x]\n[ar:y]\n");
   CHECK(tags.lines.empty());
   CHECK_FALSE(tags.synced);
+}
+
+TEST_CASE("parseLrc marks same-time lines as translation", "[lyrics]") {
+  using yinxia::meta::LyricKind;
+  auto l = parseLrc("[00:01.00]Hello\n[00:01.00]你好\n[00:05.00]World\n[00:05.00]世界\n");
+  REQUIRE(l.lines.size() == 4);
+  CHECK(l.lines[0].kind == LyricKind::Original);
+  CHECK(l.lines[1].kind == LyricKind::Translation);
+  CHECK(l.lines[2].kind == LyricKind::Original);
+  CHECK(l.lines[3].kind == LyricKind::Translation);
+  // 译文行不继承逐字时间。
+  auto tagged = parseLrc("[00:01.00]<00:01.00>Hi\n[00:01.00]嗨 <00:01.50>x\n");
+  CHECK(tagged.lines[0].words.size() == 1);
+  CHECK(tagged.lines[1].words.empty());
+}
+
+TEST_CASE("parseLrc marks latin-only lines under CJK as transliteration", "[lyrics]") {
+  using yinxia::meta::LyricKind;
+  // 日文歌常见的一组三行：原文 + 罗马音 + 中文译文。
+  auto l = parseLrc("[00:01.00]夜に駆ける\n[00:01.00]Yoru ni kakeru\n[00:01.00]在夜里奔跑\n");
+  REQUIRE(l.lines.size() == 3);
+  CHECK(l.lines[0].kind == LyricKind::Original);
+  CHECK(l.lines[1].kind == LyricKind::Transliteration);
+  CHECK(l.lines[2].kind == LyricKind::Translation);
+  // 拉丁原文 + 拉丁译文是译文；汉字 + 拼音是音译。
+  auto latin = parseLrc("[00:01.00]Hello\n[00:01.00]Bonjour\n");
+  CHECK(latin.lines[1].kind == LyricKind::Translation);
+  auto pinyin = parseLrc("[00:01.00]晴天\n[00:01.00]qing tian\n");
+  CHECK(pinyin.lines[1].kind == LyricKind::Transliteration);
+  // 谚文也算。
+  auto hangul = parseLrc("[00:01.00]안녕하세요\n[00:01.00]annyeonghaseyo\n");
+  CHECK(hangul.lines[1].kind == LyricKind::Transliteration);
+}
+
+TEST_CASE("parseLrc aligns near-simultaneous lines and keeps quick lines apart", "[lyrics]") {
+  using yinxia::meta::LyricKind;
+  // 译文的时间戳和原文差 30ms（两边各自标的）：算同一组，对齐到组首。
+  auto l = parseLrc("[00:10.00]first\n[00:10.03]primero\n");
+  REQUIRE(l.lines.size() == 2);
+  CHECK(timeOf(l, 1) == 10000);
+  CHECK(l.lines[1].kind == LyricKind::Translation);
+  // 差 300ms 的两行是两个句子，不能并成一组。
+  auto apart = parseLrc("[00:10.00]a\n[00:10.30]b\n");
+  REQUIRE(apart.lines.size() == 2);
+  CHECK(timeOf(apart, 1) == 10300);
+  CHECK(apart.lines[1].kind == LyricKind::Original);
+}
+
+TEST_CASE("parseLrc merges a separate translation text", "[lyrics]") {
+  using yinxia::meta::LyricKind;
+  // QQ 音乐 / LRCLIB 都是原文、译文分两个文本给的。
+  auto l = parseLrc("[00:01.00]Hello\n[00:05.00]World\n",
+                    "[00:01.02]你好\n[00:05.00]世界\n[00:09.00]orphan\n");
+  REQUIRE(l.lines.size() == 4);
+  CHECK(textOf(l, 0) == "Hello");
+  CHECK(textOf(l, 1) == "你好");
+  CHECK(timeOf(l, 1) == 1000);
+  CHECK(l.lines[1].kind == LyricKind::Translation);
+  CHECK(textOf(l, 2) == "World");
+  CHECK(textOf(l, 3) == "世界");
+  CHECK(timeOf(l, 3) == 5000);
+
+  // 译文自己的 [offset:] 照样算；同一时刻两行译文都挂上。
+  auto two = parseLrc("[00:02.00]x\n", "[offset:500]\n[00:02.50]甲\n[00:02.50]乙\n");
+  REQUIRE(two.lines.size() == 3);
+  CHECK(timeOf(two, 1) == 2000);
+  CHECK(textOf(two, 2) == "乙");
+}
+
+TEST_CASE("parseLrc puts translation before transliteration", "[lyrics]") {
+  using yinxia::meta::LyricKind;
+  auto l = parseLrc("[00:01.00]夜に駆ける\n", "[00:01.00]在夜里奔跑\n", "[00:01.00]Yoru ni kakeru\n");
+  REQUIRE(l.lines.size() == 3);
+  CHECK(l.lines[0].kind == LyricKind::Original);
+  CHECK(l.lines[1].kind == LyricKind::Translation);
+  CHECK(l.lines[2].kind == LyricKind::Transliteration);
+  // 原文自己已经带了同一时刻的译文行：外面给的译文接在它后面。
+  auto both = parseLrc("[00:01.00]one\n[00:01.00]一\n", "[00:01.00]uno\n");
+  REQUIRE(both.lines.size() == 3);
+  CHECK(textOf(both, 1) == "一");
+  CHECK(textOf(both, 2) == "uno");
+}
+
+TEST_CASE("parseLrc ignores extra texts when the original is not synced", "[lyrics]") {
+  using yinxia::meta::LyricKind;
+  auto plain = parseLrc("just text\n", "[00:01.00]只是文字\n");
+  CHECK_FALSE(plain.synced);
+  REQUIRE(plain.lines.size() == 1);
+  CHECK(plain.lines[0].kind == LyricKind::Original);
+  // 译文是纯文本：没法按时间对，丢掉。
+  auto unsynced = parseLrc("[00:01.00]Hello\n", "你好\n");
+  REQUIRE(unsynced.lines.size() == 1);
+  // 纯文本行上的逐字标记照样去掉。
+  CHECK(textOf(parseLrc("a <00:01.00>b\n"), 0) == "a b");
 }
 
 TEST_CASE("decodeTextBytes handles BOMs, UTF-8 and GBK", "[lyrics][encoding]") {
@@ -260,7 +397,8 @@ TEST_CASE("lyrics.get reads the sidecar of a scanned track", "[ffi][lyrics]") {
 
   const auto music = dir.path / "music";
   yxtest::writeWav(music / "01 - Alpha.wav");
-  yxtest::writeBytes(music / "01 - Alpha.lrc", "[ar:x]\n[00:01.50]hello\n[00:03.00]world\n");
+  yxtest::writeBytes(music / "01 - Alpha.lrc",
+                     "[ar:x]\n[00:01.50]hello\n[00:01.50]你好\n[00:03.00]<00:03.00>world\n");
   data(ctx.ptr, "library.addRoot", json{{"path", music.string()}}.dump());
   data(ctx.ptr, "library.scan.start");
   waitForScanDone(ctx.ptr);
@@ -272,10 +410,17 @@ TEST_CASE("lyrics.get reads the sidecar of a scanned track", "[ffi][lyrics]") {
   auto got = data(ctx.ptr, "lyrics.get", json{{"trackId", id}}.dump());
   CHECK(got["source"] == "sidecar");
   CHECK(got["synced"] == true);
-  REQUIRE(got["lines"].size() == 2);
+  REQUIRE(got["lines"].size() == 3);
   CHECK(got["lines"][0]["timeMs"] == 1500);
   CHECK(got["lines"][0]["text"] == "hello");
-  CHECK(got["lines"][1]["text"] == "world");
+  CHECK_FALSE(got["lines"][0].contains("kind"));
+  CHECK_FALSE(got["lines"][0].contains("words"));
+  CHECK(got["lines"][1]["text"] == "你好");
+  CHECK(got["lines"][1]["kind"] == "translation");
+  CHECK(got["lines"][2]["text"] == "world");
+  REQUIRE(got["lines"][2]["words"].size() == 1);
+  CHECK(got["lines"][2]["words"][0]["timeMs"] == 3000);
+  CHECK(got["lines"][2]["words"][0]["text"] == "world");
 
   // 不缓存：改了 .lrc 立刻生效。
   yxtest::writeBytes(music / "01 - Alpha.lrc", "just text");
@@ -283,4 +428,34 @@ TEST_CASE("lyrics.get reads the sidecar of a scanned track", "[ffi][lyrics]") {
   CHECK(got["synced"] == false);
   REQUIRE(got["lines"].size() == 1);
   CHECK(got["lines"][0]["timeMs"].is_null());
+}
+
+TEST_CASE("lyrics.parse runs online text through the same parser", "[ffi][lyrics]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  auto got = data(ctx.ptr, "lyrics.parse",
+                  json{{"text", "[00:01.00]<00:01.00>Hel<00:01.50>lo\n[00:03.00]world\n"},
+                       {"translation", "[00:03.00]世界\n"}}
+                      .dump());
+  CHECK(got["synced"] == true);
+  REQUIRE(got["lines"].size() == 3);
+  CHECK(got["lines"][0]["text"] == "Hello");
+  CHECK_FALSE(got["lines"][0].contains("kind"));
+  REQUIRE(got["lines"][0]["words"].size() == 2);
+  CHECK(got["lines"][0]["words"][1]["timeMs"] == 1500);
+  CHECK(got["lines"][0]["words"][1]["text"] == "lo");
+  CHECK(got["lines"][2]["text"] == "世界");
+  CHECK(got["lines"][2]["kind"] == "translation");
+  CHECK_FALSE(got["lines"][2].contains("words"));
+
+  // 纯文本不算错误；空文本、超长文本是参数错误。
+  auto plain = data(ctx.ptr, "lyrics.parse", json{{"text", "just text"}}.dump());
+  CHECK(plain["synced"] == false);
+  REQUIRE(plain["lines"].size() == 1);
+  CHECK(plain["lines"][0]["timeMs"].is_null());
+  CHECK(errorCode(ctx.ptr, "lyrics.parse", json{{"text", ""}}.dump()) == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "lyrics.parse", json{{"text", "x"}, {"translation", 5}}.dump()) ==
+        "invalid_arg");
 }

@@ -363,6 +363,42 @@ Json handleCoverGet(CoreContext& ctx, const Json& args) {
   return Json{{"path", path->string()}};
 }
 
+namespace {
+
+const char* lyricKindName(meta::LyricKind kind) {
+  switch (kind) {
+    case meta::LyricKind::Translation:
+      return "translation";
+    case meta::LyricKind::Transliteration:
+      return "transliteration";
+    case meta::LyricKind::Original:
+      break;
+  }
+  return "original";
+}
+
+// 行表的线上形状（lyrics.get / lyrics.parse 共用）：
+// `{timeMs|null, text, kind?, words?:[{timeMs,text}]}`。原文行不带 kind、
+// 没有逐字时间的行不带 words——绝大多数行都是这样，省下来的全是流量。
+Json lyricLinesToJson(const meta::Lyrics& lyrics) {
+  Json lines = Json::array();
+  for (const auto& line : lyrics.lines) {
+    Json item{{"timeMs", optToJson(line.timeMs)}, {"text", line.text}};
+    if (line.kind != meta::LyricKind::Original) item["kind"] = lyricKindName(line.kind);
+    if (!line.words.empty()) {
+      Json words = Json::array();
+      for (const auto& w : line.words) {
+        words.push_back(Json{{"timeMs", w.timeMs}, {"text", w.text}});
+      }
+      item["words"] = std::move(words);
+    }
+    lines.push_back(std::move(item));
+  }
+  return lines;
+}
+
+} // namespace
+
 Json handleLyricsGet(CoreContext& ctx, const Json& args) {
   const auto trackId = requireString(args, "trackId");
   auto& db = ctx.db();
@@ -378,14 +414,21 @@ Json handleLyricsGet(CoreContext& ctx, const Json& args) {
 
   auto loaded = meta::loadLyrics(scan::resolvePath(root->path, track->path));
   if (!loaded) return result;
-  Json lines = Json::array();
-  for (const auto& line : loaded->lyrics.lines) {
-    lines.push_back(Json{{"timeMs", optToJson(line.timeMs)}, {"text", line.text}});
-  }
   result["source"] = loaded->source;
   result["synced"] = loaded->lyrics.synced;
-  result["lines"] = std::move(lines);
+  result["lines"] = lyricLinesToJson(loaded->lyrics);
   return result;
+}
+
+Json handleLyricsParse(CoreContext& /*ctx*/, const Json& args) {
+  const auto text = requireString(args, "text");
+  if (text.size() > meta::kMaxLyricsFileBytes) {
+    throw std::runtime_error("invalid_arg: lyrics text is too large");
+  }
+  const auto translation = optString(args, "translation").value_or("");
+  const auto transliteration = optString(args, "transliteration").value_or("");
+  auto lyrics = meta::parseLrc(text, translation, transliteration);
+  return Json{{"synced", lyrics.synced}, {"lines", lyricLinesToJson(lyrics)}};
 }
 
 

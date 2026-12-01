@@ -66,10 +66,17 @@ Json handleScanStatus(CoreContext& ctx, const Json& args);
 // 拿到的永远是"能显示的那一张"，尺寸只是建议。
 Json handleCoverGet(CoreContext& ctx, const Json& args);
 
-// {trackId} -> {source:"sidecar"|"embedded"|null, synced:bool, lines:[{timeMs|null,text}]}
+// {trackId} -> {source:"sidecar"|"embedded"|null, synced:bool,
+//              lines:[{timeMs|null, text, kind?, words?:[{timeMs,text}]}]}
 // 同名 .lrc 优先，其次内嵌歌词（meta/lyrics.h）。没有歌词不算错误（source:null、
 // lines 为空）；只有 trackId 查不到才是 not_found。按需读文件，不入库、不缓存——
 // 用户改了 .lrc 重新打开播放页就能看到。
 Json handleLyricsGet(CoreContext& ctx, const Json& args);
+
+// {text, translation?, transliteration?} -> {synced:bool, lines:[LyricLine]}
+// App 侧的在线歌词 provider（design.md §6.2「在线歌词」）取回的 LRC 文本交给
+// 核心解析：和 lyrics.get 同一个解析器、同一个行表形状，只是文本来自调用方
+// 而不是磁盘。译文 / 音译是单独的整段文本时分开给，核心按时间戳合并。
+Json handleLyricsParse(CoreContext& ctx, const Json& args);
 
 } // namespace yinxia::core::ffi
