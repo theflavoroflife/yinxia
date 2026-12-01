@@ -49,7 +49,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 
 ## 硬约束（不许破）
 
-1. **不做任何流媒体抓取 / DRM 解密**（QQ 音乐、网易云等），付费会员也不例外。在线曲源只接开放授权曲库（Jamendo、Internet Archive……），许可信息必须展示、随文件落 sidecar。
+1. **不做付费流媒体音频的抓取 / DRM 解密**（QQ 音乐、网易云等，`.ncm` / `.qmc*` / `.mflac` 一律不碰），付费会员也不例外。在线**曲源**只接开放授权曲库（Jamendo、Internet Archive……），许可信息必须展示、随文件落 sidecar。**歌词 / 曲目元数据的在线查询不算抓取**（requirements D5 的 2026-12-01 修订）：可以接任何公开可访问的歌词 / 元数据接口（LRCLIB、QQ 音乐 / 网易的歌词接口等），做成可切换的 provider、缓存落本地、遵守限速、带 UA。
 2. `app/windows/runner/` 下的 C++ 源文件**必须纯 ASCII**（zh-CN 系统的 MSVC 按 936 代码页读源码，C4819 被 /WX 升成错误）。中文字符串用码点数组写。
 3. 核心里**不要直接用** `std::filesystem` 的 `directory_iterator` / `create_directories` / `remove_all` 碰用户路径——MinGW 上对长路径、UNC 有静默错误，用 `util/paths` 的 `listDirectory` / `createDirs` / `win32Extended`（design.md §14.8）。
 4. 开发机上**不要模拟鼠标点击、不要注入键盘媒体键**做 GUI 验收：用户同时在这台机器上干活。截图、读日志可以；交互式验收列进待验收清单交给用户。自己启动的 `yinxia.exe` 用完要结束掉。
