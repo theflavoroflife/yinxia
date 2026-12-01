@@ -118,12 +118,12 @@ class _Header extends StatelessWidget {
         Text(
           album.albumArtist.isEmpty ? '未知艺术家' : album.albumArtist,
           style: theme.textTheme.titleMedium
-              ?.copyWith(color: YxColors.textSecondary),
+              ?.copyWith(color: YxColors.of(context).textSecondary),
         ),
         const SizedBox(height: 12),
         Text(meta,
             style: theme.textTheme.bodySmall
-                ?.copyWith(color: YxColors.textSecondary)),
+                ?.copyWith(color: YxColors.of(context).textSecondary)),
       ],
     );
 
@@ -224,8 +224,8 @@ class _TrackSliver extends ConsumerWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Text('${i + 1}',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: YxColors.textSecondary)),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: YxColors.of(context).textSecondary)),
                     ),
                   ),
                   Expanded(
@@ -242,8 +242,8 @@ class _TrackSliver extends ConsumerWidget {
                               t.artist,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall
-                                  ?.copyWith(color: YxColors.textSecondary),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                  color: YxColors.of(context).textSecondary),
                             ),
                         ],
                       ),
@@ -255,8 +255,8 @@ class _TrackSliver extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Text(
                         formatDuration(t.durationMs),
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: YxColors.textSecondary),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: YxColors.of(context).textSecondary),
                       ),
                     ),
                   ),

@@ -101,13 +101,13 @@ class _RecentTile extends ConsumerWidget {
         '${track.displayArtist} · ${formatDuration(track.durationMs)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style:
-            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       trailing: Text(
         _formatPlayedAt(play.playedAt),
-        style:
-            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
       onTap: () => playTrackList(ref, [for (final p in view) p.track], index),
@@ -142,7 +142,7 @@ class _NoRecentView extends StatelessWidget {
           Text(
             '听过一首记一首，最近听的歌都在这儿。',
             style: theme.textTheme.bodyMedium
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
         ],
       ),

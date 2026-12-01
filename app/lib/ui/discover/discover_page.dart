@@ -88,11 +88,13 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
             ),
           ),
         ),
-        _TagChips(tag: query.tag, onSelected: (tag) {
-          // 换标签 = 退出搜索：搜索框里的字也清掉，两边别各说各话。
-          _search.clear();
-          ref.read(discoverQueryProvider.notifier).setTag(tag);
-        }),
+        _TagChips(
+            tag: query.tag,
+            onSelected: (tag) {
+              // 换标签 = 退出搜索：搜索框里的字也清掉，两边别各说各话。
+              _search.clear();
+              ref.read(discoverQueryProvider.notifier).setTag(tag);
+            }),
         Expanded(child: _Body(query: query)),
       ],
     );
@@ -162,7 +164,7 @@ class _Body extends ConsumerWidget {
         child: Text(
           query.query.isEmpty ? '这一版没有内容' : '没有匹配的曲目',
           style: theme.textTheme.bodyMedium
-              ?.copyWith(color: YxColors.textSecondary),
+              ?.copyWith(color: YxColors.of(context).textSecondary),
         ),
       );
     }
@@ -174,14 +176,16 @@ class _Body extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Row(
               children: [
-                const Icon(Icons.cloud_off_outlined,
-                    size: 16, color: YxColors.textSecondary),
+                Icon(Icons.cloud_off_outlined,
+                    size: 16, color: YxColors.of(context).textSecondary),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     '${query.failedSources.join('、')} 暂不可用，只显示其他曲源的结果',
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: YxColors.textSecondary),
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: YxColors.of(context).textSecondary),
                   ),
                 ),
               ],
@@ -199,13 +203,14 @@ class _Body extends ConsumerWidget {
       itemBuilder: (context, i) {
         if (i >= query.items.length) {
           // 触底加载由这一行露头驱动，别等滚动监听。
-          WidgetsBinding.instance.addPostFrameCallback((_) =>
-              ref.read(discoverQueryProvider.notifier).loadMore());
+          WidgetsBinding.instance.addPostFrameCallback(
+              (_) => ref.read(discoverQueryProvider.notifier).loadMore());
           return const SizedBox(
             height: 48,
             child: Center(
               child: SizedBox(
-                width: 18, height: 18,
+                width: 18,
+                height: 18,
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ),
@@ -253,8 +258,8 @@ class _CollectionRow extends ConsumerWidget {
         ].join(' · '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style:
-            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
@@ -310,9 +315,9 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
           if (!snap.hasData) return const LoadingView();
           final tracks = snap.data!;
           if (tracks.isEmpty) {
-            return const Center(
+            return Center(
               child: Text('这个条目里没有能播放的音频',
-                  style: TextStyle(color: YxColors.textSecondary)),
+                  style: TextStyle(color: YxColors.of(context).textSecondary)),
             );
           }
           final downloadable = [
@@ -333,7 +338,8 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
                           '${tracks.length} 首',
                           if (item.licenseShort != null) item.licenseShort!,
                         ].join(' · '),
-                        style: const TextStyle(color: YxColors.textSecondary),
+                        style: TextStyle(
+                            color: YxColors.of(context).textSecondary),
                       ),
                     ),
                     FilledButton.icon(
@@ -380,7 +386,7 @@ class _ResultRow extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.textSecondary),
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       // 许可必须展示（FR-2.2），但一行的位置有限：徽标压缩到副标题里，
       // 行尾给「查看来源」（pageUrl）一个正式的出口。
@@ -405,7 +411,8 @@ class _ResultRow extends ConsumerWidget {
               ? IconButton(
                   icon: const Icon(Icons.download, size: 20),
                   tooltip: '下载',
-                  onPressed: () => enqueueSourceDownloads(context, ref, [track]),
+                  onPressed: () =>
+                      enqueueSourceDownloads(context, ref, [track]),
                 )
               : IconButton(
                   // §13.2：audiodownload_allowed=false 时置灰并说明仅可试听。
@@ -583,7 +590,7 @@ class _UnconfiguredView extends StatelessWidget {
               '发现页从开放授权曲库（Jamendo）取内容，$hint',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: YxColors.textSecondary),
+                  ?.copyWith(color: YxColors.of(context).textSecondary),
             ),
           ],
         ),

@@ -74,7 +74,7 @@ class _Header extends StatelessWidget {
                 '${artist.albumCount} 张专辑 · ${artist.trackCount} 首 · '
                 '共 ${formatDuration(artist.durationMs)}',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: YxColors.textSecondary),
+                    ?.copyWith(color: YxColors.of(context).textSecondary),
               ),
             ],
           ),
@@ -109,8 +109,8 @@ class _TrackSliver extends ConsumerWidget {
                       padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
                       child: Text(
                         t.album,
-                        style: theme.textTheme.labelLarge
-                            ?.copyWith(color: YxColors.textSecondary),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                            color: YxColors.of(context).textSecondary),
                       ),
                     ))
               : null;
@@ -127,8 +127,8 @@ class _TrackSliver extends ConsumerWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Text('${i + 1}',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: YxColors.textSecondary)),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: YxColors.of(context).textSecondary)),
                     ),
                   ),
                   Expanded(
@@ -144,8 +144,8 @@ class _TrackSliver extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Text(
                         formatDuration(t.durationMs),
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: YxColors.textSecondary),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: YxColors.of(context).textSecondary),
                       ),
                     ),
                   ),

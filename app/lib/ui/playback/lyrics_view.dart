@@ -107,7 +107,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
 
     final theme = Theme.of(context);
     final normal = theme.textTheme.bodyLarge!
-        .copyWith(color: YxColors.textSecondary, height: 1.4);
+        .copyWith(color: YxColors.of(context).textSecondary, height: 1.4);
     final active = normal.copyWith(
       color: theme.colorScheme.primary,
       fontWeight: FontWeight.w600,
@@ -161,7 +161,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
             '歌词未带时间轴，不随播放滚动',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
           const SizedBox(height: 12),
           for (final line in lyrics.lines)
@@ -238,13 +238,13 @@ class _Message extends StatelessWidget {
         children: [
           Text(text,
               style: theme.textTheme.bodyLarge
-                  ?.copyWith(color: YxColors.textSecondary)),
+                  ?.copyWith(color: YxColors.of(context).textSecondary)),
           if (hint != null) ...[
             const SizedBox(height: 6),
             Text(hint!,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: YxColors.textSecondary)),
+                    ?.copyWith(color: YxColors.of(context).textSecondary)),
           ],
         ],
       ),

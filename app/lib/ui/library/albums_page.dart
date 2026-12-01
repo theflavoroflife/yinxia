@@ -91,7 +91,7 @@ class _AlbumCard extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall
-                        ?.copyWith(color: YxColors.textSecondary),
+                        ?.copyWith(color: YxColors.of(context).textSecondary),
                   ),
                 ],
               ),
@@ -159,7 +159,7 @@ class _EmptyHint extends StatelessWidget {
       child: Text(
         text,
         style: theme.textTheme.bodyMedium
-            ?.copyWith(color: YxColors.textSecondary),
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
     );
   }

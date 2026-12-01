@@ -268,7 +268,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 child: Row(
                   children: [
-                    const Icon(Icons.graphic_eq, color: YxColors.primary),
+                    Icon(Icons.graphic_eq, color: YxColors.of(context).primary),
                     const SizedBox(width: 8),
                     Text('音匣', style: Theme.of(context).textTheme.titleMedium),
                   ],

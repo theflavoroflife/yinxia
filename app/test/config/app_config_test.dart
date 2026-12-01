@@ -44,6 +44,7 @@ void main() {
     expect(config.syncLastSyncAt, 0);
     expect(config.syncAutoSync, isTrue);
     expect(config.syncAutoSyncMinutes, 15);
+    expect(config.theme, AppThemeMode.dark);
     expect(config.lastTrackId, '');
     expect(config.lastPositionMs, 0);
     expect(config.scanOnStart, isTrue);
@@ -80,6 +81,7 @@ void main() {
     config.syncLastSyncAt = 1700000000000;
     config.syncAutoSync = false;
     config.syncAutoSyncMinutes = 60;
+    config.theme = AppThemeMode.light;
     config.setLastSession('track-42', 65000);
     config.scanOnStart = false;
     config.downloadDir = 'D:\\Music';
@@ -102,6 +104,7 @@ void main() {
     expect(reloaded.syncLastSyncAt, 1700000000000);
     expect(reloaded.syncAutoSync, isFalse);
     expect(reloaded.syncAutoSyncMinutes, 60);
+    expect(reloaded.theme, AppThemeMode.light);
     expect(reloaded.lastTrackId, 'track-42');
     expect(reloaded.lastPositionMs, 65000);
     expect(reloaded.scanOnStart, isFalse);

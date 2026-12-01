@@ -145,8 +145,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       const SizedBox(height: 6),
       Text(
         artist ?? '在线试听',
-        style:
-            theme.textTheme.bodyLarge?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodyLarge
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       const SizedBox(height: 24),
       Row(

@@ -20,9 +20,9 @@ class ArtistsPage extends ConsumerWidget {
       data: (context) {
         final page = artists.requireValue;
         if (page.isEmpty) {
-          return const Center(
+          return Center(
             child: Text('还没有艺术家',
-                style: TextStyle(color: YxColors.textSecondary)),
+                style: TextStyle(color: YxColors.of(context).textSecondary)),
           );
         }
         return ListView.builder(
@@ -34,7 +34,8 @@ class ArtistsPage extends ConsumerWidget {
             final name = a.artist.isEmpty ? '未知艺术家' : a.artist;
             return ListTile(
               leading: CircleAvatar(
-                backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                backgroundColor:
+                    Theme.of(context).colorScheme.surfaceContainerHighest,
                 child: Text(
                   name.characters.first.toUpperCase(),
                   style: const TextStyle(fontSize: 16),
@@ -46,7 +47,7 @@ class ArtistsPage extends ConsumerWidget {
                 '共 ${formatDuration(a.durationMs)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: YxColors.textSecondary),
+                style: TextStyle(color: YxColors.of(context).textSecondary),
               ),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => ArtistDetailPage(artist: a),

@@ -59,12 +59,12 @@ class _FavoriteTile extends ConsumerWidget {
         '${track.displayArtist} · ${formatDuration(track.durationMs)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style:
-            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       // 取消收藏不是危险操作（再点回来就是），不需要确认框。
       trailing: IconButton(
-        icon: const Icon(Icons.favorite, color: YxColors.primary),
+        icon: Icon(Icons.favorite, color: YxColors.of(context).primary),
         tooltip: '取消收藏',
         onPressed: () => _unfavorite(ref),
       ),
@@ -92,7 +92,7 @@ class _NoFavoritesView extends StatelessWidget {
           Text(
             '在歌曲列表点亮红心，喜欢的歌就会收进这里。',
             style: theme.textTheme.bodyMedium
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
         ],
       ),

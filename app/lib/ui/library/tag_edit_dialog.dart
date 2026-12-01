@@ -201,7 +201,7 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
               Text(name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: YxColors.textSecondary)),
+                  style: TextStyle(color: YxColors.of(context).textSecondary)),
               const SizedBox(height: 12),
               if (_single) ...[
                 _textField('标题', _f.title, autofocus: true),
@@ -237,8 +237,8 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
                 _single
                     ? '会写进文件本身，也会更新曲库；留空 = 清掉这一项。'
                     : '只改填的和现在不一样的项，各首原本不同的值会保留。',
-                style: const TextStyle(
-                    color: YxColors.textSecondary, fontSize: 12),
+                style: TextStyle(
+                    color: YxColors.of(context).textSecondary, fontSize: 12),
               ),
             ],
           ),

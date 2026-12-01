@@ -298,6 +298,28 @@ void main() {
           ?.stop();
     });
   });
+  group('外观（§8.2 theme）', () {
+    testWidgets('切到浅色：config.json 落 theme=light，StateProvider 同步',
+        (tester) async {
+      await pumpPage(tester);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('主题'), findsOneWidget);
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(SettingsPage)));
+      expect(container.read(themeModeProvider), AppThemeMode.dark);
+
+      await tester.tap(find.text('浅色'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(container.read(themeModeProvider), AppThemeMode.light);
+      expect((await AppConfig.load(dir.path)).theme, AppThemeMode.light);
+
+      await tester.tap(find.text('跟随系统'));
+      await tester.pump();
+      expect(container.read(themeModeProvider), AppThemeMode.system);
+      expect((await AppConfig.load(dir.path)).theme, AppThemeMode.system);
+    });
+  });
 }
 
 class _FakePairingServer implements SyncServer {

@@ -339,7 +339,7 @@ class _TrackRow extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
               style: secondary
                   ? theme.textTheme.bodySmall
-                      ?.copyWith(color: YxColors.textSecondary)
+                      ?.copyWith(color: YxColors.of(context).textSecondary)
                   : theme.textTheme.bodySmall,
             ),
           ),
@@ -354,7 +354,7 @@ class _TrackRow extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Text('${index + 1}',
                   style: theme.textTheme.bodySmall
-                      ?.copyWith(color: YxColors.textSecondary)),
+                      ?.copyWith(color: YxColors.of(context).textSecondary)),
             ),
           ),
           _HeartCell(track: track),
@@ -392,8 +392,8 @@ class _TrackTile extends ConsumerWidget {
             .join(' · '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style:
-            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -431,7 +431,8 @@ class _HeartCell extends ConsumerWidget {
       child: IconButton(
         padding: EdgeInsets.zero,
         icon: favored
-            ? const Icon(Icons.favorite, size: 16, color: YxColors.primary)
+            ? Icon(Icons.favorite,
+                size: 16, color: YxColors.of(context).primary)
             : const Icon(Icons.favorite_outline, size: 16),
         tooltip: favored ? '取消收藏' : '收藏',
         onPressed: () => _toggle(ref),
@@ -498,7 +499,7 @@ class _AddFirstFolderView extends ConsumerWidget {
           Text(
             '把装音乐的文件夹加进来，扫描之后这里就有内容了。',
             style: theme.textTheme.bodyMedium
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
           const SizedBox(height: 24),
           FilledButton.icon(
@@ -525,8 +526,8 @@ class _NoMatchView extends StatelessWidget {
     return Center(
       child: Text(
         '没有匹配的曲目',
-        style:
-            theme.textTheme.bodyMedium?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodyMedium
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
     );
   }

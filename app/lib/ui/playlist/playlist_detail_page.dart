@@ -238,7 +238,7 @@ class _PlaylistRow extends ConsumerWidget {
         child: Center(
           child: Text('${index + 1}',
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: YxColors.textSecondary)),
+                  ?.copyWith(color: YxColors.of(context).textSecondary)),
         ),
       ),
       title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -246,8 +246,8 @@ class _PlaylistRow extends ConsumerWidget {
         subtitle,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style:
-            theme.textTheme.bodySmall?.copyWith(color: YxColors.textSecondary),
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -290,7 +290,7 @@ class _EmptyPlaylistView extends StatelessWidget {
           Text(
             '去歌曲列表点 ⋯ 选「加入歌单」。',
             style: theme.textTheme.bodyMedium
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
         ],
       ),

@@ -10,3 +10,9 @@ final appConfigProvider = Provider<AppConfig>((ref) {
   throw StateError('appConfigProvider 没有 override：main 应该在启动时 '
       'AppConfig.load(dataDir) 完成后注入。');
 });
+
+/// 主题模式（§8.2 theme）。StateProvider 而不是让 MaterialApp 直接读 AppConfig：
+/// 设置页切主题时它得立刻重建，而 AppConfig 是可变对象、不会通知任何人。启动时
+/// 由 main 用 config 里的值 override；设置页改完同时写回 config 和这里。
+final themeModeProvider =
+    StateProvider<AppThemeMode>((ref) => AppThemeMode.dark);

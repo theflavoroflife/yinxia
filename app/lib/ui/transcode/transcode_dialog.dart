@@ -208,7 +208,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall
-                ?.copyWith(color: YxColors.textSecondary)),
+                ?.copyWith(color: YxColors.of(context).textSecondary)),
         SwitchListTile(
           value: _walkman,
           onChanged: _setWalkman,
@@ -277,7 +277,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
                     color: _outDir == null
-                        ? YxColors.textSecondary
+                        ? YxColors.of(context).textSecondary
                         : theme.textTheme.bodySmall?.color),
               ),
             ),
@@ -293,7 +293,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             padding: const EdgeInsets.only(top: 8),
             child: Text('同名文件会被覆盖——重导一张专辑，设备上留的是新的那份。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: YxColors.textSecondary)),
+                    ?.copyWith(color: YxColors.of(context).textSecondary)),
           )
         else
           CheckboxListTile(
@@ -308,8 +308,8 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
         if (_startError != null) ...[
           const SizedBox(height: 8),
           Text(_startError!,
-              style:
-                  theme.textTheme.bodySmall?.copyWith(color: YxColors.danger)),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: YxColors.of(context).danger)),
         ],
       ],
     );
@@ -371,7 +371,7 @@ class _ProgressView extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: YxColors.textSecondary)),
+                  ?.copyWith(color: YxColors.of(context).textSecondary)),
         ],
         const SizedBox(height: 16),
         Align(
@@ -421,14 +421,14 @@ class _SummaryView extends StatelessWidget {
           '成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}'
           ' · 用时 ${_formatElapsed(done.elapsedMs)}',
           style: theme.textTheme.bodySmall
-              ?.copyWith(color: YxColors.textSecondary),
+              ?.copyWith(color: YxColors.of(context).textSecondary),
         ),
         if (done.error.isNotEmpty) ...[
           const SizedBox(height: 8),
           // 整任务失败的原因（input_error: / ffmpeg_missing: / internal: 前缀）。
           Text(done.error,
-              style:
-                  theme.textTheme.bodySmall?.copyWith(color: YxColors.danger)),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: YxColors.of(context).danger)),
         ],
         if (done.errors.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -439,11 +439,11 @@ class _SummaryView extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: YxColors.danger)),
+                    ?.copyWith(color: YxColors.of(context).danger)),
           if (done.errors.length > 3)
             Text('…还有 ${done.errors.length - 3} 个失败没列出来',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: YxColors.textSecondary)),
+                    ?.copyWith(color: YxColors.of(context).textSecondary)),
         ],
         const SizedBox(height: 16),
         Row(

@@ -830,7 +830,7 @@ abstract class MusicSource {
 | 字体 | 系统中文字体（Windows: Microsoft YaHei UI；Android: Noto Sans CJK） |
 | 动效 | 视图切换 150ms 淡入；封面悬停 120ms；不做长动画 |
 
-- 深色主题为 v1 唯一主题；色彩 token 集中定义，浅色主题 P2 直接换表。
+- ~~深色主题为 v1 唯一主题；色彩 token 集中定义，浅色主题 P2 直接换表。~~ **浅色主题已落地（2026-12-01，P2 提前做）**：token 做成 `ThemeExtension<YxPalette>`（`ui/theme/theme.dart`），页面里一律 `YxColors.of(context).xxx` 取（没有扩展退回深色那套，裸 MaterialApp 的用例不炸），不许写死色值；`buildYxTheme(palette)` 一份构造两套——深色 `YxPalette.dark` 是原值，浅色 `YxPalette.light`：背景 `#F5F5F7` / 卡片 `#FFFFFF` / 浮层 `#E9E9EF` / 主色 `#1E9E66`（比深色那套压暗一档，白底对比度）/ 文字 `#1A1A1F` / `#6A6A75` / 危险 `#D63A3F`，另加 `menu`（弹层底色：深色同 overlay，浅色用卡片白）。模式走 §8.2 `theme`（`dark` / `light` / `system`，缺省 dark——升级上来不该一打开变白），`themeModeProvider`（StateProvider）让 `MaterialApp` 立刻重建；设置页「外观」三个分段按钮。**注意**：把 `YxColors.xxx` 写回静态常量会让浅色全错，`test/ui/theme_test.dart` 盯着两套各自的调色板。
 - 当前播放行：歌名主色 + 右侧「声波」动画（3 根柱，低开销）。
 - 图标统一用内置 SVG 资源，不依赖网络字体。
 - 无障碍：对比度 ≥ 4.5:1；所有图标按钮带 `tooltip` / `semanticsLabel`。

@@ -48,10 +48,11 @@ class SettingsPage extends ConsumerWidget {
                   children: [
                     for (final root in roots.requireValue) _RootRow(root: root),
                     if (roots.requireValue.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(16),
+                      Padding(
+                        padding: const EdgeInsets.all(16),
                         child: Text('还没有音乐目录。加一个，扫完就能听。',
-                            style: TextStyle(color: YxColors.textSecondary)),
+                            style: TextStyle(
+                                color: YxColors.of(context).textSecondary)),
                       ),
                     Padding(
                       padding: const EdgeInsets.all(12),
@@ -102,6 +103,10 @@ class SettingsPage extends ConsumerWidget {
         const _SectionTitle('同步'),
         const _SyncCard(),
         const SizedBox(height: 24),
+        // 外观（§8.2 theme）：深 / 浅 / 跟随系统。
+        const _SectionTitle('外观'),
+        const Card(child: _AppearanceTile()),
+        const SizedBox(height: 24),
         const _SectionTitle('日志'),
         const _LogCard(),
         const SizedBox(height: 24),
@@ -115,9 +120,10 @@ class SettingsPage extends ConsumerWidget {
                 '共 ${formatDuration(s.durationMs)} / ${formatSize(s.sizeBytes)}',
               ),
             ),
-            orElse: () => const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('…', style: TextStyle(color: YxColors.textSecondary)),
+            orElse: () => Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text('…',
+                  style: TextStyle(color: YxColors.of(context).textSecondary)),
             ),
           ),
         ),
@@ -195,10 +201,10 @@ class _DesktopCardState extends ConsumerState<_DesktopCard> {
   @override
   Widget build(BuildContext context) {
     if (!ref.read(desktopHostProvider).supported) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
+      return Padding(
+        padding: const EdgeInsets.all(16),
         child: Text('当前平台没有系统托盘。',
-            style: TextStyle(color: YxColors.textSecondary)),
+            style: TextStyle(color: YxColors.of(context).textSecondary)),
       );
     }
     final config = ref.watch(appConfigProvider);
@@ -310,9 +316,9 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
                 Text('Jamendo clientId',
                     style: Theme.of(context).textTheme.bodyMedium),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   '开放曲库的免费 key（jamendo.com/dev 注册就有）。不填就只用其他曲源。',
-                  style: TextStyle(color: YxColors.textSecondary),
+                  style: TextStyle(color: YxColors.of(context).textSecondary),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -428,10 +434,10 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
           children: [
             Text('ffmpeg 位置', style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               '转码（「转换格式…」）靠 ffmpeg。装了但不在 PATH 里、或想指定版本时'
               '填完整路径；留空 = 自动查找。',
-              style: TextStyle(color: YxColors.textSecondary),
+              style: TextStyle(color: YxColors.of(context).textSecondary),
             ),
             const SizedBox(height: 12),
             Row(
@@ -497,10 +503,10 @@ class _LogCard extends ConsumerWidget {
       children: [
         Text('运行日志与崩溃记录', style: Theme.of(context).textTheme.bodyMedium),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '核心日志按大小轮转（最多 5×2MB），异常退出会留一份崩溃记录。'
           '遇到问题时导出发回来。',
-          style: TextStyle(color: YxColors.textSecondary),
+          style: TextStyle(color: YxColors.of(context).textSecondary),
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
@@ -541,7 +547,7 @@ class _RootRow extends ConsumerWidget {
       title: Text(root.path, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         root.enabled ? '${root.trackCount} 首' : '已停用 · ${root.trackCount} 首',
-        style: const TextStyle(color: YxColors.textSecondary),
+        style: TextStyle(color: YxColors.of(context).textSecondary),
       ),
       trailing: IconButton(
         icon: const Icon(Icons.delete_outline),
@@ -570,7 +576,7 @@ class _RootRow extends ConsumerWidget {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: YxColors.danger,
+              backgroundColor: YxColors.of(context).danger,
             ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除曲目'),
@@ -603,9 +609,10 @@ class _AboutCard extends ConsumerWidget {
     final theme = Theme.of(context);
     return Card(
       child: info.when(
-        loading: () => const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text('…', style: TextStyle(color: YxColors.textSecondary)),
+        loading: () => Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text('…',
+              style: TextStyle(color: YxColors.of(context).textSecondary)),
         ),
         error: (e, _) => Padding(
           padding: const EdgeInsets.all(16),
@@ -801,7 +808,7 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
     // 也能起来（test/ui/settings_page_test.dart 的自动同步那条）。
     ref.watch(syncSchedulerProvider);
     final paired = _config.syncToken.isNotEmpty;
-    const secondary = TextStyle(color: YxColors.textSecondary);
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -916,6 +923,47 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 「外观」（§8.2 theme）：深色 / 浅色 / 跟随系统。改 StateProvider 让 MaterialApp
+/// 立刻重建，再写回 config.json。
+class _AppearanceTile extends ConsumerWidget {
+  const _AppearanceTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(themeModeProvider);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          const Text('主题'),
+          const SizedBox(width: 16),
+          SegmentedButton<AppThemeMode>(
+            segments: const [
+              ButtonSegment(
+                  value: AppThemeMode.dark,
+                  label: Text('深色'),
+                  icon: Icon(Icons.dark_mode_outlined, size: 18)),
+              ButtonSegment(
+                  value: AppThemeMode.light,
+                  label: Text('浅色'),
+                  icon: Icon(Icons.light_mode_outlined, size: 18)),
+              ButtonSegment(value: AppThemeMode.system, label: Text('跟随系统')),
+            ],
+            selected: {mode},
+            onSelectionChanged: (selection) async {
+              final next = selection.first;
+              ref.read(themeModeProvider.notifier).state = next;
+              final config = ref.read(appConfigProvider);
+              config.theme = next;
+              await config.save();
+            },
+          ),
+        ],
       ),
     );
   }

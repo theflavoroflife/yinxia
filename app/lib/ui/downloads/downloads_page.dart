@@ -103,7 +103,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: YxColors.danger),
+            style: FilledButton.styleFrom(
+                backgroundColor: YxColors.of(context).danger),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('删除'),
           ),
@@ -170,8 +171,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: Row(
               children: [
-                const Icon(Icons.folder_outlined,
-                    size: 16, color: YxColors.textSecondary),
+                Icon(Icons.folder_outlined,
+                    size: 16, color: YxColors.of(context).textSecondary),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -181,7 +182,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
-                        ?.copyWith(color: YxColors.textSecondary),
+                        ?.copyWith(color: YxColors.of(context).textSecondary),
                   ),
                 ),
               ],
@@ -288,8 +289,8 @@ class _AlbumHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
       child: Row(
         children: [
-          const Icon(Icons.album_outlined,
-              size: 20, color: YxColors.textSecondary),
+          Icon(Icons.album_outlined,
+              size: 20, color: YxColors.of(context).textSecondary),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -309,7 +310,7 @@ class _AlbumHeader extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall
-                      ?.copyWith(color: YxColors.textSecondary),
+                      ?.copyWith(color: YxColors.of(context).textSecondary),
                 ),
               ],
             ),
@@ -354,7 +355,7 @@ class _EmptyView extends ConsumerWidget {
           Text(
             '去发现页搜一首歌，点下载就会出现在这里。',
             style: theme.textTheme.bodyMedium
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
         ],
       ),
@@ -430,7 +431,7 @@ class _TaskTile extends ConsumerWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
           trailing: _actions(ref),
         ),

@@ -116,6 +116,8 @@ Future<void> main() async {
       }));
     }
   }
+  // 闭包里保不住 appConfig 的非空提升，先抓一份。
+  final AppConfig? configOrNull = appConfig;
   runApp(ProviderScope(
     overrides: [
       // 核心没起来时干脆不 override：错误页不会碰任何 provider，
@@ -128,6 +130,9 @@ Future<void> main() async {
         // 闭包捕获不做 null 提升，外面的 if 它看不见，得自己补 !。
         downloadSettingsProvider.overrideWith((ref) async => downloadSettings!),
       if (appConfig != null) appConfigProvider.overrideWithValue(appConfig),
+      // 主题模式从 config 起步（§8.2 theme），之后由设置页改 StateProvider。
+      if (configOrNull != null)
+        themeModeProvider.overrideWith((_) => configOrNull.theme),
     ],
     child: YinxiaApp(startupError: startupError),
   ));
@@ -166,17 +171,25 @@ Future<String> defaultDataDir() async {
   return (await getApplicationSupportDirectory()).path;
 }
 
-class YinxiaApp extends StatelessWidget {
+class YinxiaApp extends ConsumerWidget {
   const YinxiaApp({super.key, this.startupError});
 
   /// main 里那次 `CoreClient.init` 失败的原因。null = 一切正常。
   final Object? startupError;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 深浅两套都给，跟 themeMode 走（§8.2 theme，设置页「外观」切换时这里重建）。
+    final mode = ref.watch(themeModeProvider);
     return MaterialApp(
       title: '音匣',
-      theme: buildYxDarkTheme(),
+      theme: buildYxLightTheme(),
+      darkTheme: buildYxDarkTheme(),
+      themeMode: switch (mode) {
+        AppThemeMode.dark => ThemeMode.dark,
+        AppThemeMode.light => ThemeMode.light,
+        AppThemeMode.system => ThemeMode.system,
+      },
       home: startupError == null
           ? const AppShell()
           : _StartupErrorView(error: startupError!),

@@ -64,6 +64,20 @@ class AppConfig {
     return 1;
   }
 
+  // —— 主题（§8.2 theme）：深 / 浅 / 跟随系统。缺省深色——v1 一直是深色，
+  // 升级上来的用户不该一打开变白。 ——
+
+  /// §8.2 的 `theme` 字段。线上值 `dark` / `light` / `system`；别的值当 dark。
+  AppThemeMode get theme {
+    final v = _json['theme'];
+    for (final m in AppThemeMode.values) {
+      if (m.name == v) return m;
+    }
+    return AppThemeMode.dark;
+  }
+
+  set theme(AppThemeMode value) => _json['theme'] = value.name;
+
   // —— 音量（§6.3：0..1 线性存储，v² 映射在 PlayerService） ——
 
   double get volume {
@@ -419,3 +433,6 @@ class AppConfig {
     tmp.renameSync(_path);
   }
 }
+
+/// 主题模式（§8.2 `theme`）。名字就是线上值。
+enum AppThemeMode { dark, light, system }

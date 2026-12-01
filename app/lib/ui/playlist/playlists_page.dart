@@ -76,7 +76,9 @@ class _PlaylistTile extends ConsumerWidget {
         await _promptName(context, title: '重命名歌单', initial: playlist.name);
     if (name == null || name.trim().isEmpty) return;
     try {
-      await ref.read(playlistRepositoryProvider).rename(playlist.id, name.trim());
+      await ref
+          .read(playlistRepositoryProvider)
+          .rename(playlist.id, name.trim());
       ref.invalidate(playlistsProvider);
     } on Object catch (e) {
       if (context.mounted) {
@@ -120,8 +122,7 @@ class _PlaylistTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return ListTile(
       leading: const Icon(Icons.queue_music),
-      title: Text(playlist.name,
-          maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       onTap: () => Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => PlaylistDetailPage(playlist: playlist),
       )),
@@ -152,15 +153,14 @@ class _NoPlaylistsView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.queue_music,
-              size: 56, color: theme.colorScheme.primary),
+          Icon(Icons.queue_music, size: 56, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
           Text('还没有歌单', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
             '把常听的歌组织起来，一个歌单就是一种心情。',
             style: theme.textTheme.bodyMedium
-                ?.copyWith(color: YxColors.textSecondary),
+                ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
         ],
       ),

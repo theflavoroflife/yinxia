@@ -30,9 +30,9 @@ class _FoldersPageState extends ConsumerState<FoldersPage> {
       data: (context) {
         final list = roots.requireValue;
         if (list.isEmpty) {
-          return const Center(
+          return Center(
             child: Text('还没有音乐目录',
-                style: TextStyle(color: YxColors.textSecondary)),
+                style: TextStyle(color: YxColors.of(context).textSecondary)),
           );
         }
         // 只有一个 root 就不用让用户选了。
@@ -106,9 +106,9 @@ class _FolderTreeView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (root.children.isEmpty) {
-      return const Center(
-        child:
-            Text('这个目录下没有子目录', style: TextStyle(color: YxColors.textSecondary)),
+      return Center(
+        child: Text('这个目录下没有子目录',
+            style: TextStyle(color: YxColors.of(context).textSecondary)),
       );
     }
     return ListView.builder(
@@ -181,7 +181,7 @@ class _FolderNodeState extends State<_FolderNode> {
                 Text(
                   '${widget.node.totalTrackCount} 首',
                   style: theme.textTheme.bodySmall
-                      ?.copyWith(color: YxColors.textSecondary),
+                      ?.copyWith(color: YxColors.of(context).textSecondary),
                 ),
                 // §6.6 的目录入口：整目录递归转码（含子目录）。
                 if (transcodeAvailable)
