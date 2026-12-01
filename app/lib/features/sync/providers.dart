@@ -9,6 +9,7 @@ import '../../config/providers.dart' show appConfigProvider;
 import '../library/providers.dart' show coreClientProvider;
 import 'data/sync_repository.dart';
 import 'data/sync_server.dart';
+import 'mdns_discovery.dart';
 import 'sync_engine.dart';
 import 'sync_scheduler.dart';
 
@@ -56,3 +57,9 @@ final syncSchedulerProvider = Provider<SyncScheduler?>((ref) {
   if (config.syncAutoSync) scheduler.start();
   return scheduler;
 });
+
+/// 「在局域网里找 yinxiad」（design.md §6.8 mDNS）。函数而不是值：每次点刷新现找。
+/// 用例 override 成固定列表。
+final syncDiscoveryProvider =
+    Provider<Future<List<DiscoveredServer>> Function()>(
+        (ref) => () => discoverSyncServers());

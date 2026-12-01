@@ -17,11 +17,11 @@ else()
   message(STATUS "yinxiad: TLS off (OpenSSL not found or YINXIA_SERVER_TLS=OFF)")
 endif()
 
-add_library(yinxiad_lib STATIC src/http_server.cpp src/pairing_store.cpp src/tls.cpp)
+add_library(yinxiad_lib STATIC src/http_server.cpp src/pairing_store.cpp src/tls.cpp src/mdns.cpp)
 target_include_directories(yinxiad_lib PUBLIC third_party src)
 target_link_libraries(yinxiad_lib PUBLIC yinxia_core_static Threads::Threads)
 if(WIN32)
-  target_link_libraries(yinxiad_lib PUBLIC ws2_32)
+  target_link_libraries(yinxiad_lib PUBLIC ws2_32 iphlpapi)
 endif()
 if(YINXIA_TLS_ON)
   # CPPHTTPLIB_OPENSSL_SUPPORT 改的是 httplib 的类长什么样，所有 include 它的

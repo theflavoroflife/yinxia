@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 568 条（含 `server/tests` 6 条）、Dart `flutter test` 398 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 573 条（含 `server/tests` 11 条）、Dart `flutter test` 405 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -38,7 +38,7 @@
 1. ~~**TLS + 证书指纹固定**~~ **已做（2026-12-01）**：`yinxiad --tls`（OpenSSL，自签证书，指纹打终端）、客户端配对时 TOFU 固定 `sync.fingerprint`、之后每次握手比对。**开发机编不了 OpenSSL 那支**（MinGW 没带），TLS 握手用例只在 CI（`windows.yml` 装了 ucrt64 openssl，`server.yml` 在 Ubuntu 上）跑——改 `server/src/tls.*` 或 `main.cpp` 的 `#ifdef YINXIA_HAVE_OPENSSL` 段之后一定看 CI。
 2. ~~**自动同步**~~ **已做（2026-12-01）**：`SyncScheduler` 启动立刻一轮 + 每 N 分钟（设置页「自动同步」开关 / 间隔，config `sync.autoSync` / `autoSyncMinutes`）；`scan.done` → `retryPending` 在 `main.dart`。
 3. **DS712+ 实机**：在老 glibc 容器（Debian 10）里 `-DYINXIA_BUILD_SERVER=ON -DYINXIA_SERVER_STATIC=ON` 编一份，或 musl 全静态；装成 DSM 的任务计划 / 套件。本机只验过 MinGW。
-4. **mDNS 发现**（§6.8，可选）：省掉手填地址。
+4. ~~**mDNS 发现**（§6.8）~~ **已做（2026-12-01）**：`server/src/mdns.*` 自写应答器（单播回给发问者，客户端不用加入组 / 不用 MulticastLock），Dart `features/sync/mdns_discovery.dart`，设置页没配对时自动找 + 点一条填地址。规则和 Windows 坑见 design.md §17.5。本机用 `app/tool/mdns_probe.dart` 对着真 yinxiad 验过。
 5. 播放历史 / 播放进度同步（现在只同步收藏 / 歌单；`play_history` / `play_state` 不写 change_log，要同步得先给它们加 rev + 日志，或在 `sync.apply` 里单独走一条 append-only 的路）。
 6. 已知简化：`content_id` 还没真的算（`cid:` 只是预留，匹配实际靠 `src:` 和指纹）；`change_log` 不裁剪、墓碑不清理（v1 有意）。
 
@@ -55,7 +55,7 @@
 1. ~~**标签编辑写回文件**（FR-1.9）~~ **已做（2026-12-01）**：`library.tracks.updateTags` + `ui/library/tag_edit_dialog.dart`（歌曲行 ⋯「编辑标签…」、专辑详情页「编辑专辑信息…」）。规则见 design.md §6.2 落地注：先拷副本改再替换、写失败整批不落库、手机上只改库、只发改过的字段。
 2. ~~**浅色主题**~~ **已做（2026-12-01）**：`YxPalette` ThemeExtension + `YxColors.of(context)`，设置页「外观」深 / 浅 / 跟随系统（config `theme`，缺省深色）。页面里别再写 `YxColors.xxx` 静态色。
 3. ~~**无缝播放 / 淡入淡出**（FR-5.7）~~ **无缝已做（2026-12-01）**：`gapless-audio=yes`，设置页「播放」卡开关（config `playback.gapless`，缺省开）。**淡入淡出没做**（mpv 没有 crossfade，要叠两个播放器；先听无缝够不够）。
-4. ~~**均衡器**（FR-5.8）~~ **代码已做（2026-12-01），但当前构建里不出声**：`af=lavfi=[equalizer…]`、7 段、预设、设置卡都齐了；随包的 `media_kit_libs_*_audio` 版 libmpv **没有 libavfilter**（`app/tool/mpv_probe.dart` 实测），设置卡会显示「没带均衡器滤镜」。**要用户拍板**：换 `media_kit_libs_*_video`（安装包大一截，NFR-2 要重算）还是先这样。
+4. ~~**均衡器**（FR-5.8）~~ **代码已做（2026-12-01），但当前构建里不出声**：`af=lavfi=[equalizer…]`、7 段、预设、设置卡都齐了；随包的 `media_kit_libs_*_audio` 版 libmpv **没有 libavfilter**（`app/tool/mpv_probe.dart` 实测），设置卡会显示「没带均衡器滤镜」。**换 `_video` flavor 也试过，一样没有**（libmpv 14.8 → 28.4 MB，还是 aresample 缺席；已回退）。要真能用只能自己带一份完整 ffmpeg 的 libmpv（Windows 可拿社区构建替换插件下载的那份，Android 得 NDK 自编）——独立的工程决定，没拍板前别动。
 5. ~~**备份 / 恢复**（FR-6.5）~~ **已做（2026-12-01）**：核心 `core/src/backup/`（导出 / 合并，和同步共用身份与 LWW，导入的东西会继续同步出去）、FFI `backup.export / import`、Dart `features/backup/`、设置页「备份与恢复」卡。规则见 design.md §6.9。
 6. 监视文件夹自动更新（v1.1）；Windows 端「耳机拔出暂停」。
 

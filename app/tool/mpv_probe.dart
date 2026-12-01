@@ -1,6 +1,10 @@
 // ignore_for_file: avoid_print, deprecated_export_use
 //
 // 一次性探针：验证随包的 libmpv 支持 gapless-audio 和 lavfi equalizer（FR-5.7 / 5.8）。
+// 2026-12-01 结论：media_kit_libs_windows_audio **和** _video 两个 flavor 的 libmpv
+// 都没有可用的 libavfilter（aresample 缺席 → Disabling filter lavfi），所以均衡器
+// 在随包的解码库上设了不出声；换 flavor 没用（已试过并回退），要自己带一份完整
+// ffmpeg 的 libmpv 才行。换 DLL 后记得删 build/windows/x64/libmpv 让插件重新解压。
 // 跑法（app/ 下）：dart run tool/mpv_probe.dart
 import 'dart:io';
 import 'dart:math' as math;

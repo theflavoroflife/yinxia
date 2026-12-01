@@ -24,6 +24,7 @@ import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
 import '../../../features/settings/providers.dart';
 import '../../features/sync/data/sync_server.dart';
+import '../../features/sync/mdns_discovery.dart';
 import '../../features/sync/providers.dart';
 import '../../../playback/audio_backend.dart' show kEqBands, kEqGainLimit;
 import '../../../playback/player_providers.dart';
@@ -688,6 +689,81 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
   late final TextEditingController _deviceName;
   bool _busy = false;
 
+  /// mDNS 发现（design.md §6.8）：没配对时自动找一轮，也可以手动刷新。
+  List<DiscoveredServer>? _found;
+  bool _discovering = false;
+
+  Future<void> _discover() async {
+    setState(() {
+      _discovering = true;
+      _found = null;
+    });
+    List<DiscoveredServer> found;
+    try {
+      found = await ref.read(syncDiscoveryProvider)();
+    } on Object {
+      // 没有多播路由 / 权限：当成没找到，手填地址照旧。
+      found = const [];
+    }
+    if (!mounted) return;
+    setState(() {
+      _discovering = false;
+      _found = found;
+    });
+  }
+
+  /// 「发现的同步服务器」：一行刷新按钮 + 列表；点一条把地址填进上面的框。
+  Widget _discoveryList(TextStyle secondary) {
+    final found = _found;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(_discovering ? '正在局域网里找服务器…' : '发现的同步服务器', style: secondary),
+            const Spacer(),
+            IconButton(
+              icon: _discovering
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.refresh, size: 18),
+              tooltip: '重新找',
+              onPressed: _discovering ? null : _discover,
+            ),
+          ],
+        ),
+        if (found != null && found.isEmpty)
+          Text('没找到。确认 NAS 上的 yinxiad 在跑（没加 --no-mdns），或者手填地址。',
+              style: secondary),
+        for (final s in found ?? const <DiscoveredServer>[])
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(s.tls ? Icons.lock_outline : Icons.lock_open_outlined,
+                size: 18, color: YxColors.of(context).textSecondary),
+            title: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              [
+                s.version.isEmpty ? '' : 'v${s.version}',
+                s.tls ? 'HTTPS' : 'HTTP（明文）',
+                if (s.fingerprint.isNotEmpty)
+                  // 指纹只露前三组，够和 NAS 终端上的对一眼。
+                  '指纹 ${s.fingerprint.split(':').take(3).join(':')}…',
+              ].where((e) => e.isNotEmpty).join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: secondary,
+            ),
+            onTap: () => setState(() {
+              _server.text = s.baseUrl;
+            }),
+          ),
+      ],
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -695,6 +771,12 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
     _server = TextEditingController(text: config.syncServer);
     _code = TextEditingController();
     _deviceName = TextEditingController(text: config.syncDeviceName);
+    // 没配对就先找一轮（2 秒窗口，不挡界面）。
+    if (config.syncToken.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _discover();
+      });
+    }
   }
 
   @override
@@ -862,6 +944,8 @@ class _SyncCardState extends ConsumerState<_SyncCard> {
               ],
             ),
             if (!paired) ...[
+              const SizedBox(height: 12),
+              _discoveryList(secondary),
               const SizedBox(height: 12),
               Row(
                 children: [

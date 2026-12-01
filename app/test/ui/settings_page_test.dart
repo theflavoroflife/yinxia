@@ -25,6 +25,7 @@ import 'package:yinxia/features/sync/data/sync_repository.dart';
 import 'package:yinxia/features/sync/data/sync_server.dart';
 import 'package:yinxia/features/sync/providers.dart';
 import 'package:yinxia/features/sync/sync_engine.dart';
+import 'package:yinxia/features/sync/mdns_discovery.dart';
 
 void main() {
   late Directory dir;
@@ -47,7 +48,8 @@ void main() {
   late FakePlayer player;
 
   Future<void> pumpPage(WidgetTester tester,
-      {List<Override> overrides = const []}) async {
+      {List<Override> overrides = const [],
+      Future<List<DiscoveredServer>> Function()? discover}) async {
     // 800×2400 的竖长视口：整页 ListView 全量建行、全部可见——几张卡
     // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
     tester.view.physicalSize = const Size(800, 2400);
@@ -55,8 +57,15 @@ void main() {
     // 「播放」卡要读 playerServiceProvider（启动时按 config 打一遍无缝 /
     // 均衡器）：用假播放器，顺带把真文件 AppConfig 挂上。
     player = FakePlayer();
+    // 同步卡没配对时会在首帧后找一轮 mDNS（真套接字 + 真时钟，FakeAsync 里
+    // 等不到）：默认换成「什么都没找到」，要列表的用例自己给。
     await tester.pumpWidget(ProviderScope(
-      overrides: [...player.overridesWith(config), ...overrides],
+      overrides: [
+        ...player.overridesWith(config),
+        syncDiscoveryProvider
+            .overrideWithValue(discover ?? () async => const []),
+        ...overrides
+      ],
       child: const MaterialApp(home: Scaffold(body: SettingsPage())),
     ));
     await tester.pump();
@@ -390,6 +399,62 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.textContaining('导入 4 条'), findsOneWidget);
+    });
+  });
+
+  group('同步卡 · mDNS 发现（§6.8）', () {
+    testWidgets('首帧后自动找一轮；列表点一条把地址填进去', (tester) async {
+      var calls = 0;
+      await pumpPage(tester, discover: () async {
+        calls++;
+        return const [
+          DiscoveredServer(
+              host: '192.168.1.20',
+              port: 8720,
+              name: '客厅 NAS',
+              version: '1.2.3',
+              tls: false,
+              fingerprint: ''),
+          DiscoveredServer(
+              host: '192.168.1.21',
+              port: 8720,
+              name: '书房',
+              version: '1.2.3',
+              tls: true,
+              fingerprint: 'AA:BB:CC:DD:EE:FF:00:11'),
+        ];
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calls, 1); // 自动找了一轮
+      expect(find.text('发现的同步服务器'), findsOneWidget);
+      expect(find.text('客厅 NAS · 192.168.1.20:8720'), findsOneWidget);
+      expect(find.text('书房 · 192.168.1.21:8720'), findsOneWidget);
+      expect(find.textContaining('HTTP（明文）'), findsOneWidget);
+      expect(find.textContaining('HTTPS · 指纹 AA:BB:CC…'), findsOneWidget);
+
+      // 点 TLS 那台：地址框填成 https://…；「刷新」再来一轮。
+      await tester.tap(find.text('书房 · 192.168.1.21:8720'));
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextField>(
+                find.widgetWithText(TextField, '服务器地址（如 http://nas:8720）'))
+            .controller!
+            .text,
+        'https://192.168.1.21:8720',
+      );
+      await tester.tap(find.byTooltip('重新找'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calls, 2);
+    });
+
+    testWidgets('一台都没找到：提示去确认 yinxiad 在跑', (tester) async {
+      await pumpPage(tester);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('没找到'), findsOneWidget);
     });
   });
 

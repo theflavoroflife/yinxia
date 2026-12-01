@@ -11,9 +11,13 @@
 //   --tls    走 HTTPS：首次启动自签一张证书（<dataDir>/cert.pem + key.pem，10 年），
 //            把 SHA-256 指纹打在终端上，客户端配对时固定它（requirements §8.6）。
 //            要编译时找到 OpenSSL（CMake 的 YINXIA_SERVER_TLS），否则报错退出。
+//   --name   mDNS 广播时显示的名字（缺省 yinxiad）；--no-mdns 关掉广播
+//            （design.md §6.8：客户端设置页「发现的同步服务器」靠它）。
 //
 // 只在局域网内用：DS712+ 的 DSM 6.2 已 EOL，禁止暴露到公网（requirements §8.6）。
 // 不带 --tls 就是明文 HTTP——客户端填 http:// 地址，出门在外由用户自己接 VPN。
+#include <cctype>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +28,7 @@
 
 #include "httplib.h"
 #include "http_server.h"
+#include "mdns.h"
 #include "pairing_store.h"
 #include "ffi/dispatch.h"
 #include "tls.h"
@@ -52,6 +57,8 @@ struct Args {
   int port = 8720;
   bool pair = false;
   bool tls = false;
+  bool noMdns = false;
+  std::string name = "yinxiad";
 };
 
 void usage() {
@@ -76,6 +83,8 @@ bool parseArgs(int argc, char** argv, Args& out) {
       try { out.port = std::stoi(p); } catch (const std::exception&) { return false; }
     } else if (a == "--pair") out.pair = true;
     else if (a == "--tls") out.tls = true;
+    else if (a == "--no-mdns") out.noMdns = true;
+    else if (a == "--name") { if (!next(out.name)) return false; }
     else return false;
   }
   return out.port > 0 && out.port < 65536;
@@ -205,7 +214,37 @@ int main(int argc, char** argv) {
   }
   std::cout << "yinxiad " << YINXIA_VERSION << " 监听 " << scheme << "://" << args.bind << ":"
             << args.port << "  数据目录 " << args.dataDir << std::endl;
-  if (!svr->listen(args.bind, args.port)) {
+
+  // mDNS（design.md §6.8）：客户端在局域网里自动发现这台机器。实例 id 用指纹
+  // 前 8 位（没 TLS 就全是 0），客户端在列表里看到的就是它。
+  std::unique_ptr<yinxia::server::MdnsResponder> mdns;
+  if (!args.noMdns) {
+    yinxia::server::MdnsInstance inst;
+    std::string id;
+    for (char c : opts.fingerprint) {
+      if (c != ':') id += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (id.size() < 8) id = "00000000";
+    inst.id = id.substr(0, 8);
+    inst.name = args.name;
+    inst.version = YINXIA_VERSION;
+    inst.port = args.port;
+    inst.tls = args.tls;
+    inst.fingerprint = opts.fingerprint;
+    mdns = std::make_unique<yinxia::server::MdnsResponder>(std::move(inst));
+    if (mdns->start()) {
+      std::cout << "mDNS: yinxiad-" << mdns->id() << "._yinxia._tcp.local 已广播"
+                << std::endl;
+    } else {
+      std::cerr << "mDNS: 5353 端口绑不上（别的 mDNS 程序占着？），客户端要手填地址"
+                << std::endl;
+      mdns.reset();
+    }
+  }
+
+  const bool listening = svr->listen(args.bind, args.port);
+  mdns.reset();
+  if (!listening) {
     std::cerr << "监听失败（端口被占用？）\n";
     return 1;
   }
