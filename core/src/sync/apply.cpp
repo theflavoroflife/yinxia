@@ -6,6 +6,7 @@
 
 #include "db/repo_changelog.h"
 #include "db/repo_favorites.h"
+#include "db/repo_history.h"
 #include "db/repo_meta.h"
 #include "db/repo_playlists.h"
 #include "db/track_identity.h"
@@ -401,6 +402,74 @@ ApplyStatus applyPlaylistItem(Database& db,
   return ApplyStatus::kUnresolved;
 }
 
+// ---- history / playstate（change.h 里两条常量的注释）----
+
+// 历史是追加：按 (device_id, played_at, 曲目身份) 去重后插一行。曲目解析不出来
+// 也能落——play_history.track_ref 存引用串，「最近播放」会把它当不可用条目。
+ApplyStatus applyHistory(Database& db, const Change& c, std::string& error) {
+  const int64_t playedAt = payloadInt(c, "playedAt").value_or(c.updatedAt);
+  std::optional<std::string> trackId;
+  std::optional<std::string> trackRef = payloadString(c, "trackRef");
+  if (const Json* hint = trackHint(c)) {
+    trackId = db::resolveTrack(db, *hint);
+    if (!trackRef && trackId) trackRef = db::trackRefOf(db, *trackId);
+  }
+  {
+    // 同一设备、同一时刻、同一首（解析出 track_id 的按 id，没解析出的按引用串）
+    // 已经有了就是重复——重推 / 重导都靠这个。
+    bool exists;
+    if (trackId) {
+      auto find = db.prepare(
+          "SELECT 1 FROM play_history WHERE device_id = ? AND played_at = ? AND track_id = ? LIMIT 1");
+      find.bindText(1, c.deviceId);
+      find.bindInt64(2, playedAt);
+      find.bindText(3, *trackId);
+      exists = find.step();
+    } else {
+      auto find = db.prepare(
+          "SELECT 1 FROM play_history WHERE device_id = ? AND played_at = ? AND track_id IS NULL "
+          "AND track_ref IS ? LIMIT 1");
+      find.bindText(1, c.deviceId);
+      find.bindInt64(2, playedAt);
+      if (trackRef) find.bindText(3, *trackRef); else find.bindNull(3);
+      exists = find.step();
+    }
+    if (exists) return ApplyStatus::kDuplicate;
+  }
+  if (!trackId && !trackRef) {
+    error = "history entry has no track reference";
+    return ApplyStatus::kFailed;
+  }
+  db::appendHistory(db, trackId, trackRef, playedAt, payloadInt(c, "positionMs").value_or(0),
+                    c.deviceId);
+  return ApplyStatus::kApplied;
+}
+
+// 进度：解析出曲目后按 updated_at LWW；解析不出来进挂起队列（play_state 要 track_id）。
+ApplyStatus applyPlayState(Database& db, const Change& c, bool serverMode, std::string& error) {
+  const Json* hint = trackHint(c);
+  std::optional<std::string> trackId;
+  if (hint) trackId = db::resolveTrack(db, *hint);
+  if (!trackId) {
+    if (!hint) {
+      error = "playstate change without track hint";
+      return ApplyStatus::kFailed;
+    }
+    upsertPending(db, c, nowMs());
+    return serverMode ? ApplyStatus::kApplied : ApplyStatus::kUnresolved;
+  }
+  if (auto existing = db::getPlayState(db, *trackId)) {
+    switch (compareVersions(c.updatedAt, c.deviceId, existing->updatedAt, existing->deviceId)) {
+      case Verdict::kSame: return ApplyStatus::kDuplicate;
+      case Verdict::kLocalWins: return ApplyStatus::kStale;
+      case Verdict::kRemoteWins: break;
+    }
+  }
+  db::savePlayState(db, *trackId, payloadInt(c, "positionMs").value_or(0), c.updatedAt, c.deviceId);
+  clearPending(db, c);
+  return ApplyStatus::kApplied;
+}
+
 ApplyStatus applyOne(Database& db, const Change& c, const ApplyOptions& opts, std::string& error) {
   ApplyStatus st;
   if (c.entity == kEntityFavorites) {
@@ -409,6 +478,10 @@ ApplyStatus applyOne(Database& db, const Change& c, const ApplyOptions& opts, st
     st = applyPlaylist(db, c, error);
   } else if (c.entity == kEntityPlaylistItems) {
     st = applyPlaylistItem(db, c, opts.serverMode, error);
+  } else if (c.entity == kEntityHistory) {
+    st = applyHistory(db, c, error);
+  } else if (c.entity == kEntityPlayState) {
+    st = applyPlayState(db, c, opts.serverMode, error);
   } else {
     error = "unsupported entity: " + c.entity;
     return ApplyStatus::kFailed;

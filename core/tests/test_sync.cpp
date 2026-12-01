@@ -13,6 +13,7 @@
 #include "db/migrations.h"
 #include "db/repo_changelog.h"
 #include "db/repo_favorites.h"
+#include "db/repo_history.h"
 #include "db/repo_meta.h"
 #include "db/repo_playlists.h"
 #include "db/repo_roots.h"
@@ -635,4 +636,114 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
   REQUIRE(st.step());
   CHECK(st.columnInt64(0) == 1);
   CHECK(currentSchemaVersion(db) == 3);
+}
+
+// ---- history / playstate（sync/change.h 里两条常量的注释）----
+
+Change historyChange(const std::string& trackId, const Json& hint, int64_t playedAt,
+                     const std::string& device) {
+  Change c;
+  c.entity = "history";
+  c.entityId = "h-7";
+  c.op = "upsert";
+  c.rev = playedAt;
+  c.updatedAt = playedAt;
+  c.deviceId = device;
+  c.payload = Json{{"trackId", trackId}, {"playedAt", playedAt}, {"positionMs", 1200}, {"track", hint}};
+  return c;
+}
+
+Change playStateChange(const Json& hint, int64_t positionMs, int64_t updatedAt,
+                       const std::string& device) {
+  Change c;
+  c.entity = "playstate";
+  c.entityId = "ps";
+  c.op = "upsert";
+  c.rev = updatedAt;
+  c.updatedAt = updatedAt;
+  c.deviceId = device;
+  c.payload = Json{{"positionMs", positionMs}, {"track", hint}};
+  return c;
+}
+
+TEST_CASE("apply: history entries are appended once per (device, playedAt, track)", "[sync]") {
+  Database a = freshDb();
+  Database b = freshDb();
+  auto ta = addTrack(a, "Song", 180'000);
+  auto tb = addTrack(b, "Song", 180'000);
+  auto hint = *trackHintOf(a, ta);
+
+  auto first = applyChanges(b, {historyChange(ta, hint, 5000, "dev-a")});
+  CHECK(first.applied == 1);
+  auto rows = listHistory(b, 0, 10);
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0].trackId == std::optional<std::string>(tb)); // 落在 B 自己的曲目上
+  CHECK(rows[0].playedAt == 5000);
+  CHECK(rows[0].positionMs == 1200);
+  CHECK(rows[0].deviceId == "dev-a");
+
+  // 重推是重复；同一设备另一时刻、或另一设备同一时刻，都是新的历史。
+  CHECK(applyChanges(b, {historyChange(ta, hint, 5000, "dev-a")}).duplicate == 1);
+  CHECK(applyChanges(b, {historyChange(ta, hint, 6000, "dev-a")}).applied == 1);
+  CHECK(applyChanges(b, {historyChange(ta, hint, 5000, "dev-b")}).applied == 1);
+  CHECK(listHistory(b, 0, 10).size() == 3);
+}
+
+TEST_CASE("apply: history for a song this library lacks lands by reference; with none it fails",
+          "[sync]") {
+  Database b = freshDb();
+  Json hint = Json{{"title", "Ghost"}, {"album", "Album"}, {"albumArtist", "Artist"},
+                   {"durationMs", 1000}};
+  // 有 trackRef：解析不出曲目也落得下（track_ref 存引用串）。
+  Change withRef = historyChange("x", hint, 1000, "dev-a");
+  withRef.payload = Json{{"trackRef", "src:jamendo:42"}, {"playedAt", 1000}, {"track", hint}};
+  CHECK(applyChanges(b, {withRef}).applied == 1);
+  auto rows = listHistory(b, 0, 10);
+  REQUIRE(rows.size() == 1);
+  CHECK_FALSE(rows[0].trackId.has_value());
+  CHECK(rows[0].trackRef == std::optional<std::string>("src:jamendo:42"));
+
+  // 既解析不出、又没引用：落不下，报失败。
+  Change bare = historyChange("x", hint, 2000, "dev-a");
+  bare.payload = Json{{"playedAt", 2000}, {"track", hint}};
+  auto r = applyChanges(b, {bare});
+  CHECK(r.failed == 1);
+  CHECK_FALSE(r.outcomes[0].error.empty());
+  CHECK(listHistory(b, 0, 10).size() == 1);
+}
+
+TEST_CASE("apply: play state is LWW by updated_at; unknown songs wait in the pending queue",
+          "[sync]") {
+  Database a = freshDb();
+  Database b = freshDb();
+  auto ta = addTrack(a, "Song", 180'000);
+  auto tb = addTrack(b, "Song", 180'000);
+  auto hint = *trackHintOf(a, ta);
+  {
+    auto txn = b.begin();
+    savePlayState(b, tb, 1000, 1000, "dev-b"); // 本机已有一个更早的进度
+    txn.commit();
+  }
+
+  CHECK(applyChanges(b, {playStateChange(hint, 9000, 2000, "dev-a")}).applied == 1);
+  REQUIRE(getPlayState(b, tb).has_value());
+  CHECK(getPlayState(b, tb)->positionMs == 9000);
+  CHECK(getPlayState(b, tb)->deviceId == "dev-a");
+
+  // 更早的变更输；一模一样的是重复。
+  CHECK(applyChanges(b, {playStateChange(hint, 1000, 1500, "dev-a")}).stale == 1);
+  CHECK(applyChanges(b, {playStateChange(hint, 9000, 2000, "dev-a")}).duplicate == 1);
+  CHECK(getPlayState(b, tb)->positionMs == 9000);
+
+  // 本机没有的歌：客户端进挂起队列；服务器模式算 applied（要转发）。
+  Json ghost = Json{{"title", "Ghost"}, {"album", "Album"}, {"albumArtist", "Artist"}, {"durationMs", 1}};
+  CHECK(applyChanges(b, {playStateChange(ghost, 1, 3000, "dev-a")}).unresolved == 1);
+  CHECK(pendingCount(b) == 1);
+  ApplyOptions server{true, std::nullopt};
+  server.serverMode = true;
+  CHECK(applyChanges(b, {playStateChange(ghost, 1, 3000, "dev-a")}, server).applied == 1);
+  // 没有 hint 的进度变更落不下。
+  Change bare = playStateChange(hint, 1, 4000, "dev-a");
+  bare.payload = Json{{"positionMs", 1}};
+  CHECK(applyChanges(b, {bare}).failed == 1);
 }

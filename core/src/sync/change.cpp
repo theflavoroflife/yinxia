@@ -8,7 +8,9 @@ namespace {
 
 const std::vector<std::string>& entityList() {
   static const std::vector<std::string> kList = {
-      std::string(kEntityFavorites), std::string(kEntityPlaylists), std::string(kEntityPlaylistItems)};
+      std::string(kEntityFavorites),      std::string(kEntityPlaylists),
+      std::string(kEntityPlaylistItems), std::string(kEntityHistory),
+      std::string(kEntityPlayState)};
   return kList;
 }
 

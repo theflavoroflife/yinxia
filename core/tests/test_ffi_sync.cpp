@@ -101,3 +101,39 @@ TEST_CASE("sync.apply lands a foreign playlist, stores the cursor and isolates b
   auto retried = data(ctx.ptr, "sync.retryPending");
   CHECK(retried["pending"] == 0);
 }
+
+TEST_CASE("sync: history.record and playstate.set leave sync log rows", "[ffi][sync]") {
+  TempDir dir;
+  auto ids = seedTracks(dir, {"A"});
+  Ctx ctx;
+  openCtx(ctx, dir);
+  auto id = ids[0];
+
+  auto recorded = data(ctx.ptr, "history.record",
+                       json{{"trackId", id}, {"playedAt", 5000}, {"positionMs", 300}}.dump());
+  auto rowId = recorded["id"].get<int64_t>();
+  auto changes = data(ctx.ptr, "sync.changes", json{{"entities", json::array({"history"})}}.dump());
+  REQUIRE(changes["changes"].size() == 1);
+  auto h = changes["changes"][0];
+  CHECK(h["entityId"] == "h-" + std::to_string(rowId));
+  CHECK(h["updatedAt"] == 5000);
+  CHECK(h["payload"]["track"]["title"] == "A");
+  CHECK(h["payload"]["positionMs"] == 300);
+
+  // 进度：第一次记一条，30s 内的第二次不记（节流）。
+  data(ctx.ptr, "playstate.set", json{{"trackId", id}, {"positionMs", 1000}}.dump());
+  data(ctx.ptr, "playstate.set", json{{"trackId", id}, {"positionMs", 2000}}.dump());
+  auto ps = data(ctx.ptr, "sync.changes", json{{"entities", json::array({"playstate"})}}.dump());
+  REQUIRE(ps["changes"].size() == 1);
+  CHECK(ps["changes"][0]["payload"]["positionMs"] == 1000);
+  CHECK(ps["changes"][0]["payload"]["track"]["title"] == "A");
+  CHECK(ps["changes"][0]["entityId"] == "fp:Artist|Album|A|1");
+
+  // 两类都在默认的拉取范围里。
+  auto all = data(ctx.ptr, "sync.changes");
+  int seen = 0;
+  for (const auto& c : all["changes"]) {
+    if (c["entity"] == "history" || c["entity"] == "playstate") ++seen;
+  }
+  CHECK(seen == 2);
+}

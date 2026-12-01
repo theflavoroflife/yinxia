@@ -67,6 +67,8 @@ Json handleSyncApply(CoreContext& ctx, const Json& args) {
   // echo = 当服务器用（design.md §8.1「任一桌面端可临时充当 hub」）：赢了
   // 的变更转发进本机 change_log。普通客户端别开——会把拉下来的变更推回去。
   opts.echoToLog = boolOr(args, "echo", false);
+  // 当 hub 用就是服务器语义（解析不出曲目也要转发、算 applied）。
+  opts.serverMode = opts.echoToLog;
 
   auto report = sync::applyChanges(ctx.db(), changes, opts);
   Json results = Json::array();

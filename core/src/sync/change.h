@@ -11,9 +11,10 @@ namespace yinxia::sync {
 // design.md §6.7：L1 同步里一条变更的线格式。change_log 的一行 = 一个 Change；
 // 推送 / 拉取时原样走 JSON（camelCase，和其余 FFI 方法一致）。
 //
-// 只同步用户资料：favorites / playlists / playlist_items。change_log 里还有
-// tracks 的行（扫描器写的），那是本机文件系统的镜像，另一台设备上路径和
-// root 都对不上，L1 不搬它——pullChanges 默认只出 kSyncEntities 里的实体。
+// 只同步用户资料：favorites / playlists / playlist_items / history / playstate。
+// change_log 里还有 tracks 的行（扫描器写的），那是本机文件系统的镜像，另一台
+// 设备上路径和 root 都对不上，L1 不搬它——pullChanges 默认只出 kSyncEntities
+// 里的实体。
 struct Change {
   int64_t seq = 0; // 来源那个库的 change_log 序号；接收方拿它只做幂等去重
   std::string entity;
@@ -28,6 +29,15 @@ struct Change {
 inline constexpr std::string_view kEntityFavorites = "favorites";
 inline constexpr std::string_view kEntityPlaylists = "playlists";
 inline constexpr std::string_view kEntityPlaylistItems = "playlist_items";
+
+// 播放历史 / 进度（requirements §8.2 的 L1 清单）。这两张表本身不写 change_log
+// （repo_history.h 头注），handler 在写表时顺手追加一条「同步用」的日志行：
+//   · history   entity_id = "h-" + play_history.id，rev / updated_at = played_at；
+//               接收方按 (device_id, played_at, 曲目身份) 去重后追加；
+//   · playstate  entity_id = 曲目的 trackRef，updated_at = 写入时刻，LWW；落日志
+//               节流（30s 一条），不然每 5s 的进度 tick 都成一条要推的变更。
+inline constexpr std::string_view kEntityHistory = "history";
+inline constexpr std::string_view kEntityPlayState = "playstate";
 
 // pull / push 默认搬运的实体。
 const std::vector<std::string>& syncEntities();

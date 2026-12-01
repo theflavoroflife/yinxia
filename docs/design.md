@@ -719,7 +719,8 @@ abstract class MusicSource {
 > - **游标**（meta 表 `sync_pull_cursor` / `sync_push_cursor`，v1 单服务器不分键）：pull 游标和变更同一事务落地；push 游标在服务器确认一页后推进，断网不丢、重推幂等。
 > - **FFI `sync.*`**（`ffi/handlers_sync.cpp`）：`changes{afterSeq?,limit?,entities?,excludeDevice?}` / `apply{changes,cursor?,echo?}` / `markPushed{seq}` / `status` / `retryPending` / `reset`。
 > - **Dart**（`features/sync/`）：`SyncRepository`（FFI）、`HttpSyncServer`（§17.2 四条路由，`dart:io`）、`SyncEngine.syncOnce`（health → 按页拉 → 按页推 → retryPending → 记 `sync.lastSyncAt`）；设置页「同步」卡：服务器地址 + 配对码 + 本机名称 → 配对 → 立即同步 / 解除配对。config `sync.{server,token,deviceName,lastSyncAt}`（§8.2 的 `enabled` = token 非空，`cursor` 不用——游标在核心）。
-> - **刻意没做**：播放历史与进度同步；change_log 裁剪与墓碑 90 天清理（v1 不裁——客户端的 pull 游标可能落后很多）；`content_id` 的实际计算（`cid:` 目前只是预留）。（TLS + 指纹固定、启动 / 定时同步当天晚些补上，见本节「补遗」和 §17.5。）
+> - ~~**刻意没做**：播放历史与进度同步~~ **已补（2026-12-01 晚）**：`play_history` / `play_state` 两张表本身仍不写 change_log（repo_history.h 的立场不变），改由 **handler 写表时顺手追加一条「同步用」的日志行**（`sync/change.h` 的 `kEntityHistory` / `kEntityPlayState`）：`history.record` → entity `history`、entity_id `h-<行 id>`、rev / updated_at = played_at、payload 带 track hint（重推幂等）；`playstate.set` → entity `playstate`、entity_id = 曲目的 trackRef、updated_at = 写入时刻，**落日志节流 30s**（同一设备；不然每 5s 的进度 tick 都成一条要推的变更，接收方最多落后 30s——§8.3 本来就说差值 < 10s 忽略）。`sync::apply` 多两条：history 按 `(device_id, played_at, 曲目身份)` 去重后追加（解析不出曲目也落得下：`track_ref` 存引用串，「最近播放」当不可用条目；连引用都没有报 failed）；playstate 解析曲目后按 updated_at LWW，解析不出来进挂起队列（`play_state.track_id` 非空）。**FFI `sync.apply {echo:true}` 现在 = 服务器语义**（`serverMode` 跟着 `echoToLog`，之前只有 yinxiad 的 HTTP 路径设了——Dart 的 FakeHub 用 FFI，漏了这个导致 hub 不转发进度）。
+> - **刻意没做**：change_log 裁剪与墓碑 90 天清理（v1 不裁——客户端的 pull 游标可能落后很多）；`content_id` 的实际计算（`cid:` 目前只是预留）。（TLS + 指纹固定、启动 / 定时同步、mDNS 当天都补上了，见本节「补遗」和 §17.5。）
 
 ### 6.8 服务模式 `yinxiad`（P1）
 

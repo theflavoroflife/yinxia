@@ -2,11 +2,15 @@
 // 「拿另一个真核心当服务器」的假 SyncServer（echo 模式）跑端到端——A 推、hub
 // 转发、B 拉，和 yinxiad 的行为一致，只是少了 HTTP 那一层（那层在
 // sync_server_test 里单独测）。
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/core/models/sync.dart';
 import 'package:yinxia/features/sync/data/sync_repository.dart';
 import 'package:yinxia/features/sync/data/sync_server.dart';
+import 'package:yinxia/features/library/data/library_repository.dart';
+import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/features/sync/sync_engine.dart';
 
 import '../../core_test_util.dart';
@@ -184,6 +188,44 @@ void main() {
       await expectLater((await engine(a, fake)).syncOnce(),
           throwsA(isA<SyncServerException>()));
       expect((await SyncRepository(a.core).status()).pushCursor, 0);
+    });
+
+    test('播放历史 / 进度也同步：A 播过 → B 的最近播放里有、进度对得上', () async {
+      // 两边各扫进同一首（没打标签的 WAV，按标题 + 时长的指纹对上）。
+      Future<String> scanSong(CoreFixture f) async {
+        final sep = Platform.pathSeparator;
+        final music = f.sub('music');
+        writeWav('$music${sep}Ann${sep}One${sep}01.wav');
+        final library = LibraryRepository(f.core);
+        await library.addRoot(music);
+        await library.startScan();
+        await waitForScan(f.core);
+        return (await library.queryTracks()).items.single.id;
+      }
+
+      final idA = await scanSong(a);
+      final idB = await scanSong(b);
+      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      final playbackA = PlaybackRepository(a.core);
+
+      await playbackA.recordPlay(idA, playedAt: 5000, positionMs: 1200);
+      await playbackA.setPlayState(idA, 9000);
+      final hubStatusBefore = await SyncRepository(hub.core).status();
+      expect(hubStatusBefore.latestSeq, 0);
+      await (await engine(a, fake)).syncOnce();
+      await (await engine(b, fake)).syncOnce();
+
+      final historyB = await PlaybackRepository(b.core).history();
+      expect(historyB, hasLength(1));
+      expect(historyB.single.trackId, idB); // 落在 B 自己的曲目上
+      expect(historyB.single.playedAt, 5000);
+      final stateB = await b.core.call('playstate.get', {'trackId': idB});
+      expect(stateB['positionMs'], 9000);
+
+      // 再同步一轮不重复。
+      await (await engine(a, fake)).syncOnce();
+      await (await engine(b, fake)).syncOnce();
+      expect(await PlaybackRepository(b.core).history(), hasLength(1));
     });
 
     test('配对换 token；解除配对清游标但留着歌单', () async {

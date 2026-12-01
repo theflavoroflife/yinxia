@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 573 条（含 `server/tests` 11 条）、Dart `flutter test` 405 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 577 条（含 `server/tests` 11 条）、Dart `flutter test` 406 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -39,7 +39,7 @@
 2. ~~**自动同步**~~ **已做（2026-12-01）**：`SyncScheduler` 启动立刻一轮 + 每 N 分钟（设置页「自动同步」开关 / 间隔，config `sync.autoSync` / `autoSyncMinutes`）；`scan.done` → `retryPending` 在 `main.dart`。
 3. **DS712+ 实机**：在老 glibc 容器（Debian 10）里 `-DYINXIA_BUILD_SERVER=ON -DYINXIA_SERVER_STATIC=ON` 编一份，或 musl 全静态；装成 DSM 的任务计划 / 套件。本机只验过 MinGW。
 4. ~~**mDNS 发现**（§6.8）~~ **已做（2026-12-01）**：`server/src/mdns.*` 自写应答器（单播回给发问者，客户端不用加入组 / 不用 MulticastLock），Dart `features/sync/mdns_discovery.dart`，设置页没配对时自动找 + 点一条填地址。规则和 Windows 坑见 design.md §17.5。本机用 `app/tool/mdns_probe.dart` 对着真 yinxiad 验过。
-5. 播放历史 / 播放进度同步（现在只同步收藏 / 歌单；`play_history` / `play_state` 不写 change_log，要同步得先给它们加 rev + 日志，或在 `sync.apply` 里单独走一条 append-only 的路）。
+5. ~~播放历史 / 播放进度同步~~ **已做（2026-12-01 晚）**：handler 在 `history.record` / `playstate.set` 时顺手写一条同步日志行（进度 30s 节流），apply 端 history 去重追加、playstate LWW；详见 design.md §6.7 落地注「补」段。
 6. 已知简化：`content_id` 还没真的算（`cid:` 只是预留，匹配实际靠 `src:` 和指纹）；`change_log` 不裁剪、墓碑不清理（v1 有意）。
 
 ### 2. 其他 P1
