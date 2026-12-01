@@ -100,6 +100,14 @@ abstract final class CoreMethods {
   static const syncRetryPending = 'sync.retryPending';
   static const syncReset = 'sync.reset';
 
+  // —— 备份 / 恢复（FR-6.5，design.md §6.9）：核心收发 JSON 对象，文件在 Dart 侧 ——
+  /// `{}` -> 备份对象（Dart 原样 jsonEncode 落盘）。
+  static const backupExport = 'backup.export';
+
+  /// `{backup}` -> 账（favorites / playlists / items / history / playStates +
+  /// applied / stale / duplicate / unresolved / failed / historyAdded / playStatesApplied）。
+  static const backupImport = 'backup.import';
+
   /// 核心 dispatch 表应当恰好包含这些方法，不多不少。
   static const List<String> kAllMethods = [
     appInfo,
@@ -150,6 +158,8 @@ abstract final class CoreMethods {
     syncStatus,
     syncRetryPending,
     syncReset,
+    backupExport,
+    backupImport,
   ];
 }
 

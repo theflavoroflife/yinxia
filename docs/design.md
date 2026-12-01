@@ -202,6 +202,8 @@ void yx_string_free(char* s);
 | `library.tracks.query` | `{filter?,sort?,offset,limit}` | `{total,items:[Track]}` | M2 |
 | `library.tracks.get` | `{id}` | `{track}` | M2 |
 | `library.tracks.updateTags` | `{ids, title?/artist?/album?/albumArtist?/genre?/trackNo?/discNo?/year?, writeFile?}` | `{ok, items:[{id, fileWritten}]}` | FR-1.9（§6.2 落地注） |
+| `backup.export` | `{}` | 备份对象（§6.9） | FR-6.5 |
+| `backup.import` | `{backup}` | `{…账}` | FR-6.5 |
 | `library.albums.query` | `{filter?,offset,limit}` | `{total,items:[Album]}` | M2 |
 | `library.artists.query` | `{filter?,offset,limit}` | `{total,items:[Artist]}` | M2 |
 | `library.folders.query` | `{rootId}` | `{tree}` | M2 |
@@ -726,6 +728,16 @@ abstract class MusicSource {
 - 资源：DS712+（Atom D2700）转码默认关闭；同步与浏览默认 `-j 1`。
 - 兼容：基于较老 glibc 的构建容器（Debian 10）编译，或 musl 全静态；启动时自检 `GLIBC_*` 缺失并给出明确错误。
 - 数据卷：`/music` 只读、`/data` 可写；升级换镜像 tag，数据不动。
+
+### 6.9 备份 / 恢复（FR-6.5，✅ 2026-12-01）
+
+- **备的是用户资料，不是库**：收藏、歌单（含条目）、播放历史、播放进度。曲目本身（tracks 表）不备——那是文件的镜像，换台机器扫一遍就有。资料里的曲目用跨设备身份引用（`trackRef` + `track` hint，§5.1 三级），导入时在本机库里找回自己的行；找不到的进同步的挂起队列（§6.7），扫到后自动补上。所以**备份和同步共用一套身份与合并规则**。
+- **格式**（`core/src/backup/backup.cpp`，`exportBackup` / `importBackup`）：`{format: "yinxia-backup", version: 1, exportedAt, deviceId, favorites[], playlists[], playlistItems[], playHistory[], playState[]}`。每个条目带 `updatedAt / deviceId`（历史 / 进度条目带 `playedAt / positionMs`），曲目引用是 `{trackRef, track: hint}`。只收活的行（打了墓碑的不备）。
+- **合并**：收藏 / 歌单 / 条目变成一批 `sync::Change`（`rev = updatedAt`，幂等去重的键 (entity, id, device, rev) 才随新版备份变）走 `sync::applyChanges` 的 LWW，**回声进本机 change_log**（`echoToLog=true`，但 `serverMode=false`——解析不出要如实报 unresolved，不是「转发成功」）→ 导入的东西会继续同步到别的设备；历史按 `(trackRef, playedAt, deviceId)` 去重后追加；进度按 `updated_at` LWW、只在本机有那首时落得下（`play_state.track_id` 非空）。**不删任何现有数据**；重导幂等。
+- **FFI**：`backup.export {}` → 备份对象；`backup.import {backup}` → 账 `{favorites, playlists, items, history, playStates, applied, stale, duplicate, unresolved, failed, historyAdded, playStatesApplied, error?}`，改了库就发 `library.changed`。handler **不加 dbMutex**（dispatch 已经拿着；首版加了，Dart 一调就死锁——`test_ffi_backup.cpp` 盯着）。
+- **Dart**（`features/backup/`）：`BackupRepository.exportToFile / importFromFile`（文件路径走 `file_selector` 的保存 / 打开对话框，`BackupFiles` 接口给用例换临时文件；写盘 tmp + rename；坏 JSON 报 `BackupFormatException`）。设置页「备份与恢复」卡：「导出备份…」、「从备份恢复…」（先确认「合并、不删」再挑文件），SnackBar 报账。
+- **顺带修的**：`resolveTrack` 的指纹匹配原来要求专辑非空，没打标签的文件（专辑 / 专辑艺术家都空）永远对不上；现在只要标题非空、空的项按空串精确比（标题 + 时长 + 两项都空，撞上的概率很小）。
+- 用例：`core/tests/test_backup.cpp`（5 条：往返、幂等、LWW、缺歌进挂起、坏文件）、`test_ffi_backup.cpp`（1 条）、`test/features/backup/backup_repository_test.dart`（2 条，两个真核心之间走文件）、`test/ui/settings_page_test.dart` 备份卡 1 条。
 
 ---
 

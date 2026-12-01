@@ -106,15 +106,16 @@ std::optional<std::string> resolveTrack(Database& db, const Json& hint) {
     if (st.step()) return st.columnText(0);
   }
 
+  // 专辑 / 专辑艺术家为空的文件（没打标签的）也得能对上：只要标题非空，空的
+  // 那两项按空串精确比——标题 + 时长 + 两项都空，撞上的概率很小。
   auto title = hintString(hint, "title");
-  auto album = hintString(hint, "album");
   auto durationIt = hint.find("durationMs");
-  if (title && album && durationIt != hint.end() && durationIt->is_number()) {
+  if (title && durationIt != hint.end() && durationIt->is_number()) {
     auto st = db.prepare(
         "SELECT id FROM tracks WHERE deleted_at IS NULL AND album_artist = ? AND album = ? "
         "AND title = ? AND ABS(duration_ms / 1000 - ?) <= 2 ORDER BY id LIMIT 1");
     st.bindText(1, hintString(hint, "albumArtist").value_or(""));
-    st.bindText(2, *album);
+    st.bindText(2, hintString(hint, "album").value_or(""));
     st.bindText(3, *title);
     st.bindInt64(4, roundSeconds(durationIt->get<int64_t>()));
     if (st.step()) return st.columnText(0);

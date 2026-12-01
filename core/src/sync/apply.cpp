@@ -128,7 +128,7 @@ void echo(Database& db, const Change& c) {
 
 // ---- favorites ----
 
-ApplyStatus applyFavorite(Database& db, const Change& c, bool echoToLog, std::string& error) {
+ApplyStatus applyFavorite(Database& db, const Change& c, bool serverMode, std::string& error) {
   const Json* hint = trackHint(c);
   std::optional<std::string> localId;
   if (hint) localId = db::resolveTrack(db, *hint);
@@ -141,7 +141,7 @@ ApplyStatus applyFavorite(Database& db, const Change& c, bool echoToLog, std::st
     }
     upsertPending(db, c, nowMs());
     // 服务器自己没有这首曲目也要转发——别的客户端可能有。
-    return echoToLog ? ApplyStatus::kApplied : ApplyStatus::kUnresolved;
+    return serverMode ? ApplyStatus::kApplied : ApplyStatus::kUnresolved;
   }
   auto existing = db::getFavorite(db, *localId);
   if (existing) {
@@ -309,7 +309,7 @@ std::optional<db::PlaylistItemRecord> findItem(Database& db, std::string_view id
 
 ApplyStatus applyPlaylistItem(Database& db,
                               const Change& c,
-                              bool echoToLog,
+                              bool serverMode,
                               std::string& error) {
   auto existing = findItem(db, c.entityId);
   std::optional<std::string> localTrack;
@@ -397,18 +397,18 @@ ApplyStatus applyPlaylistItem(Database& db,
   // 没有 hint 的（曲目在来源设备上就被删了）重试多少次也一样。
   if (localTrack) clearPending(db, c);
   else if (trackHint(c)) upsertPending(db, c, nowMs());
-  if (localTrack || echoToLog) return ApplyStatus::kApplied;
+  if (localTrack || serverMode) return ApplyStatus::kApplied;
   return ApplyStatus::kUnresolved;
 }
 
 ApplyStatus applyOne(Database& db, const Change& c, const ApplyOptions& opts, std::string& error) {
   ApplyStatus st;
   if (c.entity == kEntityFavorites) {
-    st = applyFavorite(db, c, opts.echoToLog, error);
+    st = applyFavorite(db, c, opts.serverMode, error);
   } else if (c.entity == kEntityPlaylists) {
     st = applyPlaylist(db, c, error);
   } else if (c.entity == kEntityPlaylistItems) {
-    st = applyPlaylistItem(db, c, opts.echoToLog, error);
+    st = applyPlaylistItem(db, c, opts.serverMode, error);
   } else {
     error = "unsupported entity: " + c.entity;
     return ApplyStatus::kFailed;

@@ -294,6 +294,7 @@ TEST_CASE("apply: server mode relays into the change log and is idempotent", "[s
   REQUIRE(changes.size() == 1);
 
   ApplyOptions echo{true, std::nullopt};
+  echo.serverMode = true; // 服务器：没有这首也要转发，所以算 applied
   auto first = applyChanges(server, changes, echo);
   CHECK(first.applied == 1); // 服务器自己解析不出来，也要转发，所以算成功
   CHECK(pendingCount(server) == 1);

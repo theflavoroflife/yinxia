@@ -29,7 +29,7 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 工具链：MinGW-w64 GCC 15（`C:\mingw64`）+ CMake + Ninja；Flutter 3.50.1。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（562 条，含 server/tests 的 6 条）
+# C++ 核心 + yinxiad：Debug + 单测（568 条，含 server/tests 的 6 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：
@@ -38,7 +38,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；395 条）
+# Dart（在 app/ 下；398 条）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```

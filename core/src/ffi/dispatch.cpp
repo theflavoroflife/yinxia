@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <unordered_map>
 
+#include "handlers_backup.h"
 #include "handlers_download.h"
 #include "handlers_library.h"
 #include "handlers_playback.h"
@@ -83,6 +84,8 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"sync.status", handleSyncStatus},
       {"sync.retryPending", handleSyncRetryPending},
       {"sync.reset", handleSyncReset},
+      {"backup.export", handleBackupExport},
+      {"backup.import", handleBackupImport},
   };
   return table;
 }

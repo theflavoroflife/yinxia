@@ -179,6 +179,7 @@ void registerRoutes(httplib::Server& svr,
     // 服务器模式：赢了 / 新增的变更回声进本机 change_log，别的客户端才拉得到。
     sync::ApplyOptions opts;
     opts.echoToLog = true;
+    opts.serverMode = true;
     std::lock_guard<std::mutex> lock(ctx.dbMutex());
     auto report = sync::applyChanges(ctx.db(), changes, opts);
     Json results = Json::array();

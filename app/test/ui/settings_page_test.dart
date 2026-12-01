@@ -15,6 +15,9 @@ import '../fake_player.dart';
 
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
+import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/features/backup/backup_repository.dart';
+import 'package:yinxia/features/backup/providers.dart';
 import 'package:yinxia/core/models/sync.dart';
 import 'package:yinxia/features/settings/providers.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
@@ -348,6 +351,48 @@ void main() {
     });
   });
 
+  group('备份与恢复（FR-6.5）', () {
+    testWidgets('导出 → 写文件；恢复 → 先确认再导入，报账', (tester) async {
+      final repo = _FakeBackupRepo();
+      await pumpPage(tester, overrides: [
+        backupRepositoryProvider.overrideWithValue(repo),
+      ]);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('导出备份…'), findsOneWidget);
+
+      await tester.tap(find.text('导出备份…'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(repo.exported, 1);
+      expect(find.textContaining('已备份到'), findsOneWidget);
+
+      // 恢复：先弹确认，取消什么都不做；确认了才导入。
+      await tester.tap(find.text('从备份恢复…'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('从备份恢复？'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(repo.imported, 0);
+
+      await tester.tap(find.text('从备份恢复…'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('选择文件…'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(repo.imported, 1);
+      // 上一条「已备份到」还在 SnackBar 队列里：让它播完（入场 + 4s 停留 + 出场）。
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('导入 4 条'), findsOneWidget);
+    });
+  });
+
   group('外观（§8.2 theme）', () {
     testWidgets('切到浅色：config.json 落 theme=light，StateProvider 同步',
         (tester) async {
@@ -426,6 +471,50 @@ class _NoRepo implements SyncRepository {
   @override
   Future<void> reset() async {}
 
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _FakeBackupRepo extends BackupRepository {
+  _FakeBackupRepo() : super(_NoCore(), _NoFiles());
+
+  int exported = 0;
+  int imported = 0;
+
+  @override
+  Future<String?> exportToFile() async {
+    exported++;
+    return 'D:/backup/yinxia-backup.json';
+  }
+
+  @override
+  Future<BackupReport?> importFromFile() async {
+    imported++;
+    return const BackupReport(
+      favorites: 1,
+      playlists: 1,
+      items: 1,
+      history: 1,
+      playStates: 0,
+      applied: 3,
+      stale: 0,
+      duplicate: 0,
+      unresolved: 0,
+      failed: 0,
+      historyAdded: 1,
+      playStatesApplied: 0,
+    );
+  }
+}
+
+class _NoFiles implements BackupFiles {
+  @override
+  Future<String?> pickOpenPath() async => null;
+  @override
+  Future<String?> pickSavePath() async => null;
+}
+
+class _NoCore implements CoreClient {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }

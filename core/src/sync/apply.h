@@ -49,6 +49,9 @@ struct ApplyOptions {
   // 非空时在同一个事务里写进 pull 游标（见下）：变更落库和游标推进要么都成
   // 要么都不成，不然崩在中间就会跳过一段变更。
   std::optional<int64_t> pullCursor;
+  // 服务器 / hub 语义：解析不出曲目的变更也算 applied（它自己没有这首也要
+  // 转发给别的客户端）。备份导入要回声但想如实报 unresolved，所以和回声分开。
+  bool serverMode = false;
 };
 
 struct ApplyReport {

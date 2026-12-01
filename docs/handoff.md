@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 562 条（含 `server/tests` 6 条）、Dart `flutter test` 395 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 568 条（含 `server/tests` 6 条）、Dart `flutter test` 398 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -56,7 +56,7 @@
 2. ~~**浅色主题**~~ **已做（2026-12-01）**：`YxPalette` ThemeExtension + `YxColors.of(context)`，设置页「外观」深 / 浅 / 跟随系统（config `theme`，缺省深色）。页面里别再写 `YxColors.xxx` 静态色。
 3. ~~**无缝播放 / 淡入淡出**（FR-5.7）~~ **无缝已做（2026-12-01）**：`gapless-audio=yes`，设置页「播放」卡开关（config `playback.gapless`，缺省开）。**淡入淡出没做**（mpv 没有 crossfade，要叠两个播放器；先听无缝够不够）。
 4. ~~**均衡器**（FR-5.8）~~ **代码已做（2026-12-01），但当前构建里不出声**：`af=lavfi=[equalizer…]`、7 段、预设、设置卡都齐了；随包的 `media_kit_libs_*_audio` 版 libmpv **没有 libavfilter**（`app/tool/mpv_probe.dart` 实测），设置卡会显示「没带均衡器滤镜」。**要用户拍板**：换 `media_kit_libs_*_video`（安装包大一截，NFR-2 要重算）还是先这样。
-5. **备份 / 恢复**（FR-6.5）：导出库文件（收藏 / 歌单 / 历史 / 进度）成 JSON，导入合并。
+5. ~~**备份 / 恢复**（FR-6.5）~~ **已做（2026-12-01）**：核心 `core/src/backup/`（导出 / 合并，和同步共用身份与 LWW，导入的东西会继续同步出去）、FFI `backup.export / import`、Dart `features/backup/`、设置页「备份与恢复」卡。规则见 design.md §6.9。
 6. 监视文件夹自动更新（v1.1）；Windows 端「耳机拔出暂停」。
 
 ### 4. 工程债（不面向用户）

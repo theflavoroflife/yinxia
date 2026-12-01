@@ -15,7 +15,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_version.dart';
 import '../../../config/providers.dart';
 import '../../../config/app_config.dart';
+import '../../../core/ffi/core_client.dart';
 import '../../../core/models/library.dart';
+import '../../features/backup/backup_repository.dart';
+import '../../features/backup/providers.dart';
 import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
@@ -113,6 +116,10 @@ class SettingsPage extends ConsumerWidget {
         // 外观（§8.2 theme）：深 / 浅 / 跟随系统。
         const _SectionTitle('外观'),
         const Card(child: _AppearanceTile()),
+        const SizedBox(height: 24),
+        // 备份 / 恢复（FR-6.5）。
+        const _SectionTitle('备份与恢复'),
+        const _BackupCard(),
         const SizedBox(height: 24),
         const _SectionTitle('日志'),
         const _LogCard(),
@@ -1139,4 +1146,102 @@ class _PlaybackCardState extends ConsumerState<_PlaybackCard> {
 
   static String _bandLabel(double hz) =>
       hz >= 1000 ? '${(hz / 1000).round()}k' : '${hz.round()}';
+}
+
+/// 「备份与恢复」（FR-6.5，design.md §6.9）：把收藏 / 歌单 / 历史 / 进度导出成一个
+/// JSON，或从 JSON 合并回来（不删现有数据）。文件路径走系统对话框
+/// （backupFilesProvider，用例换成临时文件）。
+class _BackupCard extends ConsumerWidget {
+  const _BackupCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final messenger = ScaffoldMessenger.of(context);
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('用户资料备份', style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 4),
+            Text(
+              '备份收藏、歌单、播放历史和进度（不含音乐文件本身）。恢复是合并：'
+              '本机已有的不会被删，同一项两边都改过时以时间晚的为准。',
+              style: secondary,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.upload_file_outlined, size: 18),
+                  label: const Text('导出备份…'),
+                  onPressed: () async {
+                    try {
+                      final path = await ref
+                          .read(backupRepositoryProvider)
+                          .exportToFile();
+                      if (path != null) {
+                        messenger.showSnackBar(
+                            SnackBar(content: Text('已备份到 $path')));
+                      }
+                    } on Object catch (e) {
+                      messenger
+                          .showSnackBar(SnackBar(content: Text('导出失败：$e')));
+                    }
+                  },
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
+                  label: const Text('从备份恢复…'),
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        title: const Text('从备份恢复？'),
+                        content: const Text('把备份里的收藏、歌单、历史和进度合并进当前曲库。'
+                            '不会删除本机已有的任何东西。'),
+                        actions: [
+                          TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, false),
+                              child: const Text('取消')),
+                          FilledButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, true),
+                              child: const Text('选择文件…')),
+                        ],
+                      ),
+                    );
+                    if (ok != true || !context.mounted) return;
+                    try {
+                      final report = await ref
+                          .read(backupRepositoryProvider)
+                          .importFromFile();
+                      if (report != null) {
+                        messenger.showSnackBar(
+                            SnackBar(content: Text(report.summary())));
+                      }
+                    } on BackupFormatException catch (e) {
+                      messenger
+                          .showSnackBar(SnackBar(content: Text(e.message)));
+                    } on CoreException catch (e) {
+                      messenger.showSnackBar(
+                          SnackBar(content: Text('这不是音匣的备份（${e.message}）')));
+                    } on Object catch (e) {
+                      messenger
+                          .showSnackBar(SnackBar(content: Text('恢复失败：$e')));
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
