@@ -21,6 +21,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;
 import '../playback/playback_queue.dart';
 
 class AppConfig {
@@ -101,6 +102,44 @@ class AppConfig {
   set playbackRate(double value) {
     _json['playbackRate'] = value.clamp(0.5, 2.0).toDouble();
   }
+
+  // —— 无缝播放 / 均衡器（FR-5.7 / FR-5.8；§8.2 playback 子对象）——
+
+  /// 切歌不留静音间隙（mpv gapless-audio）。缺省开——大部分人听不出间隙
+  /// 以外的差别，开了没有副作用。
+  bool get playbackGapless {
+    final v = _group('playback')['gapless'];
+    return v is bool ? v : true;
+  }
+
+  set playbackGapless(bool value) => _group('playback')['gapless'] = value;
+
+  /// 均衡器开关。缺省关：默认声音就是录音师给的。
+  bool get eqEnabled {
+    final v = _group('playback')['eqEnabled'];
+    return v is bool ? v : false;
+  }
+
+  set eqEnabled(bool value) => _group('playback')['eqEnabled'] = value;
+
+  /// 均衡器各段增益（dB），按 [kEqBands] 的顺序，长度不够 / 超出的按 0 补、
+  /// 值夹在 ±[kEqGainLimit]。config 里手写错了也不该让播放挂掉。
+  List<double> get eqGains {
+    final v = _group('playback')['eqGains'];
+    return [
+      for (var i = 0; i < kEqBandCount; i++)
+        (v is List && i < v.length && v[i] is num)
+            ? (v[i] as num)
+                .toDouble()
+                .clamp(-kEqGainLimit, kEqGainLimit)
+                .toDouble()
+            : 0.0,
+    ];
+  }
+
+  set eqGains(List<double> value) => _group('playback')['eqGains'] = [
+        for (var i = 0; i < kEqBandCount; i++) i < value.length ? value[i] : 0.0
+      ];
 
   // —— 播放模式（§6.3 四种；线上值见 [PlayMode] 的注释） ——
 

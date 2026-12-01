@@ -211,6 +211,16 @@ class PlayerService extends ChangeNotifier {
     await _backend.setRate(_rate);
   }
 
+  /// 无缝播放（FR-5.7）与均衡器（FR-5.8）：状态在 config 里（§8.2 playback），
+  /// 这里只是透传给后端；设置页改完调一次、启动时按 config 调一次。
+  Future<bool> setGapless(bool enabled) => _backend.setGapless(enabled);
+
+  Future<bool> setEqualizer(List<double>? gainsDb) =>
+      _backend.setEqualizer(gainsDb);
+
+  /// 均衡器在这个构建上能不能用（见 AudioBackend.equalizerSupported）。
+  Stream<bool> get equalizerSupported => _backend.equalizerSupported;
+
   /// Ctrl+Q（§7.5）退出前调用：断点/lastSession 落盘 + 后端关干净，
   /// 都 await 完了才轮到 exit(0) 杀进程。dispose() 里那套是 unawaited
   /// 的——fire-and-forget 赌不过 exit。

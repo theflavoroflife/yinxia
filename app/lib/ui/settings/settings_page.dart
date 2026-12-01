@@ -6,6 +6,7 @@
 // 注意：config.json 的 AppConfig 是**可变对象**，appConfigProvider 是值
 // provider——改它不会触发任何重建。所以下面这几张卡都是 StatefulWidget：
 // 改完 setState 自刷，持久化（save）顺带做掉。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +22,8 @@ import '../../../features/library/providers.dart';
 import '../../../features/settings/providers.dart';
 import '../../features/sync/data/sync_server.dart';
 import '../../features/sync/providers.dart';
+import '../../../playback/audio_backend.dart' show kEqBands, kEqGainLimit;
+import '../../../playback/player_providers.dart';
 import '../../../platform/desktop_host.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
@@ -102,6 +105,10 @@ class SettingsPage extends ConsumerWidget {
         // 多端同步（§6.7，P1）：收藏 / 歌单经局域网里的 yinxiad 同步。
         const _SectionTitle('同步'),
         const _SyncCard(),
+        const SizedBox(height: 24),
+        // 播放（FR-5.7 无缝播放 / FR-5.8 均衡器）。
+        const _SectionTitle('播放'),
+        const _PlaybackCard(),
         const SizedBox(height: 24),
         // 外观（§8.2 theme）：深 / 浅 / 跟随系统。
         const _SectionTitle('外观'),
@@ -967,4 +974,169 @@ class _AppearanceTile extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// 均衡器预设（FR-5.8）：按 [kEqBands] 顺序的 dB。数值是各家播放器的通行
+/// 取法，不是精确的录音学结论——用户会自己再拧。
+const kEqPresets = <String, List<double>>{
+  '平直': [0, 0, 0, 0, 0, 0, 0],
+  '流行': [4, 3, 1, 0, -1, -1, 1],
+  '摇滚': [5, 4, 0, -2, -3, -2, 3],
+  '爵士': [3, 2, 0, 1, -1, -1, 0],
+  '古典': [3, 2, 0, -1, -1, -1, -2],
+  '低音增强': [6, 4, 2, 0, 0, 0, 0],
+  '高音增强': [0, 0, 0, 0, 1, 3, 5],
+  '人声': [-2, -1, 0, 2, 3, 2, 0],
+};
+
+/// 「播放」（FR-5.7 无缝播放 / FR-5.8 均衡器）：开关 + 预设 + 7 段滑块。
+/// 改完立刻经 PlayerService 打到后端，并写回 config.json。
+class _PlaybackCard extends ConsumerStatefulWidget {
+  const _PlaybackCard();
+
+  @override
+  ConsumerState<_PlaybackCard> createState() => _PlaybackCardState();
+}
+
+class _PlaybackCardState extends ConsumerState<_PlaybackCard> {
+  StreamSubscription<bool>? _eqSupportSub;
+  bool _eqSupported = true;
+
+  AppConfig get _config => ref.read(appConfigProvider);
+
+  @override
+  void initState() {
+    super.initState();
+    // 均衡器滤镜在实际出声那一刻才初始化，缺席时后端从 mpv 日志里报出来。
+    _eqSupportSub = ref
+        .read(playerServiceProvider)
+        .equalizerSupported
+        .listen((ok) => setState(() => _eqSupported = ok));
+  }
+
+  @override
+  void dispose() {
+    _eqSupportSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _apply() async {
+    final config = _config;
+    final service = ref.read(playerServiceProvider);
+    unawaited(service.setGapless(config.playbackGapless));
+    unawaited(service.setEqualizer(config.eqEnabled ? config.eqGains : null));
+    await config.save();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final config = _config;
+    final gains = config.eqGains;
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('无缝播放'),
+              subtitle: Text('切歌时不留静音间隙（同一首歌分开录的音轨连着放）', style: secondary),
+              value: config.playbackGapless,
+              onChanged: (v) async {
+                config.playbackGapless = v;
+                setState(() {});
+                await _apply();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('均衡器'),
+              subtitle: Text(
+                _eqSupported ? '7 段，拖到哪算哪；关掉就是原声' : '这个版本的解码库没带均衡器滤镜，开了也不起作用',
+                style: secondary,
+              ),
+              value: config.eqEnabled,
+              onChanged: (v) async {
+                config.eqEnabled = v;
+                setState(() {});
+                await _apply();
+              },
+            ),
+            if (config.eqEnabled) ...[
+              if (_eqSupported) ...[
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final e in kEqPresets.entries)
+                      ChoiceChip(
+                        label: Text(e.key),
+                        // 当前增益正好等于这个预设时选中。
+                        selected: List.generate(
+                                gains.length, (i) => gains[i] == e.value[i])
+                            .every((b) => b),
+                        onSelected: (_) async {
+                          config.eqGains = List<double>.of(e.value);
+                          setState(() {});
+                          await _apply();
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Text('-12'),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < kEqBands.length; i++)
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                      '${gains[i] > 0 ? '+' : ''}${gains[i].toStringAsFixed(0)}',
+                                      style: secondary),
+                                  RotatedBox(
+                                    quarterTurns: 3,
+                                    child: Slider(
+                                      value: gains[i],
+                                      min: -kEqGainLimit,
+                                      max: kEqGainLimit,
+                                      divisions: (kEqGainLimit * 2).round(),
+                                      label:
+                                          '${gains[i].toStringAsFixed(0)} dB',
+                                      onChanged: (v) {
+                                        config.eqGains = [
+                                          for (var j = 0; j < gains.length; j++)
+                                            j == i ? v : gains[j]
+                                        ];
+                                        setState(() {});
+                                      },
+                                      onChangeEnd: (_) => _apply(),
+                                    ),
+                                  ),
+                                  Text(_bandLabel(kEqBands[i]),
+                                      style: secondary),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const Text('+12'),
+                  ],
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _bandLabel(double hz) =>
+      hz >= 1000 ? '${(hz / 1000).round()}k' : '${hz.round()}';
 }

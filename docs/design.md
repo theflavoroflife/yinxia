@@ -572,6 +572,10 @@ Idle ──play(track)──> Loading ──ready──> Playing ──pause─�
 - 音量：存储 0..1 线性值，应用到播放器前做 `v²` 感知映射；跨会话保留。
 - 倍速（FR-5.3，P1）：`setRate(0.5..2.0)`，档位 0.5 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0；变速不变调（mpv 的 `speed` + 缺省开的 scaletempo2）；是播放器级属性，换曲沿用、跨会话保留（config `playbackRate`）。入口：全屏播放页标题栏、桌面宽屏播放栏音量条右侧（`PlayerRateButton`，原速灰字、变速高亮）。MediaSession 的 `PlaybackState` 速度跟着给真实倍速（`media` 通道多带一个 `rate` 键），否则 Android 通知栏进度按 1× 外推、和声音对不上；Windows SMTC 不读这个键。
 - 后台：`audio_service` 暴露 MediaSession（Android 通知栏、iOS 锁屏）。Windows 的 SMTC + 键盘媒体键已自写落地（不经 audio_service），见 §7.7。
+- **无缝播放 / 均衡器（FR-5.7 / FR-5.8，P2 提前做，2026-12-01）**：都走 mpv 属性——media_kit 的 `Player.platform as NativePlayer` 有 `setProperty`（`NativePlayer` 从 `package:media_kit` 直接导出）。`AudioBackend` 加了 `setGapless(bool)` / `setEqualizer(List<double>? gains)`（默认实现给假后端：当成功）和 `equalizerSupported` 流；`PlayerService` 透传；`player_providers` 构造时按 config 打一遍。
+  - 无缝：`gapless-audio=yes`（mpv 缺省 `weak` 只对同格式无缝）；关 = 回 `weak`。config `playback.gapless`，缺省开。**淡入淡出没做**——mpv 没有 crossfade，要做得叠两个播放器自己混音，先听无缝够不够。
+  - 均衡器：`af=lavfi=[equalizer=f=<Hz>:t=q:w=1:g=<dB>,…]`，7 段（`kEqBands` = 60 / 150 / 400 / 1k / 2.4k / 6k / 16k，±12 dB），关 = `af=''`。config `playback.eqEnabled`（缺省关）/ `eqGains`。设置页「播放」卡：开关 + 8 个预设（`kEqPresets`）+ 7 个竖滑块，改完立刻打后端 + 落盘。**坑**：随包的 `media_kit_libs_*_audio` 版 libmpv **没带 libavfilter**（`app/tool/mpv_probe.dart` 探针实测：`'aresample' filter not present` → `Disabling filter lavfi`），所以均衡器现在设了也不出声——mpv 不向调用方报错，只在出声那一刻记一条 error 日志，后端盯 `Player.stream.log` 里的 `Disabling filter lavfi` 发 `equalizerSupported=false`，设置卡显示「这个版本的解码库没带均衡器滤镜」。要让它真能用，得换 `media_kit_libs_*_video`（体积大一截，NFR-2 要重算），**这是个待拍板的产品决定**。
+  - 用例：`test/ui/settings_page_test.dart` 播放卡一条（开关 / 预设经假后端验打到 + config 落盘）、`app_config_test` 缺省与回读。
 - 错误：解码失败 → SnackBar「无法播放 <标题>（格式不支持），可右键转换为 MP3」→ 自动下一首。
 - 无缝播放 / 淡入淡出：P2，media_kit 的 gapless 能力需按平台验证后再承诺。
 

@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import '../fake_player.dart';
 
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
@@ -39,14 +40,20 @@ void main() {
     }
   });
 
+  /// 每次 pump 的那个假播放器：播放卡的用例要拿它的后端看「设置有没有打过去」。
+  late FakePlayer player;
+
   Future<void> pumpPage(WidgetTester tester,
       {List<Override> overrides = const []}) async {
     // 800×2400 的竖长视口：整页 ListView 全量建行、全部可见——几张卡
     // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1.0;
+    // 「播放」卡要读 playerServiceProvider（启动时按 config 打一遍无缝 /
+    // 均衡器）：用假播放器，顺带把真文件 AppConfig 挂上。
+    player = FakePlayer();
     await tester.pumpWidget(ProviderScope(
-      overrides: [appConfigProvider.overrideWithValue(config), ...overrides],
+      overrides: [...player.overridesWith(config), ...overrides],
       child: const MaterialApp(home: Scaffold(body: SettingsPage())),
     ));
     await tester.pump();
@@ -298,6 +305,49 @@ void main() {
           ?.stop();
     });
   });
+  group('播放卡（FR-5.7 无缝 / FR-5.8 均衡器）', () {
+    testWidgets('无缝开关和均衡器经 PlayerService 打到后端，并写回 config.json', (tester) async {
+      await pumpPage(tester);
+      expect(find.text('无缝播放'), findsOneWidget);
+      expect(player.backend.lastGapless, isNull); // 启动时那一下是 player_providers 的事
+
+      final card =
+          find.ancestor(of: find.text('无缝播放'), matching: find.byType(Card));
+      final switches = find.descendant(of: card, matching: find.byType(Switch));
+      expect(switches, findsNWidgets(2));
+
+      // 关无缝：后端收到 false，config 落盘。
+      await tester.tap(switches.first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(player.backend.lastGapless, isFalse);
+      expect((await AppConfig.load(dir.path)).playbackGapless, isFalse);
+
+      // 开均衡器：后端收到 7 个 0（还没拧），预设条出现。
+      await tester.tap(switches.last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(player.backend.lastEq, List.filled(7, 0.0));
+      expect(find.text('低音增强'), findsOneWidget);
+
+      // 点预设「低音增强」：增益和后端都换。
+      await tester.tap(find.text('低音增强'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(player.backend.lastEq, [6.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.eqEnabled, isTrue);
+      expect(reloaded.eqGains, [6.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
+
+      // 关均衡器：后端收到 null = 关。
+      await tester.tap(switches.last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(player.backend.lastEq, isNull);
+      expect((await AppConfig.load(dir.path)).eqEnabled, isFalse);
+    });
+  });
+
   group('外观（§8.2 theme）', () {
     testWidgets('切到浅色：config.json 落 theme=light，StateProvider 同步',
         (tester) async {

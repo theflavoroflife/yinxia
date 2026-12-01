@@ -75,6 +75,25 @@ class FakeAudioBackend implements AudioBackend {
   @override
   Future<void> setRate(double rate) async => lastRate = rate;
 
+  /// 最近一次收到的无缝播放开关 / 均衡器增益（null = 关）。
+  bool? lastGapless;
+  List<double>? lastEq;
+
+  @override
+  Future<bool> setGapless(bool enabled) async {
+    lastGapless = enabled;
+    return true;
+  }
+
+  @override
+  Future<bool> setEqualizer(List<double>? gainsDb) async {
+    lastEq = gainsDb == null ? null : List.of(gainsDb);
+    return true;
+  }
+
+  @override
+  Stream<bool> get equalizerSupported => const Stream.empty();
+
   @override
   Future<void> dispose() async => disposed = true;
 

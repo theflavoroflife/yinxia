@@ -8,7 +8,15 @@
 // （test/playback/fake_audio_backend.dart）。
 library;
 
+import 'dart:async';
+
 import 'package:media_kit/media_kit.dart';
+
+/// 均衡器的 7 段中心频率（Hz），顺序就是设置页滑块的顺序、config 里 gains 的顺序。
+const kEqBands = [60.0, 150.0, 400.0, 1000.0, 2400.0, 6000.0, 16000.0];
+
+/// 均衡器每段的增益范围（±dB）。
+const kEqGainLimit = 12.0;
 
 /// 后端约定：
 ///  · `open` 是异步的——文件拉不开、解码不了这类失败**优先走 [errors]
@@ -34,6 +42,19 @@ abstract class AudioBackend {
 
   /// 播放速度（1.0 = 原速，FR-5.3）。变速不变调；换曲后沿用。
   Future<void> setRate(double rate);
+
+  /// 无缝播放（FR-5.7）：切下一首时不留静音间隙。返回 false = 后端不支持。
+  /// 默认实现给假后端用（当成支持）。
+  Future<bool> setGapless(bool enabled) async => true;
+
+  /// 均衡器（FR-5.8）：按 [kEqBands] 顺序的增益（dB），null = 关。返回 false =
+  /// 后端拒绝了（没有这个属性）。滤镜在实际出声时才初始化，到那时才发现滤镜
+  /// 缺席的话走 [equalizerSupported] 报出来。
+  Future<bool> setEqualizer(List<double>? gainsDb) async => true;
+
+  /// 均衡器到底能不能用：发过 false 就是「这个构建的解码库没有均衡器滤镜」
+  /// （随包的 libmpv 是 audio 版、不带 libavfilter，2026-12-01 探针验过）。
+  Stream<bool> get equalizerSupported => const Stream.empty();
 
   Future<void> dispose();
 
@@ -103,7 +124,59 @@ class MediaKitAudioBackend implements AudioBackend {
       _player.setRate(rate);
 
   @override
-  Future<void> dispose() => _player.dispose();
+  Future<bool> setGapless(bool enabled) async {
+    final native = _native;
+    if (native == null) return false;
+    // mpv 缺省是 weak（同格式才无缝）；yes 强制连不同编码也接着放。
+    await native.setProperty('gapless-audio', enabled ? 'yes' : 'weak');
+    return true;
+  }
+
+  @override
+  Future<bool> setEqualizer(List<double>? gainsDb) async {
+    final native = _native;
+    if (native == null) return false;
+    _watchEqLog();
+    if (gainsDb == null) {
+      await native.setProperty('af', '');
+      return true;
+    }
+    final chain = [
+      for (var i = 0; i < kEqBands.length && i < gainsDb.length; i++)
+        'equalizer=f=${kEqBands[i].round()}:t=q:w=1:g=${gainsDb[i].toStringAsFixed(1)}',
+    ].join(',');
+    await native.setProperty('af', 'lavfi=[$chain]');
+    return true;
+  }
+
+  @override
+  Stream<bool> get equalizerSupported => _eqSupported.stream;
+
+  /// mpv 的日志（缺省只放 error 级）：滤镜图配不起来时 mpv 不报错给调用方，
+  /// 只在出声那一刻记一条「Disabling filter lavfi」——均衡器能不能用只有这里知道。
+  void _watchEqLog() {
+    _logSub ??= _player.stream.log.listen((m) {
+      if (m.text.contains('Disabling filter lavfi')) {
+        _eqSupported.add(false);
+      }
+    });
+  }
+
+  final _eqSupported = StreamController<bool>.broadcast();
+  StreamSubscription<PlayerLog>? _logSub;
+
+  /// mpv 原生实例（设属性用）。media_kit 没把它当公开 API 导出，但 setProperty
+  /// 只在它上面；拿不到就当不支持。
+  NativePlayer? get _native => _player.platform is NativePlayer
+      ? _player.platform as NativePlayer
+      : null;
+
+  @override
+  Future<void> dispose() {
+    _logSub?.cancel();
+    _eqSupported.close();
+    return _player.dispose();
+  }
 
   @override
   Stream<int> get positionMs =>
@@ -122,3 +195,6 @@ class MediaKitAudioBackend implements AudioBackend {
   @override
   Stream<String> get errors => _player.stream.error;
 }
+
+/// [kEqBands] 的段数——config 层只认这个数，不 import 列表本身。
+const kEqBandCount = 7;
