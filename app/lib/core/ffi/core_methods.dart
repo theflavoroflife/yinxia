@@ -17,6 +17,10 @@ abstract final class CoreMethods {
   static const libraryRoots = 'library.roots';
   static const libraryStats = 'library.stats';
   static const libraryTracksGet = 'library.tracks.get';
+
+  /// FR-1.9 手动编辑标签：`{ids, title?/artist?/album?/…, writeFile?}` ->
+  /// `{ok, items:[{id, fileWritten}]}`。只改给出的键；空串 / null = 清掉。
+  static const libraryTracksUpdateTags = 'library.tracks.updateTags';
   static const libraryTracksQuery = 'library.tracks.query';
   static const libraryAlbumsQuery = 'library.albums.query';
   static const libraryArtistsQuery = 'library.artists.query';
@@ -104,6 +108,7 @@ abstract final class CoreMethods {
     libraryRoots,
     libraryStats,
     libraryTracksGet,
+    libraryTracksUpdateTags,
     libraryTracksQuery,
     libraryAlbumsQuery,
     libraryArtistsQuery,

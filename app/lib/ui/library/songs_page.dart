@@ -20,6 +20,7 @@ import '../common/actions.dart';
 import '../common/search_focus.dart';
 import '../common/views.dart';
 import '../playlist/add_to_playlist_dialog.dart';
+import 'tag_edit_dialog.dart';
 import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart';
 
@@ -455,12 +456,16 @@ class _RowMenu extends ConsumerWidget {
         tooltip: '更多',
         itemBuilder: (context) => [
           const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
+          const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
           if (transcodeAvailable)
             const PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
         ],
         onSelected: (action) async {
           if (action == 'playlist') {
             await showAddToPlaylistDialog(context, ref, track.id);
+          } else if (action == 'tags') {
+            // FR-1.9：单曲编辑，文件和曲库一起改；改完核心发 library.changed 刷新。
+            await showTagEditDialog(context, ref, tracks: [track]);
           } else if (action == 'transcode') {
             // Track.path 是相对 root 的：转码要绝对路径，得对回 root 拼接。
             final roots = ref.read(libraryRootsProvider).valueOrNull ??

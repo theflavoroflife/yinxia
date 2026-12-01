@@ -15,6 +15,13 @@ namespace yinxia::core::ffi {
 // {id} -> {track}
 Json handleTracksGet(CoreContext& ctx, const Json& args);
 
+// FR-1.9 手动编辑标签：{ids:[...], title?, artist?, album?, albumArtist?, genre?,
+// trackNo?, discNo?, year?, writeFile?} -> {ok, items:[{id, fileWritten}]}。
+// 只改给出的键；字符串空串 / 数字 null = 清掉。title / trackNo / discNo 只能配
+// 单个 id（整专辑一起改的是专辑级字段）。writeFile（缺省 true）写回文件：
+// 先拷一个同扩展名的临时副本改、再替换回去；写失败整批不落库（io_error）。
+Json handleTracksUpdateTags(CoreContext& ctx, const Json& args);
+
 // {filter?:{rootId?,search?}, sort?:{field,desc}, offset?, limit?} -> {total, items:[Track]}
 Json handleTracksQuery(CoreContext& ctx, const Json& args);
 

@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 557 条（含 `server/tests` 6 条）、Dart `flutter test` 384 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 562 条（含 `server/tests` 6 条）、Dart `flutter test` 391 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -50,12 +50,19 @@
 - **iOS**：requirements.md §9.1 的签名决策（免费证书每周重签 vs 付费）要用户先拍板，开工前问。
 - **更多曲源**（Musopen / Pixabay）：没有合规的官方 API，接之前先确认接口（§13.1）。
 
-### 3. 推迟项 / P2（有空再做，不阻塞）
+### 3. PC 端 P2 清单（2026-12-01 和用户定下的顺序：标签编辑 → 浅色主题 → 无缝 + 均衡器 → 备份恢复）
+
+1. ~~**标签编辑写回文件**（FR-1.9）~~ **已做（2026-12-01）**：`library.tracks.updateTags` + `ui/library/tag_edit_dialog.dart`（歌曲行 ⋯「编辑标签…」、专辑详情页「编辑专辑信息…」）。规则见 design.md §6.2 落地注：先拷副本改再替换、写失败整批不落库、手机上只改库、只发改过的字段。
+2. **浅色主题**：`ui/theme/theme.dart` 的 token 已按双主题预留，补浅色值 + 设置页「主题」开关（config `theme`）。注意 `YxColors.textSecondary` 这类静态常量在浅色下要换成 Theme 取值的地方。
+3. **无缝播放 / 淡入淡出**（FR-5.7）：mpv `gapless-audio`（media_kit 的 `Player` 能设 mpv 属性的话）；先在真机听效果再决定要不要做淡入淡出（要自己叠两个播放器）。
+4. **均衡器**（FR-5.8）：mpv `af` 滤镜链 `lavfi=[equalizer=f=...:g=...]`，设置页一张卡 + config 持久化。
+5. **备份 / 恢复**（FR-6.5）：导出库文件（收藏 / 歌单 / 历史 / 进度）成 JSON，导入合并。
+6. 监视文件夹自动更新（v1.1）；Windows 端「耳机拔出暂停」。
+
+### 4. 工程债（不面向用户）
 
 - `CoreClient` 挪到辅助 isolate（架构级，§12.1「推迟」）。
 - 收藏 / 最近播放的 N+1 查询：核心先出批量 `tracks.get`。
-- 浅色主题（P2，色彩 token 已预留）；监视文件夹自动更新（v1.1）；FR-1.9 标签编辑写回、FR-5.7 无缝 / 淡入淡出、FR-5.8 均衡器、FR-6.5 备份恢复（均 P2）。
-- Windows 端的「耳机拔出暂停」没做（FR-5.6 主要面向移动端；mpv 在 WASAPI 上会跟随默认设备切换）。
 
 ## 容易踩的坑（索引）
 

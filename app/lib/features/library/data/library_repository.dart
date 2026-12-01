@@ -20,16 +20,19 @@ enum TrackSortField {
 }
 
 class TrackSort {
-  const TrackSort({this.field = TrackSortField.addedAt, this.descending = false});
+  const TrackSort(
+      {this.field = TrackSortField.addedAt, this.descending = false});
 
   final TrackSortField field;
   final bool descending;
 
-  Map<String, dynamic> toJson() => {'field': field.wireName, 'desc': descending};
+  Map<String, dynamic> toJson() =>
+      {'field': field.wireName, 'desc': descending};
 }
 
 class TrackFilter {
-  const TrackFilter({this.rootId, this.search, this.album, this.albumArtist, this.artist});
+  const TrackFilter(
+      {this.rootId, this.search, this.album, this.albumArtist, this.artist});
 
   /// 只看某个 root 下的曲目。
   final String? rootId;
@@ -49,7 +52,11 @@ class TrackFilter {
   final String? artist;
 
   bool get isEmpty =>
-      rootId == null && search == null && album == null && albumArtist == null && artist == null;
+      rootId == null &&
+      search == null &&
+      album == null &&
+      albumArtist == null &&
+      artist == null;
 
   Map<String, dynamic> toJson() => {
         if (rootId != null) 'rootId': rootId,
@@ -114,6 +121,33 @@ class LibraryRepository {
     return Track.fromJson(data['track'] as Map<String, dynamic>);
   }
 
+  /// FR-1.9 手动编辑标签。[fields] 只放要改的键：`title / artist / album /
+  /// albumArtist / genre`（String，空串 = 清掉）、`trackNo / discNo / year`
+  /// （int，null = 清掉）；没放的键不动。`title / trackNo / discNo` 只能配单个
+  /// id（整专辑一起改的是专辑级字段）。[writeFile] 把文件也改了——先拷副本改、
+  /// 再替换回去，写失败核心会抛 `io_error` 且**整批不落库**；手机上文件可能不可
+  /// 写，传 false 只改库。返回每首的 `fileWritten`。核心改完会发 `library.changed`，
+  /// 列表自动刷新。
+  Future<List<({String id, bool fileWritten})>> updateTags(
+    List<String> ids,
+    Map<String, Object?> fields, {
+    bool writeFile = true,
+  }) async {
+    final data = await _core.call(CoreMethods.libraryTracksUpdateTags, {
+      'ids': ids,
+      ...fields,
+      'writeFile': writeFile,
+    });
+    return [
+      for (final e in (data['items'] as List? ?? const []))
+        if (e is Map<String, dynamic>)
+          (
+            id: e['id'] as String,
+            fileWritten: e['fileWritten'] as bool? ?? false
+          ),
+    ];
+  }
+
   Future<Page<Album>> queryAlbums({
     String? search,
     int offset = 0,
@@ -142,7 +176,8 @@ class LibraryRepository {
 
   /// 某个 root 的目录树。返回的是根节点，它的 name/path 都是空串。
   Future<FolderNode> folders(String rootId) async {
-    final data = await _core.call(CoreMethods.libraryFoldersQuery, {'rootId': rootId});
+    final data =
+        await _core.call(CoreMethods.libraryFoldersQuery, {'rootId': rootId});
     return FolderNode.fromJson(data['tree'] as Map<String, dynamic>);
   }
 
@@ -184,8 +219,9 @@ class LibraryRepository {
       .map((e) => e.payload);
 
   /// 扫描结束事件，每次扫描必发且只发一条。
-  Stream<Map<String, dynamic>> get scanDone =>
-      _core.events.where((e) => e.type == CoreEvents.scanDone).map((e) => e.payload);
+  Stream<Map<String, dynamic>> get scanDone => _core.events
+      .where((e) => e.type == CoreEvents.scanDone)
+      .map((e) => e.payload);
 
   /// 曲库内容变了，列表该刷新了。
   Stream<String> get libraryChanged => _core.events

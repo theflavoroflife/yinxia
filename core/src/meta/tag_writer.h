@@ -23,6 +23,8 @@ namespace yinxia::meta {
 ///   - 为空（nullopt）= 这一项不动；
 ///   - 有值且非空串 = 写成这个值；
 ///   - 有值但是空串 = 把文件里这一项**删掉**（曲源明确说"没有专辑"时用）。
+///   数字项（音轨 / 碟号 / 年份）的「删掉」是 0——optional<int64> 表达不出第四种
+///   状态，而 0 本来就不是合法的音轨号（FR-1.9 手动编辑用到）。
 struct TagEdit {
   std::optional<std::string> title;
   std::optional<std::string> artist;

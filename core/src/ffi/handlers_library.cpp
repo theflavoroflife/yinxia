@@ -6,13 +6,16 @@
 #include <vector>
 
 #include "cover/cover_cache.h"
+#include "ffi/event_bus.h"
 #include "db/repo_library.h"
 #include "db/repo_roots.h"
 #include "db/repo_tracks.h"
 #include "handlers_common.h"
 #include "meta/lyrics.h"
+#include "meta/tag_writer.h"
 #include "scan/scanner.h"
 #include "scan/walker.h"
+#include "util/paths.h"
 
 namespace yinxia::core::ffi {
 namespace {
@@ -385,4 +388,129 @@ Json handleLyricsGet(CoreContext& ctx, const Json& args) {
   return result;
 }
 
+
+
+
+// 把 handlers 共用的「可选键」读成三态：键不存在 = nullopt（不动）；null / 空串 =
+// 空串（清掉）；其余 = 原值。
+namespace {
+
+std::optional<std::string> tagString(const Json& args, const char* key) {
+  if (!args.contains(key) || args.at(key).is_null()) {
+    if (args.contains(key) && args.at(key).is_null()) return std::string();
+    return std::nullopt;
+  }
+  const auto& v = args.at(key);
+  if (!v.is_string()) throw std::runtime_error(std::string("invalid_arg: ") + key + " must be a string");
+  return v.get<std::string>();
+}
+
+// 键不存在 = nullopt（不动）；null = 0（清掉，见 meta::TagEdit 的注释）。
+std::optional<int64_t> tagNumber(const Json& args, const char* key) {
+  if (!args.contains(key)) return std::nullopt;
+  if (args.at(key).is_null()) return 0;
+  if (!args.at(key).is_number_integer()) {
+    throw std::runtime_error(std::string("invalid_arg: ") + key + " must be an integer");
+  }
+  return args.at(key).get<int64_t>();
+}
+
+} // namespace
+
+Json handleTracksUpdateTags(CoreContext& ctx, const Json& args) {
+  auto ids = requireStringArray(args, "ids");
+  meta::TagEdit edit;
+  edit.title = tagString(args, "title");
+  edit.artist = tagString(args, "artist");
+  edit.album = tagString(args, "album");
+  edit.albumArtist = tagString(args, "albumArtist");
+  edit.genre = tagString(args, "genre");
+  edit.trackNo = tagNumber(args, "trackNo");
+  edit.discNo = tagNumber(args, "discNo");
+  edit.year = tagNumber(args, "year");
+  edit.overwriteExisting = true; // 用户说了算，不是「只补缺的」
+  const bool writeFile = boolOr(args, "writeFile", true);
+
+  if (ids.size() != 1 && (edit.title || edit.trackNo || edit.discNo)) {
+    throw std::runtime_error("invalid_arg: title/trackNo/discNo need exactly one id");
+  }
+  if (!edit.title && !edit.artist && !edit.album && !edit.albumArtist && !edit.genre &&
+      !edit.trackNo && !edit.discNo && !edit.year) {
+    throw std::runtime_error("invalid_arg: no fields to update");
+  }
+
+  auto& db = ctx.db();
+  const int64_t now = CoreContext::nowMs();
+  Json items = Json::array();
+  auto txn = db.begin();
+  for (const auto& id : ids) {
+    auto track = db::getById(db, id);
+    if (!track || track->deletedAt) throw std::runtime_error("not_found: track " + id);
+
+    bool fileWritten = false;
+    std::optional<int64_t> newSize;
+    std::optional<int64_t> newMtime;
+    if (writeFile) {
+      auto root = db::getRootById(db, track->rootId);
+      if (!root) throw std::runtime_error("not_found: root " + track->rootId);
+      namespace fs = std::filesystem;
+      // scan::resolvePath 已经带了长路径前缀和平台分隔符；TagLib 的文件层认 \?\。
+      const fs::path file = scan::resolvePath(fs::path(root->path), track->path);
+      if (meta::tagWritingAvailable()) {
+        // 先拷一个同扩展名的副本再改（TagLib 按扩展名挑解析器），改成了再
+        // 替换回去：TagLib 原地重写失败会留下半个文件，用户的曲库不能赌。
+        // 拼临时名用 operator+= 而不是 stem().string()：Windows 上 string() 走 ANSI
+        // 代码页，文件名里有代码页之外的字符会直接抛。
+        fs::path tmp = file.parent_path() / file.stem();
+        tmp += ".yinxia-tmp";
+        tmp += file.extension();
+        std::error_code ec;
+        fs::copy_file(util::win32Extended(file), util::win32Extended(tmp),
+                      fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+          throw std::runtime_error("io_error: cannot copy " + track->path + ": " + ec.message());
+        }
+        // copy_file 连只读属性一起抄：副本要能写、失败时要能删，先把写权限补回来。
+        fs::permissions(util::win32Extended(tmp), fs::perms::owner_write, fs::perm_options::add, ec);
+        auto written = meta::writeTags(tmp, edit);
+        if (written.outcome == meta::WriteOutcome::Failed) {
+          fs::remove(util::win32Extended(tmp), ec);
+          throw std::runtime_error("io_error: " + written.errorMessage);
+        }
+        if (written.outcome == meta::WriteOutcome::Written) {
+          fs::rename(util::win32Extended(tmp), util::win32Extended(file), ec);
+          if (ec) {
+            fs::remove(util::win32Extended(tmp), ec);
+            throw std::runtime_error("io_error: cannot replace " + track->path + ": " + ec.message());
+          }
+          fileWritten = true;
+          newSize = static_cast<int64_t>(fs::file_size(util::win32Extended(file), ec));
+          if (ec) newSize.reset();
+          std::error_code mtimeEc;
+          const auto mtime = fs::last_write_time(util::win32Extended(file), mtimeEc);
+          if (!mtimeEc) newMtime = scan::toUnixSeconds(mtime);
+        } else {
+          fs::remove(util::win32Extended(tmp), ec); // Unchanged / Unsupported：文件没动
+        }
+      }
+      // 这个构建没带 TagLib：只改库，fileWritten=false 如实报。
+    }
+
+    db::TagFields fields;
+    fields.title = edit.title;
+    fields.artist = edit.artist;
+    fields.album = edit.album;
+    fields.albumArtist = edit.albumArtist;
+    fields.genre = edit.genre;
+    fields.trackNo = edit.trackNo;
+    fields.discNo = edit.discNo;
+    fields.year = edit.year;
+    db::updateTags(db, id, fields, newSize, newMtime, now, ctx.deviceId());
+    items.push_back(Json{{"id", id}, {"fileWritten", fileWritten}});
+  }
+  txn.commit();
+  // 列表 / 详情页靠这个刷新；和扫描、下载入库同一个事件。
+  ctx.events().emit("library.changed", "", Json{{"scope", "tracks"}});
+  return Json{{"ok", true}, {"items", std::move(items)}};
+}
 } // namespace yinxia::core::ffi

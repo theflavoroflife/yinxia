@@ -201,6 +201,7 @@ void yx_string_free(char* s);
 | `library.stats` | — | `{tracks,albums,artists,durationMs,sizeBytes}` | M2 |
 | `library.tracks.query` | `{filter?,sort?,offset,limit}` | `{total,items:[Track]}` | M2 |
 | `library.tracks.get` | `{id}` | `{track}` | M2 |
+| `library.tracks.updateTags` | `{ids, title?/artist?/album?/albumArtist?/genre?/trackNo?/discNo?/year?, writeFile?}` | `{ok, items:[{id, fileWritten}]}` | FR-1.9（§6.2 落地注） |
 | `library.albums.query` | `{filter?,offset,limit}` | `{total,items:[Album]}` | M2 |
 | `library.artists.query` | `{filter?,offset,limit}` | `{total,items:[Artist]}` | M2 |
 | `library.folders.query` | `{rootId}` | `{tree}` | M2 |
@@ -549,7 +550,8 @@ commit（单写线程）
 - **封面优先级**：内嵌（front cover）→ 同目录 `cover.*` / `folder.*` / `album.*` → 同专辑其他曲目 → 占位图。前两级在扫描时决议并写进 `tracks.cover_id`（§14.5），第三级在 `cover.get` 读的时候兜（`db::findAlbumCoverId`）——放在读这一侧是因为"同专辑谁有封面"会随后续扫描变化，扫描时回填的话先扫到的那几首会永远停在"没有封面"。第四级（占位图）是 UI 的事。
 - 封面缓存：`covers/orig/<sha1前2>/<sha1>.jpg|png` + 缩略图 `covers/160/…`、`covers/320/…`；同一封面跨曲目按 `cover_id` 去重。
 - 封面读取上限：超过 4000×4000 的图解码时缩到 1600 长边再存，避免内存暴涨。
-- 显式不做：写回标签（P2）、在线补全元数据（非目标）。
+- ~~显式不做：写回标签（P2）~~、在线补全元数据（非目标）。**写回标签已落地（FR-1.9，2026-12-01，P2 提前做）**：FFI `library.tracks.updateTags {ids, title?/artist?/album?/albumArtist?/genre?/trackNo?/discNo?/year?, writeFile?}` → `{ok, items:[{id, fileWritten}]}`。只改给出的键；字符串空串 / 数字 `null` = 清掉（`meta::TagEdit` 的数字「删掉」是 0）；`title / trackNo / discNo` 只能配单个 id。`writeFile`（缺省 true）时：`scan::resolvePath` 拼绝对路径 → **先拷一个同扩展名的临时副本**（`xxx.yinxia-tmp.flac`，TagLib 按扩展名挑解析器；副本的只读属性要补回写权限）→ `meta::writeTags(overwriteExisting=true)` 改副本 → `Written` 才 `rename` 替换回去（TagLib 原地重写失败会留半个文件，用户的曲库不能赌）→ 把新 size / mtime 一并写进库（不然下次扫描白解析一遍）；`Failed` → `io_error`，**整批不落库**（事务回滚）；`Unchanged` / `Unsupported`（没 TagLib 的构建）文件不动、只改库、`fileWritten=false`。库那一侧 `db::updateTags` 只动给出的列 + rev+1 + change_log 快照（带改后的标签列），最后发 `library.changed`。
+  - Dart：`LibraryRepository.updateTags(ids, fields, writeFile)`；对话框 `ui/library/tag_edit_dialog.dart`（歌曲行 ⋯「编辑标签…」单曲全字段；专辑详情页 AppBar「编辑专辑信息…」多首只有专辑级字段）。**只发和初始值不同的字段**——整专辑一起改时各首原本不同的艺术家 / 年份不会被动。手机上 `writeFile=false`（SAF 目录多半不可写，FR-1.9 的「移动端可能只写库」）。用例：`core/tests/test_ffi_tags.cpp`（5 条，含 Windows 只读文件整批回滚）、`test/features/tag_edit_repository_test.dart`（3 条）、`test/ui/tag_edit_dialog_test.dart`（4 条）。
 - **歌词**（M7，§13.1：只做本地，不做在线抓取）：同目录同名 `.lrc`（`a.flac` → `a.lrc`；大小写敏感的文件系统上再试 `.LRC`）优先，其次内嵌（TagLib PropertyMap 的 `LYRICS` / `UNSYNCEDLYRICS` / `LYRICS:<描述>`，即 ID3v2 USLT、Vorbis LYRICS、MP4 ©lyr、APE）。找到了却一行都解不出（空文件、只有标签）当作没有、看下一级。
   - `.lrc` 编码：BOM（UTF-8 / UTF-16LE / UTF-16BE）优先；无 BOM 时合法 UTF-8 原样用，否则按 GBK 宽松解（坏字节换 U+FFFD 继续，GB18030 四字节序列整体换一个 U+FFFD）——`meta::decodeTextBytes`。不认 Big5 / Shift-JIS。内嵌歌词走标签那套 `fixMojibake`。超过 1 MiB 的 `.lrc` 不读。
   - 解析（`meta::parseLrc`，核心做、Dart 只收行表）：行首一个或多个 `[mm:ss]` / `[mm:ss.x~xxx]` / `[mm:ss:xx]`（分钟最多 3 位），多个时间戳展开成多行；`[offset:±ms]` 整体平移（正数提前，LRC 惯例，结果不小于 0）；其余 `[字母:…]` ID 标签丢掉；时间戳之后的方括号是正文（`[00:10.00][合唱]…`）；增强型逐字时间 `<mm:ss.xx>` 去掉。至少一行带时间戳就是同步歌词——按时间**稳定**排序（同一时刻的原文 + 译文保持文件先后），无时间戳的行丢掉；空正文保留（间奏）。一行时间戳都没有时整段当纯文本，去掉首尾空行。

@@ -216,6 +216,72 @@ std::string upsertFromScan(Database& db,
   return id;
 }
 
+int64_t updateTags(Database& db,
+                   std::string_view id,
+                   const TagFields& fields,
+                   std::optional<int64_t> newSize,
+                   std::optional<int64_t> newMtime,
+                   int64_t now,
+                   std::string_view deviceId) {
+  auto existing = getById(db, id);
+  if (!existing) {
+    throw std::runtime_error("repo_tracks: track not found: " + std::string(id));
+  }
+  // 先算合并后的值再写：快照和行要是同一份。
+  TrackRecord next = *existing;
+  auto pickStr = [](std::string& into, const std::optional<std::string>& v) {
+    if (v) into = *v;
+  };
+  pickStr(next.title, fields.title);
+  pickStr(next.artist, fields.artist);
+  pickStr(next.album, fields.album);
+  pickStr(next.albumArtist, fields.albumArtist);
+  if (fields.genre) {
+    // 风格列是可空的：空串 = 清掉 = NULL，和扫描器读到「没有风格」时一致。
+    next.genre = fields.genre->empty() ? std::nullopt : fields.genre;
+  }
+  auto pickInt = [](std::optional<int64_t>& into, const std::optional<int64_t>& v) {
+    if (!v) return;
+    into = (*v <= 0) ? std::nullopt : v;
+  };
+  pickInt(next.trackNo, fields.trackNo);
+  pickInt(next.discNo, fields.discNo);
+  pickInt(next.year, fields.year);
+  if (newSize) next.size = *newSize;
+  if (newMtime) next.mtime = *newMtime;
+  int64_t newRev = existing->rev + 1;
+
+  auto upd = db.prepare(
+      "UPDATE tracks SET title=?, artist=?, album=?, album_artist=?, genre=?, track_no=?, disc_no=?, "
+      "year=?, size=?, mtime=?, rev=?, updated_at=?, device_id=? WHERE id=?");
+  upd.bindText(1, next.title);
+  upd.bindText(2, next.artist);
+  upd.bindText(3, next.album);
+  upd.bindText(4, next.albumArtist);
+  bindOpt(upd, 5, next.genre);
+  bindOpt(upd, 6, next.trackNo);
+  bindOpt(upd, 7, next.discNo);
+  bindOpt(upd, 8, next.year);
+  upd.bindInt64(9, next.size);
+  upd.bindInt64(10, next.mtime);
+  upd.bindInt64(11, newRev);
+  upd.bindInt64(12, now);
+  upd.bindText(13, deviceId);
+  upd.bindText(14, id);
+  upd.step();
+
+  auto optJson = [](const auto& o) -> Json { return o ? Json(*o) : Json(nullptr); };
+  Json snapshot = {
+      {"id", next.id}, {"rootId", next.rootId}, {"path", next.path},
+      {"title", next.title}, {"artist", next.artist}, {"album", next.album},
+      {"albumArtist", next.albumArtist}, {"genre", optJson(next.genre)},
+      {"trackNo", optJson(next.trackNo)}, {"discNo", optJson(next.discNo)},
+      {"year", optJson(next.year)},
+  };
+  append(db, "tracks", next.id, ChangeOp::kUpsert, newRev, now, deviceId, snapshot);
+  return newRev;
+}
+
 std::vector<std::string> softDeleteBySource(Database& db,
                                              std::string_view sourceId,
                                              std::string_view remoteId,

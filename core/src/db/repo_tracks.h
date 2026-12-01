@@ -99,6 +99,33 @@ std::vector<std::string> softDeleteMissing(Database& db,
 // 隐藏起来，交给调用方按业务场景自己判断）。查不到返回 std::nullopt。
 std::optional<TrackRecord> getById(Database& db, std::string_view id);
 
+// FR-1.9 手动编辑标签要改的那几列。三态和 meta::TagEdit 一致：nullopt = 不动，
+// 有值 = 改成它；字符串空串 / 数字 0 = 清掉（库里落 NULL / 空串）。
+// 不直接用 meta::TagEdit 是为了不让 db/ 依赖 meta/。
+struct TagFields {
+  std::optional<std::string> title;
+  std::optional<std::string> artist;
+  std::optional<std::string> album;
+  std::optional<std::string> albumArtist;
+  std::optional<std::string> genre;
+  std::optional<int64_t> trackNo;
+  std::optional<int64_t> discNo;
+  std::optional<int64_t> year;
+};
+
+// 把 [fields] 合进 tracks 行：只动给出的列，rev+1、刷新 updated_at / device_id，
+// 追加一条 change_log upsert（快照带改后的标签列）。[newSize] / [newMtime]
+// 是文件被改写后的大小 / mtime（unix 秒），文件没动就传 nullopt——不然下次
+// 扫描会把这首当成「文件变了」再解析一遍，结果一样但白读一次文件。
+// 返回写入后的 rev。曲目不存在抛 std::runtime_error。调用方开事务。
+int64_t updateTags(Database& db,
+                   std::string_view id,
+                   const TagFields& fields,
+                   std::optional<int64_t> newSize,
+                   std::optional<int64_t> newMtime,
+                   int64_t now,
+                   std::string_view deviceId);
+
 // 按 (source_id, remote_id) 软删**仍然存活**的行，并各自追加一条 change_log
 // delete 行（同 softDeleteMissing 的约定）。这是「下载即入库」的逆操作：
 // 只有从曲源下载落盘的行才带这两个字段（importToLibrary 填的，见 §6.5），

@@ -82,6 +82,11 @@ WriteResult writeTags(const std::filesystem::path& file, const TagEdit& edit) {
 
   auto setNumber = [&](const char* key, const std::optional<int64_t>& value) {
     if (!value) return;
+    // 0 = 清掉（手动编辑把音轨号删掉，TagEdit 的注释）。
+    if (*value <= 0) {
+      setText(key, std::string());
+      return;
+    }
     setText(key, std::to_string(*value));
   };
 

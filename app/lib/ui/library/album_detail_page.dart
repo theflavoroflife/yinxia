@@ -15,6 +15,7 @@ import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart';
+import 'tag_edit_dialog.dart';
 
 class AlbumDetailPage extends ConsumerWidget {
   const AlbumDetailPage({super.key, required this.album});
@@ -43,6 +44,18 @@ class AlbumDetailPage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(album.album.isEmpty ? '未知专辑' : album.album),
         actions: [
+          // FR-1.9：整张专辑的专辑级字段一起改（各首原本不同的值会保留）。
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: '编辑专辑信息…',
+            onPressed: () async {
+              final items = tracks.valueOrNull?.items ?? const <Track>[];
+              if (items.isEmpty) return;
+              await showTagEditDialog(context, ref,
+                  tracks: items,
+                  title: album.album.isEmpty ? '未知专辑' : album.album);
+            },
+          ),
           if (transcodeAvailable)
             IconButton(
               icon: const Icon(Icons.output),
