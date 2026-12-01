@@ -32,7 +32,8 @@ enum DownloadState {
 
   /// 不会自己再动了。UI 靠它决定要不要继续订阅进度。
   /// 注意 `paused` 也算：它要等用户点"继续"才会重新跑起来。
-  bool get isTerminal => this != DownloadState.queued && this != DownloadState.running;
+  bool get isTerminal =>
+      this != DownloadState.queued && this != DownloadState.running;
 
   /// 能点"继续"的状态。`done` 不行——要重下得走 [DownloadRepository.enqueue]，
   /// 那会复用同一行并清空进度。
@@ -64,6 +65,7 @@ class DownloadTask {
     required this.filePath,
     required this.createdAt,
     required this.updatedAt,
+    this.kind = 'source',
   });
 
   factory DownloadTask.fromJson(Map<String, dynamic> json) => DownloadTask(
@@ -86,9 +88,14 @@ class DownloadTask {
         filePath: asStringOrNull(json['filePath']),
         createdAt: asInt(json['createdAt']),
         updatedAt: asInt(json['updatedAt']),
+        kind:
+            asString(json['kind']).isEmpty ? 'source' : asString(json['kind']),
       );
 
   final String id;
+
+  /// `'source'`（在线曲源）| `'l2'`（从同步服务器拉的文件，L2Sync）。
+  final String kind;
 
   /// 曲源 id（§6.4 的插件标识），和 [remoteId] 一起唯一确定一首歌。
   final String sourceId;
@@ -153,7 +160,8 @@ class AlbumRemovalResult {
     required this.bytesFreed,
   });
 
-  factory AlbumRemovalResult.fromJson(Map<String, dynamic> json) => AlbumRemovalResult(
+  factory AlbumRemovalResult.fromJson(Map<String, dynamic> json) =>
+      AlbumRemovalResult(
         removed: asInt(json['removed']),
         filesDeleted: asInt(json['filesDeleted']),
         bytesFreed: asInt(json['bytesFreed']),
@@ -185,6 +193,8 @@ class DownloadRequest {
     this.license,
     this.pageUrl,
     this.coverUrl,
+    this.kind,
+    this.headers,
   });
 
   final String sourceId;
@@ -208,6 +218,13 @@ class DownloadRequest {
   final String? pageUrl;
   final String? coverUrl;
 
+  /// `'source'`（缺省：在线曲源）| `'l2'`（从同步服务器拉的文件，
+  /// `features/sync/l2_sync.dart`）。`l2` 必须带 [headers]。
+  final String? kind;
+
+  /// 随每次 HTTP 请求带的额外头（L2 的 `Authorization`）。
+  final Map<String, String>? headers;
+
   Map<String, dynamic> toJson() => {
         'sourceId': sourceId,
         'remoteId': remoteId,
@@ -221,6 +238,8 @@ class DownloadRequest {
         if (license != null) 'license': license,
         if (pageUrl != null) 'pageUrl': pageUrl,
         if (coverUrl != null) 'coverUrl': coverUrl,
+        if (kind != null) 'kind': kind,
+        if (headers != null) 'headers': headers,
       };
 }
 
@@ -237,7 +256,8 @@ class DownloadSettings {
     this.httpAvailable = true,
   });
 
-  factory DownloadSettings.fromJson(Map<String, dynamic> json) => DownloadSettings(
+  factory DownloadSettings.fromJson(Map<String, dynamic> json) =>
+      DownloadSettings(
         dir: asString(json['dir']),
         concurrency: asInt(json['concurrency']),
         maxBytesPerSecond: asInt(json['maxBytesPerSecond']),
@@ -279,7 +299,8 @@ class DownloadProgress {
     required this.bps,
   });
 
-  factory DownloadProgress.fromJson(Map<String, dynamic> json) => DownloadProgress(
+  factory DownloadProgress.fromJson(Map<String, dynamic> json) =>
+      DownloadProgress(
         id: asString(json['id']),
         bytes: asInt(json['bytes']),
         // 事件里拿不到总大小时核心发的是 -1（不是 null），统一成 null。

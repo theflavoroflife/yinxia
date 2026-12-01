@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "download/http_client.h"
 
@@ -38,6 +40,9 @@ struct TaskSpec {
   int64_t maxBytesPerSecond = 0;
 
   std::string userAgent;
+
+  /// 随请求额外带的头（HttpRequest::extraHeaders）。
+  std::vector<std::pair<std::string, std::string>> extraHeaders;
 };
 
 /// 回调全部在执行这个任务的那条下载线程上跑。

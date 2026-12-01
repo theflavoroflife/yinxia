@@ -12,6 +12,11 @@
 
 #include "httplib.h"
 #include "http_server.h"
+#include "../../core/tests/audio_fixture.h"
+#include "yx/context.h"
+#include "db/repo_roots.h"
+#include "ffi/dispatch.h"
+#include "ffi/dispatch.h"
 #include "pairing_store.h"
 #include "tls.h"
 #include "util/json.h"
@@ -361,3 +366,81 @@ TEST_CASE("yinxiad: built without TLS, --tls is refused", "[server][tls]") {
   CHECK_FALSE(yinxia::server::certificateFingerprint("cert.pem").has_value());
 }
 #endif
+
+TEST_CASE("yinxiad: /tracks/:id/stream serves the original file with auth and Range", "[server][l2]") {
+  namespace fs = std::filesystem;
+  TempDir dataDir;
+  TempDir music;
+  // 一段真的 WAV（扫描器要认得出它是音频）。
+  yxtest::writeWav(music.path / "01.wav");
+  yinxia::core::CoreContext ctx;
+  ctx.paths.dataDir = dataDir.path.string();
+  ctx.paths.dbPath = (dataDir.path / "yinxia.db").string();
+  ctx.openDatabase();
+  yinxia::core::ffi::dispatch(ctx, "library.addRoot", Json{{"path", music.path.string()}});
+  // 扫描是异步的：等库里出现那一首。
+  yinxia::core::ffi::dispatch(ctx, "library.scan.start", Json::object());
+  Json trackId;
+  for (int i = 0; i < 100; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    Json items;
+    items = yinxia::core::ffi::dispatch(ctx, "library.tracks.query", Json{{"limit", 10}})["items"];
+    if (!items.empty()) {
+      trackId = items[0]["id"];
+      break;
+    }
+  }
+  REQUIRE_FALSE(trackId.is_null());
+
+  yinxia::server::PairingStore store((dataDir.path / "paired-devices.json").string());
+  yinxia::server::ServerOptions opts;
+  httplib::Server svr;
+  yinxia::server::registerRoutes(svr, ctx, store, opts);
+  int port = svr.bind_to_any_port("127.0.0.1");
+  REQUIRE(port > 0);
+  struct Guard {
+    httplib::Server& svr;
+    std::thread thread;
+    Guard(httplib::Server& s) : svr(s), thread([this] { svr.listen_after_bind(); }) {}
+    ~Guard() {
+      svr.stop();
+      thread.join();
+    }
+  } guard(svr);
+  std::string token;
+  {
+    auto start = httplib::Client("127.0.0.1", port)
+                     .Post("/api/v1/pair/start");
+    REQUIRE(start);
+    std::string code = Json::parse(start->body).at("code");
+    auto paired = httplib::Client("127.0.0.1", port)
+                      .Post("/api/v1/pair/confirm",
+                            Json{{"code", code}, {"deviceName", "pc"}}.dump(), kJson);
+    REQUIRE(paired);
+    token = Json::parse(paired->body).at("token");
+  }
+  httplib::Client cli("127.0.0.1", port);
+  const std::string path = "/api/v1/tracks/" + trackId.get<std::string>() + "/stream";
+  // 曲库列表能认出扩展名（L2 入队要用）。
+  auto list = cli.Get("/api/v1/tracks?limit=5", bearer(token));
+  REQUIRE(list);
+  REQUIRE(list->status == 200);
+  auto items = Json::parse(list->body)["items"];
+  REQUIRE(items.size() == 1);
+  CHECK(items[0]["format"] == "wav");
+  // 没 token 401。
+  auto anon = cli.Get(path);
+  REQUIRE(anon);
+  CHECK(anon->status == 401);
+  // Range 续传：206，字节数对。
+  auto ranged = cli.Get(path, {{"Authorization", "Bearer " + token}, {"Range", "bytes=10-19"}});
+  REQUIRE(ranged);
+  CHECK(ranged->status == 206);
+  CHECK(ranged->body.size() == 10);
+  // 整个文件和盘上一致。
+  auto full = cli.Get(path, bearer(token));
+  REQUIRE(full);
+  CHECK(full->status == 200);
+  const auto onDisk = yxtest::readAll(music.path / "01.wav");
+  CHECK(full->body == onDisk);
+}

@@ -35,7 +35,7 @@ TEST_CASE("migrations: fresh database reaches latest version with expected table
 
   migrate(db);
 
-  CHECK(currentSchemaVersion(db) == 3);
+  CHECK(currentSchemaVersion(db) == 4);
   CHECK(tableExists(db, "meta"));
   CHECK(tableExists(db, "roots"));
   CHECK(tableExists(db, "tracks"));
@@ -70,7 +70,7 @@ TEST_CASE("migrations: smaller targetVersion than current is a no-op, not a down
   migrate(db); // -> 最新版本
 
   REQUIRE_NOTHROW(migrate(db, 0));
-  CHECK(currentSchemaVersion(db) == 3); // 没有被降级
+  CHECK(currentSchemaVersion(db) == 4); // 没有被降级
   CHECK(tableExists(db, "tracks"));     // 表还在
 }
 

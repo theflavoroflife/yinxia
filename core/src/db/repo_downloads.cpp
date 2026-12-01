@@ -9,7 +9,7 @@ namespace {
 
 constexpr const char* kDownloadColumns =
     "id, source_id, remote_id, title, artist, album, url, format, quality, bytes_total, bytes_done, "
-    "state, error_code, license, page_url, cover_url, file_path, created_at, updated_at";
+    "state, error_code, license, page_url, cover_url, file_path, created_at, updated_at, kind, headers";
 
 std::optional<std::string> optText(const Statement& stmt, int idx) {
   if (stmt.columnIsNull(idx)) return std::nullopt;
@@ -41,6 +41,8 @@ DownloadRecord rowToDownload(const Statement& stmt) {
   r.filePath = optText(stmt, 16);
   r.createdAt = stmt.columnInt64(17);
   r.updatedAt = stmt.columnInt64(18);
+  r.kind = stmt.columnIsNull(19) ? std::string(kDownloadKindSource) : stmt.columnText(19);
+  r.headers = optText(stmt, 20);
   return r;
 }
 
@@ -97,7 +99,7 @@ std::string enqueue(Database& db, const DownloadRequest& req, int64_t now) {
     auto upd = db.prepare(
         "UPDATE downloads SET title=?, artist=?, album=?, url=?, format=?, quality=?, bytes_total=?, "
         "bytes_done=0, state='queued', error_code=NULL, license=?, page_url=?, cover_url=?, "
-        "updated_at=? WHERE id=?");
+        "kind=?, headers=?, updated_at=? WHERE id=?");
     upd.bindText(1, req.title);
     upd.bindText(2, req.artist);
     upd.bindText(3, req.album);
@@ -108,8 +110,10 @@ std::string enqueue(Database& db, const DownloadRequest& req, int64_t now) {
     bindOpt(upd, 8, req.license);
     bindOpt(upd, 9, req.pageUrl);
     bindOpt(upd, 10, req.coverUrl);
-    upd.bindInt64(11, now);
-    upd.bindText(12, existingId);
+    upd.bindText(11, req.kind);
+    bindOpt(upd, 12, req.headers);
+    upd.bindInt64(13, now);
+    upd.bindText(14, existingId);
     upd.step();
     return existingId;
   }
@@ -118,8 +122,8 @@ std::string enqueue(Database& db, const DownloadRequest& req, int64_t now) {
   auto ins = db.prepare(
       "INSERT INTO downloads (id, source_id, remote_id, title, artist, album, url, format, quality, "
       "bytes_total, bytes_done, state, error_code, license, page_url, cover_url, file_path, "
-      "created_at, updated_at) "
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'queued', NULL, ?, ?, ?, NULL, ?, ?)");
+      "created_at, updated_at, kind, headers) "
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'queued', NULL, ?, ?, ?, NULL, ?, ?, ?, ?)");
   ins.bindText(1, id);
   ins.bindText(2, req.sourceId);
   ins.bindText(3, req.remoteId);
@@ -135,6 +139,8 @@ std::string enqueue(Database& db, const DownloadRequest& req, int64_t now) {
   bindOpt(ins, 13, req.coverUrl);
   ins.bindInt64(14, now);
   ins.bindInt64(15, now);
+  ins.bindText(16, req.kind);
+  bindOpt(ins, 17, req.headers);
   ins.step();
   return id;
 }

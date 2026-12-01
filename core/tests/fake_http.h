@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "download/http_client.h"
@@ -79,6 +80,7 @@ class FakeHttp final : public yinxia::download::HttpClient {
       ++requests_;
       rangeStarts_.push_back(request.rangeFrom);
       urls_.push_back(request.url);
+      lastHeaders_ = request.extraHeaders;
       auto it = routes_.find(request.url);
       if (it == routes_.end()) {
         route.status = 404;
@@ -156,12 +158,19 @@ class FakeHttp final : public yinxia::download::HttpClient {
     return urls_;
   }
 
+  /// 最近一次请求带的额外头（L2 的 Authorization，HttpRequest::extraHeaders）。
+  std::vector<std::pair<std::string, std::string>> lastHeaders() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return lastHeaders_;
+  }
+
  private:
   mutable std::mutex mutex_;
   std::map<std::string, Route> routes_;
   int requests_ = 0;
   std::vector<int64_t> rangeStarts_;
   std::vector<std::string> urls_;
+  std::vector<std::pair<std::string, std::string>> lastHeaders_;
 };
 
 } // namespace yxtest

@@ -491,6 +491,10 @@ CREATE TABLE sync_pending (      -- 迁移 002（2026-12-01，§6.7 落地注）
   PRIMARY KEY (entity, entity_id)
 );
 
+-- 迁移 004（2026-12-01）：L2 文件同步复用下载队列（§6.7 L2 落地注）。
+--   ALTER TABLE downloads ADD COLUMN kind TEXT NOT NULL DEFAULT 'source';  -- 'source' | 'l2'
+--   ALTER TABLE downloads ADD COLUMN headers TEXT;                          -- JSON 对象，L2 的 Authorization
+
 -- 迁移 003（2026-12-01）：给同步落地前写的 change_log 行补快照（见 §6.7 落地注「升级」）
 --   UPDATE change_log SET payload = json_object(...) FROM <当前还在的行> WHERE payload IS NULL
 ```
@@ -2325,7 +2329,12 @@ void registerRoutes(httplib::Server& svr, CoreContext& ctx, TokenStore& tokens) 
 > - **游标**：拉到空页（都是自己推的 / 不同步的实体）时游标直接跳到服务器的 `latestSeq`，不然每次同步都从老地方重扫。
 > - **Android**：清单加了 `usesCleartextTraffic="true"`——服务器不带 `--tls` 时是明文 HTTP（家局域网里允许的降级）；只配 HTTPS 的话可以去掉。
 > - **TLS + 指纹固定**：见 §17.5（服务端 `--tls`、客户端 TOFU 固定 `sync.fingerprint`），2026-12-01 第二块。
-
+> - **L2 文件同步落地注（2026-12-01，requirements §8.4）**
+>   - **选择性同步 = 歌单级「随身携带」**：歌单详情页 AppBar 的下载图标（配对了同步服务器才出；`_CarryButton` 自己持状态，因为 AppConfig 是可变对象）。标记存 config `sync.carryPlaylists`。`features/sync/l2_sync.dart` 的 `L2Sync.plan()`：收集这些歌单的条目 → 每条一个 hint（本机有的从 Track 取，占位项从 `trackRef` 拆回：`cid:` / `src:` / `fp:` 三种格式）→ 按身份去重 → `GET /api/v1/tracks` 分页拉全服务器曲库 → `matchHint` 三级匹配（content_id → source+remote → 指纹 ±2s，和核心 `resolveTrack` 同一套）→ 本机已有的算已有、队列里已有的（`kind=l2` 且 `remoteId` 相同）跳过、匹配不上的记「服务器上没有」、其余 `download.enqueue`。每轮 L1 同步成功后跟着跑（`SyncEngine.afterSync`，`providers.dart` 接的），标记切换时也立刻跑一次并 SnackBar 报账。`download.wifiOnly` 开着 + 计费网络 → 这一轮不入队。
+>   - **传输 = 复用下载队列**：`download.enqueue {kind: "l2", headers: {Authorization}}`。迁移 004 给 `downloads` 加 `kind`（`source` | `l2`）和 `headers`（JSON 对象）两列；`HttpRequest::extraHeaders` → curl `HTTPHEADER`（假 HTTP 也记）。`l2` 的行落盘后**不写标签、不嵌封面、不写许可 sidecar**（文件本来就是我们自己的库的），入库 `source_id='yinxia-l2'` + 服务器曲目 id；入库后核心顺手 `sync::retryPending`——手机上「歌单先同步过来、文件后到」正是 L2 的常规顺序。地址是 `GET /api/v1/tracks/<服务器曲目 id>/stream`（Bearer，Range 续传由下载器自己的 `.part` 机制用）；扩展名取服务器曲目的 `format`，不像扩展名就从 `path` 取，兜底 flac。
+>   - **服务端两处修**（真机冒烟抓的）：`resolveTrackPath` 原来在 `library.tracks.get` 返回的最外层找 `path`，而曲目在 `{"track": …}` 键下 → `/stream` 永远 404；`set_file_content` 在 httplib 0.18.3 里把「换成 content provider」放在 Range 校验**之后**，校验时 content_length 还是 0 → 任何 Range 都 416，改成自己 mmap + `set_content_provider(大小已知)`（`serveFile`）。`test_yinxiad.cpp` 的 stream 用例盯着这两条。
+>   - **内容寻址按 v1 的口径**：`content_id` 仍是预留（`cid:` 没人算），去重靠 (source_id, remote_id) 的 UNIQUE 和三级身份；「同一首歌的不同副本不重复传」= 身份匹配上了、本机已有就不入队。
+>   - **没做**：本地存储配额 + 按最近最少播放淘汰；让服务器按音质档位转码后再传（§8.4 默认关，NAS 性能弱）；全量镜像。用例：`test_download_manager.cpp` 2 条（鉴权头到 curl、不写 sidecar、入库来源、入库后挂起项解析）、`test_ffi_download.cpp` 1 条、`test_yinxiad.cpp` stream 1 条、Dart `l2_sync_test.dart` 7 条（两个真核心：hub 有库、A 只有占位项 → 入队；已有 / 队列里 / 服务器没有 / 计费推迟 / 没标记；hint 拆解与匹配）、`playlist_detail_carry_test.dart` 2 条。`app/tool/l2_probe.dart` 对着真 yinxiad 跑通了「Dart 核心 → curl 带 token → 落盘 → 入库」。
 
 ---
 

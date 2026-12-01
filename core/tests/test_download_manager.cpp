@@ -22,6 +22,7 @@
 #include "audio_fixture.h"
 #include "cover/cover_extractor.h"
 #include "db/repo_downloads.h"
+#include "db/repo_favorites.h"
 #include "db/repo_roots.h"
 #include "db/repo_tracks.h"
 #include "download/download_manager.h"
@@ -30,6 +31,7 @@
 #include "image_fixture.h"
 #include "meta/tag_reader.h"
 #include "scan/walker.h"
+#include "sync/apply.h"
 
 namespace fs = std::filesystem;
 using namespace yinxia;
@@ -1164,3 +1166,115 @@ TEST_CASE("without TagLib a download still completes, just untagged",
 }
 
 #endif // YINXIA_NO_TAGLIB
+
+// ---- L2（design.md §6.7：从同步服务器拉文件，复用这个队列）----
+
+TEST_CASE("download manager: l2 downloads carry the Authorization header and leave the file alone",
+          "[download][l2]") {
+  Fixture f;
+  const fs::path scratch = f.dir.path / "scratch.wav";
+  const auto wav = wavBytes(scratch);
+  f.http->addFile("http://nas:8720/api/v1/tracks/t1/stream", wav);
+  // 下载目录得是音乐库根，入库那一步才会真的插 tracks 行（importToLibrary 的规则）。
+  fs::create_directories(f.musicDir());
+  withDb(f.ctx, [&] {
+    auto tx = f.ctx.db().begin();
+    db::addRoot(f.ctx.db(), f.musicDir().string(), core::CoreContext::nowMs());
+    tx.commit();
+    return 0;
+  });
+
+  db::DownloadRequest req;
+  req.sourceId = "yinxia-l2";
+  req.remoteId = "t1";
+  req.title = "Song";
+  req.artist = "Artist";
+  req.album = "Album";
+  req.url = "http://nas:8720/api/v1/tracks/t1/stream";
+  req.format = "wav";
+  req.kind = db::kDownloadKindL2;
+  // 故意带许可信息：L2 不该写 sidecar。
+  req.license = "CC-BY";
+  req.headers = R"({"Authorization": "Bearer tok-123"})";
+  const auto id = withDb(f.ctx, [&] { return f.mgr->enqueue(req); });
+  f.settle();
+
+  const auto row = f.record(id);
+  CHECK(row.state == DownloadState::kDone);
+  CHECK(row.kind == db::kDownloadKindL2);
+  REQUIRE(row.filePath.has_value());
+  const fs::path file = *row.filePath;
+  CHECK(readAll(file) == wav); // 一个字节都没改：没写标签
+  CHECK_FALSE(fs::exists(fs::path(file.string() + ".license.json")));
+  const auto headers = f.http->lastHeaders();
+  REQUIRE(headers.size() == 1);
+  CHECK(headers[0].first == "Authorization");
+  CHECK(headers[0].second == "Bearer tok-123");
+
+  // 入库了，来源记的是 l2 + 服务器上的曲目 id。
+  auto tracks = withDb(f.ctx, [&] { return db::queryPage(f.ctx.db(), db::TrackFilter{}, db::TrackSort{}, 0, 10).items; });
+  REQUIRE(tracks.size() == 1);
+  CHECK(tracks[0].sourceId == std::optional<std::string>("yinxia-l2"));
+  CHECK(tracks[0].remoteId == std::optional<std::string>("t1"));
+}
+
+TEST_CASE("download manager: an l2 file landing resolves sync placeholders for that song",
+          "[download][l2]") {
+  Fixture f;
+  const fs::path scratch = f.dir.path / "scratch.wav";
+  const auto wav = wavBytes(scratch);
+  f.http->addFile("http://nas:8720/api/v1/tracks/t1/stream", wav);
+  // 下载目录得是音乐库根，入库那一步才会真的插 tracks 行（importToLibrary 的规则）。
+  fs::create_directories(f.musicDir());
+  withDb(f.ctx, [&] {
+    auto tx = f.ctx.db().begin();
+    db::addRoot(f.ctx.db(), f.musicDir().string(), core::CoreContext::nowMs());
+    tx.commit();
+    return 0;
+  });
+
+  // 挂起一条「别的设备收藏了这首歌」的变更：hint 按落盘后的身份给——没标签的
+  // WAV，标题来自文件名（title），艺术家 / 专辑空，时长 500ms。
+  Json payload = Json{{"trackId", "x"},
+                      {"trackRef", nullptr},
+                      {"addedAt", 1000},
+                      {"track",
+                       {{"title", "Song"},
+                        {"artist", ""},
+                        {"album", ""},
+                        {"albumArtist", ""},
+                        {"durationMs", 500}}}};
+  {
+    std::lock_guard<std::mutex> lock(f.ctx.dbMutex());
+    auto& db = f.ctx.db();
+    auto ins = db.prepare(
+        "INSERT INTO sync_pending (entity, entity_id, updated_at, device_id, payload, created_at) "
+        "VALUES ('favorites', 'x', 1000, 'dev-a', ?, 1)");
+    ins.bindText(1, Json{{"entity", "favorites"},
+                         {"entityId", "x"},
+                         {"op", "upsert"},
+                         {"rev", 1},
+                         {"updatedAt", 1000},
+                         {"deviceId", "dev-a"},
+                         {"payload", payload}}
+                     .dump());
+    ins.step();
+  }
+  REQUIRE(withDb(f.ctx, [&] { return yinxia::sync::pendingCount(f.ctx.db()); }) == 1);
+
+  db::DownloadRequest req;
+  req.sourceId = "yinxia-l2";
+  req.remoteId = "t1";
+  req.title = "Song";
+  req.url = "http://nas:8720/api/v1/tracks/t1/stream";
+  req.format = "wav";
+  req.kind = db::kDownloadKindL2;
+  req.headers = R"({"Authorization": "Bearer tok"})";
+  withDb(f.ctx, [&] { return f.mgr->enqueue(req); });
+  f.settle();
+
+  CHECK(withDb(f.ctx, [&] { return yinxia::sync::pendingCount(f.ctx.db()); }) == 0);
+  auto tracks = withDb(f.ctx, [&] { return db::queryPage(f.ctx.db(), db::TrackFilter{}, db::TrackSort{}, 0, 10).items; });
+  REQUIRE(tracks.size() == 1);
+  CHECK(withDb(f.ctx, [&] { return db::isFavorite(f.ctx.db(), tracks[0].id); }));
+}

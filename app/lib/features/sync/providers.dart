@@ -6,9 +6,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/providers.dart' show appConfigProvider;
-import '../library/providers.dart' show coreClientProvider;
+
+import '../downloads/providers.dart' show downloadRepositoryProvider;
+import '../library/providers.dart'
+    show coreClientProvider, libraryRepositoryProvider;
+import '../../platform/android_storage.dart' show meteredNetworkProvider;
+import '../playlist/providers.dart' show playlistRepositoryProvider;
 import 'data/sync_repository.dart';
 import 'data/sync_server.dart';
+import 'l2_sync.dart';
 import 'mdns_discovery.dart';
 import 'sync_engine.dart';
 import 'sync_scheduler.dart';
@@ -35,6 +41,15 @@ final syncEngineProvider = Provider<SyncEngine?>((ref) {
     ref.watch(syncRepositoryProvider),
     server,
     ref.watch(appConfigProvider),
+    // L1 一轮之后接着做 L2 的规划（随身携带的歌单 → 服务器曲库 → 入队）。计费
+    // 网络下这一轮不入队（沿用 download.wifiOnly 的立场）。
+    afterSync: () async {
+      final l2 = ref.read(l2SyncProvider);
+      if (l2 == null) return;
+      final metered = await ref.read(meteredNetworkProvider)();
+      await l2.plan(
+          isMetered: metered && ref.read(appConfigProvider).downloadWifiOnly);
+    },
   );
 });
 
@@ -63,3 +78,17 @@ final syncSchedulerProvider = Provider<SyncScheduler?>((ref) {
 final syncDiscoveryProvider =
     Provider<Future<List<DiscoveredServer>> Function()>(
         (ref) => () => discoverSyncServers());
+
+/// L2 文件同步（requirements §8.4）：和同步引擎共用同一个服务器实例（token /
+/// 指纹都在里面）。没配服务器 = null。
+final l2SyncProvider = Provider<L2Sync?>((ref) {
+  final server = ref.watch(syncServerProvider);
+  if (server == null) return null;
+  return L2Sync(
+    server,
+    ref.watch(downloadRepositoryProvider),
+    ref.watch(libraryRepositoryProvider),
+    ref.watch(playlistRepositoryProvider),
+    ref.watch(appConfigProvider),
+  );
+});

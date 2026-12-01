@@ -9,6 +9,8 @@
 import '../../config/app_config.dart';
 import '../../core/models/sync.dart';
 import 'data/sync_repository.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import 'data/sync_server.dart';
 
 /// 一轮同步的账，给设置页的 SnackBar 用。
@@ -50,11 +52,15 @@ class SyncReport {
 }
 
 class SyncEngine {
-  SyncEngine(this._repo, this._server, this._config);
+  SyncEngine(this._repo, this._server, this._config, {this.afterSync});
 
   final SyncRepository _repo;
   final SyncServer _server;
   final AppConfig _config;
+
+  /// 每轮 L1 同步成功后跟着跑的（L2 文件同步的规划，providers.dart 接的）。
+  /// 抛异常只记一行：L2 挂了不该把 L1 这一轮也判成失败。
+  final Future<void> Function()? afterSync;
 
   /// 配对：拿配对码换设备 token，存进 config。
   Future<void> pair(String code) async {
@@ -130,6 +136,13 @@ class SyncEngine {
     final pending = await _repo.retryPending();
     _config.syncLastSyncAt = DateTime.now().millisecondsSinceEpoch;
     await _config.save();
+    if (afterSync != null) {
+      try {
+        await afterSync!();
+      } on Object catch (e) {
+        debugPrint('L2 文件同步失败：$e');
+      }
+    }
     return SyncReport(
       pulled: pulled,
       pushed: pushed,

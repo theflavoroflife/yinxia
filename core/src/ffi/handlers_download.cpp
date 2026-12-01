@@ -35,6 +35,8 @@ Json toJson(const DownloadRecord& r) {
       {"filePath", optToJson(r.filePath)},
       {"createdAt", r.createdAt},
       {"updatedAt", r.updatedAt},
+      // 迁移 004：'source' | 'l2'（从同步服务器拉的文件）。headers 不回——里面是 token。
+      {"kind", r.kind},
   };
 }
 
@@ -59,6 +61,30 @@ Json handleDownloadEnqueue(CoreContext& ctx, const Json& args) {
   req.license = optString(args, "license");
   req.pageUrl = optString(args, "pageUrl");
   req.coverUrl = optString(args, "coverUrl");
+  // 迁移 004：kind = source（缺省）| l2；headers 是字符串→字符串的对象（L2 带
+  // Authorization）。l2 必须带 headers（没鉴权头服务器一律 401，不如这里就说）。
+  if (auto kind = optString(args, "kind")) {
+    if (*kind != db::kDownloadKindSource && *kind != db::kDownloadKindL2) {
+      throw std::runtime_error("invalid_arg: kind must be source or l2");
+    }
+    req.kind = *kind;
+  }
+  if (args.is_object() && args.contains("headers") && !args["headers"].is_null()) {
+    if (!args["headers"].is_object()) {
+      throw std::runtime_error("invalid_arg: headers must be an object of strings");
+    }
+    Json headers = Json::object();
+    for (auto it = args["headers"].begin(); it != args["headers"].end(); ++it) {
+      if (!it.value().is_string()) {
+        throw std::runtime_error("invalid_arg: headers must be an object of strings");
+      }
+      headers[it.key()] = it.value();
+    }
+    req.headers = headers.dump();
+  }
+  if (req.kind == db::kDownloadKindL2 && !req.headers) {
+    throw std::runtime_error("invalid_arg: l2 downloads need headers (Authorization)");
+  }
   if (args.is_object() && args.contains("bytesTotal") && !args["bytesTotal"].is_null()) {
     const auto total = intOr(args, "bytesTotal", 0);
     if (total < 0) throw std::runtime_error("invalid_arg: bytesTotal must be >= 0");

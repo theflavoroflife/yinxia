@@ -8,11 +8,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../config/providers.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
 import '../../../features/library/data/library_repository.dart';
 import '../../../features/library/providers.dart';
 import '../../../features/playlist/providers.dart';
+import '../../../features/sync/l2_sync.dart';
+import '../../../features/sync/providers.dart';
 import '../../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -49,8 +52,16 @@ class PlaylistDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final items = ref.watch(playlistItemsProvider(playlist.id));
+    // 「随身携带」（L2 文件同步，requirements §8.4）：只有配对了同步服务器才有
+    // 意义——歌就是从那儿拉的。
+    final l2 = ref.watch(l2SyncProvider);
     return Scaffold(
-      appBar: AppBar(title: Text(playlist.name)),
+      appBar: AppBar(
+        title: Text(playlist.name),
+        actions: [
+          if (l2 != null) _CarryButton(playlistId: playlist.id, l2: l2),
+        ],
+      ),
       body: AsyncSectionView(
         async: items,
         onRetry: () => ref.invalidate(playlistItemsProvider(playlist.id)),
@@ -294,6 +305,46 @@ class _EmptyPlaylistView extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 「随身携带」开关（L2 文件同步）。自己做状态：AppConfig 是可变对象、
+/// appConfigProvider 是值 provider，改了它这个图标不会自己翻。
+class _CarryButton extends ConsumerStatefulWidget {
+  const _CarryButton({required this.playlistId, required this.l2});
+
+  final String playlistId;
+  final L2Sync l2;
+
+  @override
+  ConsumerState<_CarryButton> createState() => _CarryButtonState();
+}
+
+class _CarryButtonState extends ConsumerState<_CarryButton> {
+  late bool _carried = ref
+      .read(appConfigProvider)
+      .syncCarryPlaylists
+      .contains(widget.playlistId);
+
+  Future<void> _toggle() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final config = ref.read(appConfigProvider);
+    final on = config.toggleCarryPlaylist(widget.playlistId);
+    await config.save();
+    setState(() => _carried = on);
+    final report = await widget.l2.plan();
+    messenger.showSnackBar(SnackBar(content: Text(report.summary())));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(_carried
+          ? Icons.download_for_offline
+          : Icons.download_for_offline_outlined),
+      tooltip: _carried ? '取消随身携带' : '随身携带（从同步服务器拉到本机）',
+      onPressed: _toggle,
     );
   }
 }

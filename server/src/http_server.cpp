@@ -66,12 +66,35 @@ int statusFor(const std::string& what) {
   return 500;
 }
 
-// library.tracks.get → 绝对路径（root.path + track.path）。
+// 原文件按 mmap 挂进去、自己设 content provider（长度已知）。不用 httplib 的
+// set_file_content：它在 httplib 0.18.3 里把「换算成 provider」放在 Range 校验**之后**，
+// 校验时 content_length 还是 0，任何 Range 都 416（L2 断点续传冒烟抓的，
+// test_yinxiad 的 stream 用例盯着）。httplib 自己的 content provider 路径是先校验
+// 再按 offset/length 回调，所以 Range / 206 在这里是对的。
+void serveFile(httplib::Response& res, const std::string& path) {
+  auto mm = std::make_shared<httplib::detail::mmap>(path.c_str());
+  if (!mm->is_open()) {
+    sendError(res, 404, "track not found");
+    return;
+  }
+  res.set_content_provider(
+      mm->size(), httplib::detail::find_content_type(path, {}, "application/octet-stream"),
+      [mm](size_t offset, size_t length, httplib::DataSink& sink) {
+        return sink.write(mm->data() + offset, length);
+      });
+}
+
+// library.tracks.get → 绝对路径（root.path + track.path）。那个方法回的是
+// `{track: {...}}`，曲目在 "track" 键下面——首版直接在最外层找 path，L2 的
+// /stream 永远 404（2026-12-01 真机冒烟抓的）。
 std::optional<std::string> resolveTrackPath(core::CoreContext& ctx, const std::string& id) {
   auto track = core::ffi::dispatch(ctx, "library.tracks.get", Json{{"id", id}});
-  if (!track.is_object() || !track.contains("path")) return std::nullopt;
-  std::string rootId = track.value("rootId", std::string());
-  std::string rel = track.value("path", std::string());
+  if (!track.is_object() || !track.contains("track") || !track.at("track").is_object()) {
+    return std::nullopt;
+  }
+  const Json& t = track.at("track");
+  std::string rootId = t.value("rootId", std::string());
+  std::string rel = t.value("path", std::string());
   if (rootId.empty()) return std::nullopt;
   auto roots = core::ffi::dispatch(ctx, "library.roots", Json::object());
   for (const auto& r : roots.value("items", Json::array())) {
@@ -221,8 +244,7 @@ void registerRoutes(httplib::Server& svr,
               sendError(res, 404, "track not found");
               return;
             }
-            // set_file_content 自带 Range / If-Range 处理（§8.4 断点续传）。
-            res.set_file_content(*path);
+            serveFile(res, *path);
           });
 
   svr.Get("/api/v1/devices", [&store](const httplib::Request&, httplib::Response& res) {

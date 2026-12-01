@@ -603,7 +603,7 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
 
   REQUIRE(currentSchemaVersion(db) == 2);
   migrate(db);
-  CHECK(currentSchemaVersion(db) == 3);
+  CHECK(currentSchemaVersion(db) == 4);
 
   auto pulled = pullChanges(db, 0, 500);
   bool sawPlaylist = false, sawFavorite = false;
@@ -628,9 +628,10 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
              "VALUES ('favorites', 'gone', 'delete', 1, 1, 'dev', NULL)").step();
   {
     auto txn = db.begin();
-    db.prepare("PRAGMA user_version = 2").step();
+    db.prepare("PRAGMA user_version = 3").step();
     txn.commit();
-    REQUIRE_NOTHROW(migrate(db));
+    // 只重跑 003：004 是 ALTER TABLE，不幂等，不能再跑一遍。
+    REQUIRE_NOTHROW(migrate(db, 3));
   }
   auto st = db.prepare("SELECT payload IS NULL FROM change_log WHERE entity_id = 'gone'");
   REQUIRE(st.step());

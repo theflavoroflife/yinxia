@@ -7,6 +7,7 @@ Future<void> main() async {
   final found = await discoverSyncServers(timeout: const Duration(seconds: 3));
   print('found ${found.length}');
   for (final s in found) {
-    print('  ${s.label}  v${s.version}  tls=${s.tls}  ${s.baseUrl}  fp=${s.fingerprint.substring(0, s.fingerprint.length < 23 ? s.fingerprint.length : 23)}');
+    print(
+        '  ${s.label}  v${s.version}  tls=${s.tls}  ${s.baseUrl}  fp=${s.fingerprint.substring(0, s.fingerprint.length < 23 ? s.fingerprint.length : 23)}');
   }
 }

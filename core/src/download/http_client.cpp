@@ -162,8 +162,16 @@ class CurlHttpClient final : public HttpClient {
     if (!request.userAgent.empty()) {
       curl_easy_setopt(curl, CURLOPT_USERAGENT, request.userAgent.c_str());
     }
+    // 额外的头（L2 的 Authorization）。curl_slist 拷贝了字符串，但列表本身要活到
+    // curl_easy_perform 之后才能释放。
+    curl_slist* headerList = nullptr;
+    for (const auto& [name, value] : request.extraHeaders) {
+      headerList = curl_slist_append(headerList, (name + ": " + value).c_str());
+    }
+    if (headerList) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList);
 
     const CURLcode code = curl_easy_perform(curl);
+    if (headerList) curl_slist_free_all(headerList);
 
     // 没有响应体的响应（416、304、HEAD 式的空 200）走不到 write 回调，
     // 但调用方同样需要知道状态码。

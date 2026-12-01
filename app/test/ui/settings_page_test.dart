@@ -504,6 +504,17 @@ class _FakePairingServer implements SyncServer {
   Future<SyncApplyReport> push(List<Map<String, dynamic>> changes) async =>
       const SyncApplyReport(
           applied: 0, stale: 0, duplicate: 0, unresolved: 0, failed: 0);
+
+  @override
+  Future<({int total, List<Map<String, dynamic>> items})> listTracks(
+          {int offset = 0, int limit = 200}) async =>
+      (total: 0, items: const <Map<String, dynamic>>[]);
+
+  @override
+  String trackStreamUrl(String serverTrackId) => '';
+
+  @override
+  Map<String, String> get authHeaders => const {};
 }
 
 /// 假引擎：拿着**真的** AppConfig，syncOnce 回一份固定的账并记时间；unpair

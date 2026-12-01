@@ -66,6 +66,18 @@ abstract class SyncServer {
       {int limit = SyncApplyReport.kPullLimit, String? excludeDevice});
 
   Future<SyncApplyReport> push(List<Map<String, dynamic>> changes);
+
+  /// L2（requirements §8.4）：服务器曲库的一页曲目（`GET /api/v1/tracks`，
+  /// 形状同核心 `library.tracks.query`：`{total, items:[Track]}`）。
+  Future<({int total, List<Map<String, dynamic>> items})> listTracks(
+      {int offset = 0, int limit = 200});
+
+  /// 服务器上某首曲子的原始文件地址（`GET /api/v1/tracks/:id/stream`，支持
+  /// Range）。只拼地址，不发请求。
+  String trackStreamUrl(String serverTrackId);
+
+  /// L2 下载要带的鉴权头（`{Authorization: Bearer …}`）；下载队列存的是这个。
+  Map<String, String> get authHeaders;
 }
 
 class HttpSyncServer implements SyncServer {
@@ -227,4 +239,29 @@ class HttpSyncServer implements SyncServer {
         _uri('/api/v1/sync/push'),
         body: {'changes': changes},
       ));
+
+  @override
+  Future<({int total, List<Map<String, dynamic>> items})> listTracks(
+      {int offset = 0, int limit = 200}) async {
+    final j = await _request(
+      'GET',
+      _uri('/api/v1/tracks', {'offset': '$offset', 'limit': '$limit'}),
+    );
+    return (
+      total: j['total'] as int? ?? 0,
+      items: <Map<String, dynamic>>[
+        for (final e in (j['items'] as List? ?? const []))
+          if (e is Map<String, dynamic>) e,
+      ],
+    );
+  }
+
+  @override
+  Map<String, String> get authHeaders =>
+      token.isEmpty ? const {} : {'Authorization': 'Bearer $token'};
+
+  @override
+  String trackStreamUrl(String serverTrackId) =>
+      _uri('/api/v1/tracks/${Uri.encodeComponent(serverTrackId)}/stream')
+          .toString();
 }

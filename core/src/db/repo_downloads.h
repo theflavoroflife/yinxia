@@ -19,6 +19,10 @@ enum class DownloadState { kQueued, kRunning, kPaused, kDone, kFailed, kCancelle
 // 与 schema 注释里的字面量一一对应：queued|running|paused|done|failed|cancelled。
 // 两个方向都公开，是因为 ffi/ 要把 JSON 里的字符串转成枚举、再把枚举转回去。
 std::string_view toString(DownloadState state);
+
+// downloads.kind 的两个取值（迁移 004）。
+inline constexpr std::string_view kDownloadKindSource = "source";
+inline constexpr std::string_view kDownloadKindL2 = "l2";
 // 无法识别的字符串抛 std::invalid_argument（库里存了未知状态说明数据被外部
 // 改坏或 schema 走在了代码前面，静默降级成 kQueued 会让错误更难查）。
 DownloadState parseDownloadState(std::string_view text);
@@ -43,6 +47,11 @@ struct DownloadRecord {
   std::optional<std::string> filePath; // 下载完成后才有
   int64_t createdAt = 0;
   int64_t updatedAt = 0;
+  // 迁移 004：'source'（在线曲源）| 'l2'（从同步服务器拉的文件，§6.7 L2）。
+  std::string kind = std::string(kDownloadKindSource);
+  // 随每次 HTTP 请求带的额外头，JSON 对象文本（`{"Authorization": "Bearer …"}`）。
+  // L2 的鉴权靠它；在线曲源不用。
+  std::optional<std::string> headers;
 };
 
 // enqueue 的入参。不含 id/state/bytes_done/时间戳——这些由 repo_downloads 决定。
@@ -59,6 +68,8 @@ struct DownloadRequest {
   std::optional<std::string> license;
   std::optional<std::string> pageUrl;
   std::optional<std::string> coverUrl;
+  std::string kind = std::string(kDownloadKindSource);
+  std::optional<std::string> headers;
 };
 
 // 入队一个下载任务，返回任务 id。(source_id, remote_id) 上有 UNIQUE 约束，

@@ -10,6 +10,7 @@
 #include "db/repo_roots.h"
 #include "db/repo_tracks.h"
 #include "download/download_task.h"
+#include "sync/apply.h"
 #include "ffi/event_bus.h"
 #include "meta/tag_reader.h"
 #include "meta/tag_writer.h"
@@ -726,6 +727,16 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
     spec.maxBytesPerSecond = settings_.maxBytesPerSecond;
     spec.userAgent = settings_.userAgent;
   }
+  // L2 的鉴权头（迁移 004 的 headers 列，JSON 对象）。坏 JSON 当没带——服务器
+  // 会回 401，按状态码报，比在这儿猜一个错强。
+  if (record.headers) {
+    Json headers = Json::parse(*record.headers, nullptr, false);
+    if (headers.is_object()) {
+      for (auto it = headers.begin(); it != headers.end(); ++it) {
+        if (it.value().is_string()) spec.extraHeaders.emplace_back(it.key(), it.value().get<std::string>());
+      }
+    }
+  }
 
   int64_t total = spec.expectedTotal;
   auto lastDbWrite = std::chrono::steady_clock::now();
@@ -784,13 +795,21 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
 
   switch (result.outcome) {
     case TaskOutcome::Done: {
-      writeLicenseSidecar(record, result.path);
-      // 先写标签再入库：importToLibrary 读的就是文件里的标签。
-      applyTags(record, result.path);
+      // L2 拉回来的是我们自己库里的文件：标签 / 封面 / 许可 sidecar 都本来就有，
+      // 不碰（曲源下载那套「补缺」逻辑对它只会帮倒忙）。
+      const bool fromServer = record.kind == db::kDownloadKindL2;
+      if (!fromServer) {
+        writeLicenseSidecar(record, result.path);
+        // 先写标签再入库：importToLibrary 读的就是文件里的标签。
+        applyTags(record, result.path);
+      }
       std::string trackId = importToLibrary(record, result.path);
       {
         std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
         db::setFilePath(ctx_.db(), record.id, result.path.string(), nowMs());
+        // 文件入库后，同步的挂起队列里指向这首歌的收藏 / 歌单项可能就能解析了
+        // （手机上歌单先同步过来、文件后到，正是 L2 的常规顺序）。
+        sync::retryPending(ctx_.db());
       }
       finish(db::DownloadState::kDone, {});
       events.emit("download.done", record.id,

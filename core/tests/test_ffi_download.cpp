@@ -287,3 +287,75 @@ TEST_CASE("the download methods are all registered", "[ffi][download]") {
     }
   }
 }
+
+TEST_CASE("download.enqueue accepts kind=l2 with headers and validates both", "[ffi][download][l2]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  data(ctx.ptr, "download.configure", json{{"dir", (dir.path / "Music").string()}}.dump());
+
+  auto enq = data(ctx.ptr, "download.enqueue",
+                  json{{"sourceId", "yinxia-l2"},
+                       {"remoteId", "srv-track-1"},
+                       {"url", "http://nas:8720/api/v1/tracks/srv-track-1/stream"},
+                       {"format", "flac"},
+                       {"title", "Song"},
+                       {"kind", "l2"},
+                       {"headers", {{"Authorization", "Bearer tok"}}}}
+                      .dump());
+  auto list = data(ctx.ptr, "download.list");
+  REQUIRE(list["items"].size() == 1);
+  CHECK(list["items"][0]["id"] == enq["id"]);
+  CHECK(list["items"][0]["kind"] == "l2");
+  CHECK(list["items"][0]["sourceId"] == "yinxia-l2");
+  CHECK_FALSE(list["items"][0].contains("headers")); // token 不回显
+
+  // 缺省 kind 是 source；headers 不要求。
+  data(ctx.ptr, "download.enqueue",
+       json{{"sourceId", "jamendo"},
+            {"remoteId", "42"},
+            {"url", "http://x/42.mp3"},
+            {"format", "mp3"},
+            {"title", "T"}}
+           .dump());
+  list = data(ctx.ptr, "download.list");
+  REQUIRE(list["items"].size() == 2);
+  // 列表按入队时间倒序，按 sourceId 找。
+  auto bySource = [&](const char* sid) -> json {
+    for (const auto& it : list["items"]) {
+      if (it["sourceId"] == sid) return it;
+    }
+    FAIL("no download with sourceId " << sid);
+    return json::object();
+  };
+  CHECK(bySource("jamendo")["kind"] == "source");
+  CHECK(bySource("yinxia-l2")["kind"] == "l2");
+
+  CHECK(errorCode(ctx.ptr, "download.enqueue",
+                  json{{"sourceId", "yinxia-l2"},
+                       {"remoteId", "r"},
+                       {"url", "http://nas/x"},
+                       {"format", "flac"},
+                       {"title", "T"},
+                       {"kind", "l2"}}
+                      .dump()) == "invalid_arg"); // 没带 headers
+  CHECK(errorCode(ctx.ptr, "download.enqueue",
+                  json{{"sourceId", "s"},
+                       {"remoteId", "r"},
+                       {"url", "http://nas/x"},
+                       {"format", "flac"},
+                       {"title", "T"},
+                       {"kind", "weird"}}
+                      .dump()) == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "download.enqueue",
+                  json{{"sourceId", "s"},
+                       {"remoteId", "r"},
+                       {"url", "http://nas/x"},
+                       {"format", "flac"},
+                       {"title", "T"},
+                       {"headers", {{"Authorization", 1}}}}
+                      .dump()) == "invalid_arg");
+  // 下载页和 removeAlbum 按这个分组照常可用。
+  auto removed = data(ctx.ptr, "download.removeAlbum", json{{"artist", ""}, {"album", ""}}.dump());
+  CHECK(removed["removed"] == 2);
+}

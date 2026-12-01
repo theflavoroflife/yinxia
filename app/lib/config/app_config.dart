@@ -411,6 +411,32 @@ class AppConfig {
 
   set syncLastSyncAt(int value) => _group('sync')['lastSyncAt'] = value;
 
+  /// 「随身携带」的歌单 id（L2 文件同步，requirements §8.4）：这些歌单里本机
+  /// 还没有的歌会从同步服务器拉下来。空 = 没标记。
+  List<String> get syncCarryPlaylists {
+    final v = _group('sync')['carryPlaylists'];
+    if (v is List) {
+      return [
+        for (final e in v)
+          if (e is String && e.isNotEmpty) e,
+      ];
+    }
+    return [];
+  }
+
+  set syncCarryPlaylists(List<String> value) =>
+      _group('sync')['carryPlaylists'] = List<String>.of(value);
+
+  /// 切换某个歌单的随身携带标记，返回切换后的状态。
+  bool toggleCarryPlaylist(String playlistId) {
+    final list = syncCarryPlaylists;
+    final on = !list.contains(playlistId);
+    syncCarryPlaylists = on
+        ? [...list, playlistId]
+        : list.where((e) => e != playlistId).toList();
+    return on;
+  }
+
   /// 配对时固定的服务器证书指纹（requirements §8.6，`https://` 才有；冒号分隔
   /// 大写十六进制）。空 = 明文 HTTP 或还没配对。服务器换证书要解除配对重配。
   String get syncFingerprint {

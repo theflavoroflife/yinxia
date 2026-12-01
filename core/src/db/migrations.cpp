@@ -22,6 +22,7 @@ constexpr Migration kMigrations[] = {
     {1, embedded::kMigration001Init},
     {2, embedded::kMigration002SyncPending},
     {3, embedded::kMigration003BackfillChangelog},
+    {4, embedded::kMigration004DownloadsKind},
 };
 
 void execScript(sqlite3* raw, const char* sql) {

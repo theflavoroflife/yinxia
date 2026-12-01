@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/core/models/sync.dart';
+import 'package:yinxia/core/ffi/core_client.dart';
 import 'package:yinxia/features/sync/data/sync_repository.dart';
 import 'package:yinxia/features/sync/data/sync_server.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
@@ -20,8 +21,10 @@ typedef ChangeBatch = List<Map<String, dynamic>>;
 /// 拿一个真核心当服务器：pull = 读它的 change_log，push = 以 echo 模式合进
 /// 它的库（赢了的变更进它的 change_log，别的客户端才拉得到）。
 class FakeHub implements SyncServer {
-  FakeHub(this.repo, {this.acceptsCode = '123456'});
+  FakeHub(this.repo, this.core, {this.acceptsCode = '123456'});
   final SyncRepository repo;
+  final CoreClient core; // L2 的 listTracks 直接查 hub 的库
+
   final String acceptsCode;
   final pushed = <ChangeBatch>[];
   bool up = false;
@@ -50,6 +53,28 @@ class FakeHub implements SyncServer {
     pushed.add(changes);
     return repo.apply(changes, echo: true);
   }
+
+  /// L2：曲库就是 hub 那个真核心的库；文件地址是假的（L2 用例只看入队）。
+  @override
+  Future<({int total, List<Map<String, dynamic>> items})> listTracks(
+      {int offset = 0, int limit = 200}) async {
+    final page = await core
+        .call('library.tracks.query', {'offset': offset, 'limit': limit});
+    return (
+      total: page['total'] as int? ?? 0,
+      items: <Map<String, dynamic>>[
+        for (final e in (page['items'] as List? ?? const []))
+          if (e is Map<String, dynamic>) e,
+      ],
+    );
+  }
+
+  @override
+  String trackStreamUrl(String serverTrackId) =>
+      'http://hub/api/v1/tracks/$serverTrackId/stream';
+
+  @override
+  Map<String, String> get authHeaders => const {'Authorization': 'Bearer hub'};
 }
 
 void main() {
@@ -133,7 +158,7 @@ void main() {
     }
 
     test('A 建歌单 → 推到 hub → B 拉到；再同步是空操作', () async {
-      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      final fake = FakeHub(SyncRepository(hub.core), hub.core)..up = true;
       await a.core.call('playlist.create', {'name': 'Road'});
       await b.core.call('playlist.create', {'name': 'B 自己的'});
 
@@ -169,7 +194,7 @@ void main() {
     });
 
     test('B 改名 → 推 → A 拉到新名字', () async {
-      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      final fake = FakeHub(SyncRepository(hub.core), hub.core)..up = true;
       await a.core.call('playlist.create', {'name': 'Road'});
       await (await engine(a, fake)).syncOnce();
       await (await engine(b, fake)).syncOnce();
@@ -183,7 +208,7 @@ void main() {
     });
 
     test('连不上服务器就抛，游标原地不动', () async {
-      final fake = FakeHub(SyncRepository(hub.core))..up = false;
+      final fake = FakeHub(SyncRepository(hub.core), hub.core)..up = false;
       await a.core.call('playlist.create', {'name': 'Road'});
       await expectLater((await engine(a, fake)).syncOnce(),
           throwsA(isA<SyncServerException>()));
@@ -205,7 +230,7 @@ void main() {
 
       final idA = await scanSong(a);
       final idB = await scanSong(b);
-      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      final fake = FakeHub(SyncRepository(hub.core), hub.core)..up = true;
       final playbackA = PlaybackRepository(a.core);
 
       await playbackA.recordPlay(idA, playedAt: 5000, positionMs: 1200);
@@ -229,7 +254,7 @@ void main() {
     });
 
     test('配对换 token；解除配对清游标但留着歌单', () async {
-      final fake = FakeHub(SyncRepository(hub.core))..up = true;
+      final fake = FakeHub(SyncRepository(hub.core), hub.core)..up = true;
       final e = await engine(a, fake);
       await expectLater(e.pair('000000'), throwsA(isA<SyncServerException>()));
       await e.pair('123456');

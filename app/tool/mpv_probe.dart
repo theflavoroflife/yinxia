@@ -12,15 +12,19 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit/src/player/native/player/real.dart';
 
 Future<void> main() async {
-  final dll = Platform.script.resolve('../build/windows/x64/runner/Release/libmpv-2.dll').toFilePath();
+  final dll = Platform.script
+      .resolve('../build/windows/x64/runner/Release/libmpv-2.dll')
+      .toFilePath();
   MediaKit.ensureInitialized(libmpv: dll);
-  final player = Player(configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn));
-  final sub = player.stream.log.listen((m) => print('[mpv:${m.prefix}] ${m.level} ${m.text}'));
+  final player = Player(
+      configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn));
+  final sub = player.stream.log
+      .listen((m) => print('[mpv:${m.prefix}] ${m.level} ${m.text}'));
   final native = player.platform as NativePlayer;
   await native.setProperty('gapless-audio', 'yes');
   print('gapless-audio=${await native.getProperty('gapless-audio')}');
-  await native.setProperty(
-      'af', 'lavfi=[equalizer=f=60:t=q:w=1:g=3.0,equalizer=f=1000:t=q:w=1:g=-2.0]');
+  await native.setProperty('af',
+      'lavfi=[equalizer=f=60:t=q:w=1:g=3.0,equalizer=f=1000:t=q:w=1:g=-2.0]');
   print('af=${await native.getProperty('af')}');
   final wav = File('${Directory.systemTemp.path}/yx_probe.wav');
   // 1 秒 440Hz 单声道 16bit 44.1kHz
@@ -31,9 +35,52 @@ Future<void> main() async {
     data.add([v & 0xff, (v >> 8) & 0xff]);
   }
   final pcm = data.takeBytes();
-  final header = <int>[0x52, 0x49, 0x46, 0x46, 36 + pcm.length, 0, 0, 0, 0x57, 0x41, 0x56, 0x45,
-    0x66, 0x6d, 0x74, 0x20, 16, 0, 0, 0, 1, 0, 1, 0, 0x44, 0xac, 0, 0, 0x44, 0xac, 0, 0, 2, 0, 16, 0,
-    0x64, 0x61, 0x74, 0x61, pcm.length, 0, 0, 0];
+  final header = <int>[
+    0x52,
+    0x49,
+    0x46,
+    0x46,
+    36 + pcm.length,
+    0,
+    0,
+    0,
+    0x57,
+    0x41,
+    0x56,
+    0x45,
+    0x66,
+    0x6d,
+    0x74,
+    0x20,
+    16,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0x44,
+    0xac,
+    0,
+    0,
+    0x44,
+    0xac,
+    0,
+    0,
+    2,
+    0,
+    16,
+    0,
+    0x64,
+    0x61,
+    0x74,
+    0x61,
+    pcm.length,
+    0,
+    0,
+    0
+  ];
   wav.writeAsBytesSync(header + pcm);
   await player.open(Media(wav.path));
   await player.play();

@@ -247,6 +247,7 @@ TaskResult runTask(HttpClient& http, const TaskSpec& spec, const TaskHooks& hook
     request.rangeFrom = startFrom;
     request.maxBytesPerSecond = spec.maxBytesPerSecond;
     request.userAgent = spec.userAgent;
+    request.extraHeaders = spec.extraHeaders;
 
     HttpSink sink;
     sink.onHeaders = [&attempt](const HttpHeaders& h) { return attempt.onHeaders(h); };

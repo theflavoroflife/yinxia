@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 
@@ -33,6 +34,12 @@ inline void putLe(std::ofstream& out, uint32_t v, int bytes) {
 
 // 8000Hz / 单声道 / 16bit 的静音 WAV。durationMs 直接决定 TagLib 算出来的时长，
 // 用例可以拿它断言 audioProperties 真的读到了。
+/// 读整个文件（和 yinxiad 的 /stream 返回的字节比对用）。
+inline std::string readAll(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 inline void writeWav(const std::filesystem::path& path, int64_t durationMs = 500) {
   namespace fs = std::filesystem;
   fs::create_directories(path.parent_path());

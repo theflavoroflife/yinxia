@@ -15,6 +15,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace yinxia::download {
 
@@ -31,6 +33,9 @@ struct HttpRequest {
 
   /// 空 = 用实现的默认值。在线曲源有的会按 UA 拒绝请求（§6.4）。
   std::string userAgent;
+
+  /// 随请求额外带的头（L2 从 yinxiad 拉文件要 `Authorization: Bearer …`，§6.7）。
+  std::vector<std::pair<std::string, std::string>> extraHeaders;
 
   /// 连接超时（毫秒）。注意**没有总超时**：一首 50MB 的无损在慢网上跑十分钟
   /// 是正常的，按总时长掐掉只会让大文件永远下不完。传输过程中的卡死由

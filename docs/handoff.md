@@ -5,7 +5,7 @@
 ## 基线
 
 - 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 577 条（含 `server/tests` 11 条）、Dart `flutter test` 406 条全绿；`flutter analyze` 零 issue。
+- 测试：C++ `ctest` 581 条（含 `server/tests` 12 条）、Dart `flutter test` 415 条全绿；`flutter analyze` 零 issue。
 - CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
 - 工作区干净，没有未提交的半成品。
 
@@ -45,7 +45,7 @@
 ### 2. 其他 P1
 
 - **NAS 服务模式**（Flutter Web 前端访问 `http://nas:port`）：`yinxiad` 已有 `--web <dir>` 挂静态目录和 `GET /api/v1/tracks`，缺 Web 前端本身和 `/api/v1/library/...` 浏览路由。
-- **L2 音频文件同步**（requirements §8.4）：`GET /api/v1/tracks/:id/stream` 已支持 Range；缺「随身携带」标记、客户端按 content_id 拉取落盘、仅 Wi-Fi、配额淘汰。
+- ~~**L2 音频文件同步**（requirements §8.4）~~ **已做（2026-12-01）**：歌单详情页「随身携带」开关 → `features/sync/l2_sync.dart` 按三级身份把歌单里的占位项对到服务器曲库 → 缺的入下载队列（`kind=l2`，带 Authorization）→ 落盘入库 → 挂起项自动解析。每轮 L1 同步后跟着规划；`download.wifiOnly` 开着时计费网络不入队。**没做**：本地配额淘汰、让服务器转码后再传（§8.4 说默认关）、按 content_id 的去重传输（身份三级里 `cid:` 仍是预留，实际靠 source+remote 和指纹）。规则见 design.md §6.7「L2 落地注」。
 - **共享模式**（音乐放 NAS，客户端走 SMB/WebDAV 读）：Windows 上 SMB 直接是 UNC 路径，核心已支持（§14.8）；缺的是 Android 端（§18.8）和 WebDAV。
 - **iOS**：requirements.md §9.1 的签名决策（免费证书每周重签 vs 付费）要用户先拍板，开工前问。
 - **更多曲源**（Musopen / Pixabay）：没有合规的官方 API，接之前先确认接口（§13.1）。
