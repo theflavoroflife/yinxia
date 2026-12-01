@@ -24,8 +24,10 @@ jobs:
 
       - name: 配置 + 编译（核心静态库 + yinxiad + 它的用例）
         run: |
+          # TESTS 要 ON：server/tests 的 Catch2 来自 core/tests 的 FetchContent，只编
+          # yinxiad_tests 这个 target，核心自己的用例不编不跑（那是 windows.yml 的事）。
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF -DYINXIA_BUILD_SERVER=ON
+            -DYINXIA_BUILD_TESTS=ON -DYINXIA_BUILD_CLI=OFF -DYINXIA_BUILD_SERVER=ON
           cmake --build build --target yinxiad_tests yinxiad -j 4
 
       - name: yinxiad 用例（含 TLS 握手）

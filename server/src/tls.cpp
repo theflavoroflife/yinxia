@@ -93,15 +93,23 @@ bool ensureSelfSignedCert(const std::filesystem::path& certPath,
   X509_gmtime_adj(X509_getm_notBefore(x.get()), -60 * 60); // 时钟差一小时内也生效
   X509_gmtime_adj(X509_getm_notAfter(x.get()), 10L * 365 * 24 * 60 * 60);
   X509_set_pubkey(x.get(), pkey.get());
-  X509_NAME* name = X509_get_subject_name(x.get());
-  X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
-                             reinterpret_cast<const unsigned char*>("yinxiad"), -1, -1, 0);
-  X509_set_issuer_name(x.get(), name);
+  // OpenSSL 3 的 X509_get_subject_name 返回 const，不能往里加项：名字单独建，
+  // X509_set_subject_name / set_issuer_name 会各拷一份。
+  std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> name(X509_NAME_new(), &X509_NAME_free);
+  if (!name ||
+      !X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC,
+                                  reinterpret_cast<const unsigned char*>("yinxiad"), -1, -1,
+                                  0) ||
+      !X509_set_subject_name(x.get(), name.get()) ||
+      !X509_set_issuer_name(x.get(), name.get())) {
+    error = opensslError();
+    return false;
+  }
   // 客户端靠指纹固定而不是主机名（NAS 没有域名），SAN 只是让别的工具看着顺眼。
-  if (X509V3_EXT* ext = X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name,
-                                             "DNS:localhost,IP:127.0.0.1")) {
+  if (X509_EXTENSION* ext = X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name,
+                                                 "DNS:localhost,IP:127.0.0.1")) {
     X509_add_ext(x.get(), ext, -1);
-    X509V3_EXT_free(ext);
+    X509_EXTENSION_free(ext);
   }
   if (!X509_sign(x.get(), pkey.get(), EVP_sha256())) {
     error = opensslError();
