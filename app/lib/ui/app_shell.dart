@@ -143,12 +143,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     unawaited(_media.start());
     // 自绘标题栏（§7.1 落地注）：原生那边一开始是关的（系统标题栏），这里按
     // 设置打开；没有原生端的平台 / 用例里得到 false，界面照常带系统标题栏。
-    // 顶栏上要留给自己点的区域一变就报给原生；没生效时原生不读它。
+    // 顶栏上要留给自己点的区域登记在全 App 共用的一份里（captionRegionsProvider）。
     final host = ref.read(desktopHostProvider);
-    _caption = CaptionRegions(
-      send: (rects) => unawaited(host.setCaptionRegions(
-          height: YxShell.topBarHeight, exclusions: rects)),
-    );
+    _caption = ref.read(captionRegionsProvider);
     unawaited(_syncWindowFrame());
     _maximizedSub = host.windowMaximized.listen((maximized) {
       if (mounted) ref.read(windowMaximizedProvider.notifier).state = maximized;

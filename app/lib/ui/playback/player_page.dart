@@ -14,14 +14,12 @@ import '../../features/library/providers.dart';
 import '../../platform/desktop_host.dart'
     show FloatingLyricsOptions, desktopHostProvider;
 import '../../playback/floating_lyrics.dart'
-    show
-        floatingLyricsControllerProvider,
-        setFloatingLyrics,
-        setFloatingLyricsLocked;
+    show floatingLyricsControllerProvider, setFloatingLyricsLocked;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../common/isolated_semantics.dart';
 import '../theme/theme.dart';
+import 'floating_lyrics_actions.dart';
 import 'lyrics_view.dart';
 import 'player_bar.dart';
 
@@ -123,7 +121,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   IconButton(
                     tooltip: '桌面歌词',
                     icon: Icon(on ? Icons.subtitles : Icons.subtitles_outlined),
-                    onPressed: () => setFloatingLyrics(ref, !on),
+                    onPressed: () => toggleFloatingLyrics(context, ref),
                   ),
                   // 开着的时候才有锁：锁上之后那个窗口点不到了，解锁只能
                   // 从这里（或设置页）来。

@@ -11,6 +11,8 @@
 // 不会冒出窗口按钮，现有 finder 都不受影响。
 //
 // 真窗口上的验收脚本：tool/window_frame_check.ps1（design.md §7.1 落地注）。
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -285,4 +287,83 @@ Future<bool> syncWindowFrame(WidgetRef ref) async {
   final wanted = ref.read(appConfigProvider).desktopCustomTitleBar;
   final supported = await ref.read(desktopHostProvider).setWindowFrame(wanted);
   return supported && wanted;
+}
+
+/// 顶栏上「不能拖动窗口」的区域登记处，整个 App 一份。登记一变就报给原生
+/// （高度就是顶栏那一条的高度）。
+final captionRegionsProvider = Provider<CaptionRegions>((ref) {
+  final host = ref.read(desktopHostProvider);
+  return CaptionRegions(
+    send: (rects) => unawaited(host.setCaptionRegions(
+        height: YxShell.topBarHeight, exclusions: rects)),
+  );
+});
+
+/// 根导航器上比首页多压了几层路由：播放页、专辑 / 歌单详情、对话框、弹出菜单
+/// 都算。由 [RouteDepthObserver] 维护，给 [CaptionStripGuard] 用。
+final routeDepthProvider = StateProvider<int>((ref) => 0);
+
+/// 挂在 `MaterialApp.navigatorObservers` 上，数根导航器上压了几层路由。
+class RouteDepthObserver extends NavigatorObserver {
+  RouteDepthObserver(this.ref);
+
+  final WidgetRef ref;
+
+  void _bump(int delta) {
+    final depth = ref.read(routeDepthProvider.notifier);
+    depth.state = (depth.state + delta).clamp(0, 1000);
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    // App 刚启动时把首页推上来那一次没有「前一个」，不算。
+    if (previousRoute != null) _bump(1);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null) _bump(-1);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null) _bump(-1);
+  }
+}
+
+/// 上面盖着别的页面时，把顶栏那一条整条登记成「留给自己点」。
+///
+/// 播放页、专辑详情这些页面是整页盖在壳上面的，它们自己的顶栏（返回按钮、
+/// 标题、右上角的按钮）正好落在自绘标题栏「拖动窗口」的那一条里。壳的顶栏
+/// 登记过自己的按钮，这些页面却不知道有这回事——不处理的话，点它们的返回
+/// 按钮会被当成拖窗口，按钮收不到点击。所以只要导航器上多压了东西，就把整条
+/// 让出来；代价是这时候拖不动窗口，退回首页（或者关掉对话框）就恢复。
+class CaptionStripGuard extends ConsumerWidget {
+  const CaptionStripGuard({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 只在真的盖着东西时才去读 windowFrameProvider：它要读配置，而启动失败的
+    // 错误页是没有配置可读的。
+    final covered = ref.watch(routeDepthProvider) > 0;
+    final frame = covered && ref.watch(windowFrameProvider);
+    return Stack(
+      children: [
+        child,
+        if (frame)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: YxShell.topBarHeight,
+            child: ExcludeFromCaption(
+              regions: ref.watch(captionRegionsProvider),
+              child: const IgnorePointer(child: SizedBox.expand()),
+            ),
+          ),
+      ],
+    );
+  }
 }

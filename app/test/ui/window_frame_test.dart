@@ -246,4 +246,71 @@ void main() {
     addTearDown(off.dispose);
     expect(off.read(windowFrameProvider), isFalse);
   });
+
+  group('上面盖着别的页面时，顶栏整条让出来', () {
+    Future<void> pumpApp(
+        WidgetTester tester, FakeDesktopHost host, bool frame) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          desktopHostProvider.overrideWithValue(host),
+          windowFrameProvider.overrideWith((ref) => frame),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) => MaterialApp(
+            // 和 main.dart 的 YinxiaApp 一个接法。
+            navigatorObservers: [RouteDepthObserver(ref)],
+            builder: (context, child) => CaptionStripGuard(child: child!),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            Scaffold(appBar: AppBar(title: const Text('第二页'))),
+                      ),
+                    ),
+                    child: const Text('进去'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('推入一页：登记一条贯通窗口的顶栏区域；退回来就撤掉', (tester) async {
+      final host = FakeDesktopHost();
+      addTearDown(host.close);
+      await pumpApp(tester, host, true);
+      expect(host.count('setCaptionRegions'), 0);
+
+      await tester.tap(find.text('进去'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      // 800×600 的测试画布：整条顶栏（56 高）都留给自己点。
+      expect(host.captionRegions, [
+        [0.0, 0.0, 800.0, 56.0]
+      ]);
+
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(host.captionRegions, isEmpty);
+    });
+
+    testWidgets('自绘标题栏没开：不登记（系统标题栏不需要）', (tester) async {
+      final host = FakeDesktopHost();
+      addTearDown(host.close);
+      await pumpApp(tester, host, false);
+
+      await tester.tap(find.text('进去'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(host.count('setCaptionRegions'), 0);
+    });
+  });
 }

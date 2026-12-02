@@ -10,11 +10,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_service.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
 import 'package:yinxia/ui/playback/player_page.dart';
 
+import '../fake_desktop_host.dart';
 import '../fake_player.dart';
 
 void main() {
@@ -238,6 +240,57 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(PlayerPage), findsOneWidget);
+    });
+  });
+
+  group('「词」按钮', () {
+    /// 宽屏形态才有「词」（800 宽的默认画布是窄屏栏）。
+    Future<void> pumpWide(WidgetTester tester, FakeDesktopHost host) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final player = FakePlayer(paths: (id) => '/music/$id.mp3');
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          ...player.overrides,
+          desktopHostProvider.overrideWithValue(host),
+        ],
+        child: const MaterialApp(home: Scaffold(body: PlayerBar())),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await player.service.playQueue(['a']);
+      await tester.pump();
+    }
+
+    testWidgets('有原生端的桌面：开关桌面悬浮歌词，不跳到播放页', (tester) async {
+      final host = FakeDesktopHost();
+      addTearDown(host.close);
+      await pumpWide(tester, host);
+      expect(find.byTooltip('桌面歌词'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('桌面歌词'));
+      await tester.pump();
+      expect(host.count('floatingLyricsShow'), 1);
+      expect(find.byTooltip('关闭桌面歌词'), findsOneWidget);
+      expect(find.byType(PlayerPage), findsNothing);
+
+      await tester.tap(find.byTooltip('关闭桌面歌词'));
+      await tester.pump();
+      expect(host.count('floatingLyricsHide'), 1);
+      expect(find.byTooltip('桌面歌词'), findsOneWidget);
+    });
+
+    testWidgets('没有原生端（手机）：还是进全屏播放页看歌词', (tester) async {
+      final host = FakeDesktopHost(supported: false);
+      addTearDown(host.close);
+      await pumpWide(tester, host);
+
+      await tester.tap(find.byTooltip('歌词'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(PlayerPage), findsOneWidget);
+      expect(host.calls, isEmpty);
     });
   });
 }

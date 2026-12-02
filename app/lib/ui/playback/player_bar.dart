@@ -13,6 +13,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../config/providers.dart';
 import '../../core/models/track.dart';
+import '../../platform/desktop_host.dart' show desktopHostProvider;
+import '../../playback/floating_lyrics.dart'
+    show floatingLyricsControllerProvider;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../../playback/playback_queue.dart';
@@ -20,6 +23,7 @@ import '../common/isolated_semantics.dart';
 import '../common/track_cells.dart';
 import '../common/track_cover.dart';
 import '../theme/theme.dart';
+import 'floating_lyrics_actions.dart' show toggleFloatingLyrics;
 import 'player_page.dart';
 
 class PlayerBar extends ConsumerWidget {
@@ -303,24 +307,27 @@ class _WidePlayerBar extends ConsumerWidget {
                         icon: const Icon(Icons.skip_next),
                         onPressed: idle ? null : service.next,
                       ),
-                      // 「词」：进全屏播放页（歌词在那边）。
-                      IconButton(
-                        tooltip: '歌词',
-                        onPressed: idle ? null : () => openPlayerPage(context),
-                        icon: Container(
-                          width: 20,
-                          height: 20,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                                color: colors.textSecondary, width: 1.2),
-                            borderRadius: BorderRadius.circular(4),
+                      // 「词」：和网易云一样，开关桌面悬浮歌词（design.md §7.8）。
+                      // 没有原生端的平台（手机）退回原来的行为——进全屏播放页
+                      // 看歌词。
+                      if (ref.watch(desktopHostProvider).supported)
+                        ValueListenableBuilder<bool>(
+                          valueListenable: ref
+                              .watch(floatingLyricsControllerProvider)
+                              .enabled,
+                          builder: (context, desktopLyrics, _) => IconButton(
+                            tooltip: desktopLyrics ? '关闭桌面歌词' : '桌面歌词',
+                            onPressed: () => toggleFloatingLyrics(context, ref),
+                            icon: _LyricsGlyph(active: desktopLyrics),
                           ),
-                          child: Text('词',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colors.textSecondary, fontSize: 11)),
+                        )
+                      else
+                        IconButton(
+                          tooltip: '歌词',
+                          onPressed:
+                              idle ? null : () => openPlayerPage(context),
+                          icon: const _LyricsGlyph(),
                         ),
-                      ),
                     ],
                   ),
                   // 进度这一行钉在 28 高：Slider 自己想占 48，两行加起来会把
@@ -706,4 +713,31 @@ String _mmss(int ms) {
   final s = (ms / 1000).floor();
   return '${(s ~/ 60).toString().padLeft(2, '0')}:'
       '${(s % 60).toString().padLeft(2, '0')}';
+}
+
+/// 播放栏「词」按钮上的小方框字。[active]（桌面歌词开着）时用主色。
+class _LyricsGlyph extends StatelessWidget {
+  const _LyricsGlyph({this.active = false});
+
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = active
+        ? YxColors.of(context).primary
+        : YxColors.of(context).textSecondary;
+    return Container(
+      width: 20,
+      height: 20,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        border: Border.all(color: color, width: active ? 1.6 : 1.2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text('词',
+          style:
+              theme.textTheme.labelSmall?.copyWith(color: color, fontSize: 11)),
+    );
+  }
 }

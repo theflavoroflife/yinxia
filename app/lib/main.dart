@@ -26,6 +26,7 @@ import 'features/library/providers.dart';
 import 'features/settings/diagnostics.dart';
 import 'features/sync/data/sync_repository.dart';
 import 'ui/app_shell.dart';
+import 'ui/shell/window_frame.dart' show CaptionStripGuard, RouteDepthObserver;
 import 'ui/theme/theme.dart';
 
 Future<void> main() async {
@@ -196,6 +197,9 @@ class YinxiaApp extends ConsumerWidget {
       title: '音匣',
       theme: buildYxLightTheme(),
       darkTheme: buildYxDarkTheme(),
+      // 顶栏那一条：上面盖着别的页面时整条让给那一页（design.md §7.1 落地注）。
+      navigatorObservers: [RouteDepthObserver(ref)],
+      builder: (context, child) => CaptionStripGuard(child: child!),
       themeMode: switch (mode) {
         AppThemeMode.dark => ThemeMode.dark,
         AppThemeMode.light => ThemeMode.light,
