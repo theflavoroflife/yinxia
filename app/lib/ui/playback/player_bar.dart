@@ -1,8 +1,9 @@
-// §7.1 底部播放栏。三档：
-//   · 宽屏（≥900，2026-12-02 按网易云的三段式重排，见 [_WidePlayerBar]）：
+// §7.1 底部播放栏。三档（按窗口宽度分，见 [compactPlayerBarWidth] /
+// [widePlayerBarWidth]）：
+//   · 宽屏（≥1100，2026-12-02 按网易云的三段式重排，见 [_WidePlayerBar]）：
 //     左「封面 + 歌名 / 歌手 + 红心」｜中「模式 ⏮ ▶ ⏭ 歌词」+ 进度｜右「倍速
 //     音量 队列」，高 80；
-//   · 中间档（600–900）：一行式——封面 + 歌名 + 进度占满 + 控制 + 音量；
+//   · 中间档（600–1100）：一行式——封面 + 歌名 + 进度占满 + 控制 + 音量；
 //   · 手机竖屏（<600）：[_CompactPlayerBar] 两行式，音量藏掉（系统音量键管用）。
 // 点封面 / 标题进全屏播放页（player_page.dart，§7.1 播放页）。
 //
@@ -37,7 +38,7 @@ class PlayerBar extends ConsumerWidget {
     if (width < compactPlayerBarWidth) {
       return _CompactPlayerBar(service: service, track: track);
     }
-    if (width >= 900) {
+    if (width >= widePlayerBarWidth) {
       return _WidePlayerBar(service: service, track: track);
     }
     final theme = Theme.of(context);
@@ -163,6 +164,14 @@ class PlayerBar extends ConsumerWidget {
 
 /// 比这窄（手机竖屏）播放栏换成 [_CompactPlayerBar]。
 const compactPlayerBarWidth = 600.0;
+
+/// 窗口宽度到这个数才用三段式的 [_WidePlayerBar]，比这窄用一行式。
+///
+/// 分档看的是窗口宽度，而播放栏本身在桌面上比窗口窄 201（左侧导航 200 +
+/// 分隔线 1）。三段式的中段固定 400、左右两段平分剩下的宽度，右段的
+/// 倍速 / 音量 / 队列加起来约 250 宽：窗口 1100 时每段刚好有 250，再窄右段
+/// 就会向右溢出（1000 宽时溢出几像素，900 宽时队列按钮被挤出边缘）。
+const widePlayerBarWidth = 1100.0;
 
 void openPlayerPage(BuildContext context) {
   Navigator.of(context).push(MaterialPageRoute<void>(

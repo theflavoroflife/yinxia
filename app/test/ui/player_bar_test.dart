@@ -293,4 +293,59 @@ void main() {
       expect(host.calls, isEmpty);
     });
   });
+
+  group('分档', () {
+    testWidgets('窗口 900–1100 宽：播放栏用一行式，右段不溢出', (tester) async {
+      // 壳里播放栏比窗口窄 201（左侧导航 + 分隔线），这里照这个关系摆。
+      for (final window in const [900.0, 1000.0, 1099.0]) {
+        tester.view.physicalSize = Size(window, 700);
+        tester.view.devicePixelRatio = 1;
+        final player = FakePlayer(paths: (id) => '/music/$id.mp3');
+        await tester.pumpWidget(ProviderScope(
+          key: UniqueKey(),
+          overrides: player.overrides,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: SizedBox(
+                  width: window - 201,
+                  child: const PlayerBar(),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await player.service.playQueue(['a']);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        // 布局溢出在用例里会直接报成异常。
+        expect(tester.takeException(), isNull, reason: '窗口 $window 宽');
+      }
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    testWidgets('窗口 1280：三段式摆得开（1100 刚够，测试字体偏宽，用宽一点的窗口验）', (tester) async {
+      tester.view.physicalSize = const Size(1280, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final player = FakePlayer(paths: (id) => '/music/$id.mp3');
+      await tester.pumpWidget(ProviderScope(
+        overrides: player.overrides,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(width: 1079, child: PlayerBar()),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      // 三段式才有「词」（一行式和窄屏栏没有）。
+      expect(find.text('词'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
