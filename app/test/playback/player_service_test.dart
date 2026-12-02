@@ -5,6 +5,8 @@
 // 注意 pumpEventQueue：流事件是异步投递的，驱动一个事件后要泵完微任务
 // 队列再断言（testWidgets 里对应 §15.7 陷阱 3 的 runAsync 套路，纯
 // async 用例里 pumpEventQueue 就够）。
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_service.dart';
@@ -23,6 +25,8 @@ void main() {
 
   /// 解析不到的 id（模拟「曲目刚被移出库」）。
   final missing = <String>{};
+  Future<String?> Function(String id)? resolveOverride;
+  Future<void> Function(String id, int ms)? beforeSave;
 
   setUp(() {
     backend = FakeAudioBackend();
@@ -31,14 +35,30 @@ void main() {
     sessions = [];
     notices = [];
     missing.clear();
+    resolveOverride = null;
+    beforeSave = null;
     service = PlayerService(
       backend: backend,
       recordPlay: (id) async => recordPlays.add(id),
-      savePosition: (id, ms) async => saved.add((id, ms)),
+      savePosition: (id, ms) async {
+        final hook = beforeSave;
+        if (hook != null) await hook(id, ms);
+        saved.add((id, ms));
+      },
       persistSession: (id, ms) async => sessions.add((id, ms)),
-      resolvePath: (id) async => missing.contains(id) ? null : '/music/$id.mp3',
+      resolvePath: (id) async {
+        final hook = resolveOverride;
+        if (hook != null) return hook(id);
+        return missing.contains(id) ? null : '/music/$id.mp3';
+      },
     );
     service.notices.listen(notices.add);
+  });
+
+  tearDown(() async {
+    await service.shutdown();
+    service.dispose();
+    await backend.close();
   });
 
   Future<void> startPlaying(List<String> ids, {int startIndex = 0}) async {
@@ -62,6 +82,146 @@ void main() {
     await startPlaying(['a', 'b', 'c'], startIndex: 2);
     expect(backend.opened, ['/music/c.mp3']);
     expect(service.queueIds, ['a', 'b', 'c']);
+  });
+
+  test('慢断点写入不会阻挡换曲或把旧会话写到新会话后面', () async {
+    await startPlaying(['a', 'b']);
+    backend.tick(2600);
+    await pumpEventQueue();
+    final allowSave = Completer<void>();
+    beforeSave = (id, _) => id == 'a' ? allowSave.future : Future.value();
+    final changing = service.next();
+    try {
+      await pumpEventQueue();
+      expect(backend.opened.last, '/music/b.mp3');
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+      expect(sessions, [('a', 0)]);
+    } finally {
+      allowSave.complete();
+    }
+    await changing;
+    await pumpEventQueue();
+    expect(saved, [('a', 2600)]);
+    expect(sessions, [('a', 0), ('a', 2600), ('b', 0)]);
+  });
+
+  test('连续两次下一首按顺序推进，旧曲事件不会让队列多跳', () async {
+    await startPlaying(['a', 'b', 'c', 'd']);
+    final secondPath = Completer<String?>();
+    final thirdPath = Completer<String?>();
+    resolveOverride = (id) => switch (id) {
+          'b' => secondPath.future,
+          'c' => thirdPath.future,
+          _ => Future.value('/music/$id.mp3'),
+        };
+    final firstNext = service.next();
+    final secondNext = service.next();
+    backend
+      ..tick(9000)
+      ..setPlaying(true)
+      ..complete()
+      ..fail('stale decoder error');
+    try {
+      await pumpEventQueue();
+      expect(service.currentId, 'c');
+      expect(service.status, PlayerStatus.loading);
+      expect(service.positionMs, 0);
+      expect(notices, isEmpty);
+    } finally {
+      thirdPath.complete('/music/c.mp3');
+      secondPath.complete('/music/b.mp3');
+    }
+    await Future.wait([firstNext, secondNext]);
+    expect(backend.opened, ['/music/a.mp3', '/music/c.mp3']);
+    expect(recordPlays, ['a', 'c']);
+  });
+
+  test('已开始的旧 open 先结束，期间的事件不归入新曲', () async {
+    final allowOpen = Completer<void>();
+    backend.beforeOpen =
+        (uri) => uri.endsWith('/a.mp3') ? allowOpen.future : Future.value();
+    final first = service.playQueue(['a', 'b']);
+    late final Future<void> second;
+    try {
+      await pumpEventQueue();
+      second = service.next();
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      expect(backend.opened, ['/music/a.mp3']);
+    } finally {
+      allowOpen.complete();
+    }
+    await Future.wait([first, second]);
+    expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+    expect(recordPlays, ['b']);
+  });
+
+  test('恢复断点的 seek 结束后才打开新曲，旧恢复不会让新曲暂停', () async {
+    final allowSeek = Completer<void>();
+    backend.beforeSeek = (_) => allowSeek.future;
+    final restoring = service.restoreSession('a', 4500);
+    late final Future<void> switching;
+    try {
+      await pumpEventQueue();
+      expect(backend.seeks, [4500]);
+      switching = service.playQueue(['b']);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      expect(backend.opened, ['/music/a.mp3']);
+    } finally {
+      allowSeek.complete();
+    }
+    await Future.wait([restoring, switching]);
+    expect(service.status, PlayerStatus.playing);
+    expect(service.positionMs, 0);
+    expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+  });
+
+  test('失败后点播放重新解析当前曲目', () async {
+    missing.add('a');
+    await startPlaying(['a']);
+    expect(service.status, PlayerStatus.error);
+
+    missing.remove('a');
+    await service.toggle();
+    expect(backend.opened, ['/music/a.mp3']);
+    expect(service.status, PlayerStatus.playing);
+  });
+
+  test('退出不等待读路径，已取消的打开不会触碰后端', () async {
+    final delayedPath = Completer<String?>();
+    resolveOverride = (_) => delayedPath.future;
+    final opening = service.playQueue(['a']);
+    await service.shutdown();
+    delayedPath.complete('/music/a.mp3');
+    await opening;
+    await service.playQueue(['b']);
+    expect(backend.opened, isEmpty);
+    expect(backend.disposeCount, 1);
+  });
+
+  test('并发退出等待断点写完，且只关闭一次后端', () async {
+    await startPlaying(['a']);
+    backend.tick(3000);
+    await pumpEventQueue();
+    final allowSave = Completer<void>();
+    beforeSave = (_, __) => allowSave.future;
+    final first = service.shutdown();
+    try {
+      expect(service.shutdown(), same(first));
+      backend
+        ..tick(8000)
+        ..complete();
+      await pumpEventQueue();
+      expect(backend.disposeCount, 0);
+    } finally {
+      allowSave.complete();
+    }
+    await first;
+    expect(saved, [('a', 3000)]);
+    expect(sessions.last, ('a', 3000));
+    expect(backend.disposeCount, 1);
   });
 
   test('toggle：暂停写断点，再按继续', () async {
@@ -129,6 +289,8 @@ void main() {
     expect(service.durationMs, 0);
     // 停下之前把断点落了（切歌即写，§6.3）。
     expect(saved, contains(('a', 9000)));
+    await service.shutdown();
+    expect(sessions.last, ('a', 9000));
   });
 
   test('进度每 5 秒落一次库', () async {
@@ -410,7 +572,7 @@ void main() {
       expect(short.lastVolumeLinear!, greaterThan(0.98));
       short.tick(2999);
       await pumpEventQueue();
-    expect(short.lastVolumeLinear!, greaterThan(0.98));
+      expect(short.lastVolumeLinear!, greaterThan(0.98));
       s.dispose();
     });
   });

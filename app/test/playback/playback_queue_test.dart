@@ -139,6 +139,17 @@ void main() {
       expect(q.currentId, hasNext ? list[i + 1] : current);
     });
 
+    test('存在重复曲目时切换播放模式保留当前条目位置', () {
+      final q = PlaybackQueue()
+        ..playQueue(['a', 'b', 'a', 'c'], startIndex: 2)
+        ..mode = PlayMode.shuffle
+        ..mode = PlayMode.sequential;
+
+      expect(q.currentId, 'a');
+      expect(q.next(), isTrue);
+      expect(q.currentId, 'c');
+    });
+
     test('3 秒规则：播放超过 3 秒 previous 只回本曲开头（§6.3）', () {
       final q = PlaybackQueue()..playQueue(['a', 'b', 'c']);
       q.next();

@@ -9,8 +9,7 @@
 //  · resolvePath — trackId → 可播放 URI（本地文件是 root 拼接的绝对
 //    路径，试听是 http）。返回 null = 曲目已不在库里：按错误分支处理。
 //
-// 通知（SnackBar 的内容）走 [notices] 广播流而不是回调字段：UI 挂不挂
-// 都不丢事件，和转码对话框的 _RunTracker 同一个取舍。
+// 通知（SnackBar 的内容）走 [notices] 广播流，由当前挂载的 UI 接收。
 library;
 
 import 'dart:async';
@@ -58,15 +57,13 @@ class PlayerService extends ChangeNotifier {
         _savePosition = savePosition,
         _persistSession = persistSession,
         _resolvePath = resolvePath {
-    _backend.playing.listen(_onPlaying);
-    _backend.completed.listen(_onCompleted);
-    _backend.positionMs.listen(_onPosition);
-    _backend.durationMs.listen((ms) {
-      _durationMs = ms;
-      notifyListeners();
-      _maybeRecordPlay();
-    });
-    _backend.errors.listen(_onBackendError);
+    _subscriptions = [
+      _backend.playing.listen(_onPlaying),
+      _backend.completed.listen(_onCompleted),
+      _backend.positionMs.listen(_onPosition),
+      _backend.durationMs.listen(_onDuration),
+      _backend.errors.listen(_onBackendError),
+    ];
   }
 
   final AudioBackend _backend;
@@ -122,9 +119,17 @@ class PlayerService extends ChangeNotifier {
   /// 本曲（或这次恢复）开始出声的时刻；null = 还没开始，不出淡入。
   int? _fadeStartedAt;
 
-  /// 每次打开的令牌：open 是 await 链，用户在 loading 期间连点下一首时，
-  /// 慢的那条链回来必须能认出自己已过期（TrackQueryController 的同款思路）。
+  /// 队列切换立即生效；解析、打开和 seek 只为仍然有效的曲目更新状态。
   int _openToken = 0;
+  int? _backendToken;
+  Future<void> _backendWork = Future.value();
+  Future<void> _positionWrites = Future.value();
+  late final List<StreamSubscription<Object?>> _subscriptions;
+  bool _stopped = false;
+  Future<void>? _shutdownFuture;
+
+  bool _isCurrent(int token) => !_stopped && token == _openToken;
+  bool get _receivesBackendEvents => !_stopped && _backendToken == _openToken;
 
   /// 进度落库节流（§6.3：每 5s）。上次写库的位置。
   int _lastSaveMs = 0;
@@ -134,6 +139,7 @@ class PlayerService extends ChangeNotifier {
 
   /// loading 期间 errors 流上收到的 open 失败，open 链返回后处置。
   String? _pendingOpenError;
+  bool _waitingForRestoreSeek = false;
 
   /// 连续打开失败的次数。真开始播了（或用户手动换曲）清零；够到队列
   /// 长度说明整队都坏——repeatAll/shuffle 下 next 永远有下一首，不设
@@ -151,29 +157,39 @@ class PlayerService extends ChangeNotifier {
 
   /// 点列表某行：整个视图顺序入队，从该行开始（§6.3 队列规则）。
   Future<void> playQueue(List<String> ids, {int startIndex = 0}) async {
-    // 换队列之前先把正在播的那首的断点落了：队列一换 currentId 就变了。
-    await _saveNow();
+    if (_stopped) return;
+    final save = _saveNow();
     _queue.playQueue(ids, startIndex: startIndex);
     _userAction();
     await _openCurrent();
+    await save;
   }
 
   /// 试听（§6.4）：直接把流地址交给后端，不走队列/历史/断点——那是
   /// 「本地库的曲」才有的待遇；队列清空，免得「下一首」跳回本地库。
   Future<void> playStream(String url) async {
-    await _saveNow();
+    if (_stopped) return;
+    final save = _saveNow();
     _queue.playQueue(const []);
     _userAction();
-    await _openUri(url, id: null);
+    final token = _beginOpen();
+    await _openUriResolved(url, id: null, token: token, autoPlay: true);
+    await save;
   }
 
   Future<void> toggle() async {
+    if (_stopped) return;
     switch (_status) {
       case PlayerStatus.playing:
-        await _backend.pause();
+        await pause();
       case PlayerStatus.paused:
+        if (_receivesBackendEvents) {
+          await _runBackend(_openToken, _backend.play);
+        }
       case PlayerStatus.error:
-        await _backend.play();
+        if (_queue.isEmpty) return;
+        _userAction();
+        await _openCurrent();
       case PlayerStatus.idle:
         // 空队列没得 toggle；有队列（比如 sequential 播完停了）从头再来。
         if (_queue.isEmpty) return;
@@ -188,41 +204,48 @@ class PlayerService extends ChangeNotifier {
   /// 只暂停不恢复（拔耳机、系统媒体控制这类「该停了」的场合）：没在播就
   /// 什么都不做——和 toggle 的区别就在这儿。
   Future<void> pause() async {
-    if (_status == PlayerStatus.playing) await _backend.pause();
+    if (_receivesBackendEvents && _status == PlayerStatus.playing) {
+      await _runBackend(_openToken, _backend.pause);
+    }
   }
 
   /// 手动 ⏭：单曲循环也拦不住（§6.3 模式语义）。
   Future<void> next() {
+    if (_stopped) return Future.value();
     _userAction();
     return _advance(auto: false);
   }
 
   Future<void> previous() async {
-    // 先落断点再动队列：requestPrevious 会挪 cursor，之后的 currentId
-    // 已经是上一首了，存进去的会是「这一首的进度记在上一首头上」。
-    await _saveNow();
+    if (_stopped || _queue.isEmpty) return;
+    final save = _saveNow();
     final outcome = _queue.requestPrevious(_positionMs);
     _userAction();
     if (outcome == PreviousOutcome.restartedCurrent) {
-      _positionMs = 0;
-      notifyListeners();
-      await _backend.seek(0);
-      return;
+      await seek(0, persist: false);
+    } else {
+      await _openCurrent();
     }
-    await _openCurrent();
+    await save;
   }
 
   /// [persist] 为 false 时只跳不落盘：拖进度条的过程中每一格都写库 +
   /// 写 config.json 没意义，拖完（onChangeEnd）再带 persist 调一次。
   Future<void> seek(int positionMs, {bool persist = true}) async {
+    if (!_receivesBackendEvents) return;
+    final token = _openToken;
+    final id = currentId;
     _positionMs = positionMs;
     notifyListeners();
-    await _backend.seek(positionMs);
-    if (persist) await _saveNow();
+    await _runBackend(token, () => _backend.seek(positionMs));
+    if (persist && id != null && _isCurrent(token)) {
+      await _writePosition(id, positionMs);
+    }
   }
 
   /// 线性音量，播放器侧做 v² 感知映射（§6.3）。
   Future<void> setVolume(double value) async {
+    if (_stopped) return;
     _volume = value < 0 ? 0 : (value > 1 ? 1 : value);
     notifyListeners();
     await _applyVolume();
@@ -233,7 +256,7 @@ class PlayerService extends ChangeNotifier {
 
   /// 淡入淡出开关（FR-5.7）。关掉立刻恢复满音量；开着且正在播就从现在起淡入。
   Future<void> setFade(bool value) async {
-    if (_fade == value) return;
+    if (_stopped || _fade == value) return;
     _fade = value;
     if (!_fade) {
       _stopRamp();
@@ -296,6 +319,7 @@ class PlayerService extends ChangeNotifier {
 
   /// 倍速，夹到 [kMinRate]–[kMaxRate]（FR-5.3）。
   Future<void> setRate(double value) async {
+    if (_stopped) return;
     _rate = value.clamp(kMinRate, kMaxRate).toDouble();
     notifyListeners();
     await _backend.setRate(_rate);
@@ -303,10 +327,11 @@ class PlayerService extends ChangeNotifier {
 
   /// 无缝播放（FR-5.7）与均衡器（FR-5.8）：状态在 config 里（§8.2 playback），
   /// 这里只是透传给后端；设置页改完调一次、启动时按 config 调一次。
-  Future<bool> setGapless(bool enabled) => _backend.setGapless(enabled);
+  Future<bool> setGapless(bool enabled) =>
+      _stopped ? Future.value(false) : _backend.setGapless(enabled);
 
   Future<bool> setEqualizer(List<double>? gainsDb) =>
-      _backend.setEqualizer(gainsDb);
+      _stopped ? Future.value(false) : _backend.setEqualizer(gainsDb);
 
   /// 均衡器在这个构建上能不能用（见 AudioBackend.equalizerSupported）。
   Stream<bool> get equalizerSupported => _backend.equalizerSupported;
@@ -314,13 +339,10 @@ class PlayerService extends ChangeNotifier {
   /// Ctrl+Q（§7.5）退出前调用：断点/lastSession 落盘 + 后端关干净，
   /// 都 await 完了才轮到 exit(0) 杀进程。dispose() 里那套是 unawaited
   /// 的——fire-and-forget 赌不过 exit。
-  Future<void> shutdown() async {
-    await _saveNow();
-    await _backend.dispose();
-  }
+  Future<void> shutdown() => _shutdownFuture ??= _shutdown();
 
   void setMode(PlayMode value) {
-    if (value == _queue.mode) return;
+    if (_stopped || value == _queue.mode) return;
     _queue.mode = value; // 切模式不打断当前曲（playback_queue 的注释）。
     notifyListeners();
   }
@@ -328,7 +350,7 @@ class PlayerService extends ChangeNotifier {
   /// 启动恢复（§8.2 lastSession）：单独把上次那首装进来、停在断点，
   /// 不自动播——恢复是「还在原地」，不是「突然出声」。
   Future<void> restoreSession(String trackId, int positionMs) async {
-    if (trackId.isEmpty) return;
+    if (_stopped || trackId.isEmpty) return;
     _queue.playQueue([trackId]);
     _userAction();
     await _openCurrent(seekToMs: positionMs, autoPlay: false);
@@ -336,10 +358,7 @@ class PlayerService extends ChangeNotifier {
 
   @override
   void dispose() {
-    // 退出时立即写（§6.3）：断点和 lastSession 都落。
-    unawaited(_saveNow());
-    _stopRamp();
-    unawaited(_backend.dispose());
+    unawaited(shutdown());
     unawaited(_notices.close());
     super.dispose();
   }
@@ -353,19 +372,17 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> _advance({required bool auto}) async {
-    await _saveNow();
+    final save = _saveNow();
     final hasNext = _queue.next(auto: auto);
     if (!hasNext) {
       // sequential 播完即停（§6.3）。位置清零：下一次 playQueue 之前
       // 进度条别还挂着上一首的尾巴。
-      _positionMs = 0;
-      _durationMs = 0;
-      _status = PlayerStatus.idle;
       _ended = true;
-      notifyListeners();
-      return;
+      await _stopPlayback(pauseBackend: !auto);
+    } else {
+      await _openCurrent();
     }
-    await _openCurrent();
+    await save;
   }
 
   /// 打开当前曲（解析路径 → open → 断点跳转）。失败（解析不到 / open
@@ -373,35 +390,54 @@ class PlayerService extends ChangeNotifier {
   Future<void> _openCurrent({int? seekToMs, bool autoPlay = true}) async {
     final id = _queue.currentId;
     if (id == null) {
-      _status = PlayerStatus.idle;
-      notifyListeners();
+      await _stopPlayback(pauseBackend: true);
       return;
     }
-    final token = ++_openToken;
-    _status = PlayerStatus.loading;
-    _recordedId = null;
-    notifyListeners();
-
-    final uri = await _resolvePath(id);
-    if (token != _openToken) return; // 用户已经点了别的。
+    final token = _beginOpen(restorePositionMs: seekToMs ?? 0);
+    final String? uri;
+    try {
+      uri = await _resolvePath(id);
+    } on Object catch (e) {
+      if (_isCurrent(token)) await _reportFailure(id, '$e');
+      return;
+    }
+    if (!_isCurrent(token)) return;
     await _openUriResolved(uri,
         id: id, token: token, seekToMs: seekToMs, autoPlay: autoPlay);
   }
 
-  Future<void> _openUri(
-    String uri, {
-    required String? id,
-    int? seekToMs,
-    bool autoPlay = true,
-  }) async {
+  int _beginOpen({int restorePositionMs = 0}) =>
+      _resetPlayback(PlayerStatus.loading, positionMs: restorePositionMs);
+
+  int _resetPlayback(PlayerStatus status, {int positionMs = 0}) {
     final token = ++_openToken;
-    _status = PlayerStatus.loading;
-    _positionMs = 0;
+    _stopRamp();
+    _positionMs = positionMs;
+    _waitingForRestoreSeek = positionMs > 0;
     _durationMs = 0;
+    _lastSaveMs = 0;
     _recordedId = null;
+    _pendingOpenError = null;
+    _status = status;
     notifyListeners();
-    await _openUriResolved(uri,
-        id: id, token: token, seekToMs: seekToMs, autoPlay: autoPlay);
+    return token;
+  }
+
+  Future<void> _stopPlayback({required bool pauseBackend}) async {
+    final hadSource = _backendToken != null;
+    final token = _resetPlayback(PlayerStatus.idle);
+    if (pauseBackend && hadSource) {
+      await _runBackend(token, _backend.pause);
+    }
+  }
+
+  Future<void> _runBackend(int token, Future<void> Function() work) {
+    final result = _backendWork.then((_) async {
+      if (_isCurrent(token)) await work();
+    });
+    // 调用方处理本次错误，后面的命令仍然可以继续。
+    _backendWork = result.catchError((Object _) {});
+    return result;
   }
 
   /// token 已在调用方取好，这里只管「拿到地址之后」的落地；open 落地后
@@ -413,26 +449,29 @@ class PlayerService extends ChangeNotifier {
     int? seekToMs,
     required bool autoPlay,
   }) async {
-    _positionMs = 0;
-    _durationMs = 0;
-    _lastSaveMs = 0;
-    _pendingOpenError = null;
-    _status = PlayerStatus.loading;
-    notifyListeners();
-    // 恢复会话带着断点来：落 0 的话没播就退出（或被强杀）断点就丢了。
-    if (id != null) unawaited(_persistSession(id, seekToMs ?? 0));
-
     if (uri == null || uri.isEmpty) {
       await _reportFailure(id, '曲目不在库里（可能刚被移出）');
       return;
     }
     try {
-      await _backend.open(uri, autoPlay: autoPlay);
+      await _runBackend(token, () async {
+        _backendToken = token;
+        // 恢复会话时保留断点值。等待 seek 时退出也不会写成 0。
+        if (id != null) {
+          unawaited(_writePosition(id, seekToMs ?? 0, saveToLibrary: false));
+        }
+        await _backend.open(uri, autoPlay: autoPlay);
+        if (!_isCurrent(token) || _pendingOpenError != null) return;
+        if (seekToMs != null && seekToMs > 0) {
+          await _backend.seek(seekToMs);
+          if (_isCurrent(token)) _waitingForRestoreSeek = false;
+        }
+      });
     } on Object catch (e) {
-      if (token == _openToken) await _reportFailure(id, '$e');
+      if (_isCurrent(token)) await _reportFailure(id, '$e');
       return;
     }
-    if (token != _openToken) return;
+    if (!_isCurrent(token)) return;
     // media_kit 把 open 失败发在 errors 流上：loading 期间 _onBackendError
     // 已经存好了，这里接手（见那条注释）。
     final openError = _pendingOpenError;
@@ -440,12 +479,6 @@ class PlayerService extends ChangeNotifier {
       _pendingOpenError = null;
       await _reportFailure(id, openError);
       return;
-    }
-    if (seekToMs != null && seekToMs > 0) {
-      // 和 [seek] 一样先记上：media_kit 在暂停态（启动恢复）seek 完不一定
-      // 回报位置，不记的话进度条和系统媒体浮窗都停在 0。
-      _positionMs = seekToMs;
-      await _backend.seek(seekToMs);
     }
     if (!autoPlay) {
       _status = PlayerStatus.paused;
@@ -458,6 +491,9 @@ class PlayerService extends ChangeNotifier {
   /// 循环，不长原生栈；深度由 [_failStreak] 封顶：连败够一整队就停在
   /// error，否则循环模式下一队坏文件会无限跳下去。
   Future<void> _reportFailure(String? id, String reason) async {
+    final token = ++_openToken;
+    _waitingForRestoreSeek = false;
+    _stopRamp();
     // 一串连败只报第一条：一队坏文件不该刷出几百条 SnackBar。
     if (_failStreak == 0) {
       _notices.add('无法播放 ${id ?? '在线流'}（$reason），已跳到下一首');
@@ -465,7 +501,8 @@ class PlayerService extends ChangeNotifier {
     _status = PlayerStatus.error;
     _failStreak++;
     notifyListeners();
-    if (_failStreak < _queue.ids.length && _queue.next(auto: false)) {
+    if (!_isCurrent(token)) return;
+    if (_failStreak < _queue.length && _queue.next(auto: false)) {
       await _openCurrent();
       return;
     }
@@ -473,9 +510,12 @@ class PlayerService extends ChangeNotifier {
     _positionMs = 0;
     _durationMs = 0;
     notifyListeners();
+    if (_backendToken != null) await _runBackend(token, _backend.pause);
   }
 
   void _onPlaying(bool playing) {
+    if (!_receivesBackendEvents || _status == PlayerStatus.error) return;
+    final token = _openToken;
     if (playing) {
       if (_status != PlayerStatus.playing) {
         _status = PlayerStatus.playing;
@@ -486,7 +526,7 @@ class PlayerService extends ChangeNotifier {
         }
         notifyListeners();
       }
-      _maybeRecordPlay();
+      if (_isCurrent(token)) _maybeRecordPlay();
     } else if (_status == PlayerStatus.playing) {
       // libmpv 的 pause。手动 pause 也走这里，状态归一。斜坡停在当前值，
       // 恢复时重新淡入。
@@ -511,7 +551,7 @@ class PlayerService extends ChangeNotifier {
   }
 
   void _onCompleted(bool completed) {
-    if (!completed) return;
+    if (!completed || !_receivesBackendEvents) return;
     // 打开失败 / 中途出错时 libmpv 也会报一次 end-file：那边已经在跳了，
     // 这里再跳就是一次失败跳两首。
     if (_status == PlayerStatus.loading || _status == PlayerStatus.error) {
@@ -521,8 +561,15 @@ class PlayerService extends ChangeNotifier {
   }
 
   void _onPosition(int ms) {
+    if (!_receivesBackendEvents ||
+        _status == PlayerStatus.error ||
+        _waitingForRestoreSeek) {
+      return;
+    }
+    final token = _openToken;
     _positionMs = ms;
     notifyListeners();
+    if (!_isCurrent(token)) return;
     // 快进到淡出区（或淡入完之后自然播到）：把斜坡表再起来。
     if (_fade &&
         _status == PlayerStatus.playing &&
@@ -539,15 +586,13 @@ class PlayerService extends ChangeNotifier {
       _lastSaveMs = ms;
       final id = _queue.currentId;
       if (id != null) {
-        unawaited(_savePosition(id, ms));
-        // lastSession 也跟着落：进程被强杀 / 关窗没走 Ctrl+Q 时，下次启动
-        // 恢复的是 config 里这一份，只在切歌/暂停时写的话会退回曲首。
-        unawaited(_persistSession(id, ms));
+        unawaited(_writePosition(id, ms));
       }
     }
   }
 
   void _onBackendError(String message) {
+    if (!_receivesBackendEvents) return;
     // loading 中收到的错误就是 open 的失败（media_kit 不抛、发流，
     // audio_backend 的约定注）——这时 open 链还没走完，不能在这里抢：
     // 存起来，等 _openUriResolved 的 await 返回后自己处置。
@@ -555,23 +600,67 @@ class PlayerService extends ChangeNotifier {
       _pendingOpenError ??= message;
       return;
     }
-    // libmpv 一次解码失败常常连发好几条 error：第一条已经在跳了（状态
-    // 同步置成 error，跳转的 _openCurrent 再把它改成 loading），后面的
-    // 不能再各跳一首。
+    // libmpv 一次解码失败常连发好几条 error，再跟一个 end-file。
     if (_status == PlayerStatus.error) return;
     // 其余是**播放中途**的解码错误：同样「通知 + 自动下一首」。
+    final token = _openToken;
     final id = _queue.currentId;
     _status = PlayerStatus.error;
     notifyListeners();
+    if (!_isCurrent(token)) return;
     _notices.add('无法播放 ${id ?? '在线流'}（$message），已跳到下一首');
-    unawaited(_advance(auto: false));
+    // 先让已排队的这批事件送完，避免它们被下一首当成自己的打开错误。
+    unawaited(Future<void>(() async {
+      if (_isCurrent(token)) await _advance(auto: false);
+    }));
   }
 
   /// 立即写断点 + lastSession（切歌/暂停/退出时，§6.3）。
-  Future<void> _saveNow() async {
+  Future<void> _saveNow() {
     final id = _queue.currentId;
-    if (id == null || id.isEmpty) return;
-    await _savePosition(id, _positionMs);
-    await _persistSession(id, _positionMs);
+    if (!_receivesBackendEvents || id == null || id.isEmpty) {
+      return Future.value();
+    }
+    return _writePosition(id, _positionMs);
+  }
+
+  Future<void> _writePosition(String id, int ms, {bool saveToLibrary = true}) {
+    // 调用时固定曲目和位置。慢写入结束后也只会提交自己的快照。
+    _positionWrites = _positionWrites.then((_) async {
+      try {
+        if (saveToLibrary) await _savePosition(id, ms);
+      } on Object catch (e) {
+        debugPrint('保存曲目进度失败：$e');
+      }
+      try {
+        await _persistSession(id, ms);
+      } on Object catch (e) {
+        debugPrint('保存播放会话失败：$e');
+      }
+    });
+    return _positionWrites;
+  }
+
+  void _onDuration(int ms) {
+    if (!_receivesBackendEvents || _status == PlayerStatus.error) return;
+    final token = _openToken;
+    _durationMs = ms;
+    notifyListeners();
+    if (_isCurrent(token)) _maybeRecordPlay();
+  }
+
+  Future<void> _shutdown() async {
+    _saveNow();
+    _stopped = true;
+    _stopRamp();
+    try {
+      await Future.wait([
+        for (final subscription in _subscriptions) subscription.cancel(),
+        _backendWork,
+        _positionWrites,
+      ]);
+    } finally {
+      await _backend.dispose();
+    }
   }
 }

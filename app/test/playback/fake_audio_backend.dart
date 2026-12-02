@@ -31,6 +31,11 @@ class FakeAudioBackend implements AudioBackend {
   double? lastVolumeLinear;
 
   bool disposed = false;
+  int disposeCount = 0;
+
+  /// 模拟原生命令已开始，但尚未完成。
+  Future<void> Function(String uri)? beforeOpen;
+  Future<void> Function(int positionMs)? beforeSeek;
 
   /// 非空时下一次 open 抛这个（用完自动复位）。
   Object? throwOnOpen;
@@ -42,6 +47,8 @@ class FakeAudioBackend implements AudioBackend {
   @override
   Future<void> open(String uri, {required bool autoPlay}) async {
     opened.add(uri);
+    final before = beforeOpen;
+    if (before != null) await before(uri);
     final thrown = throwOnOpen;
     if (thrown != null) {
       throwOnOpen = null;
@@ -64,7 +71,11 @@ class FakeAudioBackend implements AudioBackend {
   Future<void> pause() async => _playing.add(false);
 
   @override
-  Future<void> seek(int positionMs) async => seeks.add(positionMs);
+  Future<void> seek(int positionMs) async {
+    seeks.add(positionMs);
+    final before = beforeSeek;
+    if (before != null) await before(positionMs);
+  }
 
   @override
   Future<void> setVolume(double linear) async => lastVolumeLinear = linear;
@@ -95,7 +106,10 @@ class FakeAudioBackend implements AudioBackend {
   Stream<bool> get equalizerSupported => const Stream.empty();
 
   @override
-  Future<void> dispose() async => disposed = true;
+  Future<void> dispose() async {
+    disposeCount++;
+    disposed = true;
+  }
 
   @override
   Stream<int> get positionMs => _position.stream;

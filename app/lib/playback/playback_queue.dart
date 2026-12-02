@@ -57,10 +57,11 @@ class PlaybackQueue {
   String? get currentId =>
       _cursor >= 0 && _cursor < _order.length ? _ids[_order[_cursor]] : null;
 
-  /// 入队顺序的曲目列表（拷贝，防止外面改）。
-  List<String> get ids => List.unmodifiable(_ids);
+  /// 入队时已复制并冻结。读取列表可复用同一快照。
+  List<String> get ids => _ids;
 
   bool get isEmpty => _ids.isEmpty;
+  int get length => _ids.length;
 
   /// §6.3：点击列表某行 → 整个视图顺序入队，从该行开始。
   ///
@@ -82,20 +83,17 @@ class PlaybackQueue {
   /// 切回别的模式时回到列表顺序，当前曲不变。
   set mode(PlayMode value) {
     if (value == _mode) return;
-    final current = currentId;
+    final currentIndex = _cursor < 0 ? null : _order[_cursor];
     _mode = value;
     if (_ids.isEmpty) return;
     switch (value) {
       case PlayMode.shuffle:
-        final idx = current == null ? 0 : _ids.indexOf(current);
-        _shuffleKeepingCurrentFirst(idx < 0 ? 0 : idx);
+        _shuffleKeepingCurrentFirst(currentIndex ?? 0);
       case PlayMode.sequential:
       case PlayMode.repeatAll:
       case PlayMode.repeatOne:
         _order = List.generate(_ids.length, (i) => i);
-        _cursor = current == null
-            ? -1
-            : _ids.indexOf(current).clamp(0, _ids.length - 1);
+        _cursor = currentIndex ?? -1;
     }
   }
 
