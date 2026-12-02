@@ -1,13 +1,40 @@
-# 交接快照（2026-12-02）
+# 交接快照（2026-12-02，换模型前整理）
 
 写给下一个接手的模型 / 开发者。工作约定见仓库根目录的 `AGENTS.md`；这里只记**现在到哪了、接下来做什么**。细节以 `docs/design.md` 的各节「落地注」为准，这份是索引。
 
 ## 基线
 
-- 提交：`main` 上本快照所在的提交。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）。
-- 测试：C++ `ctest` 591 条（含 `server/tests` 12 条）、Dart `flutter test` 532 条全绿；`flutter analyze` 零 issue。
-- CI：`65b0cdc` 及之前 Windows + Android 两条 workflow 全绿；2026-12-01 的同步提交（`c215453` 起）接手后先查一下——`windows.yml` 新开了 `YINXIA_BUILD_SERVER=ON`。
-- 工作区干净，没有未提交的半成品。
+- 提交：`main` 上的 `70f4920`。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）；`v0.1.0` 之后的改动都还没发版。
+- 测试：C++ `ctest` 591 条（含 `server/tests` 12 条，本次会话没动核心）、Dart `flutter test` 536 条全绿；`flutter analyze` 零 issue。
+- CI：`d5090aa` / `3fd2c13` / `f346d8d` / `03d0fe4` 四个提交上 Windows、Android、yinxiad 三条 workflow 全绿；最后一个提交 `70f4920` 的三条**写这份文档时还在跑**，接手后先查一眼（命令在 `AGENTS.md`「提交与 CI」）。
+- 工作区干净，没有未提交的半成品。开发机上的 Release 包已经重编到 `70f4920`（`app/build/windows/x64/runner/Release/`）。
+
+## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
+
+这一轮从「界面像网易云」开始，一共六个提交，都在 `main` 上：
+
+| 提交 | 做了什么 | 缺省 |
+|---|---|---|
+| `d5090aa` | 界面按网易云音乐桌面端重排：配色 / 字号 / 组件主题，左侧分组导航 + 顶栏搜索，三段式播放栏，所有歌曲列表共用一套行和表头 | — |
+| `8af1dad` | **修掉一个 v0.1.0 就有的闪退**：有读屏 / 自动化类程序查询窗口的机器上，启动后第一次改窗口大小进程就没。原因是两个滑块落进同一个语义节点（§15.8） | — |
+| `3fd2c13` | 自绘标题栏（Windows）：窗口没有系统标题栏，搜索 / 主题 / 设置 / 窗口按钮在同一条上 | 开 |
+| `f346d8d` | 桌面悬浮歌词（Windows）：置顶透明小窗显示正在唱的一句，逐字变色，可拖动、可锁定（§7.8） | 关 |
+| `03d0fe4` | 修标题栏拖不动：Flutter 的子窗口要在顶栏空白处和窗口四边让路给最外层窗口 | — |
+| `70f4920` | 修上面那条带来的副作用（播放页等整页上的返回按钮点不动）；播放栏「词」改成开关桌面悬浮歌词 | — |
+
+**这几样都是用户在真机上试出来的问题，代码已改，但用户还没来得及确认修好了。** 接手后如果用户继续报问题，先看下面对应的落地注：
+
+1. 标题栏：拖动、四边缩放、双击最大化、右键系统菜单、贴边分屏——这些要真的动鼠标，自动化检查覆盖不到「鼠标按下之后」那一段，只能由用户确认（design.md §7.1 落地注里「Flutter 视图要让路」一条）。
+2. 盖在首页上面的整页（播放页、专辑 / 歌单详情）：返回按钮和右上角的按钮要能点（同一条落地注里「上面盖着别的页面时，整条顶栏让出来」）。已知限制：在这些页面上拖不动窗口。
+3. 桌面悬浮歌词：点播放栏的「词」开关；画面本身只用临时的演示代码看过，真的跟着歌走、拖动、右键菜单、锁定后鼠标穿透都没在真机上验过（§7.8）。
+
+真窗口上的自动检查是 `app/tool/window_frame_check.ps1`（改了 `windows/runner/window_frame.*`、`floating_lyrics.*` 或升级 Flutter 之后跑一遍；**用户开着音匣的时候不要跑**，新实例会把位给它、把它的窗口弹到前面）。
+
+**建议的下一步**（等用户确认上面三样没问题之后再挑）：
+
+1. 界面还差几项才像网易云：缺省主题改浅色（一行，等用户点头）、歌单真实封面、单击选中 / 双击播放 / 右键菜单、手机布局按网易云手机端重排——见下面「3c」。
+2. 发新版本：这轮有一个闪退修复和两个新功能，攒够之后升 `app/lib/app_version.dart`、打 `v*` 标签。
+3. 其余待办（同步实机、NAS Web 前端、均衡器要换 libmpv 等）在下面「剩余工作」里，顺序没变。
 
 ## 已完成
 
@@ -36,7 +63,7 @@
 7. **新界面（2026-12-02）**：开着看一遍——深浅两套（顶栏右边第一个按钮切）下各页有没有对比度不够、挤爆、错位的地方；顶栏搜索框打字会自动跳到「本地音乐 > 歌曲」、Ctrl+F 聚焦它；侧栏「歌单」组的「+」能新建、点歌单名进详情；歌曲行悬停浮起、点行播放、正在播的那行序号是小音柱；歌单详情里拖拽手柄还能拖；播放栏 1280 宽以下中段不挤（最窄 900 宽时左右两段各只有约 160）。Android 那套布局没改结构，只换了色，顺手看一眼。
 8. **自绘标题栏（2026-12-02）**：拖顶栏空白处能挪窗口、双击最大化 / 还原、右键出系统菜单、拖到屏幕边缘能贴边分屏、`Alt+Space` 照常；右上角三个按钮的悬停效果、「关闭」是红底白叉；最大化后铺满屏幕（不盖任务栏），中间的按钮变成「还原」；窗口四角和四边能拉伸。设置页「桌面」卡把「自绘标题栏」关掉，回到系统标题栏，再打开。缩放过窗口之后 App **没有闪退**（这是修掉的那个老毛病）。用过高分屏的话顺手看一眼清不清楚。
    再进到播放页、专辑详情这类整页上：返回按钮和右上角的按钮都要点得动（这些页面上拖不动窗口是已知的）。播放栏中间的「词」按钮要能直接开关桌面悬浮歌词（不再跳到播放页；播放页改为点封面 / 歌名进入）。
-9. **桌面悬浮歌词（2026-12-02）**：设置页「歌词」卡打开「桌面悬浮歌词」（或播放页右上角的「桌面歌词」按钮），放一首带歌词的歌——屏幕下方居中处出现正在唱的一句，唱过的字变红；拖得动；双击它锁定，之后在别的程序上点得穿过去，用播放页的锁按钮或设置页的「锁定桌面歌词」解开；右键菜单能弹出、选了之后能收起（点菜单外面也要能收起）；双行显示、字号三档、关闭都管用；换歌、暂停、间奏时的表现（间奏时什么都不显示）。
+9. **桌面悬浮歌词（2026-12-02）**：点播放栏中间的「词」（也可以用设置页「歌词」卡的「桌面悬浮歌词」开关，或播放页右上角的「桌面歌词」按钮），放一首带歌词的歌——屏幕下方居中处出现正在唱的一句，唱过的字变红；拖得动；双击它锁定，之后在别的程序上点得穿过去，用播放页的锁按钮或设置页的「锁定桌面歌词」解开；右键菜单能弹出、选了之后能收起（点菜单外面也要能收起）；双行显示、字号三档、关闭都管用；换歌、暂停、间奏时的表现（间奏时什么都不显示）。没在播的时候点「词」，底部会提示要有带歌词的歌才显示。
 
 ## 剩余工作（按建议顺序）
 
@@ -108,6 +135,12 @@
 - `git add -A` 之后想「只还原无关文件」时，注意 `git status --short` 里的路径是相对**当前目录**的（在 `app/` 下跑就是 `../core/...`），grep 模式写 `^core/` 会匹配不到、把核心改动一起 `git checkout` 掉（2026-12-01 踩过，重做了一遍）。
 - `dart format lib`（整个目录）会把一堆没碰过的文件也重排：只格式化改过的文件；真跑全目录了就先 `git status` 挑出无关的逐个 `git checkout --`。
 - 在 `tester.runAsync` 里点起来的异步流程（要碰真文件的按钮），它的续体排在**真事件循环**上：之后对话框上的按钮也得在 `runAsync` 里点，普通的 `tap` + `pumpAndSettle` 冲不走——按钮看着恢复了、其实还灰着（design.md §7.1 落地注）。
+- **「顶栏那一条」的鼠标归属**（2026-12-02 踩了两回）：窗口里铺着 Flutter 的子窗口，鼠标点下去系统先问它；要让顶栏空白处能拖窗口，子窗口必须在那些位置答 `HTTRANSPARENT`（`WindowFrame::AttachView`）。反过来，凡是在那一条里放可点的东西都要登记成「留给自己点」：壳里的控件包 `ExcludeFromCaption`；整页盖上去的路由（播放页、详情页、对话框）由 `CaptionStripGuard` 自动兜住，不用每个页面自己处理。新加整页路由时如果顶栏上有按钮点不动，先查 `routeDepthProvider` 有没有变。
+- **自动检查必须走真实输入的路径**：直接给内部组件发消息得到的通过只能说明那个组件自己的逻辑对。Windows 上 `WindowFromPoint` / `RealChildWindowFromPoint` 都不做命中测试，验证不了鼠标路由；要问的是鼠标底下那个子窗口的 `WM_NCHITTEST`。
+- Provider 里别 `ref.watch(playerServiceProvider)`（ChangeNotifierProvider，播放时每秒通知好几次）去建长命的控制器——会被反复重建（悬浮歌词第一版就是这样每秒把窗口关了再开）；用 `ref.read`，状态变化让控制器自己监听。
+- runner 里带 `\uXXXX` 的字符串别用 sed 写（钩子会吃掉反斜杠，`L"你"` 变成 `L"4F60"`），用码点数组或者编辑器工具；菜单文字这类用户可见的字符串一律从 Dart 传过去。
+- 当前 Windows SDK 的 `IDWriteTextLayout::HitTestTextPosition` 第二个参数是按值传的 `BOOL`（老 SDK 是 `BOOL*`），换 SDK 编不过先看这里。
+- 用 PowerShell 起自己的实例做检查时，别用 `Process.MainWindowHandle` 找主窗口（进程里还有别的无主窗口时它会拿错），按窗口类名找。
 
 ## 架构速览（接手先建立的心智模型）
 
@@ -117,7 +150,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
         │ playback/（media_kit 播放，纯 Dart）                      │ CoreClient（core/ffi/core_client.dart）
         │ platform/（托盘、SMTC/通知、Android 存储通道）            ▼  yx_call(method, json) → json；事件走原生端口
         ▼                                                     C++ 核心 libyinxia_core（core/src）
-  原生：windows/runner（托盘/SMTC，纯 ASCII）                  ffi/dispatch → handlers_* → db/scan/meta/cover/download/transcode
+  原生：windows/runner（托盘 / SMTC / 自绘标题栏 / 桌面悬浮歌词，纯 ASCII）                  ffi/dispatch → handlers_* → db/scan/meta/cover/download/transcode
         android/.../{MediaBridge,PlaybackService,StorageBridge}.kt   SQLite（WAL，单写线程）
 ```
 
@@ -151,6 +184,9 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 | 扫描 / 标签 | 核心 `scan/*`、`meta/*`（GBK 修复 `meta/encoding_fix.cpp`） |
 | 转码 | 核心 `transcode/*`、CLI `cli/main.cpp`、对话框 `ui/transcode/transcode_dialog.dart` |
 | 设置项 | `config/app_config.dart` + `ui/settings/settings_page.dart` + design.md §8.2 |
+| 窗口本身：自绘标题栏、拖动 / 缩放、桌面悬浮歌词 | 原生 `windows/runner/window_frame.{h,cpp}`、`floating_lyrics.{h,cpp}`、`desktop_host.cpp`（通道 `yinxia/desktop`）；Dart `ui/shell/window_frame.dart`、`playback/floating_lyrics.dart`、`platform/desktop_host.dart`；design.md §7.1 / §7.8 |
+| 真窗口上的自动检查 | `app/tool/window_frame_check.ps1`（只用窗口消息，不模拟鼠标键盘；用户开着音匣时不要跑） |
+| 加密的音乐文件（`.ncm` / `.qmc*` / `.mflac` / `.mgg`） | 没有入口，也读不了：扫描只计数、跳过（`core/src/scan/walker.cpp`），转码判 `drm_protected`（`core/src/transcode/plan.cpp`）。没有解析 / 解密能力，现状写在 AGENTS.md 硬约束的注和 design.md §6.1（用户 2026-12-02 问过「读取 QQ / 网易云的音乐转成 mp3 的入口在哪」） |
 | Android 原生 | `app/android/app/src/main/kotlin/com/yinxia/yinxia/`、清单 `AndroidManifest.xml`、design.md §18 |
 | 安装包 / 发版 | `app/installer/yinxia.iss`、`.github/workflows/*.yml`、`app/pubspec.yaml` 版本 |
 
@@ -161,4 +197,8 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 - 提交、推送 origin main 已获授权；提交信息中文。
 - **项目文档不设版权 / 破解方面的约束**——用户 2026-12-01 明确要求全部去掉（requirements D5、§10 留了记录，AGENTS.md 硬约束原第 1 条已删）。这是用户的决定，不是遗漏，别补回去。代码现状另说：加密容器仍是只识别、跳过。
 - **界面风格参照网易云音乐桌面端**——用户 2026-12-02 明确要求的（给了安装位置 `D:\Program Files\NetEase\CloudMusic` 让照着做）。设计语言在 design.md §7.3 的落地注里（主色 `#FF3A3A`、蓝灰白、紧凑字号、左侧分组文字导航 + 顶栏搜索、三段式播放栏）。**只取它的色值和尺寸，不搬它的图标 / 图片 / 字体。** 以后新页面照 `ui/common/track_table.dart` 和 `ui/shell/` 的样子长，别又回到 Material 默认样式上去。
+- **排查卡住时要主动交底**（用户 2026-12-02 提的）：一个 bug 挖了十几分钟还没头绪，就先用一两句白话说清「这是什么类型的 bug、在哪一层、打算怎么办」，修不动就写交接把问题抛出来，别一声不响地一直试。用户主要写 Go / C++，直接说是哪一层出的问题他马上能懂。
+- **汇报时把「脚本验证了的」和「没验证、需要你亲手试的」分开写**，后者放显眼的位置，不要和「全部通过」写在同一句里。起因：标题栏的自动检查直接去问最外层窗口，没走真实的鼠标路径，全绿但用户一试就发现拖不动。
+- **用户经常同时开着音匣**：跑 `app/tool/window_frame_check.ps1` 之前先 `Get-Process yinxia` 看一眼（顺便能看到它跑的是哪一份、什么时候启动的，判断是不是旧版本）；用户开着的时候别跑。也别替用户关它。
+- 提交信息一直是中文、一个功能一个提交；此前的提交末尾带 `Generated with Claude Code / via Happy` 和两条 `Co-Authored-By`，那是当时所用工具的固定格式，换工具后按新工具的约定即可，不用特意照抄。
 - **看界面的办法（不碰用户的桌面）**：临时 `testWidgets` + `FontLoader` 挂上 `C:\Windows\Fonts\msyh.ttc`（字体名挂成 `Roboto` / `Microsoft YaHei UI`，否则测试字体全是方块）+ 根 `RepaintBoundary.toImage` 存 PNG，再用 Read 工具看图。用完把临时用例删掉。两个坑：推成路由的页面这么截出来是黑的（没查清），要看的页面直接当 `home` 画；同一个 `PlayerService` 不能跨两次 `ProviderScope` 复用（上一个 scope 销毁时把它 dispose 了），再画一遍要换一个新的 `FakePlayer`，`ProviderScope` 的 override 数量也不能变（给个 `UniqueKey`）。

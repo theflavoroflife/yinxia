@@ -38,7 +38,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；532 条）
+# Dart（在 app/ 下；536 条）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -73,7 +73,9 @@ dart format <改过的文件> && flutter analyze && flutter test
 - 要看界面长什么样又不能动用户的桌面：临时 `testWidgets` 里挂系统字体、把根 `RepaintBoundary` 存成 PNG 再看图，办法和坑在 handoff.md「用户偏好」末尾。
 - material 已拆包：`import 'package:material_ui/material_ui.dart'`。
 - **`Slider` 外面必须套 `IsolatedSemantics`**（`ui/common/isolated_semantics.dart`）：两个滑块落进同一个语义节点会让 Windows 引擎把无障碍树建坏，之后改窗口大小就闪退。原因和排查办法见 design.md §15.8。
-- Windows 窗口的行为（自绘标题栏、拖动区、缩放边）用 `app/tool/window_frame_check.ps1` 在真窗口上验：只用窗口消息，不模拟鼠标键盘；改了 `windows/runner/window_frame.*` 或升级 Flutter 之后跑一遍（design.md §7.1 落地注）。
+- **「顶栏那一条」里放可点的东西要登记**（Windows 自绘标题栏，design.md §7.1 落地注）：那一条默认是「拖动窗口」的区域。壳里新加的控件包一层 `ExcludeFromCaption`（`ui/shell/window_frame.dart`）；整页盖上去的路由（播放页、详情页、对话框）由 `main.dart` 里的 `CaptionStripGuard` 自动把整条让出来，不用每个页面自己处理。症状是「按钮点不动、一按就变成拖窗口」。
+- Windows 窗口的行为（自绘标题栏、拖动区、缩放边、桌面悬浮歌词窗口）用 `app/tool/window_frame_check.ps1` 在真窗口上验：只用窗口消息，不模拟鼠标键盘；改了 `windows/runner/window_frame.*`、`floating_lyrics.*` 或升级 Flutter 之后跑一遍。**用户开着音匣的时候不要跑**（先用 `Get-Process yinxia` 看一眼），新实例会把位给用户的那一个、把它的窗口弹到前面。脚本验证不了真的拖动，汇报时把「脚本验过的」和「要用户亲手试的」分开说。
+- 不要 `ref.watch(playerServiceProvider)` 去建长命的对象（ChangeNotifierProvider，播放时每秒通知好几次，会反复重建）；用 `ref.read`，状态变化让它自己监听。
 
 ## 提交与 CI
 
