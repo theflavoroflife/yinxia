@@ -4,8 +4,9 @@
 // Native half of the "yinxia/desktop" method channel: tray icon, tray menu,
 // hiding/restoring the main window, the activation message a second
 // instance sends to the running one, the system media controls
-// (media_session.h), and the self-drawn title bar's window buttons
-// (window_frame.h). The Dart half (and the protocol) lives
+// (media_session.h), the self-drawn title bar's window buttons
+// (window_frame.h), and the floating desktop lyrics window
+// (floating_lyrics.h). The Dart half (and the protocol) lives
 // in lib/platform/desktop_host.dart.
 //
 // Keep this file and desktop_host.cpp pure ASCII (see main.cpp): every
@@ -19,6 +20,7 @@
 #include <shellapi.h>
 
 #include "audio_devices.h"
+#include "floating_lyrics.h"
 #include "media_session.h"
 #include "window_frame.h"
 
@@ -84,6 +86,8 @@ class DesktopHost {
   MediaSession media_;
   // Default audio output device changes (headphones unplugged, FR-5.6).
   AudioDeviceWatcher audio_devices_;
+  // Floating desktop lyrics (design.md 7.8): its own top-level window.
+  FloatingLyrics floating_;
 };
 
 #endif  // RUNNER_DESKTOP_HOST_H_

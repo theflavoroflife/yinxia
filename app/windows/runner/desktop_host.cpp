@@ -140,6 +140,24 @@ std::vector<RECT> RectListField(const flutter::EncodableMap& map,
   return out;
 }
 
+FloatingLyricsOptions FloatingOptionsField(const flutter::EncodableMap& map) {
+  FloatingLyricsOptions options;
+  options.locked = BoolField(map, "locked", false);
+  options.dual_line = BoolField(map, "dualLine", true);
+  const int size = IntField(map, "fontSize");
+  options.font_size = size > 0 ? size : FloatingLyricsOptions().font_size;
+  return options;
+}
+
+flutter::EncodableValue FloatingOptionsValue(
+    const FloatingLyricsOptions& options) {
+  return flutter::EncodableValue(flutter::EncodableMap{
+      {flutter::EncodableValue("locked"), flutter::EncodableValue(options.locked)},
+      {flutter::EncodableValue("dualLine"), flutter::EncodableValue(options.dual_line)},
+      {flutter::EncodableValue("fontSize"), flutter::EncodableValue(options.font_size)},
+  });
+}
+
 // Fills a fixed-size NOTIFYICONDATAW buffer, truncating instead of failing.
 template <size_t N>
 void CopyTruncated(wchar_t (&dest)[N], const std::wstring& src) {
@@ -165,7 +183,31 @@ DesktopHost::DesktopHost(flutter::BinaryMessenger* messenger, HWND window,
           &flutter::StandardMethodCodec::GetInstance())),
       taskbar_created_(::RegisterWindowMessageW(L"TaskbarCreated")),
       media_(window),
-      audio_devices_(window) {
+      audio_devices_(window),
+      floating_(FloatingLyrics::Callbacks{
+          // The floating lyrics window reports what the user did with it;
+          // Dart owns the settings and the window's position.
+          [this]() {
+            channel_->InvokeMethod(
+                "floatingLyricsClosed",
+                std::make_unique<flutter::EncodableValue>());
+          },
+          [this](const FloatingLyricsOptions& options) {
+            channel_->InvokeMethod(
+                "floatingLyricsOptions",
+                std::make_unique<flutter::EncodableValue>(
+                    FloatingOptionsValue(options)));
+          },
+          [this](int x, int y) {
+            channel_->InvokeMethod(
+                "floatingLyricsMoved",
+                std::make_unique<flutter::EncodableValue>(
+                    flutter::EncodableMap{
+                        {flutter::EncodableValue("x"), flutter::EncodableValue(x)},
+                        {flutter::EncodableValue("y"), flutter::EncodableValue(y)},
+                    }));
+          },
+      }) {
   // Headphone-unplug watch (FR-5.6). Failure just means no notifications.
   audio_devices_.Start();
   icon_ = static_cast<HICON>(::LoadImageW(
@@ -344,6 +386,31 @@ void DesktopHost::HandleMethodCall(
     if (frame_ != nullptr) {
       frame_->Close();
     }
+    result->Success();
+  } else if (method == "floatingLyricsShow") {
+    // The menu labels come with the show call: user-visible strings stay on
+    // the Dart side (desktop_host.h).
+    floating_.SetLabels({StringField(map, "lockLabel"),
+                         StringField(map, "dualLineLabel"),
+                         StringField(map, "smallLabel"),
+                         StringField(map, "mediumLabel"),
+                         StringField(map, "largeLabel"),
+                         StringField(map, "closeLabel")});
+    floating_.SetOptions(FloatingOptionsField(map));
+    // x / y below 0: the default position.
+    result->Success(flutter::EncodableValue(
+        floating_.Show(IntField(map, "x"), IntField(map, "y"))));
+  } else if (method == "floatingLyricsHide") {
+    floating_.Hide();
+    result->Success();
+  } else if (method == "floatingLyricsLine") {
+    floating_.SetLine(StringField(map, "text"), StringField(map, "sub"));
+    result->Success();
+  } else if (method == "floatingLyricsProgress") {
+    floating_.SetProgress(DoubleField(map, "played", -1.0));
+    result->Success();
+  } else if (method == "floatingLyricsOptions") {
+    floating_.SetOptions(FloatingOptionsField(map));
     result->Success();
   } else {
     result->NotImplemented();

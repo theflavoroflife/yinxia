@@ -31,6 +31,8 @@ import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
 import '../../../playback/audio_backend.dart' show kEqBands, kEqGainLimit;
 import '../../../playback/player_providers.dart';
 import '../../../platform/desktop_host.dart';
+import '../../playback/floating_lyrics.dart'
+    show setFloatingLyrics, setFloatingLyricsLocked;
 import '../common/actions.dart';
 import '../common/isolated_semantics.dart';
 import '../common/views.dart';
@@ -1384,6 +1386,38 @@ class _LyricsCardState extends ConsumerState<_LyricsCard> {
               value: config.lyricsOnline,
               onChanged: _setOnline,
             ),
+            // 桌面悬浮歌词（design.md §7.8）：只有 Windows 的原生端有。
+            if (ref.watch(desktopHostProvider).supported) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('桌面悬浮歌词'),
+                subtitle: Text(
+                  '在所有窗口之上显示正在唱的歌词，可以拖着走；在它上面右键能锁定、切换单 / 双行、调字号',
+                  style: secondary,
+                ),
+                value: config.lyricsFloating,
+                onChanged: (v) async {
+                  await setFloatingLyrics(ref, v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              // 锁定之后那个窗口鼠标点不到，解锁得从这里（或播放页的锁）来。
+              if (config.lyricsFloating)
+                SwitchListTile(
+                  key: const ValueKey('floating-lyrics-lock'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('锁定桌面歌词'),
+                  subtitle: Text(
+                    '锁定后鼠标点不到悬浮歌词，直接点到后面的窗口；要拖动它先在这里解开',
+                    style: secondary,
+                  ),
+                  value: config.lyricsFloatingLocked,
+                  onChanged: (v) async {
+                    await setFloatingLyricsLocked(ref, v);
+                    if (mounted) setState(() {});
+                  },
+                ),
+            ],
             if (config.lyricsOnline)
               for (final id in AppConfig.knownLyricsProviders)
                 SwitchListTile(

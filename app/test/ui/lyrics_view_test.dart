@@ -14,6 +14,7 @@ import 'package:yinxia/core/models/lyrics.dart';
 import 'package:yinxia/core/models/track.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/features/lyrics/lyric_match.dart';
 import 'package:yinxia/features/lyrics/lyrics_service.dart';
 import 'package:yinxia/features/lyrics/providers.dart';
@@ -23,6 +24,7 @@ import 'package:yinxia/ui/playback/player_page.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 
 import '../fake_player.dart';
+import '../fake_desktop_host.dart';
 import '../features/lyrics/fakes.dart';
 
 Lyrics synced(int count, {int stepMs = 1000}) => Lyrics(
@@ -504,6 +506,51 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       return player;
     }
+
+    testWidgets('标题栏上的「桌面歌词」按钮：打开 / 关闭原生的悬浮歌词窗口', (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final host = FakeDesktopHost();
+      addTearDown(host.close);
+      final player = FakePlayer(paths: (id) => '/music/$id.mp3');
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          ...player.overrides,
+          desktopHostProvider.overrideWithValue(host),
+        ],
+        child: const MaterialApp(home: PlayerPage()),
+      ));
+      await player.service.playQueue(['a']);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byTooltip('桌面歌词'), findsOneWidget);
+      expect(find.byIcon(Icons.subtitles_outlined), findsOneWidget);
+
+      await tester.tap(find.byTooltip('桌面歌词'));
+      await tester.pump();
+      // 打开：config 记下，原生那边显示窗口（没在播带歌词的歌，先不显示内容）。
+      expect(host.count('floatingLyricsShow'), 1);
+      expect(find.byIcon(Icons.subtitles), findsOneWidget);
+
+      // 开着的时候多一个锁按钮。点一下：推给原生，图标换成「解锁」。
+      expect(find.byTooltip('锁定桌面歌词'), findsOneWidget);
+      await tester.tap(find.byTooltip('锁定桌面歌词'));
+      await tester.pump();
+      expect(host.lastArgs('floatingLyricsOptions')!['locked'], isTrue);
+      expect(find.byTooltip('解锁桌面歌词'), findsOneWidget);
+
+      // 在那个窗口上双击解锁：按钮跟着变回来。
+      host.changeFloatingLyricsOptions(const FloatingLyricsOptions());
+      await tester.pump();
+      expect(find.byTooltip('锁定桌面歌词'), findsOneWidget);
+      expect(find.byTooltip('解锁桌面歌词'), findsNothing);
+
+      await tester.tap(find.byTooltip('桌面歌词'));
+      await tester.pump();
+      expect(host.count('floatingLyricsHide'), 1);
+      expect(find.byIcon(Icons.subtitles_outlined), findsOneWidget);
+    });
 
     testWidgets('宽屏：封面和歌词并排', (tester) async {
       await pumpPage(tester, const Size(1200, 800));

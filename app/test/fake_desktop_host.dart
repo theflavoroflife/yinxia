@@ -103,6 +103,9 @@ class FakeDesktopHost extends DesktopHost {
     await _buttons.close();
     await _seeks.close();
     await _maximized.close();
+    await _floatingClosed.close();
+    await _floatingOptions.close();
+    await _floatingMoved.close();
   }
 
   Future<void> _record(String method, [Map<String, Object>? args]) async =>
@@ -170,4 +173,81 @@ class FakeDesktopHost extends DesktopHost {
 
   @override
   Future<void> closeWindow() => _record('closeWindow');
+
+  // —— 桌面悬浮歌词（design.md §7.8）——
+
+  /// showFloatingLyrics 的返回值：原生端支不支持（缺省支持）。
+  bool floatingResult = true;
+
+  final _floatingClosed = StreamController<void>.broadcast();
+  final _floatingOptions = StreamController<FloatingLyricsOptions>.broadcast();
+  final _floatingMoved = StreamController<({int x, int y})>.broadcast();
+
+  @override
+  Stream<void> get floatingLyricsClosed => _floatingClosed.stream;
+
+  @override
+  Stream<FloatingLyricsOptions> get floatingLyricsOptions =>
+      _floatingOptions.stream;
+
+  @override
+  Stream<({int x, int y})> get floatingLyricsMoved => _floatingMoved.stream;
+
+  /// 模拟用户在悬浮歌词的菜单里点了「关闭」。
+  void closeFloatingLyrics() => _floatingClosed.add(null);
+
+  /// 模拟用户在那个窗口上改了选项（右键菜单、双击锁定）。
+  void changeFloatingLyricsOptions(FloatingLyricsOptions options) =>
+      _floatingOptions.add(options);
+
+  /// 模拟用户把那个窗口拖到了别处。
+  void moveFloatingLyrics(int x, int y) => _floatingMoved.add((x: x, y: y));
+
+  /// 依次推过去的歌词行（text, sub）。
+  List<(String, String)> get floatingLines => [
+        for (final c in calls)
+          if (c.$1 == 'floatingLyricsLine')
+            (c.$2!['text'] as String, c.$2!['sub'] as String? ?? ''),
+      ];
+
+  /// 依次推过去的上色位置。
+  List<double> get floatingProgress => [
+        for (final c in calls)
+          if (c.$1 == 'floatingLyricsProgress')
+            (c.$2!['played'] as num).toDouble(),
+      ];
+
+  @override
+  Future<bool> showFloatingLyrics({
+    required int x,
+    required int y,
+    required FloatingLyricsOptions options,
+  }) async {
+    await _record('floatingLyricsShow', {
+      'x': x,
+      'y': y,
+      ...options.toMap(),
+      // 和真宿主一样把菜单文字一起发。
+      ...DesktopHost.floatingLyricsLabels,
+    });
+    return floatingResult;
+  }
+
+  @override
+  Future<void> hideFloatingLyrics() => _record('floatingLyricsHide');
+
+  @override
+  Future<void> setFloatingLyricsLine({
+    required String text,
+    String sub = '',
+  }) =>
+      _record('floatingLyricsLine', {'text': text, 'sub': sub});
+
+  @override
+  Future<void> setFloatingLyricsProgress(double played) =>
+      _record('floatingLyricsProgress', {'played': played});
+
+  @override
+  Future<void> setFloatingLyricsOptions(FloatingLyricsOptions options) =>
+      _record('floatingLyricsOptions', options.toMap());
 }

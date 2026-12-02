@@ -394,6 +394,59 @@ class AppConfig {
 
   set lyricsOnline(bool value) => _group('lyrics')['online'] = value;
 
+  // —— 桌面悬浮歌词（design.md §7.8，只有 Windows 有）——
+
+  /// 开着没有。缺省关：想用的人在设置页「歌词」卡或播放页上打开。
+  bool get lyricsFloating {
+    final v = _group('lyrics')['floating'];
+    return v is bool ? v : false;
+  }
+
+  set lyricsFloating(bool value) => _group('lyrics')['floating'] = value;
+
+  /// 锁定：鼠标点不到悬浮歌词，直接点到后面的窗口。
+  bool get lyricsFloatingLocked {
+    final v = _group('lyrics')['floatingLocked'];
+    return v is bool ? v : false;
+  }
+
+  set lyricsFloatingLocked(bool value) =>
+      _group('lyrics')['floatingLocked'] = value;
+
+  /// 悬浮歌词显示两行（这一句的译文，没有译文就是下一句）。缺省开。
+  bool get lyricsFloatingDualLine {
+    final v = _group('lyrics')['floatingDualLine'];
+    return v is bool ? v : true;
+  }
+
+  set lyricsFloatingDualLine(bool value) =>
+      _group('lyrics')['floatingDualLine'] = value;
+
+  /// 悬浮歌词主行的字号（逻辑像素；原生菜单给的是 32 / 44 / 56）。
+  double get lyricsFloatingFontSize {
+    final v = _group('lyrics')['floatingFontSize'];
+    return v is num && v > 0 ? v.toDouble() : 44;
+  }
+
+  set lyricsFloatingFontSize(double value) =>
+      _group('lyrics')['floatingFontSize'] = value;
+
+  /// 悬浮歌词窗口左上角上一次被拖到的位置（物理像素，屏幕坐标）。
+  /// 缺省 -1：还没拖过，原生那边放在默认位置（水平居中、屏幕偏下）。
+  int get lyricsFloatingX {
+    final v = _group('lyrics')['floatingX'];
+    return v is int ? v : -1;
+  }
+
+  set lyricsFloatingX(int value) => _group('lyrics')['floatingX'] = value;
+
+  int get lyricsFloatingY {
+    final v = _group('lyrics')['floatingY'];
+    return v is int ? v : -1;
+  }
+
+  set lyricsFloatingY(int value) => _group('lyrics')['floatingY'] = value;
+
   /// 已知歌词源 id，也是缺省顺序（前面的优先，design.md §13.6）。
   static const knownLyricsProviders = ['qq', 'lrclib'];
 

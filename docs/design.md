@@ -574,7 +574,7 @@ commit（单写线程）
   - **接线**：`lyricsOnlineProvider`（config `lyrics.online`）/ `lyricsServiceProvider`（缓存 + 启用的各家 + 解析入口，缓存目录问核心的 `app.info`）/ `lyricsHttpProvider(<id>)`（每家一道 ≤1 req/s 的限速闸，定义在 `features/discover/providers.dart`，**由 main override 注入**——没注入时 `lyricsServiceProvider` 退成一个空壳、`lookup` 恒 null，于是用例里的在线歌词天然是断的，不会真发请求）。`playback/player_providers.dart` 的 `lyricsProvider`：`lyrics.get` 带时间轴 → 直接用；否则在线开着就 `service.lookup(LyricsQuery.of(track))`；在线这条路上任何失败都退回本地那一份（可能是空）。
   - **UI**（§7.1 落地注）：译文 / 音译行小一号不加粗；带逐字时间的行按字扫过去；在线歌词底部标「歌词来自 X」，带「重新搜索」（忘掉这首歌的缓存再读一遍）和桌面端的「保存到歌曲旁边」（`toLrcText` 写回同名 `.lrc`，已经有先问一声；存完它就是本地歌词了）。
   - **设置**：设置页「歌词」卡（§8.2 `lyrics.*`）。在线歌词会把歌名 / 歌手 / 时长发给歌词接口——卡的副标题里写明，关了就不发。
-  - 刻意没做：桌面浮动歌词窗（要 runner 多窗口，另开一节）；网易云源；在线歌词的音译（两家接口都不给，音译只认得出本地 `.lrc` 里自带的）；LRCLIB 的逐字歌词（它说 `hasWordSync`，但 `syncedLyrics` 里不带内联标记）。
+  - 桌面悬浮歌词**已做**（2026-12-02，Windows，§7.8）；网易云源；在线歌词的音译（两家接口都不给，音译只认得出本地 `.lrc` 里自带的）；LRCLIB 的逐字歌词（它说 `hasWordSync`，但 `syncedLyrics` 里不带内联标记）。
   - 探针：`app/tool/lyrics_probe.dart <标题> <艺术家> [时长秒] [专辑]` 对真接口跑一遍（逐家单问 + 调度 + 缓存）。用例：`core/tests/test_lyrics.cpp` 29 条（解析 25、`lyrics.get` / `lyrics.parse` 端到端 4）；Dart `test/features/lyrics/`（匹配 15、QQ 6、LRCLIB 8、缓存 6、调度 13、装配 7、保存 3）、`test/ui/lyrics_view_test.dart` 22、`test/core/models/lyrics_test.dart` 14。
 
 ### 6.3 播放（Dart 侧）
@@ -1035,7 +1035,7 @@ abstract class MusicSource {
 >     改 `AppConfig.theme` 的回退值一行即可。
 >   · 自绘标题栏**已做**（2026-12-02，Windows，缺省开；见 §7.1 落地注末尾）：
 >     搜索框、主题 / 设置和最小化 / 最大化 / 关闭在同一条上，窗口没有系统标题栏。
->   · 没做：桌面浮动歌词窗。
+>   · 桌面浮动歌词窗**已做**（2026-12-02，Windows，§7.8）。
 
 ### 7.4 状态与异常
 
@@ -1167,6 +1167,10 @@ abstract class MusicSource {
 >   `setWindowFrame / setCaptionRegions / minimizeWindow / toggleMaximizeWindow /
 >   closeWindow` 和反向的 `windowMaximized`；`DesktopHost` 的构造多了一个
 >   `WindowFrame*`，由 `FlutterWindow` 持有、先于它销毁。
+> - 同一天桌面悬浮歌词（§7.8）又加了 `floatingLyricsShow / Hide / Line /
+>   Progress / Options` 和反向的 `floatingLyricsClosed / floatingLyricsOptions /
+>   floatingLyricsMoved`；原生是 `DesktopHost` 持有的 `FloatingLyrics`
+>   （`runner/floating_lyrics.{h,cpp}`），一个独立的顶层窗口。
 > - Runner 的 C++ 源码保持纯 ASCII（dev 机 zh-CN 936 代码页 + `/WX`，非 ASCII
 >   注释直接 C4819），中文一律 `\uXXXX` 字面量或留在 Flutter 侧。
 > - 测试：`test/platform/tray_controller_test.dart`（tooltip 截断/代理对、菜单
@@ -1248,6 +1252,84 @@ abstract class MusicSource {
 >   节流、恢复断点、暂停不校、play/pause 幂等、stop=暂停、切歌、seek 钳制、封面竞态/抛错、
 >   试听标题、dispose、不支持的平台）+ `desktop_host_test.dart` 的媒体线上格式 3 条。
 
+### 7.8 桌面悬浮歌词（Windows）
+
+照着网易云的「桌面歌词」做的：桌面上一个始终置顶、背景透明的小窗，只显示正在唱
+的那一句，唱到的字逐个变色。只在 Windows 上有；缺省关。
+
+| 方面 | 行为 |
+|---|---|
+| 内容 | 主行 = 正在唱的原文；「双行显示」开着时多一行小字 = 这一句的译文，没有译文就是下一句原文 |
+| 逐字上色 | 带逐字时间的句子：唱过的字是主色（`#FF3A3A`），没唱的是白色，都有深色描边；没有逐字时间的句子整句白色 |
+| 间奏 / 没有歌词 / 没在播 | 窗口全透明，鼠标点不到它 |
+| 没锁定 | 整个窗口都能拖着走；双击锁定；右键出菜单 |
+| 锁定 | 鼠标穿透，直接点到后面的窗口。解锁：播放页标题栏的锁按钮，或设置页「歌词」卡的「锁定桌面歌词」开关 |
+| 右键菜单 | 锁定歌词 / 双行显示 / 字号：小·中·大 / 关闭桌面歌词 |
+| 窗口性质 | 不占任务栏、不进 `Alt+Tab`、点它不抢键盘焦点；不隶属主窗口，播放器缩到托盘后它还在 |
+| 位置 | 没拖过：水平居中、上沿在屏幕工作区 72% 高的地方。拖过：记住左上角（物理像素） |
+| 记住的设置 | 开关、锁定、双行、字号、位置（§8.2 `lyrics.floating*`） |
+
+入口：设置页「歌词」卡的「桌面悬浮歌词」开关；播放页标题栏右上的「桌面歌词」按钮
+（图标实心 = 开着），开着时旁边多一个锁按钮（锁定 / 解锁）；设置页上也有「锁定桌面
+歌词」开关。
+
+> **落地注（2026-12-02）**
+>
+> - **原生** `windows/runner/floating_lyrics.{h,cpp}`（`FloatingLyrics`，纯 ASCII）。
+>   没有引多窗口插件，也没有第二个 Flutter 引擎：窗口是 `WS_POPUP`，
+>   扩展样式 `WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE`
+>   （依次对应：逐像素透明 / 不进任务栏 / 置顶 / 不抢焦点）。文字用 DirectWrite
+>   排版、Direct2D 画到一张 32 位预乘位图上，再 `UpdateLayeredWindow` 贴到屏幕。
+>   透明背景上没有 ClearType，所以文字用灰度抗锯齿。
+>   · 描边：把字形本身向八个方向各错开 2px 先用描边色画一遍，再画正文。
+>   · 逐字上色：整句先画未唱的颜色，再裁剪到「唱到的 x 坐标」以内画一遍已唱的
+>     颜色。x 由 `IDWriteTextLayout::HitTestTextPosition` 量：Dart 给的是「唱到第几个
+>     UTF-16 码元」的小数，原生按字簇（代理对、组合字符）换算成像素。
+>   · 一行比屏幕还宽时整体等比缩小（最多缩到 15%）。窗口大小跟着文字变：拖过的话
+>     左上角不动，没拖过的话保持居中。挪到 DPI 不同的显示器上会重新排版。
+>   · 交互全靠非客户区消息：`WM_NCHITTEST` 一律回 `HTCAPTION`，于是移动、双击、
+>     右键都是 Windows 自己的消息循环（和自绘标题栏同一个办法）；双击
+>     （`WM_NCLBUTTONDBLCLK`）切锁定，右键（`WM_NCRBUTTONUP`）出菜单，拖完
+>     （`WM_EXITSIZEMOVE`）把位置报给 Dart。穿透 = 给窗口加 `WS_EX_TRANSPARENT`。
+>   · 菜单文字由 Dart 随 `floatingLyricsShow` 发过来（runner 里不留用户可见的
+>     字符串，和托盘菜单同一个规矩）。弹菜单前按 KB135788 把这个窗口设成前台、
+>     弹完再把前台还给用户原来在用的窗口。
+> - **Dart** `lib/playback/floating_lyrics.dart`：
+>   · `FloatingLyricsController`：输入是 `PlayerService` 和当前歌词，算出现在哪一句、
+>     第二行放什么、上色到哪，调 `DesktopHost` 推给原生。位置每两百毫秒左右才更新
+>     一次，所以「带逐字时间的句子 + 正在播」时起一个 40ms 的定时器，以最近一次
+>     位置为锚点按墙钟往前推（和播放页 `_KaraokeLine` 同一个办法）；别的时候不起。
+>     内容没变不重发；上色位置变化不到 0.02 个码元不重发。原生那边的三个回调
+>     （关闭 / 改选项 / 拖动）经回调交给壳写进 config。
+>   · `currentLyricsProvider`：当前这首歌的歌词（复用播放页的 `lyricsProvider`，
+>     缓存和在线查找是同一套）。`floatingLyricsControllerProvider`：非 autoDispose，
+>     壳读一次活到退出；**播放器只 `ref.read` 不 `ref.watch`**——它每秒通知好几
+>     次，watch 会让这个 provider 反复重建（等于反复把窗口关了再开）。
+>     `setFloatingLyrics(ref, value)`：设置页和播放页共用的开关。
+>   · 逐字算法抽成了 `lib/playback/lyrics_timing.dart`（`lyricCharStarts` /
+>     `lyricCharProgress` / `lyricProgressInCodeUnits`），播放页的 `_KaraokeLine`
+>     和悬浮窗共用一份，两边的字在同一时刻变色。
+> - **通道 `yinxia/desktop`**（接 §7.6 的表）：
+>   `floatingLyricsShow {x, y, locked, dualLine, fontSize, 六个菜单文字}` → bool
+>   （原生端支持不支持）、`floatingLyricsHide`、`floatingLyricsLine {text, sub}`、
+>   `floatingLyricsProgress {played}`（负数 = 整句一个颜色）、
+>   `floatingLyricsOptions {locked, dualLine, fontSize}`；反向
+>   `floatingLyricsClosed`、`floatingLyricsOptions {…}`、`floatingLyricsMoved {x, y}`。
+> - **用例**：`test/playback/floating_lyrics_test.dart`（12 条：开 / 关、第二行的
+>   取舍、逐字推进与换行、暂停、没有歌词、原生回调、不支持、通道格式、配置、
+>   Provider 装配）；`test/ui/lyrics_view_test.dart` 和 `settings_page_test.dart`
+>   各一条按钮 / 开关的 widget 用例。
+> - **真窗口验收**：`app/tool/window_frame_check.ps1` 的末尾三项（窗口建得出来、
+>   扩展样式对、不隶属主窗口）。画面本身是靠一段临时的演示代码看过的（样例文字 +
+>   上色进度，把画出来的位图存成图片）：主行加粗、已唱红色 / 未唱白色、描边在
+>   浅色和深色背景上都看得清、第二行小一号；看完演示代码已经删掉。
+> - **待用户验收**：拖动的手感、右键菜单能不能正常弹出和收起、锁定后在别的程序
+>     上面点得穿过去、全屏视频 / 游戏上面是否要显示、高分屏上清不清楚。
+> - **刻意没做**：颜色 / 透明度 / 字体的自定义；单行时文字居中；指定显示在哪个
+>   显示器；「全屏应用之上不显示」的开关。
+> - 写的时候撞到的一个 SDK 细节：当前 Windows SDK 里 `HitTestTextPosition` 的
+>   第二个参数是按值传的 `BOOL`（老 SDK 是 `BOOL*`），换 SDK 编不过的话先看这里。
+
 ---
 
 ## 8. 文件与配置
@@ -1307,7 +1389,7 @@ Android:
     "jobs": 4
   },
   "sources": { "jamendo": { "enabled": true, "clientId": "" } },
-  "lyrics": { "online": true, "qq": { "enabled": true }, "lrclib": { "enabled": true } },
+  "lyrics": { "online": true, "qq": { "enabled": true }, "lrclib": { "enabled": true }, "floating": false },
   "sync": { "enabled": false, "server": "", "cursor": 0 },
   "desktop": { "closeToTray": true, "trayHintShown": false, "customTitleBar": true },
   "lastSession": { "trackId": "", "positionMs": 0 }
@@ -1342,6 +1424,11 @@ Android:
 > 卡写前者，`TrayController` 读前者、第一次藏窗口时写后者）；
 > `desktop.customTitleBar`（自绘标题栏，缺省开，非 bool 回开；设置页「桌面」卡
 > 写，壳启动时读，§7.1 落地注）。
+> `lyrics.floating` / `lyrics.floatingLocked` / `lyrics.floatingDualLine` /
+> `lyrics.floatingFontSize` / `lyrics.floatingX` / `lyrics.floatingY`（桌面悬浮
+> 歌词，§7.8：开关缺省关、锁定缺省关、双行缺省开、字号缺省 44、位置缺省 -1 =
+> 默认位置；设置页「歌词」卡和播放页写开关与锁定，其余由悬浮歌词窗口自己的
+> 菜单 / 拖动改、控制器写回）。
 > **没接的**：`theme`（App 只有暗色主题，亮色 P1，透传）、`roots`（库根
 > 目录的唯一真源是 library.db，再写一份进 config 会两头真源打架）、
 > `download.wifiOnly`/`quotaBytes`（移动端计费/限额，P2，透传）、
@@ -1397,7 +1484,7 @@ G:\EvolMusic\
 │  │                         #   discover\discover_page + downloads\downloads_page
 │  │                         #   （M5，见 §11；M7 收尾加了按专辑分组 +
 │  │                         #   存储占用 + 整组删除）/ playback\{player_bar,player_page}
-│  │                         #   （M3 / M5 收尾，§7.1 落地注）
+│  │                         #   （M3 / M5 收尾，§7.1 落地注；桌面悬浮歌词的 Dart 一半是 playback/floating_lyrics.dart + lyrics_timing.dart，§7.8）
 │  ├─ test\
 │  ├─ tool\window_frame_check.ps1  # 自绘标题栏的真窗口验收（§7.1 落地注）
 │  ├─ ffigen.yaml            # 只用于和手写绑定对拍，不参与构建（§15.1）

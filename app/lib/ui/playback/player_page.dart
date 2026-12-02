@@ -11,6 +11,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/library/providers.dart';
+import '../../platform/desktop_host.dart'
+    show FloatingLyricsOptions, desktopHostProvider;
+import '../../playback/floating_lyrics.dart'
+    show
+        floatingLyricsControllerProvider,
+        setFloatingLyrics,
+        setFloatingLyricsLocked;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../common/isolated_semantics.dart';
@@ -104,6 +111,40 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         title: const Text('正在播放'),
         // 倍速放标题栏：控制行在手机竖屏上已经排满了。
         actions: [
+          // 桌面悬浮歌词（design.md §7.8）：和网易云一样放在播放页上。开关
+          // 状态取控制器的那份——用户也可能是在那个窗口自己的菜单里关掉的。
+          if (ref.watch(desktopHostProvider).supported) ...[
+            ValueListenableBuilder<bool>(
+              valueListenable:
+                  ref.watch(floatingLyricsControllerProvider).enabled,
+              builder: (context, on, _) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: '桌面歌词',
+                    icon: Icon(on ? Icons.subtitles : Icons.subtitles_outlined),
+                    onPressed: () => setFloatingLyrics(ref, !on),
+                  ),
+                  // 开着的时候才有锁：锁上之后那个窗口点不到了，解锁只能
+                  // 从这里（或设置页）来。
+                  if (on)
+                    ValueListenableBuilder<FloatingLyricsOptions>(
+                      valueListenable: ref
+                          .watch(floatingLyricsControllerProvider)
+                          .optionsListenable,
+                      builder: (context, options, _) => IconButton(
+                        tooltip: options.locked ? '解锁桌面歌词' : '锁定桌面歌词',
+                        icon:
+                            Icon(options.locked ? Icons.lock : Icons.lock_open),
+                        onPressed: () =>
+                            setFloatingLyricsLocked(ref, !options.locked),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
           PlayerRateButton(rate: service.rate),
           const SizedBox(width: 8),
         ],

@@ -12,6 +12,8 @@
 #   * maximize / restore / minimize / restore; WM_CLOSE exits;
 #   * the engine's accessibility tree came up healthy: a corrupt one makes the
 #     process crash on the next resize (design.md 15.8).
+#   * the floating lyrics window (design.md 7.8) comes up with the right
+#     window styles (the scratch profile switches it on).
 #
 # Run from app/ after `flutter build windows --release`:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tool\window_frame_check.ps1
@@ -29,7 +31,7 @@ $profileDir = Join-Path $AppData 'Yinxia'
 New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
 $wantTitleBar = if ($TitleBar -eq 'on') { 'true' } else { 'false' }
 # closeToTray off: WM_CLOSE must exit the process, which is one of the checks.
-"{`"version`":1,`"desktop`":{`"closeToTray`":false,`"customTitleBar`":$wantTitleBar}}" | Set-Content -Encoding ASCII (Join-Path $profileDir 'config.json')
+"{`"version`":1,`"desktop`":{`"closeToTray`":false,`"customTitleBar`":$wantTitleBar},`"lyrics`":{`"floating`":true}}" | Set-Content -Encoding ASCII (Join-Path $profileDir 'config.json')
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -50,6 +52,24 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int index);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc callback, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static IntPtr FindByClass(uint pid, string name) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      uint owner; GetWindowThreadProcessId(h, out owner);
+      if (owner == pid) {
+        var name_ = new System.Text.StringBuilder(256); GetClassName(h, name_, 256);
+        if (name_.ToString() == name) { found = h; return false; }
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
   public static IntPtr MakeLParam(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
 }
 "@
@@ -62,7 +82,9 @@ $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 80; $i++) {
   Start-Sleep -Milliseconds 500
   $p.Refresh()
-  $h = $p.MainWindowHandle
+  # By class name, not MainWindowHandle: the floating lyrics window is an
+  # unowned top-level window too and would confuse that property.
+  $h = [W]::FindByClass([uint32]$p.Id, 'FLUTTER_RUNNER_WIN32_WINDOW')
   if ($h -ne [IntPtr]::Zero) {
     $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
     if ([W]::IsWindowVisible($h) -and $r.Left -gt -30000 -and ($r.Right - $r.Left) -gt 400) { break }
@@ -162,6 +184,19 @@ if (Alive) {
   [W]::ShowWindow($h, 9) | Out-Null
   Start-Sleep -Milliseconds 600
   Check "restored from minimized" ((Alive) -and -not [W]::IsIconic($h)) ""
+}
+if (Alive) {
+  # Floating desktop lyrics (design.md 7.8). Nothing is playing in the scratch
+  # profile, so the window is up but shows nothing: it must let every click
+  # through to whatever is underneath.
+  $lyrics = [W]::FindByClass([uint32]$p.Id, 'Yinxia.FloatingLyrics')
+  Check "floating lyrics: window exists" ($lyrics -ne [IntPtr]::Zero) ""
+  if ($lyrics -ne [IntPtr]::Zero) {
+    # WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT
+    $lx = [W]::GetWindowLongPtr($lyrics, -20).ToInt64()
+    Check "floating lyrics: layered, on top, no taskbar button, no focus, click-through while empty" ((($lx -band 0x80800A8) -eq 0x80800A8) -and (($lx -band 0x40000) -eq 0)) ("ex=0x{0:X}" -f $lx)
+    Check "floating lyrics: not owned by the main window (stays up in the tray)" ([W]::GetWindow($lyrics, 4) -eq [IntPtr]::Zero) ""
+  }
 }
 if (Alive) {
   # Same message as the system X; closeToTray is off in the scratch profile.

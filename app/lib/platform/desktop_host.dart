@@ -37,6 +37,22 @@
 //     minimizeWindow / toggleMaximizeWindow / closeWindow {}
 //                                     自绘的三个窗口按钮。close 发的就是系统标题栏
 //                                     × 那条 WM_CLOSE：关窗缩托盘照常生效
+//   桌面悬浮歌词（Windows，design.md §7.8；原生在 runner/floating_lyrics.cpp）：
+//     floatingLyricsShow {x, y, locked, dualLine, fontSize}   显示悬浮歌词窗口。
+//                                     x / y 是左上角的屏幕位置（物理像素），小于 0
+//                                     = 默认位置。返回 bool：原生端支持不支持
+//     floatingLyricsHide {}           收起
+//     floatingLyricsLine {text, sub}  现在唱的那一句（和可选的第二行）；两个都是
+//                                     空串 = 没有可显示的，窗口全透明
+//     floatingLyricsProgress {played} 逐字上色到第几个 UTF-16 码元；负数 = 整句
+//                                     一个颜色
+//     floatingLyricsOptions {locked, dualLine, fontSize}
+//                                     改设置（设置页改的）
+//   原生 → Dart
+//     floatingLyricsClosed {}        用户在悬浮歌词的菜单里点了「关闭」
+//     floatingLyricsOptions {locked, dualLine, fontSize}
+//                                     用户在那个窗口上改了设置（菜单、双击锁定）
+//     floatingLyricsMoved {x, y}     用户把那个窗口拖走了（物理像素）
 //   托盘左键单击、第二个实例启动都由原生直接唤回窗口，不经 Dart。
 //
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
@@ -165,6 +181,56 @@ class MediaState {
   String toString() => 'MediaState(${toMap()})';
 }
 
+/// 桌面悬浮歌词的几个开关（design.md §7.8）：值类型，设置页 / 控制器和原生
+/// 那边传来传去的都是它。
+@immutable
+class FloatingLyricsOptions {
+  const FloatingLyricsOptions({
+    this.locked = false,
+    this.dualLine = true,
+    this.fontSize = 44,
+  });
+
+  /// 锁定：鼠标点不到它（穿透到后面的窗口），也拖不动。在它上面双击切换。
+  final bool locked;
+
+  /// 显示第二行（这一句的译文，没有译文就是下一句）。
+  final bool dualLine;
+
+  /// 主行字号（逻辑像素）。原生菜单给的是 小 32 / 中 44 / 大 56。
+  final double fontSize;
+
+  FloatingLyricsOptions copyWith({
+    bool? locked,
+    bool? dualLine,
+    double? fontSize,
+  }) =>
+      FloatingLyricsOptions(
+        locked: locked ?? this.locked,
+        dualLine: dualLine ?? this.dualLine,
+        fontSize: fontSize ?? this.fontSize,
+      );
+
+  Map<String, Object> toMap() => {
+        'locked': locked,
+        'dualLine': dualLine,
+        'fontSize': fontSize,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is FloatingLyricsOptions &&
+      other.locked == locked &&
+      other.dualLine == dualLine &&
+      other.fontSize == fontSize;
+
+  @override
+  int get hashCode => Object.hash(locked, dualLine, fontSize);
+
+  @override
+  String toString() => 'FloatingLyricsOptions(${toMap()})';
+}
+
 class DesktopHost {
   DesktopHost({MethodChannel? channel, bool? supported, bool? mediaSupported})
       : _channel = channel ?? const MethodChannel('yinxia/desktop'),
@@ -215,6 +281,24 @@ class DesktopHost {
   /// 那个按钮据此在「最大化 / 还原」之间换。
   Stream<bool> get windowMaximized => _windowMaximized.stream;
 
+  final _floatingLyricsClosed = StreamController<void>.broadcast();
+
+  /// 桌面悬浮歌词：用户在它自己的菜单里点了「关闭」（§7.8）。
+  Stream<void> get floatingLyricsClosed => _floatingLyricsClosed.stream;
+
+  final _floatingLyricsOptions =
+      StreamController<FloatingLyricsOptions>.broadcast();
+
+  /// 桌面悬浮歌词：用户在那个窗口上改了设置（右键菜单、双击锁定）。
+  Stream<FloatingLyricsOptions> get floatingLyricsOptions =>
+      _floatingLyricsOptions.stream;
+
+  final _floatingLyricsMoved = StreamController<({int x, int y})>.broadcast();
+
+  /// 桌面悬浮歌词：用户把那个窗口拖走了（物理像素，屏幕坐标）。
+  Stream<({int x, int y})> get floatingLyricsMoved =>
+      _floatingLyricsMoved.stream;
+
   Future<Object?> _onCall(MethodCall call) async {
     final args = call.arguments;
     switch (call.method) {
@@ -229,6 +313,22 @@ class DesktopHost {
         _audioDeviceChanges.add(null);
       case 'windowMaximized' when args is bool:
         _windowMaximized.add(args);
+      case 'floatingLyricsClosed':
+        _floatingLyricsClosed.add(null);
+      case 'floatingLyricsOptions' when args is Map:
+        _floatingLyricsOptions.add(FloatingLyricsOptions(
+          locked: args['locked'] == true,
+          dualLine: args['dualLine'] != false,
+          fontSize: switch (args['fontSize']) {
+            num value when value > 0 => value.toDouble(),
+            _ => 44,
+          },
+        ));
+      case 'floatingLyricsMoved' when args is Map:
+        _floatingLyricsMoved.add((
+          x: (args['x'] as num?)?.toInt() ?? -1,
+          y: (args['y'] as num?)?.toInt() ?? -1,
+        ));
     }
     return null;
   }
@@ -303,6 +403,52 @@ class DesktopHost {
 
   /// 等同于点系统标题栏的 ×：走同一条关窗路（缩托盘与否由 §7.6 决定）。
   Future<void> closeWindow() => _invoke<void>('closeWindow');
+
+  // —— 桌面悬浮歌词（design.md §7.8）。只有 Windows 的 runner 实现；别处一律
+  // 「不支持」（show 回 false，其余调用被吞掉）。——
+
+  /// 悬浮歌词窗口右键菜单的文字。原生那边不留任何用户可见的字符串。
+  static const floatingLyricsLabels = {
+    'lockLabel': '锁定歌词',
+    'dualLineLabel': '双行显示',
+    'smallLabel': '字号：小',
+    'mediumLabel': '字号：中',
+    'largeLabel': '字号：大',
+    'closeLabel': '关闭桌面歌词',
+  };
+
+  /// 把悬浮歌词窗口显示出来。[x]、[y] 是它左上角的屏幕位置（物理像素），
+  /// 小于 0 = 默认位置（水平居中、屏幕偏下）。返回原生端支持不支持。
+  Future<bool> showFloatingLyrics({
+    required int x,
+    required int y,
+    required FloatingLyricsOptions options,
+  }) async =>
+      await _invoke<bool>('floatingLyricsShow', {
+        'x': x,
+        'y': y,
+        ...options.toMap(),
+        ...floatingLyricsLabels,
+      }) ??
+      false;
+
+  Future<void> hideFloatingLyrics() => _invoke<void>('floatingLyricsHide');
+
+  /// 现在唱的那一句：[text] 是原文，[sub] 是下面那行（译文，或者下一句）。
+  /// 两个都是空串 = 没有可显示的（间奏、没有歌词），窗口变成全透明。
+  Future<void> setFloatingLyricsLine({
+    required String text,
+    String sub = '',
+  }) =>
+      _invoke<void>('floatingLyricsLine', {'text': text, 'sub': sub});
+
+  /// 逐字上色进行到 [text] 的第几个 UTF-16 码元（可以是小数）。负数 = 这一句
+  /// 没有逐字时间，整句一个颜色。
+  Future<void> setFloatingLyricsProgress(double played) =>
+      _invoke<void>('floatingLyricsProgress', {'played': played});
+
+  Future<void> setFloatingLyricsOptions(FloatingLyricsOptions options) =>
+      _invoke<void>('floatingLyricsOptions', options.toMap());
 }
 
 /// 进程里唯一的一份（channel handler 只能挂一个）。用例 override 成

@@ -34,6 +34,7 @@ import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/providers.dart' show syncSchedulerProvider;
 import '../platform/desktop_host.dart';
+import '../playback/floating_lyrics.dart' show floatingLyricsControllerProvider;
 import '../platform/media_controls.dart';
 import '../platform/tray_controller.dart';
 import '../playback/player_providers.dart';
@@ -290,6 +291,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     ref.watch(syncSchedulerProvider);
     // 监视文件夹（§13.1）同理：非 autoDispose，壳读一次活到退出。
     ref.watch(folderWatcherProvider);
+    // 桌面悬浮歌词（§7.8）同理：控制器不挂在 widget 树上，壳读一次让它活到退出。
+    ref.watch(floatingLyricsControllerProvider);
     if (wide) {
       // 自绘标题栏（§7.1 落地注）生效时窗口四边换成缩放光标；最大化的窗口
       // 不能缩放，不铺。

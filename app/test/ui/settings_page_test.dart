@@ -14,6 +14,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import '../fake_player.dart';
+import '../fake_desktop_host.dart';
 
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/config/app_config.dart';
@@ -26,6 +27,7 @@ import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/folder_watcher.dart';
 import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
 import 'package:yinxia/features/sync/data/sync_repository.dart';
 import 'package:yinxia/features/sync/data/sync_server.dart';
@@ -517,6 +519,42 @@ void main() {
 
       final reloaded = await AppConfig.load(dir.path);
       expect(reloaded.lyricsOnline, isFalse);
+    });
+
+    testWidgets('桌面悬浮歌词：开关落盘，打开时让原生显示窗口', (tester) async {
+      final host = FakeDesktopHost();
+      addTearDown(host.close);
+      await pumpPage(tester,
+          overrides: [desktopHostProvider.overrideWithValue(host)]);
+      expect(find.widgetWithText(SwitchListTile, '桌面悬浮歌词'), findsOneWidget);
+      expect(host.calls, isEmpty);
+
+      await tester.tap(find.widgetWithText(SwitchListTile, '桌面悬浮歌词'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(config.lyricsFloating, isTrue);
+      expect(host.lastArgs('floatingLyricsShow')!['y'], -1);
+      // 没在播：推一行空的，窗口是透明的。
+      expect(host.floatingLines, [('', '')]);
+
+      // 开着的时候多一个「锁定」开关：锁上之后那个窗口鼠标点不到，只能从这里
+      // （或播放页的锁）解开。
+      final lock = find.widgetWithText(SwitchListTile, '锁定桌面歌词');
+      expect(lock, findsOneWidget);
+      await tester.tap(lock);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(config.lyricsFloatingLocked, isTrue);
+      expect(host.lastArgs('floatingLyricsOptions')!['locked'], isTrue);
+      expect((await AppConfig.load(dir.path)).lyricsFloatingLocked, isTrue);
+
+      await tester.tap(find.widgetWithText(SwitchListTile, '桌面悬浮歌词'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(config.lyricsFloating, isFalse);
+      expect(host.count('floatingLyricsHide'), 1);
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.lyricsFloating, isFalse);
     });
 
     testWidgets('某一家的开关落盘', (tester) async {

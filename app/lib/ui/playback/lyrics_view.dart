@@ -29,6 +29,7 @@ import '../../features/library/providers.dart';
 import '../../features/lyrics/lyric_match.dart' show LyricsQuery;
 import '../../features/lyrics/lyrics_sidecar.dart';
 import '../../features/lyrics/providers.dart';
+import '../../playback/lyrics_timing.dart';
 import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
 
@@ -475,9 +476,6 @@ class _KaraokeLine extends StatefulWidget {
 
 class _KaraokeLineState extends State<_KaraokeLine>
     with SingleTickerProviderStateMixin {
-  /// 最后一句没有「下一行」可参照时，每个词按这个速度唱完。
-  static const _fallbackMsPerChar = 250;
-
   final _clock = Stopwatch();
   late final Ticker _ticker;
 
@@ -520,43 +518,17 @@ class _KaraokeLineState extends State<_KaraokeLine>
     super.dispose();
   }
 
+  /// 每个字开始的时刻。算法在 lyrics_timing.dart，和桌面悬浮歌词共用。
   List<int> get _startsOf {
     final line = widget.line;
     if (identical(line, _startsFor)) return _starts;
-    final starts = <int>[];
-    final words = line.words;
-    for (var w = 0; w < words.length; w++) {
-      final chars = words[w].text.characters.length;
-      if (chars == 0) continue;
-      // 这个词唱到下一个词（或句尾）开始为止；逐字均分。
-      final next = w + 1 < words.length
-          ? words[w + 1].timeMs
-          : widget.lineEndMs ?? words[w].timeMs + chars * _fallbackMsPerChar;
-      final span = next > words[w].timeMs
-          ? next - words[w].timeMs
-          : chars * _fallbackMsPerChar;
-      for (var i = 0; i < chars; i++) {
-        starts.add(words[w].timeMs + span * i ~/ chars);
-      }
-    }
-    _starts = starts;
+    _starts = lyricCharStarts(line, widget.lineEndMs);
     _startsFor = line;
-    return starts;
+    return _starts;
   }
 
-  double _progressAt(int positionMs) {
-    final starts = _startsOf;
-    var k = 0;
-    while (k < starts.length && starts[k] <= positionMs) {
-      k++;
-    }
-    if (k == 0) return 0;
-    if (k == starts.length) return starts.length.toDouble();
-    final prev = starts[k - 1];
-    final cur = starts[k];
-    // 前 k-1 个字唱完了，第 k-1 个字正在唱。
-    return (k - 1) + (positionMs - prev) / (cur - prev);
-  }
+  double _progressAt(int positionMs) =>
+      lyricCharProgress(_startsOf, positionMs);
 
   void _tick(Duration _) {
     if (!widget.playing) return;
