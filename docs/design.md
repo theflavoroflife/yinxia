@@ -199,6 +199,7 @@ void yx_string_free(char* s);
 | `library.stats` | — | `{tracks,albums,artists,durationMs,sizeBytes}` | M2 |
 | `library.tracks.query` | `{filter?,sort?,offset,limit}` | `{total,items:[Track]}` | M2 |
 | `library.tracks.get` | `{id}` | `{track}` | M2 |
+| `library.tracks.getMany` | `{ids}`（1–500 个非空 ID） | `{items:[track…]}`，遗漏不存在的 ID，重复 ID 只返回一次，无顺序要求 | 曲目列表批量解析 |
 | `library.tracks.updateTags` | `{ids, title?/artist?/album?/albumArtist?/genre?/trackNo?/discNo?/year?, writeFile?}` | `{ok, items:[{id, fileWritten}]}` | FR-1.9（§6.2 落地注） |
 | `backup.export` | `{}` | 备份对象（§6.9） | FR-6.5 |
 | `backup.import` | `{backup}` | `{…账}` | FR-6.5 |
@@ -604,6 +605,22 @@ Idle ──play(track)──> Loading ──ready──> Playing ──pause─�
 
 > **落地注（2026-11-29，M3）**：`PlayerService` 已落地（`app/lib/playback/player_service.dart`），media_kit 关在 `app/lib/playback/audio_backend.dart` 的 `AudioBackend` 抽象后面（`MediaKitAudioBackend` 是唯一真实现）。**这里刻意和 CoreClient 的「不建 fake」立场相反**（audio_backend 文件头有完整论证）：那边的分歧风险在「Dart 与 C++ 的理解是否一致」，fake 只会把分歧复制一遍；这边的风险在「状态机/队列规则是否按 §6.3 走」，不依赖真解码器——所以 `test/playback/fake_audio_backend.dart` 是合法的测试替身，状态机 16 条用例全走它（含两种 open 失败形态：抛异常 / 发 errors 流，后者是 media_kit 的真实行为，loading 期的 errors 事件先存后置、由 open 链收口）。依赖全部注入：`recordPlay`/`savePosition`/`persistSession` 三个回调把 history / play_state / config.json 的写法隔在外面，`resolvePath` 负责曲目 id → 可播 URI（不在库里 = null → 「通知 + 自动下一首」）。连环坏文件用**循环**跳到队列尽头（不递归——500 首的队列递归会炸栈）。`playStream(url)` 是 §6.4 试听的入口：清队列、不走历史/断点。配置接 `app/lib/config/app_config.dart`（§8.2 的最小落地：version/volume/playMode/lastSession，其余键透传保留；写盘 tmp+rename），`player_providers.dart` 里拼装真后端 + 启动 `restoreSession`（停在断点不自动播）。
 
+> **播放状态机重构落地注**
+>
+> - `playback/player_service.dart` 在用户操作时同步更新队列和请求编号。路径可以并行
+>   解析，只有当前请求能继续打开。打开、跳转、暂停、恢复经同一条后端命令队列，
+>   已开始的旧命令自然结束，尚未执行的旧命令直接跳过。原生恢复 seek 等待媒体时长
+>   的超时仍由 `MediaKitAudioBackend` 控制（5 秒）。等待路径或前一个命令时，
+>   旧后端的进度、结束和错误事件不会进入新曲。切换到新源后继续消费 media_kit
+>   的事件流，事件流没有曲目 ID。连续失败并停在错误状态后，再点播放会重新解析并打开当前曲。
+> - 进度写入在提交时固定曲目 ID 和毫秒数，先进先出地写曲库和 lastSession。
+>   慢写入不拖住换曲，失败写日志。恢复断点期间保留目标位置，顺序播完后保留已写入
+>   的最后一个断点。退出取消订阅、等当前后端命令和已提交的保存结束，再关闭后端。
+>   `shutdown()` 与 `dispose()` 共用同一次退出。
+> - `playback_queue.dart` 按入队索引保持播放游标，歌单里同一首歌出现多次时，
+>   切换播放模式后仍停在原来的那一项。队列读取复用入队时生成的不可变快照。
+> - `test/playback/` 用可控延迟覆盖并发切歌、旧后端事件、恢复断点、退出和慢写入。
+
 ### 6.4 在线曲源（Dart 侧）
 
 ```dart
@@ -662,11 +679,25 @@ abstract class MusicSource {
 > - **队列有一道 `start()` 栅栏**：`openDatabase()` 只调 `restore()`（把遗留的 `running` 翻成 `paused`），**不放行队列**。放行是 `download.configure` 的事——落盘目录是 App 算好传进来的，在那之前跑起来的任务会落进 `<dataDir>/downloads`。栅栏之前 `enqueue` / `resume` 照常受理，任务就在列表里排着。
 > - **sidecar 是在完整文件名后面追加**（`a.mp3.license.json`），不是换扩展名——同目录下共存的 `a.mp3` 和 `a.flac` 换扩展名会共用一个 sidecar。没有 `license` 也没有 `pageUrl` 时不写空壳。
 > - **暂停会多收一块数据**：停止标志是在下一次 `onData` 里才被看到的，那一块已经收下来了，写盘比丢掉它合算（丢了还得重下）。所以"下到 2000 字节时按暂停"实际停在 2500。
-> - **暂停和取消的唯一区别在磁盘上**：暂停留着 `.part`，取消删掉它。于是"取消过的任务重新排队"等于从头下。`remove` 落在正在跑的任务上时只置标志，删库那一步交给 worker 收尾——现在就删会让 worker 去 UPDATE 一行已经不存在的记录。
+> - **暂停保留数据，取消丢弃数据**：暂停保留 `.part` 或已落盘的成品，继续时使用原有文件。取消后重新排队从头下。`remove` 落在正在跑的任务上时只置标志，删库交给 worker 收尾。
 > - **「下载即入库」是尽力而为**：落点不在任何已登记的音乐库根之下时 `trackId` 是空串，文件照样留着。那不是错误，用户随时可以把下载目录加成根。入库会带上 `sourceId` / `remoteId`，UI 才能显示「来自 Jamendo」并跳回原页面。
-> - **按专辑删除（2026-11-30，`download.removeAlbum`）**：§7.2 下载页那条遗留项。入参是 `downloads` 表里的原始 `(artist, album)` 串（**空串合法**——那就是「未知艺术家/未知专辑」分组；`requireString` 把空串当缺失，这里用 `optString` 自己判），删的是三样东西：成品 + `.license.json` sidecar + 半截 `.part`，外加 `downloads` 行本身。**入库过的曲目打墓碑**：`repo_tracks::softDeleteBySource` 按 `(source_id, remote_id)` 精确删活行（用户自己扫进来的文件 `source_id` 是 NULL，不在打击范围），写法同 `softDeleteMissing`（`deleted_at` + `rev+1` + change_log），删完发一条 `library.changed`，库页面自己收。四个边界：①**正在跑的任务**置 `removeAfter + removeFilesAfter` 两个标志交给 worker——`removeFilesAfter` 是新增的（`remove()` 不置它，那是「清记录文件保留」的语义）：Done 分支里文件刚 rename 落地也照样删 + 墓碑，Failed 分支把 `.part` 也扫掉；②**目录清理只删空目录**（`fs::remove` 对非空目录报错正好是护栏，用户自己放进 `<根>/<艺术家>/<专辑>/` 的文件动不着）；③删不动（被占用）的文件不计数，返回值里的 `filesDeleted` / `bytesFreed` 都是**实际发生**的数；④删完重下同一首：行是新的、路径还是那个路径，入库 upsert 走 `(root_id, path)` 把墓碑复活——和扫描的复活规则同一条。
+> - **按专辑删除（2026-11-30，`download.removeAlbum`）**：§7.2 下载页那条遗留项。入参是 `downloads` 表里的原始 `(artist, album)` 串（**空串合法**——那就是「未知艺术家/未知专辑」分组；`requireString` 把空串当缺失，这里用 `optString` 自己判），删的是三样东西：成品 + `.license.json` sidecar + 半截 `.part`，外加 `downloads` 行本身。**入库过的曲目打墓碑**：`repo_tracks::softDeleteBySource` 按 `(source_id, remote_id)` 精确删活行（用户自己扫进来的文件 `source_id` 是 NULL，不在打击范围），写法同 `softDeleteMissing`（`deleted_at` + `rev+1` + change_log），删完发一条 `library.changed`，库页面自己收。四个边界：①**正在跑的任务**置 `removeAfter + removeFilesAfter` 两个标志交给 worker——`removeFilesAfter` 是新增的（`remove()` 不置它，那是「清记录文件保留」的语义）：收尾时删已落盘文件或 `.part`，已入过库的记录打墓碑；②**目录清理只删空目录**（`fs::remove` 对非空目录报错正好是护栏，用户自己放进 `<根>/<艺术家>/<专辑>/` 的文件动不着）；③删不动（被占用）的文件不计数，返回值里的 `filesDeleted` / `bytesFreed` 都是**实际发生**的数；④删完重下同一首：行是新的、路径还是那个路径，入库 upsert 走 `(root_id, path)` 把墓碑复活——和扫描的复活规则同一条。
 > - **标签写回（2026-11-29 补上）**：落盘之后、入库之前调 `meta::writeTags`（§14.4），把曲源给的标题/艺术家/专辑写进文件，并在需要时去取 `coverUrl` 内嵌成封面。顺序不能反——`importToLibrary` 读的就是文件里的标签。四条规则：①**只补文件里缺的那几项**（`overwriteExisting=false`）：服务器上那个 mp3 的标签是上传者本人写的，通常比 API 的摘要字段更细（作曲、录音年份、音轨号），只有在它什么都没有时才轮到曲源元数据补位；②文件里**已经有内嵌封面就根本不去发那次请求**——API 给的多半只是列表缩略图，而文件里那张通常是完整尺寸的；③下回来的封面按**魔数**判格式，认不出来就当没有（失效的 CDN 返回一页 HTML 很常见，塞进 APIC 只会让播放器显示一个破图标），并且有 2MB 的上限——那是要**额外**走一次网络的，比 `cover::kMaxCoverBytes`（32MB，本地文件的上限）严得多；④写标签失败**不把任务标成失败**：文件本身是完整的，音乐照样能听，把只读/被占用升级成一次下载失败，用户只会重下一遍再失败一次。副作用是**落盘文件不再和服务器发来的字节逐字节相同**（多了一段 ID3v2），`test_download_manager.cpp` 里那两条验内容的用例因此改成"正文原样落在盘上"。SHA-256 校验在 `download_task` 里实现了，但 `downloads` 表没有存摘要的列，队列这条路从不填它——曲源真开始给摘要时补一列即可。配额整块没做（`quota.h` 那一条从 §14.6 的文件表里去掉了）。
 > - 没 vendor libcurl 的构建（§16.6）里队列照常受理入队和增删改查，但每个任务一开跑就以 `unsupported` 失败并发 `download.error`——比让 `download.enqueue` 直接报错好：下载列表里仍然看得见这首歌和失败原因，而不是一个没有上下文的弹窗。`download.configure` 的 `httpAvailable` 把这件事提前告诉设置页。
+
+> **下载收尾重构落地注**
+>
+> - `download_manager.cpp` 的 `finishAttempt` 统一收尾，持 `dbMutex` 检查暂停、取消、
+>   整组删除与替换请求。入库事务提交前取消有效。普通「清记录」仍保留已下载的成品。
+>   最后一块数据到达时请求整组删除，worker 清掉成品与许可文件，并跳过这次入库。
+> - 完整文件改名后以 `downloads.file_path` 登记真实路径。标签写入和读取在库锁外；
+>   入库和 `done` 标记在同一次事务提交。暂停或写库失败后继续时，若原文件仍在，
+>   直接继续收尾。登记失败会尽量将文件搬回 `.part`。文件改名与 SQLite 写入之间
+>   仍有极短的进程崩溃窗口。同步挂起项在提交后另行尝试，失败记日志。
+> - `repo_downloads.cpp` 领取任务时按全局最早入队顺序查询。每次最多取
+>   当前活跃数 + 1 条候选。面向 UI 的列表仍按最近入队倒序。
+> - `test_download_manager.cpp` 覆盖最后一块的取消、暂停、替换和整组删除，
+>   并用 SQLite 触发器模拟提交失败，验证继续时复用文件且只入库一次。
 
 ### 6.6 转码集成
 
@@ -702,7 +733,10 @@ abstract class MusicSource {
 
 
 
-### 6.7 同步 L1（P1，v1 预留）
+### 6.7 同步 L1（P1，第一版已实现）
+
+已实现局域网配对与增量同步，以及歌单音频的 L2「随身携带」。双设备和 NAS 实机验收
+见 `docs/handoff.md`；NAS 网页前端仍待实现。
 
 - 拓扑：星型，`yinxiad` 为权威副本；客户端各自持有 SQLite 副本。
 - 拉取：`GET /api/v1/sync/pull?cursor=<n>&limit=500` → `{changes:[...], nextCursor}`。
@@ -740,6 +774,19 @@ abstract class MusicSource {
 > - **Dart**（`features/sync/`）：`SyncRepository`（FFI）、`HttpSyncServer`（§17.2 四条路由，`dart:io`）、`SyncEngine.syncOnce`（health → 按页拉 → 按页推 → retryPending → 记 `sync.lastSyncAt`）；设置页「同步」卡：服务器地址 + 配对码 + 本机名称 → 配对 → 立即同步 / 解除配对。config `sync.{server,token,deviceName,lastSyncAt}`（§8.2 的 `enabled` = token 非空，`cursor` 不用——游标在核心）。
 > - ~~**刻意没做**：播放历史与进度同步~~ **已补（2026-12-01 晚）**：`play_history` / `play_state` 两张表本身仍不写 change_log（repo_history.h 的立场不变），改由 **handler 写表时顺手追加一条「同步用」的日志行**（`sync/change.h` 的 `kEntityHistory` / `kEntityPlayState`）：`history.record` → entity `history`、entity_id `h-<行 id>`、rev / updated_at = played_at、payload 带 track hint（重推幂等）；`playstate.set` → entity `playstate`、entity_id = 曲目的 trackRef、updated_at = 写入时刻，**落日志节流 30s**（同一设备；不然每 5s 的进度 tick 都成一条要推的变更，接收方最多落后 30s——§8.3 本来就说差值 < 10s 忽略）。`sync::apply` 多两条：history 按 `(device_id, played_at, 曲目身份)` 去重后追加（解析不出曲目也落得下：`track_ref` 存引用串，「最近播放」当不可用条目；连引用都没有报 failed）；playstate 解析曲目后按 updated_at LWW，解析不出来进挂起队列（`play_state.track_id` 非空）。**FFI `sync.apply {echo:true}` 现在 = 服务器语义**（`serverMode` 跟着 `echoToLog`，之前只有 yinxiad 的 HTTP 路径设了——Dart 的 FakeHub 用 FFI，漏了这个导致 hub 不转发进度）。
 > - **刻意没做**：change_log 裁剪与墓碑 90 天清理（v1 不裁——客户端的 pull 游标可能落后很多）；`content_id` 的实际计算（`cid:` 目前只是预留）。（TLS + 指纹固定、启动 / 定时同步、mDNS 当天都补上了，见本节「补遗」和 §17.5。）
+
+> **同步收尾重构落地注**
+>
+> - `app/lib/features/sync/sync_engine.dart` 合并重叠的手动和定时请求。拉取时校验
+>   页内序号和游标，推送时检查整页确认计数。若服务器已接收一部分但未确认整页，
+>   保留原推送游标，下一轮重发这一页，由服务器按原有规则去重。
+> - 同步拉取通过 `sync.apply {requireComplete:true}` 使用整页事务。任何失败会回滚
+>   这一页和游标，前面已提交的页保留。stale、duplicate 与有挂起记录的 unresolved
+>   都是正常结果。服务端接收推送和备份等调用沿用原先的逐条处理规则。持续失败的
+>   变更会卡在出错页并报错，供修复后继续。挂起重试失败时保留该挂起项。
+> - 解除配对先让旧同步轮失效，再重置本机游标，晚到的回包无法继续写库。替换连接时
+>   Riverpod 释放旧 HTTP 客户端和 L2 规划器。已提交的 L2 下载任务继续由下载队列
+>   管理，旧连接的后续规划不再入队。同步 HTTP 层验证响应字段并为读取响应体设空闲超时。
 
 ### 6.8 服务模式 `yinxiad`（P1）
 
@@ -1311,6 +1358,11 @@ abstract class MusicSource {
 >     右键都是 Windows 自己的消息循环（和自绘标题栏同一个办法）；双击
 >     （`WM_NCLBUTTONDBLCLK`）切锁定，右键（`WM_NCRBUTTONUP`）出菜单，拖完
 >     （`WM_EXITSIZEMOVE`）把位置报给 Dart。穿透 = 给窗口加 `WS_EX_TRANSPARENT`。
+>   · 拖动修正：Windows 会让透明度为零的像素直接穿透。歌词可交互时，字间空白与
+>     四周留白用 1/255 的背景透明度，让整块区域都能接住鼠标。锁定和空窗仍然穿透。
+>     逐字上色调用 `UpdateLayeredWindow` 时只传位图，不传目标位置；从
+>     `WM_ENTERSIZEMOVE` 到 `WM_EXITSIZEMOVE` 之间，换行或 DPI 变化引起的
+>     重新排版也不传目标位置，避免把窗口拉回原处。松手后按实际窗口坐标保存。
 >   · 菜单文字由 Dart 随 `floatingLyricsShow` 发过来（runner 里不留用户可见的
 >     字符串，和托盘菜单同一个规矩）。弹菜单前按 KB135788 把这个窗口设成前台、
 >     弹完再把前台还给用户原来在用的窗口。
@@ -1802,7 +1854,19 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 - 下载页组头和曲目分离显示、每次 build 重算占用 → 按组排列 + 缓存。转码对话框可连点开始 → 防重入。
 - Jamendo 用 `results_count`（本页条数）当总数，第一页就判"没有更多" → `fullcount=true` + `results_fullcount`；总数未知时按"这页是否装满"判 hasMore。
 - 曲源 `HttpClient` 泄漏、改 clientId 会重置限速闸门；`source_http` 只接住部分 IO 异常；扫描状态流 dispose 后还写；专辑/艺术家列表只取前 500 条；启动时 config 读失败/configure 失败拖垮整个启动。均已修。
-- 推迟：`CoreClient` 挪到辅助 isolate（架构级）；收藏/最近播放的 N+1 查询（要核心先出批量 `tracks.get`）。
+- 推迟：`CoreClient` 挪到辅助 isolate（架构级）。
+
+> **曲目查询和设置页重构落地注**
+>
+> - `db/repo_tracks.cpp` 用一条绑定参数的 `IN` 查询取一批曲目，与单查共用行映射。
+>   `ffi/handlers_library.cpp` 限制每批 500 个 ID，复用单查的 JSON 形状并保留已软删记录。
+>   Dart `LibraryRepository.getTracksById` 负责去重、分批，按曲目 ID 建索引。
+> - 收藏和最近播放按原顺序从索引组装结果，最近播放仍保留同曲的最新一条。
+>   歌单的 `playlistTrackRowsProvider` 将条目和曲目配成一份快照，保留未解析条目的位置。
+>   播放队列、时长和条目在队列中的位置在构建列表时一起计算。批量查询失败由页面显示并允许重试。
+> - 设置页保留分区和排序，同步、播放、歌词三块分别由 `ui/settings/` 下的
+>   `sync_settings_card.dart`、`playback_settings_card.dart`、`lyrics_settings_card.dart` 管理。
+>   配置键沿用 §8.2。
 
 **刻意没改的**
 - ~~`removeRoot` 物理删 roots 行时，`favorites` / `playlist_items` 跟着 cascade 走而不写 change_log。~~ **随 L1 同步补上（2026-12-01）**：`deleteTracks=true` 时先给该根下的收藏打墓碑 + 写 change_log（必须赶在曲目打墓碑之前，快照里的 track hint 只对存活曲目生成）；歌单项不写——`SET NULL` 保住条目，那是用户资料，不该因为这台机器移除了目录就在别的设备上消失。`deleteTracks=false` 仍什么都不写（§14.2 `repo_roots.h` 头注的语义）。

@@ -4,10 +4,10 @@
 
 ## 基线
 
-- 提交：`main` 上的 `70f4920`。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）；`v0.1.0` 之后的改动都还没发版。
-- 测试：C++ `ctest` 591 条（含 `server/tests` 12 条，本次会话没动核心）、Dart `flutter test` 536 条全绿；`flutter analyze` 零 issue。
-- CI：`d5090aa` / `3fd2c13` / `f346d8d` / `03d0fe4` 四个提交上 Windows、Android、yinxiad 三条 workflow 全绿；最后一个提交 `70f4920` 的三条**写这份文档时还在跑**，接手后先查一眼（命令在 `AGENTS.md`「提交与 CI」）。
-- 工作区干净，没有未提交的半成品。开发机上的 Release 包已经重编到 `70f4920`（`app/build/windows/x64/runner/Release/`）。
+- 提交：`main` 上本快照所在的提交（`518dd8a` 之前是 2026-12-02 白天的工作，之后是当晚的五项重构和一个文档提交，见下一节的表）。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）；`v0.1.0` 之后的改动都还没发版。
+- 测试：C++ `ctest` 598 条（含 `server/tests` 12 条）、Dart `flutter test` 553 条全绿；`flutter analyze` 零 issue。
+- CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
+- 工作区干净，没有未提交的半成品。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 
@@ -21,6 +21,18 @@
 | `f346d8d` | 桌面悬浮歌词（Windows）：置顶透明小窗显示正在唱的一句，逐字变色，可拖动、可锁定（§7.8） | 关 |
 | `03d0fe4` | 修标题栏拖不动：Flutter 的子窗口要在顶栏空白处和窗口四边让路给最外层窗口 | — |
 | `70f4920` | 修上面那条带来的副作用（播放页等整页上的返回按钮点不动）；播放栏「词」改成开关桌面悬浮歌词 | — |
+
+当天晚上另有一批重构（换模型之后做的，检查后代为提交；五个提交一起验证：C++ 598 条、Dart 553 条全绿，Windows 程序能编译，真窗口检查脚本通过）。各自的落地注在 design.md 对应章节：
+
+| 提交 | 做了什么 | 落地注 |
+|---|---|---|
+| `0d506a3` | 下载收尾：最后一块数据到达时碰到取消 / 暂停 / 整组删除不再误入库，暂停后继续复用已下载的文件 | §6.5 |
+| `88d3d31` | 同步：拉取改为整页事务（失败整页回滚），合并重叠的同步请求，解除配对后旧请求写不进库 | §6.7 |
+| `74654f1` | 播放状态机：快速连点切歌时旧后端的事件不串进新曲，断点按提交顺序落盘，歌单里重复的歌切模式后不跳位 | §6.3 |
+| `ffda9a1` | 批量查曲目（`library.tracks.getMany`）：收藏 / 最近播放 / 歌单详情不再逐首查询；设置页拆成三张独立的卡 | §12.1 |
+| `12f1201` | 桌面悬浮歌词拖动修正：透明像素会被鼠标穿透的问题，以及拖动中换行把窗口拉回原处的问题 | §7.8 |
+
+**只记了决策、还没写设计也没实现**：requirements.md 的决策表新增 D9–D12（音乐可以放在本地 / NAS / 网盘等多个「音乐源」；资料同步不依赖自建服务器，改为通过网盘上的「投递箱」交换；同步数据端到端加密；歌单等可以标成「仅本机」）。这几条里引用的「4.7」「8.8」和 design.md §19 目前还不存在，是接下来要写的内容。
 
 **这几样都是用户在真机上试出来的问题，代码已改，但用户还没来得及确认修好了。** 接手后如果用户继续报问题，先看下面对应的落地注：
 
@@ -118,7 +130,7 @@
 ### 4. 工程债（不面向用户）
 
 - `CoreClient` 挪到辅助 isolate（架构级，§12.1「推迟」）。
-- 收藏 / 最近播放的 N+1 查询：核心先出批量 `tracks.get`。
+- 收藏 / 最近播放 / 歌单详情已批量解析曲目，见 design.md §12.1 落地注。
 
 ## 容易踩的坑（索引）
 
@@ -162,7 +174,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 ### FFI 方法全表（`core/src/ffi/handlers_*.cpp`，Dart 常量在 `core/ffi/core_methods.dart`）
 
 - app：`app.info`
-- library：`library.addRoot / removeRoot / roots / stats / scan.start / scan.cancel / scan.status / tracks.query / tracks.get / albums.query / artists.query / folders.query`
+- library：`library.addRoot / removeRoot / roots / stats / scan.start / scan.cancel / scan.status / tracks.query / tracks.get / tracks.getMany / albums.query / artists.query / folders.query`
 - 封面/歌词：`cover.get`、`lyrics.get`、`lyrics.parse`（在线歌词取回的文本交给核心解析，§6.2「在线歌词」）
 - 收藏/歌单/历史/断点：`favorite.set / list`、`playlist.create / rename / delete / list / items / addItems / removeItems / moveItem`、`history.record / list / clear`、`playstate.get / set`
 - 下载：`download.configure / enqueue / list / pause / resume / cancel / remove / removeAlbum`
