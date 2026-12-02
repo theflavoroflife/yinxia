@@ -29,11 +29,13 @@ class SyncRepository {
     List<Map<String, dynamic>> changes, {
     int? cursor,
     bool echo = false,
+    bool requireComplete = false,
   }) async =>
       SyncApplyReport.fromJson(await _core.call(CoreMethods.syncApply, {
         'changes': changes,
         if (cursor != null) 'cursor': cursor,
         if (echo) 'echo': true,
+        if (requireComplete) 'requireComplete': true,
       }));
 
   Future<void> markPushed(int seq) async =>

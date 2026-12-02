@@ -164,32 +164,41 @@ String extensionOfServerTrack(Map<String, dynamic> t) {
 
 class L2Sync {
   L2Sync(this._server, this._downloads, this._library, this._playlists,
-      this._config);
+      this._config)
+      : _pairingToken = _config.syncToken;
 
   final SyncServer _server;
   final DownloadRepository _downloads;
   final LibraryRepository _library;
   final PlaylistRepository _playlists;
   final AppConfig _config;
+  final String _pairingToken;
+  bool _disposed = false;
+
+  void dispose() => _disposed = true;
+
+  bool get _active => !_disposed && _config.syncToken == _pairingToken;
+
+  static const _empty = L2Report(
+    wanted: 0,
+    alreadyLocal: 0,
+    queued: 0,
+    alreadyQueued: 0,
+    notOnServer: 0,
+    deferredMetered: 0,
+  );
 
   /// 跑一轮：收集随身携带的歌 → 对照服务器曲库 → 缺的入队。
   /// [isMetered] 为 true（移动数据 + 仅 Wi-Fi 开着）时只算账不入队。
   Future<L2Report> plan({bool isMetered = false}) async {
     final carry = _config.syncCarryPlaylists;
-    if (carry.isEmpty) {
-      return const L2Report(
-          wanted: 0,
-          alreadyLocal: 0,
-          queued: 0,
-          alreadyQueued: 0,
-          notOnServer: 0,
-          deferredMetered: 0);
-    }
+    if (!_active || carry.isEmpty) return _empty;
 
     // 1. 想要的歌：按 hint 去重（同一首在两个歌单里只拉一次）。
     final wanted = <String, Map<String, dynamic>>{}; // key → hint
     final localKeys = <String>{};
     for (final playlistId in carry) {
+      if (!_active) return _empty;
       List<PlaylistItem> items;
       try {
         items = await _playlists.items(playlistId);
@@ -197,6 +206,7 @@ class L2Sync {
         continue; // 歌单被删了 / 还没同步过来
       }
       for (final item in items) {
+        if (!_active) return _empty;
         Map<String, dynamic>? hint;
         var local = false;
         if (item.trackId != null && item.trackId!.isNotEmpty) {
@@ -214,6 +224,7 @@ class L2Sync {
         if (local) localKeys.add(key);
       }
     }
+    if (!_active || wanted.isEmpty) return _empty;
 
     // 2. 服务器曲库全量拉一遍（分页 200）。一万首也就五十次请求，L2 规划
     //    不是热路径，先这样。
@@ -221,6 +232,7 @@ class L2Sync {
     var offset = 0;
     while (true) {
       final page = await _server.listTracks(offset: offset, limit: 200);
+      if (!_active) return _empty;
       serverTracks.addAll(page.items);
       offset += page.items.length;
       if (page.items.isEmpty || offset >= page.total) break;
@@ -230,6 +242,7 @@ class L2Sync {
     //    done 的不会再下，但这里先跳过省一次 FFI。
     final queuedKeys = <String>{};
     final existing = await _downloads.list();
+    if (!_active) return _empty;
     for (final t in existing) {
       if (t.kind != 'l2') continue;
       for (final c in serverTracks) {
@@ -244,6 +257,7 @@ class L2Sync {
         notOnServer = 0,
         deferred = 0;
     for (final entry in wanted.entries) {
+      if (!_active) break;
       if (localKeys.contains(entry.key)) {
         alreadyLocal++;
         continue;

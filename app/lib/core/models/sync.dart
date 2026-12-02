@@ -67,6 +67,8 @@ class SyncApplyReport {
   final int unresolved;
   final int failed;
 
+  int get total => applied + stale + duplicate + unresolved + failed;
+
   /// 逐条结果 `{index, entityId, status, error?}`，只有排障时才看。
   final List<Map<String, dynamic>> results;
 

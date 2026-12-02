@@ -64,6 +64,7 @@ Json handleSyncApply(CoreContext& ctx, const Json& args) {
 
   sync::ApplyOptions opts;
   if (auto cursor = optInt(args, "cursor")) opts.pullCursor = *cursor;
+  opts.requireComplete = boolOr(args, "requireComplete", false);
   // echo = 当服务器用（design.md §8.1「任一桌面端可临时充当 hub」）：赢了
   // 的变更转发进本机 change_log。普通客户端别开——会把拉下来的变更推回去。
   opts.echoToLog = boolOr(args, "echo", false);

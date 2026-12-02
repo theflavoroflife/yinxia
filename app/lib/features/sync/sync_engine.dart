@@ -5,13 +5,17 @@
 //   3. 推送：本机 push 游标之后的变更按页推，服务器确认一页就推进一页游标——
 //      中途断网不会丢，下一轮从没确认的那页重来，服务器那边幂等去重；
 //   4. 挂起队列重试一次。
-// 不做定时：v1 只有设置页的「立即同步」和启动时一次（main 决定）。
+// 手动和定时调用共用同一轮。只有整页确认后才推进游标。
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import '../../config/app_config.dart';
 import '../../core/models/sync.dart';
 import 'data/sync_repository.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
-
 import 'data/sync_server.dart';
+
+class SyncCancelled extends SyncServerException {
+  const SyncCancelled() : super('同步连接已变更，本轮同步已停止。');
+}
 
 /// 一轮同步的账，给设置页的 SnackBar 用。
 class SyncReport {
@@ -61,81 +65,125 @@ class SyncEngine {
   /// 每轮 L1 同步成功后跟着跑的（L2 文件同步的规划，providers.dart 接的）。
   /// 抛异常只记一行：L2 挂了不该把 L1 这一轮也判成失败。
   final Future<void> Function()? afterSync;
+  Future<SyncReport>? _inFlight;
+  Future<void>? _unpairing;
+  int _generation = 0;
+  bool _unpaired = false;
+  bool _disposed = false;
 
   /// 配对：拿配对码换设备 token，存进 config。
   Future<void> pair(String code) async {
+    if (_disposed || _unpairing != null) throw const SyncCancelled();
+    final generation = _generation;
     final r = await _server.pair(code.trim(), _config.syncDeviceName);
+    _checkCurrent(generation);
     _config.syncToken = r.token;
     _config.syncFingerprint = r.fingerprint;
+    _unpaired = false;
     await _config.save();
   }
 
   /// 解除配对：清 token、游标归零、挂起队列清空。业务表不动——收藏和歌单
   /// 是本机资料，不该因为换了个服务器就没了。
-  Future<void> unpair() async {
+  Future<void> unpair() {
+    if (_disposed) return Future.error(const SyncCancelled());
+    final pending = _unpairing;
+    if (pending != null) return pending;
+    _invalidateRound();
+    return _unpairing = _resetConnection().whenComplete(() {
+      _unpairing = null;
+    });
+  }
+
+  Future<void> _resetConnection() async {
+    final token = _config.syncToken;
     _config.syncToken = '';
+    try {
+      // 已提交给 CoreClient 的旧操作排在 reset 前。晚到的网络响应会被拦下。
+      await _repo.reset();
+    } on Object {
+      _config.syncToken = token;
+      rethrow;
+    }
     _config.syncFingerprint = '';
     _config.syncLastSyncAt = 0;
+    _unpaired = true;
     await _config.save();
-    await _repo.reset();
   }
 
-  Future<void> _tail = Future<void>.value();
+  void dispose() {
+    _disposed = true;
+    _invalidateRound();
+  }
 
-  /// 一轮同步。启动 / 定时 / 设置页手动三条路都可能同时来，排成一条队——
-  /// 两轮并发只是把同样的变更拉两遍（合并是幂等的），白费流量还可能交错。
+  void _invalidateRound() {
+    _generation++;
+    _inFlight = null;
+  }
+
+  /// 「立即同步」和定时器重叠时共用结果，完成后下一次调用才开启新一轮。
   Future<SyncReport> syncOnce() {
-    final run = _tail.then((_) => _syncOnce());
-    // 队列的尾巴不带上结果：前一轮失败不该让后面排队的也都失败。
-    _tail = run.then<void>((_) {}, onError: (Object _) {});
-    return run;
+    if (_disposed || _unpaired || _unpairing != null) {
+      return Future.error(const SyncCancelled());
+    }
+    final running = _inFlight;
+    if (running != null) return running;
+    final generation = _generation;
+    return _inFlight = _syncOnce(generation).whenComplete(() {
+      if (generation == _generation) _inFlight = null;
+    });
   }
 
-  Future<SyncReport> _syncOnce() async {
+  void _checkCurrent(int generation) {
+    if (generation != _generation) throw const SyncCancelled();
+  }
+
+  Future<SyncReport> _syncOnce(int generation) async {
     await _server.checkHealth();
+    _checkCurrent(generation);
     final status = await _repo.status();
+    _checkCurrent(generation);
     var cursor = status.pullCursor;
-    var pulled = 0,
-        applied = 0,
-        stale = 0,
-        duplicate = 0,
-        unresolved = 0,
-        failed = 0;
+    var pulled = 0, applied = 0, stale = 0, duplicate = 0, unresolved = 0;
 
     while (true) {
       final page = await _server.pull(cursor, excludeDevice: status.deviceId);
-      if (page.changes.isEmpty || page.nextSeq <= cursor) {
+      _checkCurrent(generation);
+      _checkPullPage(page, cursor);
+      if (page.changes.isEmpty) {
         // 没有给我的变更（都是自己推的 / 不同步的实体）：游标直接跳到服务器的
         // 最大 seq，不然每次同步都从老地方重新扫一遍。
         if (page.latestSeq > cursor) {
           await _repo.apply(const [], cursor: page.latestSeq);
+          _checkCurrent(generation);
         }
         break;
       }
-      final rep = await _repo.apply(page.changes, cursor: page.nextSeq);
+      final rep = await _repo.apply(
+        page.changes,
+        cursor: page.nextSeq,
+        requireComplete: true,
+      );
+      _checkCurrent(generation);
+      if (rep.failed > 0) {
+        throw SyncServerException('收到的变更有 ${rep.failed} 条无法合并，本页留待重试。');
+      }
       pulled += page.changes.length;
       applied += rep.applied;
       stale += rep.stale;
       duplicate += rep.duplicate;
       unresolved += rep.unresolved;
-      failed += rep.failed;
       cursor = page.nextSeq;
       if (page.changes.length < SyncApplyReport.kPullLimit) break;
     }
 
-    var pushed = 0;
-    while (true) {
-      final local = await _repo.changes(limit: SyncApplyReport.kPushLimit);
-      if (local.changes.isEmpty) break;
-      await _server.push(local.changes);
-      await _repo.markPushed(local.nextSeq);
-      pushed += local.changes.length;
-      if (local.changes.length < SyncApplyReport.kPushLimit) break;
-    }
-
+    final pushed = await _pushAll(generation);
+    _checkCurrent(generation);
     final pending = await _repo.retryPending();
+    _checkCurrent(generation);
     _config.syncLastSyncAt = DateTime.now().millisecondsSinceEpoch;
     await _config.save();
+    _checkCurrent(generation);
     if (afterSync != null) {
       try {
         await afterSync!();
@@ -143,6 +191,7 @@ class SyncEngine {
         debugPrint('L2 文件同步失败：$e');
       }
     }
+    _checkCurrent(generation);
     return SyncReport(
       pulled: pulled,
       pushed: pushed,
@@ -150,8 +199,43 @@ class SyncEngine {
       stale: stale,
       duplicate: duplicate,
       unresolved: unresolved,
-      failed: failed,
+      failed: 0,
       pending: pending.pending,
     );
+  }
+
+  void _checkPullPage(SyncChanges page, int cursor) {
+    var previous = cursor;
+    for (final change in page.changes) {
+      final seq = change['seq'];
+      if (seq is! int || seq <= previous) {
+        throw const SyncServerException('服务器返回的同步页序号无效。');
+      }
+      previous = seq;
+    }
+    if (page.nextSeq != previous || page.latestSeq < previous) {
+      throw const SyncServerException('服务器返回的同步游标无效或已回退。');
+    }
+  }
+
+  Future<int> _pushAll(int generation) async {
+    var pushed = 0;
+    while (true) {
+      final local = await _repo.changes(limit: SyncApplyReport.kPushLimit);
+      _checkCurrent(generation);
+      if (local.changes.isEmpty) return pushed;
+      final ack = await _server.push(local.changes);
+      _checkCurrent(generation);
+      if (ack.total != local.changes.length) {
+        throw const SyncServerException('服务器返回的同步确认数量不符，本页留待重试。');
+      }
+      if (ack.failed > 0) {
+        throw SyncServerException('服务器有 ${ack.failed} 条变更未接收，本页留待重试。');
+      }
+      await _repo.markPushed(local.nextSeq);
+      _checkCurrent(generation);
+      pushed += local.changes.length;
+      if (local.changes.length < SyncApplyReport.kPushLimit) return pushed;
+    }
   }
 }

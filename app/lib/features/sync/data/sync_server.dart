@@ -113,6 +113,8 @@ class HttpSyncServer implements SyncServer {
 
   final HttpClient _client;
 
+  void close() => _client.close(force: true);
+
   /// 最近一次握手里看到的证书指纹（配对时据此固定）。
   String lastSeenFingerprint = '';
 
@@ -158,16 +160,25 @@ class HttpSyncServer implements SyncServer {
           HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8');
       req.add(utf8.encode(jsonEncode(body)));
     }
-    HttpClientResponse res;
+    final HttpClientResponse res;
+    final String text;
     try {
       res = await req.close().timeout(const Duration(seconds: 30));
+      text = await res
+          .transform(utf8.decoder)
+          .timeout(const Duration(seconds: 30))
+          .join();
     } on SocketException catch (e) {
       throw SyncServerException('连接中断：${e.message}', code: 0);
+    } on HttpException catch (e) {
+      throw SyncServerException('连接中断：${e.message}', code: 0);
     } on TimeoutException {
+      req.abort();
       throw const SyncServerException('服务器没有响应', code: 0);
+    } on FormatException {
+      throw const SyncServerException('服务器返回的文本编码无效。');
     }
-    final text = await res.transform(utf8.decoder).join();
-    Map<String, dynamic> parsed = const {};
+    Map<String, dynamic>? parsed;
     if (text.isNotEmpty) {
       try {
         final decoded = jsonDecode(text);
@@ -176,11 +187,15 @@ class HttpSyncServer implements SyncServer {
         // 非 JSON（比如端口上跑着别的服务）：按状态码报。
       }
     }
-    if (res.statusCode >= 400) {
+    if (res.statusCode >= 300) {
+      final error = parsed?['error'];
       throw SyncServerException(
-        parsed['error'] as String? ?? '服务器返回 ${res.statusCode}',
+        error is String ? error : '服务器返回 ${res.statusCode}',
         code: res.statusCode,
       );
+    }
+    if (parsed == null) {
+      throw const SyncServerException('服务器返回的同步响应不是 JSON 对象。');
     }
     return parsed;
   }
@@ -221,24 +236,40 @@ class HttpSyncServer implements SyncServer {
 
   @override
   Future<SyncChanges> pull(int cursor,
-          {int limit = SyncApplyReport.kPullLimit,
-          String? excludeDevice}) async =>
-      SyncChanges.fromJson(await _request(
-        'GET',
-        _uri('/api/v1/sync/pull', {
-          'cursor': '$cursor',
-          'limit': '$limit',
-          if (excludeDevice != null) 'excludeDevice': excludeDevice,
-        }),
-      ));
+      {int limit = SyncApplyReport.kPullLimit, String? excludeDevice}) async {
+    final json = await _request(
+      'GET',
+      _uri('/api/v1/sync/pull', {
+        'cursor': '$cursor',
+        'limit': '$limit',
+        if (excludeDevice != null) 'excludeDevice': excludeDevice,
+      }),
+    );
+    final changes = json['changes'];
+    if (changes is! List ||
+        changes.any((entry) => entry is! Map<String, dynamic>) ||
+        !_nonNegativeInt(json['nextSeq']) ||
+        !_nonNegativeInt(json['latestSeq'])) {
+      throw const SyncServerException('服务器返回的同步页格式无效。');
+    }
+    return SyncChanges.fromJson(json);
+  }
 
   @override
-  Future<SyncApplyReport> push(List<Map<String, dynamic>> changes) async =>
-      SyncApplyReport.fromJson(await _request(
-        'POST',
-        _uri('/api/v1/sync/push'),
-        body: {'changes': changes},
-      ));
+  Future<SyncApplyReport> push(List<Map<String, dynamic>> changes) async {
+    final json = await _request(
+      'POST',
+      _uri('/api/v1/sync/push'),
+      body: {'changes': changes},
+    );
+    const counters = ['applied', 'stale', 'duplicate', 'unresolved', 'failed'];
+    if (counters.any((key) => !_nonNegativeInt(json[key]))) {
+      throw const SyncServerException('服务器返回的同步确认格式无效。');
+    }
+    return SyncApplyReport.fromJson(json);
+  }
+
+  bool _nonNegativeInt(Object? value) => value is int && value >= 0;
 
   @override
   Future<({int total, List<Map<String, dynamic>> items})> listTracks(

@@ -52,6 +52,8 @@ struct ApplyOptions {
   // 服务器 / hub 语义：解析不出曲目的变更也算 applied（它自己没有这首也要
   // 转发给别的客户端）。备份导入要回声但想如实报 unresolved，所以和回声分开。
   bool serverMode = false;
+  // 网络客户端拉取整页时，出错则回滚这一页，保留原游标供重试。
+  bool requireComplete = false;
 };
 
 struct ApplyReport {
@@ -63,8 +65,8 @@ struct ApplyReport {
   std::vector<ApplyOutcome> outcomes; // 和入参一一对应
 };
 
-// 整批一个事务；单条抛出的异常（外键约束、坏 payload）只把那一条记成
-// kFailed，不拖累其余。调用方不要自己开事务。
+// 整批一个事务。默认只把出错的条目标为 kFailed；requireComplete 为真时，
+// 任何 kFailed 都回滚整批。调用方不要自己开事务。
 ApplyReport applyChanges(Database& db,
                          const std::vector<Change>& changes,
                          const ApplyOptions& opts = {});

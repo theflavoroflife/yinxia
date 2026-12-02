@@ -69,6 +69,13 @@ TEST_CASE("sync.apply lands a foreign playlist, stores the cursor and isolates b
   json bad = {{"entity", "playlist_items"}, {"entityId", "i-1"}, {"op", "upsert"}, {"rev", 0},
               {"updatedAt", 1000}, {"deviceId", "dev-other"},
               {"payload", {{"playlistId", "ghost"}, {"sortKey", "A0"}}}};
+  auto atomic = data(ctx.ptr, "sync.apply",
+                     json{{"changes", json::array({good, bad})}, {"cursor", 42},
+                          {"requireComplete", true}}.dump());
+  CHECK(atomic["failed"] == 1);
+  CHECK(atomic["cursor"] == 0);
+  CHECK(data(ctx.ptr, "playlist.list")["items"].empty());
+
   auto rep = data(ctx.ptr, "sync.apply",
                   json{{"changes", json::array({good, bad})}, {"cursor", 42}}.dump());
   CHECK(rep["applied"] == 1);

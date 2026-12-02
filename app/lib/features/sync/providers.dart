@@ -27,17 +27,19 @@ final syncRepositoryProvider = Provider<SyncRepository>(
 final syncServerProvider = Provider<SyncServer?>((ref) {
   final config = ref.watch(appConfigProvider);
   if (config.syncServer.isEmpty) return null;
-  return HttpSyncServer(
+  final server = HttpSyncServer(
     baseUrl: config.syncServer,
     token: config.syncToken,
     pinnedFingerprint: config.syncFingerprint,
   );
+  ref.onDispose(server.close);
+  return server;
 });
 
 final syncEngineProvider = Provider<SyncEngine?>((ref) {
   final server = ref.watch(syncServerProvider);
   if (server == null) return null;
-  return SyncEngine(
+  final engine = SyncEngine(
     ref.watch(syncRepositoryProvider),
     server,
     ref.watch(appConfigProvider),
@@ -46,11 +48,13 @@ final syncEngineProvider = Provider<SyncEngine?>((ref) {
     afterSync: () async {
       final l2 = ref.read(l2SyncProvider);
       if (l2 == null) return;
+      final wifiOnly = ref.read(appConfigProvider).downloadWifiOnly;
       final metered = await ref.read(meteredNetworkProvider)();
-      await l2.plan(
-          isMetered: metered && ref.read(appConfigProvider).downloadWifiOnly);
+      await l2.plan(isMetered: metered && wifiOnly);
     },
   );
+  ref.onDispose(engine.dispose);
+  return engine;
 });
 
 /// 按地址造一个**未配对**的客户端（配对时还没有 token）。抽成 provider 只为
@@ -84,11 +88,13 @@ final syncDiscoveryProvider =
 final l2SyncProvider = Provider<L2Sync?>((ref) {
   final server = ref.watch(syncServerProvider);
   if (server == null) return null;
-  return L2Sync(
+  final planner = L2Sync(
     server,
     ref.watch(downloadRepositoryProvider),
     ref.watch(libraryRepositoryProvider),
     ref.watch(playlistRepositoryProvider),
     ref.watch(appConfigProvider),
   );
+  ref.onDispose(planner.dispose);
+  return planner;
 });

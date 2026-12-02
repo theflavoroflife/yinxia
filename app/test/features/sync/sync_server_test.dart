@@ -11,10 +11,12 @@ void main() {
   late HttpServer http;
   late HttpSyncServer server;
   final seen = <String>[];
+  Map<String, dynamic>? overrideResponse;
 
   setUp(() async {
     http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     seen.clear();
+    overrideResponse = null;
     http.listen((req) async {
       seen.add('${req.method} ${req.uri.path} ${req.uri.query} '
           '${req.headers.value(HttpHeaders.authorizationHeader)}');
@@ -74,7 +76,7 @@ void main() {
       req.response
         ..statusCode = status
         ..headers.set(HttpHeaders.contentTypeHeader, 'application/json')
-        ..add(utf8.encode(jsonEncode(res)));
+        ..add(utf8.encode(jsonEncode(overrideResponse ?? res)));
       await req.response.close();
     });
     server = HttpSyncServer(
@@ -84,6 +86,7 @@ void main() {
   });
 
   tearDown(() async {
+    server.close();
     await http.close(force: true);
   });
 
@@ -92,6 +95,7 @@ void main() {
 
     final pairNoToken =
         HttpSyncServer(baseUrl: 'http://127.0.0.1:${http.port}');
+    addTearDown(pairNoToken.close);
     final r = await pairNoToken.pair('654321', '客厅的电脑');
     expect(r.token, 'tok-客厅的电脑');
     await expectLater(
@@ -123,17 +127,30 @@ void main() {
 
   test('401 翻成带状态码的异常；连不上是 code 0', () async {
     final noToken = HttpSyncServer(baseUrl: 'http://127.0.0.1:${http.port}');
+    addTearDown(noToken.close);
     await expectLater(
       noToken.pull(0),
       throwsA(isA<SyncServerException>().having((e) => e.code, 'code', 401)),
     );
     final dead = HttpSyncServer(baseUrl: 'http://127.0.0.1:1');
+    addTearDown(dead.close);
     await expectLater(
       dead.checkHealth(),
       throwsA(isA<SyncServerException>()
           .having((e) => e.code, 'code', 0)
           .having((e) => e.message, 'message', contains('连不上'))),
     );
+  });
+
+  test('HTTP 200 缺少必要字段时报告协议错误', () async {
+    overrideResponse = {
+      'changes': [null],
+      'nextSeq': 0,
+      'latestSeq': 2
+    };
+    await expectLater(server.pull(0), throwsA(isA<SyncServerException>()));
+    overrideResponse = {'applied': 1};
+    await expectLater(server.push([{}]), throwsA(isA<SyncServerException>()));
   });
 
   // 指纹（requirements §8.6）：格式和归一化都是纯函数。握手那条路要真证书，

@@ -2,6 +2,7 @@
 // 有曲库，A 只有 L1 同步过来的歌单占位项——跑一轮 plan()：A 该入队一条 l2 下载
 // （地址、扩展名、鉴权头），再跑是「已在队列」，本机有了是「已有」，计费网络
 // 下推迟。匹配规则（hintFromTrackRef / matchHint）单独验。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,7 @@ class _Hub implements SyncServer {
   final CoreClient core;
   late SyncRepository repo = SyncRepository(core);
   bool up = true;
+  Future<void> Function()? beforeListTracks;
 
   @override
   Future<void> checkHealth() async {
@@ -47,6 +49,8 @@ class _Hub implements SyncServer {
   @override
   Future<({int total, List<Map<String, dynamic>> items})> listTracks(
       {int offset = 0, int limit = 200}) async {
+    final before = beforeListTracks;
+    if (before != null) await before();
     final page = await core
         .call('library.tracks.query', {'offset': offset, 'limit': limit});
     return (
@@ -103,6 +107,23 @@ void main() {
       return L2Sync(server, DownloadRepository(a.core),
           LibraryRepository(a.core), PlaylistRepository(a.core), config);
     }
+
+    test('解除配对时旧曲库响应不能继续入队', () async {
+      await scanHub();
+      final planner = await l1Synced();
+      final requested = Completer<void>();
+      final allowReply = Completer<void>();
+      server.beforeListTracks = () {
+        requested.complete();
+        return allowReply.future;
+      };
+      final run = planner.plan();
+      await requested.future;
+      config.syncToken = '';
+      allowReply.complete();
+      expect((await run).queued, 0);
+      expect(await DownloadRepository(a.core).list(), isEmpty);
+    });
 
     test('歌单里的占位项 → 对照服务器曲库 → 入队一条带鉴权头的 l2 下载', () async {
       await scanHub();

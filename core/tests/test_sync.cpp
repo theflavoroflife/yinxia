@@ -456,11 +456,20 @@ TEST_CASE("apply: an item whose track is unknown lands as a placeholder and reso
   CHECK(pendingCount(b) == 1);
 
   auto tb = addTrack(b, "Song", 180'000);
-  CHECK(retryPending(b) == 1);
-  items = listItems(b, playlist);
-  REQUIRE(items.size() == 1);
-  CHECK(items[0].trackId == std::optional<std::string>(tb));
-  CHECK(pendingCount(b) == 0);
+  SECTION("the present playlist item resolves") {
+    CHECK(retryPending(b) == 1);
+    items = listItems(b, playlist);
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].trackId == std::optional<std::string>(tb));
+    CHECK(pendingCount(b) == 0);
+  }
+  SECTION("a failed retry leaves its pending entry") {
+    auto erase = b.prepare("DELETE FROM playlists WHERE id = ?");
+    erase.bindText(1, playlist);
+    erase.step();
+    CHECK(retryPending(b) == 0);
+    CHECK(pendingCount(b) == 1);
+  }
 }
 
 TEST_CASE("apply: an item for a playlist that never arrived is reported, not dropped", "[sync]") {

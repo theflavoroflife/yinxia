@@ -547,6 +547,7 @@ ApplyReport applyChanges(Database& db,
     }
     report.outcomes.push_back(std::move(o));
   }
+  if (opts.requireComplete && report.failed != 0) return report;
   if (opts.pullCursor) setCursor(db, kMetaPullCursor, *opts.pullCursor);
   txn.commit();
   return report;
@@ -580,7 +581,8 @@ int64_t retryPending(Database& db) {
     if (!hint || !db::resolveTrack(db, *hint)) continue;
     std::string error;
     try {
-      applyOne(db, p.change, ApplyOptions{}, error);
+      const auto status = applyOne(db, p.change, ApplyOptions{}, error);
+      if (status == ApplyStatus::kFailed || status == ApplyStatus::kUnresolved) continue;
     } catch (const std::exception&) {
       continue;
     }

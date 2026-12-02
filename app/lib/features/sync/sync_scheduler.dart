@@ -3,8 +3,7 @@
 //
 // 两条规矩：
 //   · 同一时刻只跑一轮——上一轮还没结束（NAS 慢）就跳过这一次，不排队堆积；
-//     跨入口的互斥由 SyncEngine 自己的队列管（设置页点「立即同步」时定时器
-//     刚好触发，两轮会排成一条队而不是并发）；
+//     设置页点「立即同步」时定时器刚好触发，由 SyncEngine 共用同一轮；
 //   · 失败只记一行。定时同步是后台的事，服务器关着很正常（笔记本带出门了），
 //     不该弹 SnackBar 打扰人；结果体现在设置页的「上次同步」上。
 import 'dart:async';
@@ -51,6 +50,8 @@ class SyncScheduler {
     try {
       final report = await _engine.syncOnce();
       if (!_disposed) onSynced?.call(report);
+    } on SyncCancelled {
+      // 用户解除配对或连接已变更，旧调度器的结果自然失效。
     } on Object catch (e) {
       debugPrint('定时同步失败：$e');
     } finally {

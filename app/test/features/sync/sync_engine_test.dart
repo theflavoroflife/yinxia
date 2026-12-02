@@ -2,6 +2,7 @@
 // 「拿另一个真核心当服务器」的假 SyncServer（echo 模式）跑端到端——A 推、hub
 // 转发、B 拉，和 yinxiad 的行为一致，只是少了 HTTP 那一层（那层在
 // sync_server_test 里单独测）。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -28,9 +29,15 @@ class FakeHub implements SyncServer {
   final String acceptsCode;
   final pushed = <ChangeBatch>[];
   bool up = false;
+  int healthChecks = 0;
+  Future<void>? healthGate;
+  Future<SyncChanges> Function()? pullOverride;
+  Future<SyncApplyReport> Function(ChangeBatch)? pushOverride;
 
   @override
   Future<void> checkHealth() async {
+    healthChecks++;
+    await healthGate;
     if (!up) throw const SyncServerException('连不上服务器：refused');
   }
 
@@ -45,13 +52,14 @@ class FakeHub implements SyncServer {
   @override
   Future<SyncChanges> pull(int cursor,
           {int limit = SyncApplyReport.kPullLimit, String? excludeDevice}) =>
+      pullOverride?.call() ??
       repo.changes(
           afterSeq: cursor, limit: limit, excludeDevice: excludeDevice);
 
   @override
   Future<SyncApplyReport> push(List<Map<String, dynamic>> changes) {
     pushed.add(changes);
-    return repo.apply(changes, echo: true);
+    return pushOverride?.call(changes) ?? repo.apply(changes, echo: true);
   }
 
   /// L2：曲库就是 hub 那个真核心的库；文件地址是假的（L2 用例只看入队）。
@@ -213,6 +221,119 @@ void main() {
       await expectLater((await engine(a, fake)).syncOnce(),
           throwsA(isA<SyncServerException>()));
       expect((await SyncRepository(a.core).status()).pushCursor, 0);
+    });
+
+    test('手动和定时的同步请求合并为同一轮', () async {
+      final gate = Completer<void>();
+      final fake = FakeHub(SyncRepository(hub.core), hub.core)
+        ..up = true
+        ..healthGate = gate.future;
+      await a.core.call('playlist.create', {'name': 'Road'});
+      final sync = await engine(a, fake);
+      final first = sync.syncOnce();
+      final second = sync.syncOnce();
+      expect(first, same(second));
+      gate.complete();
+      expect((await second).pushed, 1);
+      expect(fake.healthChecks, 1);
+      expect(fake.pushed, hasLength(1));
+    });
+
+    test('推送只确认一部分时保留游标，重推不重复入库', () async {
+      final hubRepo = SyncRepository(hub.core);
+      final fake = FakeHub(hubRepo, hub.core)..up = true;
+      final repo = SyncRepository(a.core);
+      final config = AppConfig.forTesting();
+      final sync = SyncEngine(repo, fake, config);
+      await a.core.call('playlist.create', {'name': 'Front'});
+      await a.core.call('playlist.create', {'name': 'Back'});
+      fake.pushOverride = (batch) async {
+        await hubRepo.apply([batch.first], echo: true);
+        return const SyncApplyReport(
+          applied: 1,
+          stale: 0,
+          duplicate: 0,
+          unresolved: 0,
+          failed: 1,
+        );
+      };
+
+      await expectLater(sync.syncOnce(), throwsA(isA<SyncServerException>()));
+      expect((await repo.status()).pushCursor, 0);
+      expect(config.syncLastSyncAt, 0);
+      expect(await playlistNames(hub), ['Front']);
+
+      fake.pushOverride = null;
+      expect((await sync.syncOnce()).pushed, 2);
+      expect((await repo.status()).pushCursor, 2);
+      expect(await playlistNames(hub), unorderedEquals(['Front', 'Back']));
+    });
+
+    test('拉取序号和下一页游标不一致时，不推进游标', () async {
+      final fake = FakeHub(SyncRepository(hub.core), hub.core)..up = true;
+      final repo = SyncRepository(a.core);
+      fake.pullOverride = () async => const SyncChanges(
+            changes: [
+              {'seq': 1}
+            ],
+            nextSeq: 0,
+            latestSeq: 2,
+          );
+
+      await expectLater((await engine(a, fake)).syncOnce(),
+          throwsA(isA<SyncServerException>()));
+      expect((await repo.status()).pullCursor, 0);
+    });
+
+    test('整页合并失败时回滚曲库和游标，修复后重新拉取', () async {
+      final hubRepo = SyncRepository(hub.core);
+      final fake = FakeHub(hubRepo, hub.core)..up = true;
+      await hub.core.call('playlist.create', {'name': 'Remote'});
+      final page = await hubRepo.changes();
+      fake.pullOverride = () async => SyncChanges(
+            changes: [
+              ...page.changes,
+              {...page.changes.single, 'seq': 2, 'entity': 'unsupported'},
+            ],
+            nextSeq: 2,
+            latestSeq: 2,
+          );
+      final sync = await engine(a, fake);
+      await expectLater(sync.syncOnce(), throwsA(isA<SyncServerException>()));
+      expect((await SyncRepository(a.core).status()).pullCursor, 0);
+      expect(await playlistNames(a), isEmpty);
+
+      fake.pullOverride = null;
+      expect((await sync.syncOnce()).applied, 1);
+      expect(await playlistNames(a), ['Remote']);
+    });
+
+    test('解除配对后晚到的拉取响应不能回写旧游标', () async {
+      final hubRepo = SyncRepository(hub.core);
+      final fake = FakeHub(hubRepo, hub.core)..up = true;
+      await hub.core.call('playlist.create', {'name': 'Already Seen'});
+      await hub.core.call('playlist.create', {'name': 'Remote'});
+      final page = await hubRepo.changes(afterSeq: 1);
+      final response = Completer<SyncChanges>();
+      final requested = Completer<void>();
+      fake.pullOverride = () {
+        requested.complete();
+        return response.future;
+      };
+      final repo = SyncRepository(a.core);
+      await repo.apply(const [], cursor: 1);
+      final config = AppConfig.forTesting()..syncToken = 'old-token';
+      final sync = SyncEngine(repo, fake, config);
+      final run = expectLater(sync.syncOnce(), throwsA(isA<SyncCancelled>()));
+      await requested.future;
+      await sync.unpair();
+      response.complete(page);
+      await run;
+      expect((await repo.status()).pullCursor, 0);
+      expect(config.syncToken, isEmpty);
+      expect(config.syncLastSyncAt, 0);
+      expect(await playlistNames(a), isEmpty);
+      await expectLater(sync.syncOnce(), throwsA(isA<SyncCancelled>()));
     });
 
     test('播放历史 / 进度也同步：A 播过 → B 的最近播放里有、进度对得上', () async {
