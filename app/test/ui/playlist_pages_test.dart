@@ -14,6 +14,7 @@ import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
+import 'package:yinxia/ui/common/track_table.dart';
 
 import '../core_test_util.dart';
 import '../fake_player.dart';
@@ -117,8 +118,10 @@ void main() {
       // rail 进「播放列表」：新建的「夜跑」在列表里，点进详情。
       await tester.tap(find.text('播放列表'));
       await settle(tester);
-      expect(find.text('夜跑'), findsOneWidget);
-      await tester.tap(find.text('夜跑'));
+      // 「夜跑」两处：侧栏「歌单」组里直接列着它（2026-12-02 起），加上
+      // 这一页的列表行。点的是列表里那一行（在侧栏之后）。
+      expect(find.text('夜跑'), findsNWidgets(2));
+      await tester.tap(find.text('夜跑').last);
       await settle(tester);
 
       // 详情页：刚加进去的那首在（标题回退到文件名）。
@@ -156,7 +159,8 @@ void main() {
       await tester.tap(find.text('最近播放'));
       await settle(tester);
       expect(find.text('还没有播放记录'), findsNothing);
-      expect(find.byType(ListTile), findsNWidgets(2));
+      // 行是共用的曲目表那一行（track_table.dart）。
+      expect(find.byType(TrackRow), findsNWidgets(2));
       // 最近一次是 first（playedAt 3000），折叠后它仍排在最前。
       expect(find.text(first.title), findsOneWidget);
       final firstTop = tester.getTopLeft(find.text(first.title)).dy;

@@ -1,6 +1,7 @@
 // §7.2 的专辑详情页：大头图（320px 封面）+ 曲目表。从专辑网格点进来，
 // 曲目按标题序（专辑内的曲目顺序没有音轨号可用，标签里 disc/track
 // 还没进 schema——落了它再换成「音轨序」）。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import '../../../features/library/data/library_repository.dart'
     show absoluteTrackPath;
 import '../../../features/library/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart';
@@ -188,8 +190,10 @@ class _CoverPlaceholder extends StatelessWidget {
   }
 }
 
-/// 曲目表：详情页不重复歌曲页那套全列——这里序号/标题/时长就够，艺术家
-/// 列在专辑页天然冗余（特征曲会在标题下以小字带出）。
+/// 曲目表：共用的那张（track_table.dart）——序号 / 小封面 + 标题 / 艺术家 /
+/// 专辑 / 时长。专辑页里艺术家、专辑两列和别处一样照常显示（整列同一个值
+/// 也不碍事）；特征曲（artist 与专辑艺术家不同的那几首）把名字带到标题
+/// 下方。行尾不放按钮：专辑级的操作（编辑信息 / 转码）在 AppBar 上。
 class _TrackSliver extends ConsumerWidget {
   const _TrackSliver({required this.album, required this.tracks});
 
@@ -198,71 +202,21 @@ class _TrackSliver extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      // 行自带 16 的左右留白，这里只补上下的。
+      padding: const EdgeInsets.fromLTRB(0, 4, 0, 24),
       sliver: SliverList.builder(
         itemCount: tracks.length,
         itemBuilder: (context, i) {
           final t = tracks[i];
-          // 特征曲：artist 与专辑艺术家不同的那几首，把名字带到标题
-          // 下方，不另起一列。艺术家名为空的（未知）不显示，避免整页
-          // 「未知艺术家」刷屏。
           final showsArtist =
               t.artist.isNotEmpty && t.artist != album.albumArtist;
-          return InkWell(
+          return TrackRow(
+            track: t,
+            index: i,
+            subtitle: showsArtist ? t.artist : null,
             // 点行播放：专辑曲序整体入队，从该行开始（§6.3）。
-            onTap: () => playTrackList(ref, tracks, i),
-            child: SizedBox(
-              // 没有 itemExtent（特征曲两行高），行高交给内容自撑，普通行
-              // 用 SizedBox 钉在 §7.3 的 40。
-              height: showsArtist ? null : 40,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 40,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text('${i + 1}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: YxColors.of(context).textSecondary)),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(t.title,
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          if (showsArtist)
-                            Text(
-                              t.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                  color: YxColors.of(context).textSecondary),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 64,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        formatDuration(t.durationMs),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: YxColors.of(context).textSecondary),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            onTap: () => unawaited(playTrackList(ref, tracks, i)),
           );
         },
       ),

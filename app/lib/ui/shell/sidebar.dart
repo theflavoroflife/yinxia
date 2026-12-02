@@ -1,0 +1,254 @@
+// 桌面壳的左侧导航（§7.1 落地注，2026-12-02）。200px 宽、通到窗口底，
+// 右边一条分隔线。和网易云一个路数：图标 + 文字的条目按组排——
+//   发现音乐 / 本地音乐
+//   我的音乐：我喜欢的 / 最近播放 / 下载
+//   歌单：播放列表（总览）+ 每个歌单直接列在这里，标题行有「+」
+//   设置钉在最下面
+// 条目高 36、圆角 8：平时图标和文字都是次级色，悬停浮一层底纹；选中时
+// 文字和图标变主色、底色是主色 6%，不加左边那条竖杠（网易云也没有）。
+//
+// 歌单直接进侧栏是这一版新加的：网易云的歌单就在左边点，不用先开「播放
+// 列表」页再点进去。
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/playlist.dart';
+import '../../features/playlist/providers.dart';
+import '../common/views.dart';
+import '../playlist/playlist_detail_page.dart';
+import '../playlist/playlists_page.dart';
+import '../theme/theme.dart';
+import 'section.dart';
+
+class YxSidebar extends ConsumerWidget {
+  const YxSidebar({
+    super.key,
+    required this.section,
+    required this.onSelect,
+  });
+
+  final YxSection section;
+  final ValueChanged<YxSection> onSelect;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = YxColors.of(context);
+    final playlists = ref.watch(playlistsProvider).valueOrNull ?? const [];
+    return SizedBox(
+      width: YxShell.sidebarWidth,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 标题行：和右边顶栏等高，标志对着搜索框那一行。
+          SizedBox(
+            height: YxShell.topBarHeight,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      gradient: colors.primaryGradient,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.music_note,
+                        size: 18, color: Colors.white),
+                  ),
+                  const SizedBox(width: 10),
+                  Text('音匣',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontSize: 20, fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              children: [
+                _NavItem(
+                  icon: Icons.travel_explore_outlined,
+                  selectedIcon: Icons.travel_explore,
+                  label: kSectionTitles[YxSection.discover]!,
+                  selected: section == YxSection.discover,
+                  onTap: () => onSelect(YxSection.discover),
+                ),
+                _NavItem(
+                  icon: Icons.library_music_outlined,
+                  selectedIcon: Icons.library_music,
+                  label: kSectionTitles[YxSection.songs]!,
+                  selected: kLocalTabs.contains(section),
+                  onTap: () => onSelect(YxSection.songs),
+                ),
+                const _GroupTitle('我的音乐'),
+                _NavItem(
+                  icon: Icons.favorite_outline,
+                  selectedIcon: Icons.favorite,
+                  label: kSectionTitles[YxSection.favorites]!,
+                  selected: section == YxSection.favorites,
+                  onTap: () => onSelect(YxSection.favorites),
+                ),
+                _NavItem(
+                  icon: Icons.history,
+                  label: kSectionTitles[YxSection.recent]!,
+                  selected: section == YxSection.recent,
+                  onTap: () => onSelect(YxSection.recent),
+                ),
+                _NavItem(
+                  icon: Icons.download_outlined,
+                  selectedIcon: Icons.download,
+                  label: kSectionTitles[YxSection.downloads]!,
+                  selected: section == YxSection.downloads,
+                  onTap: () => onSelect(YxSection.downloads),
+                ),
+                _GroupTitle(
+                  '歌单',
+                  trailing: IconButton(
+                    tooltip: '新建歌单',
+                    iconSize: 16,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints.tightFor(width: 24, height: 24),
+                    icon: const Icon(Icons.add),
+                    // 新建 / 重命名 / 删除那套在 playlists_page.dart。
+                    onPressed: () => createPlaylistFromUi(context, ref),
+                  ),
+                ),
+                _NavItem(
+                  icon: Icons.queue_music,
+                  label: kSectionTitles[YxSection.playlists]!,
+                  selected: section == YxSection.playlists,
+                  onTap: () => onSelect(YxSection.playlists),
+                ),
+                for (final p in playlists) _PlaylistItem(playlist: p),
+              ],
+            ),
+          ),
+          // 扫描进度（§7.4）挂在侧边栏底部，不阻塞浏览。
+          const ScanProgressStrip(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            child: _NavItem(
+              icon: Icons.settings_outlined,
+              selectedIcon: Icons.settings,
+              label: kSectionTitles[YxSection.settings]!,
+              selected: section == YxSection.settings,
+              onTap: () => onSelect(YxSection.settings),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一条导航项。
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    this.selectedIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+
+  /// 选中时换实心图标；不给就一直是 [icon]。
+  final IconData? selectedIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  static const height = 36.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    final fg = selected ? colors.primary : colors.textSecondary;
+    return Material(
+      color: selected
+          ? colors.primary.withValues(alpha: 0.06)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        hoverColor: colors.fill,
+        highlightColor: colors.fill,
+        onTap: onTap,
+        child: SizedBox(
+          height: height,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(selected ? (selectedIcon ?? icon) : icon,
+                    size: 18, color: fg),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: selected ? colors.primary : colors.textSecondary,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 组标题：12px 三级色，左边留一点缩进。
+class _GroupTitle extends StatelessWidget {
+  const _GroupTitle(this.title, {this.trailing});
+
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(title,
+                style: theme.textTheme.labelMedium
+                    ?.copyWith(color: YxColors.of(context).textTertiary)),
+          ),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
+/// 侧栏里的一个歌单：点了推详情页（和「播放列表」页进的是同一个）。
+class _PlaylistItem extends StatelessWidget {
+  const _PlaylistItem({required this.playlist});
+
+  final Playlist playlist;
+
+  @override
+  Widget build(BuildContext context) {
+    return _NavItem(
+      icon: Icons.queue_music_outlined,
+      label: playlist.name,
+      selected: false,
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => PlaylistDetailPage(playlist: playlist),
+      )),
+    );
+  }
+}

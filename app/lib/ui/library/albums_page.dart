@@ -1,6 +1,11 @@
-// §7.2 的「专辑」页：封面网格（160–220px 自适应）。封面走 coverId 直取
-// （cover.get 的 coverId 分支，providers.dart 的 albumCoverProvider），
-// 拿不到就落回 §6.2 的第四级占位图。
+// §7.2 的「专辑」页（宽屏是「本地音乐」的「专辑」标签）：封面网格
+// （160–220px 自适应）。封面走 coverId 直取（cover.get 的 coverId 分支，
+// providers.dart 的 albumCoverProvider），拿不到就落回 §6.2 的第四级占位图。
+//
+// 2026-12-02 按网易云的卡片重排（design.md §7.3 落地注）：不套卡片底，
+// 封面圆角 10 直接摆在内容区底色上，下面一行专辑名（14 / 500）、一行
+// 「艺术家 · N 首」（12 次级色）；鼠标移上去封面右下角浮出一个主色的
+// 播放按钮，封面带一圈阴影。
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +23,7 @@ class AlbumsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = ref.watch(albumsProvider);
+    final wide = MediaQuery.of(context).size.width >= 900;
     return AsyncSectionView(
       async: albums,
       onRetry: () => ref.invalidate(albumsProvider),
@@ -27,7 +33,8 @@ class AlbumsPage extends ConsumerWidget {
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.all(16),
+              padding:
+                  EdgeInsets.fromLTRB(wide ? 20 : 16, 8, wide ? 20 : 16, 24),
               sliver: SliverGrid(
                 // 160–220px 的自适应：按可用宽度和期望 180px 算列数，
                 // 列宽被 clamp 在这个区间里。格子比宽高（0.78）留出
@@ -36,8 +43,8 @@ class AlbumsPage extends ConsumerWidget {
                 // 在手机上溢出 67px）。
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 220,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 20,
+                  crossAxisSpacing: 20,
                   childAspectRatio: 0.78,
                 ),
                 delegate: SliverChildBuilderDelegate(
@@ -53,26 +60,87 @@ class AlbumsPage extends ConsumerWidget {
   }
 }
 
-class _AlbumCard extends ConsumerWidget {
+class _AlbumCard extends ConsumerStatefulWidget {
   const _AlbumCard({required this.album});
 
   final Album album;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_AlbumCard> createState() => _AlbumCardState();
+}
+
+class _AlbumCardState extends ConsumerState<_AlbumCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    final colors = YxColors.of(context);
+    final album = widget.album;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: InkWell(
+        hoverColor: Colors.transparent,
+        highlightColor: Colors.transparent,
         onTap: () => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => AlbumDetailPage(album: album),
         )),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: _AlbumCover(coverId: album.coverId)),
+            Expanded(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: const BorderRadius.all(YxRadii.cover),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black
+                          .withValues(alpha: _hovered ? 0.18 : 0.08),
+                      blurRadius: _hovered ? 16 : 8,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.all(YxRadii.cover),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _AlbumCover(coverId: album.coverId),
+                      // 悬停：右下角浮出主色的播放按钮。
+                      Positioned(
+                        right: 10,
+                        bottom: 10,
+                        child: AnimatedOpacity(
+                          duration: const Duration(milliseconds: 160),
+                          opacity: _hovered ? 1 : 0,
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              gradient: colors.primaryGradient,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                    color:
+                                        colors.primary.withValues(alpha: 0.35),
+                                    blurRadius: 10),
+                              ],
+                            ),
+                            child: const Icon(Icons.play_arrow,
+                                size: 22, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 2),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -82,7 +150,8 @@ class _AlbumCard extends ConsumerWidget {
                     album.album.isEmpty ? '未知专辑' : album.album,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium,
+                    style: theme.textTheme.bodyLarge
+                        ?.copyWith(fontWeight: FontWeight.w500),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -91,7 +160,7 @@ class _AlbumCard extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall
-                        ?.copyWith(color: YxColors.of(context).textSecondary),
+                        ?.copyWith(color: colors.textSecondary),
                   ),
                 ],
               ),
@@ -118,6 +187,8 @@ class _AlbumCover extends ConsumerWidget {
     return Image.file(
       File(path),
       fit: BoxFit.cover,
+      // 网格里一屏几十张，按格子大小解码，别按原图。
+      cacheWidth: 440,
       errorBuilder: (_, __, ___) => const _CoverPlaceholder(),
     );
   }
@@ -128,14 +199,10 @@ class _CoverPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
     return Container(
-      color: theme.colorScheme.surfaceContainerHighest,
-      child: Icon(
-        Icons.album_outlined,
-        size: 56,
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
+      color: colors.fill,
+      child: Icon(Icons.album_outlined, size: 56, color: colors.textTertiary),
     );
   }
 }

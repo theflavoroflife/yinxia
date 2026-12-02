@@ -834,6 +834,36 @@ abstract class MusicSource {
 > **真事件循环**上，普通的 `tap` + `pumpAndSettle` 冲不走——对话框上的按钮也得在
 > `runAsync` 里点，否则按钮看着恢复了、其实还灰着，下一次点下去没反应（§15.7 陷阱
 > 4 的续篇）。
+>
+> **落地注（2026-12-02，桌面壳按网易云的路数重排）**：宽屏（≥900）不再用
+> `NavigationRail`，改成 `ui/shell/sidebar.dart` 的 `YxSidebar`（200 宽、通到窗口底，
+> 右边一条分隔线）：顶部标志行（和顶栏等高）→「发现音乐」「本地音乐」→「我的音乐」
+> 组（我喜欢的 / 最近播放 / 下载）→「歌单」组（标题行带「+」；「播放列表」是总览，
+> 下面把每个歌单直接列出来，点了推 `PlaylistDetailPage`）→ 扫描进度 → 钉底的
+> 「设置」。条目 36 高、圆角 8：平时次级色，悬停浮一层 `fill`，选中文字和图标变
+> 主色、底是主色 6%。右边自上而下：`ui/shell/top_bar.dart` 的 `YxTopBar`（56 高：
+> 左边常驻的搜索框——药丸、36 高、搜本地曲库；右边主题三选一 + 设置）、内容、
+> 播放栏。「专辑 / 艺术家 / 文件夹」从侧栏拿掉，收进「本地音乐」的页内标签（和
+> 网易云一样：标题 + 曲目数在左，`歌曲 | 专辑 | 艺术家 | 文件夹` 四个标签在右，
+> 选中主色加粗 + 3px 圆角短线），标签状态和窄屏「音乐库」Tab 的 chips 共用
+> `_librarySub`。「我喜欢的」「最近播放」页面自带头部（`TrackListHeader`，上面有
+> 「播放全部」），壳不再给它们加标题。分区枚举和名字挪到了
+> `ui/shell/section.dart`（`YxSection`、`kSectionTitles`，`app_shell.dart` re-export）；
+> 名字改了两个：发现 →「发现音乐」、歌曲 →「本地音乐」。窄屏（<900）的底部四 Tab
+> 没动。
+> 搜索框：**宽屏在顶栏**（controller 在壳里，文字变了先切到本地音乐 > 歌曲、再防抖
+> 300ms 写 `trackQueryProvider.search`）；歌曲页在宽屏不再画自己的搜索框（600–900
+> 的中间档和窄屏还在页面里）。Ctrl+F（§7.5）宽屏一律聚焦顶栏的搜索框（自己的
+> `topBarSearchFocusProvider`——一个 FocusNode 只能挂一个 TextField，不能和发现页
+> 共用 `searchFocusProvider`），窄屏逻辑不变。
+> 播放栏（`ui/playback/player_bar.dart`）：宽屏 `_WidePlayerBar` 三段式（尺寸见
+> §7.3）；600–900 的中间档还是一行式（歌名主色、时间在进度条两侧）；<600 的
+> MiniPlayer 不变。三档共用 `_BarSurface`（卡片色 + 顶部分隔线）。宽屏左段多一个
+> 红心（`FavoriteButton`），中段末尾的「词」进全屏播放页；音量图标可点（静音 /
+> 取消回到 50%）。进度那一行钉在 28 高——Slider 自己想占 48，两行加起来会把 80 的
+> 栏撑出去（没有主题的用例里 IconButton 也是 48）。
+> 用例跟着改的两处：`playlist_pages_test` 里「夜跑」现在两处（侧栏 + 列表页）、点
+> `.last`；最近播放的行是 `TrackRow` 不是 `ListTile`。
 
 ### 7.2 页面清单
 
@@ -873,24 +903,83 @@ abstract class MusicSource {
 > `<文件名>.license.json` 跟着走；目标已有同名同大小的算已存在跳过，否则
 > 先拷到 `.part` 再改名（拷一半的坏文件大小对不上，下次会被覆盖）。
 > Android 经 MediaStore 进公共 `Music/Yinxia/<艺术家>/<专辑>/`，见 §18.12。
+>
+> **落地注（2026-12-02，曲目列表统一 + 卡片重排）**：凡是「一列歌」都走
+> `ui/common/track_table.dart`：`TrackTableHeader`（40 高；歌曲页的可排序、带
+> 「格式」列，最近播放带「上次播放」列，行尾按钮区占位）+ `TrackRow`（56 高：
+> 序号 / 小封面 + 标题（可带一行小字）/ 艺术家 / 专辑 / 时长 / 末尾一格 / 行尾按钮
+> 各 40）。歌曲页多「格式」列和红心 + ⋯；我喜欢的同款（红心即取消收藏）；最近
+> 播放末尾是上次播放时间、没有行尾按钮；歌单详情是拖拽手柄 + ✕
+> （`ReorderableListView.builder` 的 `itemExtent` = `trackRowExtent`）；专辑 / 艺术家
+> 详情没有行尾按钮（操作在 AppBar 上，特征曲的艺术家放标题下的小字）。窄屏的
+> 歌曲页还是两行式 `ListTile`（带 44px 小封面）。`FavoriteButton` / `TrackRowMenu` /
+> `PlayingBars` 在 `ui/common/track_cells.dart`，小封面是
+> `ui/common/track_cover.dart` 的 `TrackCover`。`TrackListHeader`（160px 的渐变块 +
+> 图标当封面、标题、一行小字、一排操作）+ `PlayAllButton`（渐变红药丸）给了
+> 「我喜欢的」「最近播放」和歌单详情一个和网易云歌单头一样的大头部。专辑网格不套
+> 卡片底了：封面圆角 10 带阴影，下面专辑名（14 / 500）和「艺术家 · N 首」，鼠标移
+> 上去右下角浮出主色的播放按钮。发现页的风格标签是描边药丸（选中主色）。手机那套
+> 布局没改结构，只跟着换了色。
 
 ### 7.3 视觉规范
 
-| Token | 值 |
-|---|---|
-| 背景 / 卡片 / 浮层 | `#121216` / `#1B1B22` / `#232330` |
-| 主色 | `#31C27C` |
-| 文字主 / 次 | `#EDEDF0` / `#8C8C99` |
-| 危险色 | `#E5484D` |
-| 圆角 | 卡片 10，按钮 8，封面 8 |
-| 行高 | 桌面 40，移动 56（最小触控 48） |
-| 字体 | 系统中文字体（Windows: Microsoft YaHei UI；Android: Noto Sans CJK） |
-| 动效 | 视图切换 150ms 淡入；封面悬停 120ms；不做长动画 |
+> 2026-12-02 整套按网易云音乐 2.10 桌面端的设计语言重定（用户要求「界面风格向网易云靠拢」，落地注在表后面）。下表是现行值；旧的绿 + 近黑那一套已经不用了。
 
-- ~~深色主题为 v1 唯一主题；色彩 token 集中定义，浅色主题 P2 直接换表。~~ **浅色主题已落地（2026-12-01，P2 提前做）**：token 做成 `ThemeExtension<YxPalette>`（`ui/theme/theme.dart`），页面里一律 `YxColors.of(context).xxx` 取（没有扩展退回深色那套，裸 MaterialApp 的用例不炸），不许写死色值；`buildYxTheme(palette)` 一份构造两套——深色 `YxPalette.dark` 是原值，浅色 `YxPalette.light`：背景 `#F5F5F7` / 卡片 `#FFFFFF` / 浮层 `#E9E9EF` / 主色 `#1E9E66`（比深色那套压暗一档，白底对比度）/ 文字 `#1A1A1F` / `#6A6A75` / 危险 `#D63A3F`，另加 `menu`（弹层底色：深色同 overlay，浅色用卡片白）。模式走 §8.2 `theme`（`dark` / `light` / `system`，缺省 dark——升级上来不该一打开变白），`themeModeProvider`（StateProvider）让 `MaterialApp` 立刻重建；设置页「外观」三个分段按钮。**注意**：把 `YxColors.xxx` 写回静态常量会让浅色全错，`test/ui/theme_test.dart` 盯着两套各自的调色板。
-- 当前播放行：歌名主色 + 右侧「声波」动画（3 根柱，低开销）。
-- 图标统一用内置 SVG 资源，不依赖网络字体。
-- 无障碍：对比度 ≥ 4.5:1；所有图标按钮带 `tooltip` / `semanticsLabel`。
+| Token（`YxPalette` 的字段） | 浅色 | 深色 |
+|---|---|---|
+| 窗口底色 `background` | `#F7F9FC` | `#13131A` |
+| 卡片 / 弹层 / 播放栏 `card` | `#FFFFFF` | `#1B1B24` |
+| 底纹 `fill`、`overlay`（悬停行、输入框、占位块） | `#283248` 6% | `#FFFFFF` 8% |
+| 列表行悬停 `hover` | `#FFFFFF`（内容区是 `#F7F9FC`，行悬停浮成白的） | `#FFFFFF` 8% |
+| 主色 `primary`（渐变另一头 `primaryGradientEnd`） | `#FF3A3A`（`#FC3B5B`） | 同浅色 |
+| 文字主 / 次 / 三级 `textPrimary` / `textSecondary` / `textTertiary` | `#283248` 100% / 60% / 40% | `#FFFFFF` 100% / 60% / 40% |
+| 分隔线、描边 `divider` | `#283248` 10% | `#FFFFFF` 15% |
+| 可点的次要文字 `link` | `#5975B2` | `#789EF0` |
+| 危险色 `danger` | `#FC3D49` | `#FF5A5A` |
+| 提示条 `toast` / `onToast` | `#2D2D38` 底白字 | `#34343E` 底白字 |
+| 圆角 | 卡片 / 封面 10，控件 8，小封面 6，主按钮药丸（`YxRadii`） | |
+| 行高 | 普通列表桌面 40 / 移动 56；曲目表 56、表头 40（`YxRowHeight`、`trackRowExtent`） | |
+| 字号 | 正文 14 / 13 / 12，标题 22 / 16 / 14，按钮 14 / 12——比 Material 默认紧凑一档 | |
+| 字体 | 系统中文字体（Windows：拉丁字形 Segoe UI，中文回落 Microsoft YaHei UI；Android：Noto Sans CJK） | |
+| 壳 | 侧栏 200，顶栏 56，播放栏 80（`YxShell`） | |
+| 动效 | 视图切换 150ms 淡入；封面悬停 120ms；不做长动画，列表里不挂常驻 Ticker（§15.7：pumpAndSettle 会停不下来） | |
+
+- token 做成 `ThemeExtension<YxPalette>`（`ui/theme/theme.dart`），页面里一律 `YxColors.of(context).xxx` 取（没有扩展退回深色那套，裸 MaterialApp 的用例不炸），不许写死色值；`buildYxTheme(palette)` 一份构造两套。模式走 §8.2 `theme`（`dark` / `light` / `system`，缺省仍是 dark——见下面落地注最后一条），`themeModeProvider`（StateProvider）让 `MaterialApp` 立刻重建；设置页「外观」三个分段按钮，宽屏顶栏右侧也有一个（`_ThemeMenu`）。**注意**：把 `YxColors.xxx` 写回静态常量会让另一套全错，`test/ui/theme_test.dart` 盯着两套各自的调色板。
+- 图标用 Material 内置的（`Icons.*`），不依赖网络字体。
+- 无障碍：主色在白底上只有 3.3:1，**只用于强调**（选中态、正在播的标题、按钮底、进度条），正文一律走文字色梯度（100% / 60%）——网易云也是这么用的。所有图标按钮带 `tooltip`；列表行里几十个红心的 tooltip 留着不动（`playlist_pages_test` 靠它点）。
+
+> **落地注（2026-12-02，向网易云靠拢）**：色值不是凭感觉调的——从这台机器上装的
+> 网易云 2.10（`D:\Program Files\NetEase\CloudMusic`）的界面包里读出来的：
+> `package/orpheus.ntpk` 是个 zip，`pub/hybrid/vendors~app-*.js` 里有它的主题
+> 令牌表（`tokens:[{name, value, scenes:[{value, name:"color_white"|"dark"|…}]}]`），
+> `pub/styles/*.css` 里有布局尺寸（播放栏 80 高三段式、歌曲表表头 40 行 64、
+> 封面圆角 10、字号梯度、按钮的渐变红）。**只取了色值和尺寸，没有搬它的任何
+> 图标、图片、字体**。几条对照：
+>   · 它的「官方白」：窗口底 `#F7F9FC`、卡片 `#FFFFFF`、文字基色 `#283248` 按
+>     100 / 90 / 80 / 70 / 60 / 50 / 40 / 30 / 25 / 10 / 6 / 3% 分 12 档，主色
+>     `#FF3A3A`（主按钮是 `#FC3D49 → #FC3B5B` 的渐变）；深色：底 `#13131A`、
+>     文字白、悬停白 6%。我们取了其中用得上的几档（100 / 60 / 40 / 10 / 6）。
+>   · 播放栏：80 高、顶上一条分隔线、三段（左封面贴边 + 歌名；中 400 宽居中
+>     「模式 ⏮ ▶ ⏭ 歌词」+ 进度；右倍速 / 音量 / 队列），左右两段等分，中段才
+>     真正居中。播放键是描边圆圈。封面 160 档缩略图走 `trackCoverPathProvider`。
+>   · 曲目表：表头 40 高 13px 次级色；行 56 高、标题前 40px 小封面；悬停浮起
+>     8 圆角底色；正在播的行序号换成小音柱（**静态**的，见上）、标题变主色。
+>     歌曲页、我喜欢的、最近播放、歌单详情、专辑 / 艺术家详情共用这一套
+>     （`ui/common/track_table.dart`）。
+>   · 字号梯度比 Material 默认小一档，按钮一律药丸、主按钮渐变红；输入框是
+>     6% 底纹无边框（搜索框另收成 36 高的药丸）；标签是描边小圆角块，选中
+>     变主色；滚动条 6 宽、没碰时几乎透明；SnackBar 浮动、深灰底白字。
+>   · `overlay` 这个老字段语义没变（比卡片深 / 亮一层的底纹），值并到了 `fill`；
+>     新增 `textTertiary` / `divider` / `fill` / `hover` / `link` / `toast` /
+>     `onToast` / `primaryGradientEnd`。`ColorScheme` 里把 `surfaceTint` 设成透明
+>     （M3 给抬升表面叠主色薄雾，这套是扁平的），悬停 / 按压一律是 `fill`
+>     而不是默认的主色薄雾。
+>   · **缺省主题仍是 dark**：用户装了网易云但没说过自己那边用白色还是深色，
+>     这边的 config 也没设过 `theme`。网易云缺省是白色那套——要跟着改缺省，
+>     改 `AppConfig.theme` 的回退值一行即可。
+>   · 没做：自绘标题栏（网易云是自绘的，搜索框和窗口按钮在同一条上；我们还是
+>     系统标题栏 + 客户区里的顶栏，要做得上无边框窗口 + 拖拽区，runner 那边
+>     是另一块活）；桌面浮动歌词窗。
 
 ### 7.4 状态与异常
 
@@ -2164,12 +2253,13 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
 - **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。（2026-11-30 起共享库在 MinGW 下 `-static` 链运行时，§9.2 落地注，dll 自己不再依赖这三个运行时 dll；PATH 照垫无妨，cmake 本来就要。）
 
-**testWidgets + 真 CoreClient 的四个 FakeAsync 陷阱**（2026-11-29/30 排查过，`CoreFixture.open` 的注释里有完整机制）：
+**testWidgets + 真 CoreClient 的五个 FakeAsync 陷阱**（2026-11-29/30 排查过，`CoreFixture.open` 的注释里有完整机制）：
 
 1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
 2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描要循环「`call` 查状态 + `tester.pump(50ms)`」——pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。
 3. **`NativeCallable.listener` 的事件不 pump**（2026-11-29 写转码对话框用例时踩到）。核心的 progress/done 事件经原生端口消息回到 Dart isolate，FakeAsync 只管 timer 和微任务，**端口消息要真实事件循环转一圈才送达**——`tester.pump` 一百次也等不到。要收事件的用例得在每个循环里 `await tester.runAsync(() => Future.delayed(50ms))` 让真实循环转起来，再 `pump` 送帧。此前所有 widget 用例都走「轮询查状态 + 手动 invalidate」，没踩过这条；M5 下载页的用例用这个模式。**M3 播放栏反而不需要**（2026-11-29 落地时确认）：假后端的事件是纯 Dart `StreamController`（微任务投递），FakeAsync 的 `pump` 就能收到——这条坑只锁原生端口消息，别把它扩大化。
 4. **真异步文件 IO 永远悬着**（2026-11-30 写设置页用例时踩到，陷阱 3 的近亲）。`await File.writeAsString(...)` / `File.rename(...)` 这类真异步 IO 在 FakeAsync 里**永远不完成**——它等的是真实事件循环的完成通知，`pump`/`pumpAndSettle` 都驱动不了。症状极具迷惑性：按钮回调全 fired、内存里的 config 断言全过，**挂死的偏偏是「重新 load 读回来」那一步**，而且 no-op（看起来什么都没发生）而不是超时红条。解法是釜底抽薪：`AppConfig.save()` 改用 `writeAsStringSync` + `renameSync`（`load` 同款，文件就几 KB 不构成卡顿）——于是 widget 用例可以直接断言「点了保存 → 盘上真的有」（`test/ui/settings_page_test.dart` 的重载断言就吃这个红利）。反过来说：**业务代码里要等真异步 IO 的路径，别指望 testWidgets 能等到**，要么同步化，要么用例里 `runAsync`。
+5. **`runAsync` 里点起来的流程，续体排在真事件循环上**（2026-12-01 写歌词「保存到歌曲旁边」用例时踩到，陷阱 4 的续篇）。`tester.runAsync(() => tap(按钮))` 里起的那次 `_save`，它后面每一步 `await` 的续体都挂在真事件循环上；`runAsync` 结束后普通的 `tester.tap` + `pumpAndSettle` 冲不走它们——按钮看着恢复了、其实还灰着（`_busy` 没来得及清），下一次点下去没反应。所以同一条流程后面的按钮（对话框上的「替换」之类）也得在 `runAsync` 里点。详见 §7.1 落地注。
 
 ---
 

@@ -1,21 +1,24 @@
-// §7.1 底部播放栏（窄屏即常驻 MiniPlayer）：封面 + 歌名/歌手 + ⏮ ▶ ⏭ +
-// 🔁/🔀 + 进度 + 🔊 + 队列。窄屏把音量藏掉（系统音量键管用），进度占满
-// 剩余宽度；手机竖屏（<600）换成 _CompactPlayerBar 那种两行式。点封面/
-// 标题进全屏播放页（player_page.dart，§7.1 播放页）。
+// §7.1 底部播放栏。三档：
+//   · 宽屏（≥900，2026-12-02 按网易云的三段式重排，见 [_WidePlayerBar]）：
+//     左「封面 + 歌名 / 歌手 + 红心」｜中「模式 ⏮ ▶ ⏭ 歌词」+ 进度｜右「倍速
+//     音量 队列」，高 80；
+//   · 中间档（600–900）：一行式——封面 + 歌名 + 进度占满 + 控制 + 音量；
+//   · 手机竖屏（<600）：[_CompactPlayerBar] 两行式，音量藏掉（系统音量键管用）。
+// 点封面 / 标题进全屏播放页（player_page.dart，§7.1 播放页）。
 //
 // 进度条 100ms 一跳的 position tick 会带着整栏重绘——栏上就十几个 widget，
 // 不值当再拆局部 select；真卡了再拆。
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../config/providers.dart';
 import '../../core/models/track.dart';
-import '../../features/library/providers.dart';
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../../playback/playback_queue.dart';
+import '../common/track_cells.dart';
+import '../common/track_cover.dart';
+import '../theme/theme.dart';
 import 'player_page.dart';
 
 class PlayerBar extends ConsumerWidget {
@@ -29,19 +32,20 @@ class PlayerBar extends ConsumerWidget {
     if (width < compactPlayerBarWidth) {
       return _CompactPlayerBar(service: service, track: track);
     }
-    final wide = width >= 900;
+    if (width >= 900) {
+      return _WidePlayerBar(service: service, track: track);
+    }
     final theme = Theme.of(context);
+    final colors = YxColors.of(context);
 
     final duration = service.durationMs > 0 ? service.durationMs : 1;
     final position = service.positionMs.clamp(0, duration).toDouble();
 
-    return Material(
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerLow,
+    return _BarSurface(
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: wide ? 72 : 84,
+          height: 72,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -52,8 +56,9 @@ class PlayerBar extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(6),
                 onTap: service.currentId == null
                     ? null
-                    : () => _openPlayerPage(context),
-                child: _Cover(coverId: track?.coverId),
+                    : () => openPlayerPage(context),
+                child: TrackCover(
+                    trackId: track?.id, size: 48, radius: YxRadii.coverSmall),
               ),
               const SizedBox(width: 12),
               // 歌名/歌手 + 进度。进度占满剩余宽度（§7.1「──进度──」）。
@@ -65,60 +70,53 @@ class PlayerBar extends ConsumerWidget {
                     InkWell(
                       onTap: service.currentId == null
                           ? null
-                          : () => _openPlayerPage(context),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              track?.title ??
-                                  (service.currentId == null
-                                      ? '没有在播的曲目'
-                                      : service.currentId!),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(_mmss(service.positionMs),
-                              style: theme.textTheme.bodySmall),
-                          const SizedBox(width: 8),
-                          Text(_mmss(service.durationMs),
-                              style: theme.textTheme.bodySmall),
-                        ],
+                          : () => openPlayerPage(context),
+                      child: Text(
+                        track?.title ??
+                            (service.currentId == null
+                                ? '没有在播的曲目'
+                                : service.currentId!),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                            color: service.currentId == null
+                                ? colors.textSecondary
+                                : colors.primary),
                       ),
                     ),
                     // duration 未知（还在 loading / 流不稳定）时不给拖。
                     // 拖动中只跳不落盘（每格都写库 + config.json），松手
                     // （onChangeEnd）再落一次。
-                    SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 4,
-                        thumbShape:
-                            const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        overlayShape:
-                            const RoundSliderOverlayShape(overlayRadius: 12),
-                      ),
-                      child: Slider(
-                        value: position,
-                        max: duration.toDouble(),
-                        onChanged: service.durationMs > 0
-                            ? (v) => service.seek(v.round(), persist: false)
-                            : null,
-                        onChangeEnd: service.durationMs > 0
-                            ? (v) => service.seek(v.round())
-                            : null,
-                      ),
+                    Row(
+                      children: [
+                        Text(_mmss(service.positionMs),
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: colors.textTertiary)),
+                        Expanded(
+                          child: Slider(
+                            value: position,
+                            max: duration.toDouble(),
+                            onChanged: service.durationMs > 0
+                                ? (v) => service.seek(v.round(), persist: false)
+                                : null,
+                            onChangeEnd: service.durationMs > 0
+                                ? (v) => service.seek(v.round())
+                                : null,
+                          ),
+                        ),
+                        Text(_mmss(service.durationMs),
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: colors.textTertiary)),
+                      ],
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
               PlayerModeButton(mode: service.mode),
-              const SizedBox(width: 4),
               IconButton(
                 tooltip: '上一首',
-                icon: const Icon(Icons.skip_previous),
+                icon: const Icon(Icons.skip_previous, size: 22),
                 onPressed: service.currentId == null ? null : service.previous,
               ),
               IconButton(
@@ -131,14 +129,12 @@ class PlayerBar extends ConsumerWidget {
               ),
               IconButton(
                 tooltip: '下一首',
-                icon: const Icon(Icons.skip_next),
+                icon: const Icon(Icons.skip_next, size: 22),
                 onPressed: service.currentId == null ? null : service.next,
               ),
-              if (wide) ...[
-                const SizedBox(width: 8),
-                _VolumeControl(volume: service.volume),
-                PlayerRateButton(rate: service.rate),
-              ],
+              const SizedBox(width: 8),
+              _VolumeControl(volume: service.volume),
+              PlayerRateButton(rate: service.rate),
               IconButton(
                 tooltip: '播放队列',
                 icon: const Icon(Icons.queue_music),
@@ -153,9 +149,6 @@ class PlayerBar extends ConsumerWidget {
       ),
     );
   }
-
-  /// 全屏播放页（§7.1 播放页）：MiniPlayer 的展开。
-  void _openPlayerPage(BuildContext context) => openPlayerPage(context);
 }
 
 /// 比这窄（手机竖屏）播放栏换成 [_CompactPlayerBar]。
@@ -165,6 +158,262 @@ void openPlayerPage(BuildContext context) {
   Navigator.of(context).push(MaterialPageRoute<void>(
     builder: (_) => const PlayerPage(),
   ));
+}
+
+/// 播放栏的底：卡片色 + 顶上一条分隔线。三档共用。
+class _BarSurface extends StatelessWidget {
+  const _BarSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    return Material(
+      elevation: 0,
+      color: colors.card,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: colors.divider)),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// 宽屏的三段式播放栏（网易云的路数，§7.1 落地注）。左段封面 80×80 贴着
+/// 栏的左下角、和栏等高，右边歌名（主色）/ 歌手 + 红心；中段固定宽度居中：
+/// 上面一行「模式 ⏮ ▶ ⏭ 歌词」（播放键是描边的圆圈），下面进度条 + 两侧
+/// 时间；右段倍速 / 音量 / 队列靠右。左右两段等分剩余宽度，中段才真正居中。
+class _WidePlayerBar extends ConsumerWidget {
+  const _WidePlayerBar({required this.service, required this.track});
+
+  final PlayerService service;
+  final Track? track;
+
+  static const _middleWidth = 400.0;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    final idle = service.currentId == null;
+    final playing = service.status == PlayerStatus.playing;
+
+    final duration = service.durationMs > 0 ? service.durationMs : 1;
+    final position = service.positionMs.clamp(0, duration).toDouble();
+    final timeStyle =
+        theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary);
+    final trackId = track?.id;
+    final artist = track?.displayArtist ?? '';
+
+    return _BarSurface(
+      child: SizedBox(
+        height: YxShell.playerBarHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  // 封面贴边、和栏等高：点它进全屏播放页。
+                  InkWell(
+                    onTap: idle ? null : () => openPlayerPage(context),
+                    child: TrackCover(
+                        trackId: track?.id,
+                        size: YxShell.playerBarHeight,
+                        radius: Radius.zero),
+                  ),
+                  Expanded(
+                    child: InkWell(
+                      onTap: idle ? null : () => openPlayerPage(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    track?.title ??
+                                        (idle ? '没有在播的曲目' : service.currentId!),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyLarge?.copyWith(
+                                        color: idle
+                                            ? colors.textSecondary
+                                            : colors.primary,
+                                        fontWeight: FontWeight.w500),
+                                  ),
+                                  if (artist.isNotEmpty)
+                                    Text(
+                                      artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                              color: colors.textSecondary),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (trackId != null)
+                              FavoriteButton(trackId: trackId),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              width: _middleWidth,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      PlayerModeButton(mode: service.mode),
+                      IconButton(
+                        tooltip: '上一首',
+                        iconSize: 24,
+                        icon: const Icon(Icons.skip_previous),
+                        onPressed: idle ? null : service.previous,
+                      ),
+                      _PlayButton(
+                        playing: playing,
+                        enabled: !idle,
+                        onPressed: service.toggle,
+                      ),
+                      IconButton(
+                        tooltip: '下一首',
+                        iconSize: 24,
+                        icon: const Icon(Icons.skip_next),
+                        onPressed: idle ? null : service.next,
+                      ),
+                      // 「词」：进全屏播放页（歌词在那边）。
+                      IconButton(
+                        tooltip: '歌词',
+                        onPressed: idle ? null : () => openPlayerPage(context),
+                        icon: Container(
+                          width: 20,
+                          height: 20,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                                color: colors.textSecondary, width: 1.2),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text('词',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colors.textSecondary, fontSize: 11)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  // 进度这一行钉在 28 高：Slider 自己想占 48，两行加起来会把
+                  // 80 的栏撑出去。
+                  SizedBox(
+                    height: 28,
+                    child: Row(
+                      children: [
+                        Text(_mmss(service.positionMs), style: timeStyle),
+                        Expanded(
+                          // Slider 默认想占 48 高；父级给了 28，它按约束走
+                          // （轨道才 3px，够了），不会溢出。
+                          child: SizedBox(
+                            height: 28,
+                            child: Slider(
+                              value: position,
+                              max: duration.toDouble(),
+                              // duration 未知时不给拖；拖动中只跳不落盘，
+                              // 松手（onChangeEnd）再落一次。
+                              onChanged: service.durationMs > 0
+                                  ? (v) =>
+                                      service.seek(v.round(), persist: false)
+                                  : null,
+                              onChangeEnd: service.durationMs > 0
+                                  ? (v) => service.seek(v.round())
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        Text(_mmss(service.durationMs), style: timeStyle),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                // 右段的音量条和队列之间别挤到窗口边。
+                padding: const EdgeInsets.only(right: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    PlayerRateButton(rate: service.rate),
+                    _VolumeControl(volume: service.volume),
+                    IconButton(
+                      tooltip: '播放队列',
+                      icon: const Icon(Icons.queue_music),
+                      onPressed: service.queueIds.isEmpty
+                          ? null
+                          : () => showPlayerQueue(context, ref),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 播放 / 暂停：38px 的描边圆圈（网易云的样式），不填色。
+class _PlayButton extends StatelessWidget {
+  const _PlayButton({
+    required this.playing,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final bool playing;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    return IconButton(
+      tooltip: playing ? '暂停' : '播放',
+      iconSize: 22,
+      style: ButtonStyle(
+        foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.disabled)
+                ? colors.textTertiary
+                : s.contains(WidgetState.hovered)
+                    ? colors.primary
+                    : colors.textPrimary),
+        side: WidgetStatePropertyAll(
+            BorderSide(color: colors.textSecondary, width: 1.4)),
+        shape: const WidgetStatePropertyAll(CircleBorder()),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        minimumSize: const WidgetStatePropertyAll(Size(38, 38)),
+        fixedSize: const WidgetStatePropertyAll(Size(38, 38)),
+      ),
+      icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+      onPressed: enabled ? onPressed : null,
+    );
+  }
 }
 
 /// 手机竖屏的 MiniPlayer：顶边一条细进度 + 封面 + 歌名/歌手 + ▶ ⏭ + 队列。
@@ -179,14 +428,14 @@ class _CompactPlayerBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final colors = YxColors.of(context);
     final idle = service.currentId == null;
     final progress = service.durationMs > 0
         ? (service.positionMs / service.durationMs).clamp(0.0, 1.0)
         : 0.0;
     final title = track?.title ?? (idle ? '没有在播的曲目' : service.currentId!);
     final artist = track?.displayArtist ?? '';
-    return Material(
-      color: theme.colorScheme.surfaceContainerLow,
+    return _BarSurface(
       child: InkWell(
         onTap: idle ? null : () => openPlayerPage(context),
         child: Column(
@@ -202,7 +451,8 @@ class _CompactPlayerBar extends ConsumerWidget {
               child: Row(
                 children: [
                   const SizedBox(width: 12),
-                  _Cover(coverId: track?.coverId),
+                  TrackCover(
+                      trackId: track?.id, size: 44, radius: YxRadii.coverSmall),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -212,12 +462,16 @@ class _CompactPlayerBar extends ConsumerWidget {
                         Text(title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall),
+                            style: theme.textTheme.titleSmall?.copyWith(
+                                color: idle
+                                    ? colors.textSecondary
+                                    : colors.primary)),
                         if (artist.isNotEmpty)
                           Text(artist,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall),
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: colors.textSecondary)),
                       ],
                     ),
                   ),
@@ -232,6 +486,7 @@ class _CompactPlayerBar extends ConsumerWidget {
                   ),
                   IconButton(
                     tooltip: '下一首',
+                    iconSize: 24,
                     icon: const Icon(Icons.skip_next),
                     onPressed: idle ? null : service.next,
                   ),
@@ -268,10 +523,10 @@ void showPlayerQueue(BuildContext context, WidgetRef ref) {
         final current = id == service.currentId;
         return ListTile(
           dense: true,
-          leading: Icon(
-            current ? Icons.volume_up : Icons.music_note,
-            color: current ? Theme.of(sheetContext).colorScheme.primary : null,
-          ),
+          leading: current
+              ? const PlayingBars(size: 14)
+              : Icon(Icons.music_note,
+                  color: YxColors.of(sheetContext).textTertiary, size: 18),
           title: _QueueTitle(id: id),
           onTap: () {
             Navigator.of(sheetContext).pop();
@@ -298,40 +553,6 @@ class _QueueTitle extends ConsumerWidget {
             ? track.title
             : '${track.title} · ${track.artist}');
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
-  }
-}
-
-/// 封面 160 档（播放栏小图，§7.1）；拿不到给音符占位。
-class _Cover extends ConsumerWidget {
-  const _Cover({this.coverId});
-
-  final String? coverId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final path = coverId == null
-        ? null
-        : ref.watch(albumCoverProvider(coverId!)).valueOrNull;
-    if (path == null) {
-      return Container(
-        width: 48,
-        height: 48,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: const Icon(Icons.music_note, size: 24),
-      );
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: Image.file(
-        fit: BoxFit.cover,
-        width: 48,
-        height: 48,
-        File(path),
-      ),
-    );
   }
 }
 
@@ -368,6 +589,7 @@ class PlayerModeButton extends ConsumerWidget {
     return IconButton(
       tooltip: _label[mode],
       isSelected: mode != PlayMode.sequential,
+      iconSize: 18,
       icon: Icon(_icon[mode]),
       onPressed: () => ref.read(playerServiceProvider).setMode(_next[mode]!),
     );
@@ -392,7 +614,7 @@ class PlayerRateButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = YxColors.of(context);
     return PopupMenuButton<double>(
       tooltip: '播放速度',
       initialValue: rate,
@@ -415,8 +637,9 @@ class PlayerRateButton extends ConsumerWidget {
         child: Text(
           label(rate),
           style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: rate == 1.0 ? scheme.onSurfaceVariant : scheme.primary,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: rate == 1.0 ? colors.textSecondary : colors.primary,
           ),
         ),
       ),
@@ -436,27 +659,32 @@ class _VolumeControl extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          volume <= 0 ? Icons.volume_off : Icons.volume_up,
-          size: 20,
+        IconButton(
+          tooltip: volume <= 0 ? '取消静音' : '静音',
+          iconSize: 18,
+          icon:
+              Icon(volume <= 0 ? Icons.volume_off : Icons.volume_up, size: 18),
+          // 点喇叭 = 静音 / 取消静音：记住静音前的音量不方便（音量只有一个
+          // 值），所以取消静音回到一个不大不小的 50%。
+          onPressed: () async {
+            final next = volume <= 0 ? 0.5 : 0.0;
+            await ref.read(playerServiceProvider).setVolume(next);
+            final config = ref.read(appConfigProvider);
+            config.volume = next;
+            await config.save();
+          },
         ),
         SizedBox(
-          width: 96,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-            ),
-            child: Slider(
-              value: volume,
-              max: 1,
-              onChanged: (v) => ref.read(playerServiceProvider).setVolume(v),
-              onChangeEnd: (v) async {
-                final config = ref.read(appConfigProvider);
-                config.volume = v;
-                await config.save();
-              },
-            ),
+          width: 88,
+          child: Slider(
+            value: volume,
+            max: 1,
+            onChanged: (v) => ref.read(playerServiceProvider).setVolume(v),
+            onChangeEnd: (v) async {
+              final config = ref.read(appConfigProvider);
+              config.volume = v;
+              await config.save();
+            },
           ),
         ),
       ],

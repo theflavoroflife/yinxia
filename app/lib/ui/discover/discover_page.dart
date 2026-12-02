@@ -126,16 +126,26 @@ class _TagChips extends StatelessWidget {
 
   Widget _chip(BuildContext context, String? value, String label) {
     final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    final selected = tag == value;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
+      // 描边的药丸（网易云的标签）：选中时描边和字变主色、底是主色 8%。
       child: ChoiceChip(
         label: Text(label),
-        selected: tag == value,
+        selected: selected,
         onSelected: (_) => onSelected(value),
-        selectedColor: theme.colorScheme.primaryContainer,
-        labelStyle: tag == value
-            ? TextStyle(color: theme.colorScheme.onPrimaryContainer)
-            : null,
+        backgroundColor: Colors.transparent,
+        selectedColor: colors.primary.withValues(alpha: 0.08),
+        labelStyle: theme.textTheme.labelMedium?.copyWith(
+          color: selected ? colors.primary : colors.textSecondary,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+        ),
+        side: BorderSide(
+            color: selected
+                ? colors.primary.withValues(alpha: 0.5)
+                : colors.divider),
+        shape: const StadiumBorder(),
       ),
     );
   }

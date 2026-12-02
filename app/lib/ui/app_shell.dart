@@ -1,12 +1,15 @@
-// §7.1 的布局骨架：桌面（≥900px）左侧导航栏 + 内容区；移动端（<900px）
-// 底部 4 Tab：发现 / 音乐库 / 播放列表 / 我的。「音乐库」Tab 里用 chips
-// 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；「我的」
-// 是落地列表，四项（我喜欢的/最近播放/下载/设置）Navigator.push 进带
+// §7.1 的布局骨架。桌面（≥900px，2026-12-02 按网易云的路数重排，见
+// shell/sidebar.dart、shell/top_bar.dart）：左边一条 200px 的分组文字导航
+// （歌单直接列在里面），右边自上而下是顶栏（搜索 / 主题 / 设置）、内容、
+// 播放栏。专辑 / 艺术家 / 文件夹收进了「本地音乐」的页内标签。
+// 移动端（<900px）还是底部 4 Tab：发现 / 音乐库 / 播放列表 / 我的。「音乐库」
+// Tab 里用 chips 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；
+// 「我的」是落地列表，四项（我喜欢的/最近播放/下载/设置）Navigator.push 进带
 // AppBar 的二级页——内容页都是壳的内嵌分区，路由这层补 Scaffold。
 //
 // 播放栏（§7.1 / M3）挂在 Scaffold 的 bottomNavigationBar 位置（窄屏常驻
-// MiniPlayer，压在底部 Tab 上面）；wide 时在内容列末端（rail 全高）。点
-// 播放栏的封面/标题进全屏播放页（PlayerPage）。
+// MiniPlayer，压在底部 Tab 上）；宽屏在内容列末端。点播放栏的封面/标题进
+// 全屏播放页（PlayerPage）。
 //
 // 播放栏的 SnackBar 提示（「无法播放 X，已跳到下一首」）在这层订阅
 // service.notices：壳是唯一常驻的 widget，提示不会跟着分区切换丢。
@@ -21,7 +24,12 @@ import 'package:material_ui/material_ui.dart';
 import '../config/providers.dart';
 import '../core/models/track.dart';
 import '../features/library/providers.dart'
-    show coreClientProvider, libraryRepositoryProvider, folderWatcherProvider;
+    show
+        coreClientProvider,
+        folderWatcherProvider,
+        libraryRepositoryProvider,
+        libraryStatsProvider,
+        trackQueryProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/providers.dart' show syncSchedulerProvider;
@@ -31,7 +39,6 @@ import '../platform/tray_controller.dart';
 import '../playback/player_providers.dart';
 import 'common/actions.dart';
 import 'common/search_focus.dart';
-import 'common/views.dart';
 import 'discover/discover_page.dart';
 import 'downloads/downloads_page.dart';
 import 'library/albums_page.dart';
@@ -43,21 +50,12 @@ import 'playlist/favorites_page.dart';
 import 'playlist/playlists_page.dart';
 import 'playlist/recent_page.dart';
 import 'settings/settings_page.dart';
+import 'shell/section.dart';
+import 'shell/sidebar.dart';
+import 'shell/top_bar.dart';
 import 'theme/theme.dart';
 
-/// 当前显示的分区。顺序即桌面 rail 的可用条目顺序（设置殿后）。
-enum YxSection {
-  discover,
-  songs,
-  albums,
-  artists,
-  folders,
-  favorites,
-  recent,
-  playlists,
-  downloads,
-  settings,
-}
+export 'shell/section.dart' show YxSection;
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
@@ -73,8 +71,13 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 默认音乐库——本地曲库是主场景（和桌面落在歌曲页一致）。
   int _mobileTab = 1;
 
-  /// 「音乐库」Tab 内的子分区：歌曲 / 专辑 / 艺术家（文件夹桌面 only）。
+  /// 「本地音乐」里的子分区（歌曲 / 专辑 / 艺术家 / 文件夹）：窄屏是「音乐库」
+  /// Tab 的 chips，宽屏是「本地音乐」页内的标签。宽窄共用一个状态。
   YxSection _librarySub = YxSection.songs;
+
+  /// 宽屏顶栏的搜索框（搜本地曲库）。窄屏没有顶栏，搜索框在歌曲页里。
+  final _search = TextEditingController();
+  Timer? _searchDebounce;
 
   StreamSubscription<String>? _noticesSub;
 
@@ -213,21 +216,31 @@ class _AppShellState extends ConsumerState<AppShell> {
     unawaited(_noticesSub?.cancel());
     unawaited(_tray.dispose());
     unawaited(_media.dispose());
+    _searchDebounce?.cancel();
+    _search.dispose();
     super.dispose();
   }
 
-  static const _titles = {
-    YxSection.discover: '发现',
-    YxSection.songs: '歌曲',
-    YxSection.albums: '专辑',
-    YxSection.artists: '艺术家',
-    YxSection.folders: '文件夹',
-    YxSection.favorites: '我喜欢的',
-    YxSection.recent: '最近播放',
-    YxSection.playlists: '播放列表',
-    YxSection.downloads: '下载',
-    YxSection.settings: '设置',
-  };
+  /// 侧栏点了某一项。「本地音乐」记住上次的子标签，别的分区照切。
+  void _select(YxSection s) => setState(() {
+        _section = s;
+        if (kLocalTabs.contains(s)) _librarySub = s;
+      });
+
+  /// 顶栏搜索框的文字变了：人不在本地音乐就先切过去（搜索是搜本地曲库的，
+  /// 留在别的页面上看不到结果），查询本身防抖 300ms（和歌曲页窄屏同款）。
+  void _onSearchChanged(String value) {
+    if (_section != YxSection.songs || _librarySub != YxSection.songs) {
+      setState(() {
+        _section = YxSection.songs;
+        _librarySub = YxSection.songs;
+      });
+    }
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      ref.read(trackQueryProvider.notifier).setSearch(value);
+    });
+  }
 
   Widget _page(YxSection s) => switch (s) {
         YxSection.discover => const DiscoverPage(),
@@ -250,96 +263,25 @@ class _AppShellState extends ConsumerState<AppShell> {
     ref.watch(syncSchedulerProvider);
     // 监视文件夹（§13.1）同理：非 autoDispose，壳读一次活到退出。
     ref.watch(folderWatcherProvider);
-    // §7.1 底部播放栏：桌面放在内容列末端（rail 全高）；窄屏见下面
-    // bottomNavigationBar。
-    final body = Column(
-      children: [
-        Expanded(child: wide ? _titled(_section) : _mobileBody()),
-        if (wide) const PlayerBar(),
-      ],
-    );
-
     if (wide) {
       return _withShortcuts(Scaffold(
         body: Row(
           children: [
-            NavigationRail(
-              extended: true,
-              minExtendedWidth: 200,
-              selectedIndex: _railIndex(_section),
-              onDestinationSelected: (i) =>
-                  setState(() => _section = YxSection.values[i]),
-              leading: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                child: Row(
-                  children: [
-                    Icon(Icons.graphic_eq, color: YxColors.of(context).primary),
-                    const SizedBox(width: 8),
-                    Text('音匣', style: Theme.of(context).textTheme.titleMedium),
-                  ],
-                ),
-              ),
-              // §7.4：扫描进度挂在侧边栏底部，不阻塞浏览。
-              trailing: const Expanded(
-                  child: Align(
-                alignment: Alignment.bottomLeft,
-                child: ScanProgressStrip(),
-              )),
-              destinations: const [
-                NavigationRailDestination(
-                  icon: Icon(Icons.travel_explore_outlined),
-                  selectedIcon: Icon(Icons.travel_explore),
-                  label: Text('发现'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.music_note_outlined),
-                  selectedIcon: Icon(Icons.music_note),
-                  label: Text('歌曲'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.album_outlined),
-                  selectedIcon: Icon(Icons.album),
-                  label: Text('专辑'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.person_outline),
-                  selectedIcon: Icon(Icons.person),
-                  label: Text('艺术家'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.folder_outlined),
-                  selectedIcon: Icon(Icons.folder),
-                  label: Text('文件夹'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.favorite_outline),
-                  selectedIcon: Icon(Icons.favorite),
-                  label: Text('我喜欢的'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.history),
-                  selectedIcon: Icon(Icons.history),
-                  label: Text('最近播放'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.queue_music),
-                  selectedIcon: Icon(Icons.queue_music),
-                  label: Text('播放列表'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.download_outlined),
-                  selectedIcon: Icon(Icons.download),
-                  label: Text('下载'),
-                ),
-                NavigationRailDestination(
-                  icon: Icon(Icons.settings_outlined),
-                  selectedIcon: Icon(Icons.settings),
-                  label: Text('设置'),
-                ),
-              ],
-            ),
+            YxSidebar(section: _section, onSelect: _select),
             const VerticalDivider(width: 1),
-            Expanded(child: body),
+            Expanded(
+              child: Column(
+                children: [
+                  YxTopBar(
+                    searchController: _search,
+                    onSearchChanged: _onSearchChanged,
+                    onSettings: () => _select(YxSection.settings),
+                  ),
+                  Expanded(child: _desktopPage()),
+                  const PlayerBar(),
+                ],
+              ),
+            ),
           ],
         ),
       ));
@@ -350,12 +292,58 @@ class _AppShellState extends ConsumerState<AppShell> {
     return _withShortcuts(Scaffold(
       // 手机上内容从状态栏下面开始（不然标题压在时间/信号上）；底部由
       // PlayerBar / NavigationBar 自己处理手势条。
-      body: SafeArea(bottom: false, child: body),
+      body: SafeArea(bottom: false, child: _mobileBody()),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [const PlayerBar(), _mobileNavBar()],
       ),
     ));
+  }
+
+  /// 宽屏的内容区：「本地音乐」带页内标签；「我喜欢的」「最近播放」页面
+  /// 自带头部（track_table.dart 的 TrackListHeader，上面有「播放全部」）；
+  /// 其余是标题 + 内容。
+  Widget _desktopPage() {
+    if (kLocalTabs.contains(_section)) return _localPage();
+    if (_section == YxSection.favorites || _section == YxSection.recent) {
+      return _page(_section);
+    }
+    return _titled(_section);
+  }
+
+  /// 宽屏的「本地音乐」：标题 + 曲目数 + 页内标签（歌曲 / 专辑 / 艺术家 /
+  /// 文件夹），下面是当前标签那一页。网易云的本地音乐页就是这个结构。
+  Widget _localPage() {
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    final stats = ref.watch(libraryStatsProvider).valueOrNull;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 10, 20, 0),
+          child: Row(
+            children: [
+              Text(kSectionTitles[YxSection.songs]!,
+                  style: theme.textTheme.titleLarge),
+              const SizedBox(width: 12),
+              Text(
+                stats == null ? '' : '${stats.tracks} 首',
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: colors.textSecondary),
+              ),
+              const Spacer(),
+              for (final s in kLocalTabs)
+                _LocalTab(
+                  label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
+                  selected: _librarySub == s,
+                  onTap: () => setState(() => _librarySub = s),
+                ),
+            ],
+          ),
+        ),
+        Expanded(child: _page(_librarySub)),
+      ],
+    );
   }
 
   /// 窄屏内容区（§7.1 四 Tab）。和宽屏的 `_section` 各持各的状态：
@@ -400,7 +388,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _minePage() {
     Widget entry(IconData icon, YxSection s) => ListTile(
           leading: Icon(icon),
-          title: Text(_titles[s]!),
+          title: Text(kSectionTitles[s]!),
           onTap: () => _pushSection(s),
         );
     return Column(
@@ -425,7 +413,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _pushSection(YxSection s) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: Text(_titles[s]!)),
+        appBar: AppBar(title: Text(kSectionTitles[s]!)),
         body: _page(s),
       ),
     ));
@@ -435,18 +423,19 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _titled(YxSection s) {
     return Column(
       children: [
-        _heading(_titles[s]!),
+        _heading(kSectionTitles[s]!),
         Expanded(child: _page(s)),
       ],
     );
   }
 
-  /// 顶栏标题。
+  /// 分区的大标题（内容区左上角）。宽屏左边多留一点，和「本地音乐」那行对齐。
   Widget _heading(String title) {
+    final wide = MediaQuery.of(context).size.width >= 900;
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+        padding: EdgeInsets.fromLTRB(wide ? 28 : 20, 16, 20, 4),
         child: Text(title, style: Theme.of(context).textTheme.titleLarge),
       ),
     );
@@ -536,22 +525,30 @@ class _AppShellState extends ConsumerState<AppShell> {
     await config.save();
   }
 
-  /// Ctrl+F（§7.5）：聚焦当前分区的搜索框（歌曲/发现）。当前分区没有
-  /// 搜索框时切到歌曲页再聚焦——Ctrl+F 的语义是「开始搜」，不是「原地
-  /// 举手」。
+  /// Ctrl+F（§7.5）：聚焦搜索框。宽屏的搜索框在顶栏、常驻，搜的是本地
+  /// 曲库——人不在本地音乐就先切过去。窄屏聚焦当前 Tab 的搜索框（歌曲 /
+  /// 发现）；当前没有搜索框时切到音乐库的歌曲再聚焦——Ctrl+F 的语义是
+  /// 「开始搜」，不是「原地举手」。
   ///
   /// 「搜索框在不在场」不能用 node.context 判断：FocusAttachment.detach
   /// 不清 _context（focus_manager.dart 只在 attach 里赋值），切走页面后
   /// 它还是上一页的僵尸 context。分区自己是唯一可靠的真值。
   void _focusSearch() {
+    if (MediaQuery.of(context).size.width >= 900) {
+      if (!kLocalTabs.contains(_section) || _librarySub != YxSection.songs) {
+        setState(() {
+          _section = YxSection.songs;
+          _librarySub = YxSection.songs;
+        });
+      }
+      WidgetsBinding.instance.addPostFrameCallback(
+          (_) => ref.read(topBarSearchFocusProvider).requestFocus());
+      return;
+    }
     if (!_hasSearch()) {
       setState(() {
-        if (MediaQuery.of(context).size.width >= 900) {
-          _section = YxSection.songs;
-        } else {
-          _mobileTab = 1;
-          _librarySub = YxSection.songs;
-        }
+        _mobileTab = 1;
+        _librarySub = YxSection.songs;
       });
     }
     // setState 这一帧结束后 node 才挂到新的页上，下一帧再要焦点。
@@ -559,16 +556,13 @@ class _AppShellState extends ConsumerState<AppShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) => node.requestFocus());
   }
 
-  /// 当前分区有没有搜索框（Ctrl+F 判断用）：歌曲/发现有，别处没有。
+  /// 窄屏当前 Tab 有没有搜索框（Ctrl+F 判断用）：歌曲/发现有，别处没有。
   bool _hasSearch() {
-    final wide = MediaQuery.of(context).size.width >= 900;
-    final section = wide
-        ? _section
-        : switch (_mobileTab) {
-            0 => YxSection.discover, // 发现 Tab
-            1 => _librarySub, // 音乐库 Tab 的子分区
-            _ => YxSection.playlists, // 播放列表/我的：没有
-          };
+    final section = switch (_mobileTab) {
+      0 => YxSection.discover, // 发现 Tab
+      1 => _librarySub, // 音乐库 Tab 的子分区
+      _ => YxSection.playlists, // 播放列表/我的：没有
+    };
     return section == YxSection.songs || section == YxSection.discover;
   }
 
@@ -598,12 +592,6 @@ class _AppShellState extends ConsumerState<AppShell> {
         }
       }();
 
-  /// 导航索引 → 分区。rail 的条目和枚举一一对应（含 M5 的发现/下载），
-  /// 索引就是枚举序号。
-  int _railIndex(YxSection s) {
-    return s.index;
-  }
-
   /// 窄屏底部 Tab（§7.1：发现 / 音乐库 / 播放列表 / 我的）。
   Widget _mobileNavBar() {
     return NavigationBar(
@@ -627,6 +615,60 @@ class _AppShellState extends ConsumerState<AppShell> {
             selectedIcon: Icon(Icons.person),
             label: '我的'),
       ],
+    );
+  }
+}
+
+/// 「本地音乐」的页内标签（歌曲 / 专辑 / 艺术家 / 文件夹）：选中时字是
+/// 主色、加粗，底下压一条 3px 的圆角短线；平时是次级色。
+class _LocalTab extends StatelessWidget {
+  const _LocalTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      hoverColor: colors.fill,
+      highlightColor: colors.fill,
+      child: SizedBox(
+        height: YxShell.topBarHeight,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: selected ? colors.primary : colors.textSecondary,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+              const SizedBox(height: 6),
+              // 没选中时也占着位，字不会上下跳。
+              Container(
+                width: 20,
+                height: 3,
+                decoration: BoxDecoration(
+                  color: selected ? colors.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -5,6 +5,12 @@
 // 拖拽落定后不做本地乐观重排：moveItem 是进程内调用（DLL 本地、毫秒级），
 // invalidate 重查拿到的是核心算好的权威 sortKey 顺序，避免本地序和
 // 解析中的曲目详情两份数据打架。
+//
+// 2026-12-02 起和网易云的歌单页一个样子（design.md §7.3 落地注）：头部
+// （封面 + 歌单名 + 「▶ 播放全部」）+ 共用的曲目表（track_table.dart），
+// 行尾是拖拽手柄和「从歌单移除」。
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +23,7 @@ import '../../../features/playlist/providers.dart';
 import '../../../features/sync/l2_sync.dart';
 import '../../../features/sync/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -74,13 +81,47 @@ class PlaylistDetailPage extends ConsumerWidget {
                 async: tracks,
                 onRetry: () =>
                     ref.invalidate(playlistTracksProvider(playlist.id)),
-                data: (context) => _PlaylistReorderList(
-                  items: items.requireValue,
-                  tracks: tracks.requireValue,
-                  playlistId: playlist.id,
-                  onReorder: (oldIndex, newIndex) =>
-                      _onReorder(ref, oldIndex, newIndex),
-                ),
+                data: (context) {
+                  final resolved = tracks.requireValue;
+                  final playable = [
+                    for (final t in resolved)
+                      if (t != null) t,
+                  ];
+                  var totalMs = 0;
+                  for (final t in playable) {
+                    totalMs += t.durationMs;
+                  }
+                  return Column(
+                    children: [
+                      TrackListHeader(
+                        title: playlist.name,
+                        icon: Icons.queue_music,
+                        meta:
+                            '${items.requireValue.length} 首 · 共 ${formatDuration(totalMs)}',
+                        actions: [
+                          PlayAllButton(
+                            // 歌单里的库内曲目按顺序入队，从头开始（§6.3）。
+                            onPressed: playable.isEmpty
+                                ? null
+                                : () =>
+                                    unawaited(playTrackList(ref, playable, 0)),
+                          ),
+                        ],
+                      ),
+                      const TrackTableHeader(
+                          actionsWidth: trackActionWidth * 2),
+                      Expanded(
+                        child: _PlaylistReorderList(
+                          items: items.requireValue,
+                          tracks: resolved,
+                          playlistId: playlist.id,
+                          onReorder: (oldIndex, newIndex) =>
+                              _onReorder(ref, oldIndex, newIndex),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               );
             },
           );
@@ -150,13 +191,14 @@ class _PlaylistReorderList extends ConsumerWidget {
     return ReorderableListView.builder(
       itemCount: items.length,
       onReorderItem: onReorder,
+      itemExtent: trackRowExtent,
       padding: const EdgeInsets.only(bottom: 24),
       proxyDecorator: _dragProxy,
       itemBuilder: (context, i) {
         final item = items[i];
         final track = i < tracks.length ? tracks[i] : null;
         // 能播的曲目平铺 + 点到的行在其中的位置（在线占位条目没有
-        // 对应曲目，让那一行不可点）。
+        // 对应曲目，没得播）。
         final playable = <Track>[];
         var playableIndex = -1;
         for (var j = 0; j < tracks.length; j++) {
@@ -165,14 +207,28 @@ class _PlaylistReorderList extends ConsumerWidget {
           if (j == i) playableIndex = playable.length;
           playable.add(t);
         }
-        return _PlaylistRow(
+        if (track == null) {
+          return _OnlineRow(key: ValueKey(item.id), index: i);
+        }
+        return TrackRow(
           key: ValueKey(item.id),
-          index: i,
-          item: item,
           track: track,
-          tracks: playable,
-          playableIndex: playableIndex,
-          onRemove: () => _removeItem(context, ref, item),
+          index: i,
+          actions: [
+            // ReorderableListView 自带长按整行拖拽，这是显式手柄。
+            ReorderableDragStartListener(
+              index: i,
+              child: Icon(Icons.drag_handle,
+                  size: 18, color: YxColors.of(context).textTertiary),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, size: 20),
+              tooltip: '从歌单移除',
+              onPressed: () => _removeItem(context, ref, item),
+            ),
+          ],
+          // 库内曲目按视图顺序入队，从该行开始（§6.3）。
+          onTap: () => unawaited(playTrackList(ref, playable, playableIndex)),
         );
       },
     );
@@ -212,37 +268,16 @@ class _PlaylistReorderList extends ConsumerWidget {
   }
 }
 
-class _PlaylistRow extends ConsumerWidget {
-  const _PlaylistRow({
-    super.key,
-    required this.index,
-    required this.item,
-    required this.track,
-    required this.tracks,
-    required this.playableIndex,
-    required this.onRemove,
-  });
+/// trackRef 的在线条目（没下载，库里没有）：占位一行，没得播。
+class _OnlineRow extends StatelessWidget {
+  const _OnlineRow({super.key, required this.index});
 
   final int index;
-  final PlaylistItem item;
-  final Track? track;
-
-  /// 视图里能播的曲目（在线占位条目不在内）。
-  final List<Track> tracks;
-
-  /// 点到的行在 [tracks] 里的位置；-1 = 这一行是在线占位，没得播。
-  final int playableIndex;
-  final VoidCallback onRemove;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final title = track?.title ?? '在线曲目（下载后可播放）';
-    final subtitle = track == null
-        ? '来自在线曲源'
-        : '${track!.displayArtist} · ${formatDuration(track!.durationMs)}';
     return ListTile(
-      key: key,
       dense: true,
       leading: SizedBox(
         width: 32,
@@ -252,34 +287,10 @@ class _PlaylistRow extends ConsumerWidget {
                   ?.copyWith(color: YxColors.of(context).textSecondary)),
         ),
       ),
-      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        subtitle,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.of(context).textSecondary),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // ReorderableListView 自带长按整行拖拽，这是显式手柄。
-          ReorderableDragStartListener(
-            index: index,
-            child: const Icon(Icons.drag_handle),
-          ),
-          IconButton(
-            icon: const Icon(Icons.close, size: 20),
-            tooltip: '从歌单移除',
-            onPressed: onRemove,
-          ),
-        ],
-      ),
-      // 在线占位条目没得播（本地队列只有库内曲目）；其余按视图顺序
-      // 入队，从该行开始（§6.3）。
-      onTap: playableIndex < 0
-          ? null
-          : () => playTrackList(ref, tracks, playableIndex),
+      title: const Text('在线曲目（下载后可播放）'),
+      subtitle: Text('来自在线曲源',
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: YxColors.of(context).textSecondary)),
     );
   }
 }

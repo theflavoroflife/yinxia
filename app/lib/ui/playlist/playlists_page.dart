@@ -27,7 +27,7 @@ class PlaylistsPage extends ConsumerWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: FilledButton.tonalIcon(
-                  onPressed: () => _createPlaylist(context, ref),
+                  onPressed: () => createPlaylistFromUi(context, ref),
                   icon: const Icon(Icons.add),
                   label: const Text('新建歌单'),
                 ),
@@ -49,19 +49,21 @@ class PlaylistsPage extends ConsumerWidget {
       },
     );
   }
+}
 
-  Future<void> _createPlaylist(BuildContext context, WidgetRef ref) async {
-    final name = await _promptName(context, title: '新建歌单', initial: '');
-    if (name == null || name.trim().isEmpty) return; // 取消或空名。
-    final repo = ref.read(playlistRepositoryProvider);
-    try {
-      await repo.create(name.trim());
-      ref.invalidate(playlistsProvider);
-    } on Object catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('建不了：$e')));
-      }
+/// 新建歌单：问名字 → 建 → 刷新列表。这一页的按钮和桌面侧栏「歌单」
+/// 标题行的「+」共用。
+Future<void> createPlaylistFromUi(BuildContext context, WidgetRef ref) async {
+  final name = await promptPlaylistName(context, title: '新建歌单', initial: '');
+  if (name == null || name.trim().isEmpty) return; // 取消或空名。
+  final repo = ref.read(playlistRepositoryProvider);
+  try {
+    await repo.create(name.trim());
+    ref.invalidate(playlistsProvider);
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('建不了：$e')));
     }
   }
 }
@@ -72,8 +74,8 @@ class _PlaylistTile extends ConsumerWidget {
   final Playlist playlist;
 
   Future<void> _rename(BuildContext context, WidgetRef ref) async {
-    final name =
-        await _promptName(context, title: '重命名歌单', initial: playlist.name);
+    final name = await promptPlaylistName(context,
+        title: '重命名歌单', initial: playlist.name);
     if (name == null || name.trim().isEmpty) return;
     try {
       await ref
@@ -169,7 +171,7 @@ class _NoPlaylistsView extends StatelessWidget {
 }
 
 /// 新建/重命名共用的名字输入框。返回 null 表示取消。
-Future<String?> _promptName(
+Future<String?> promptPlaylistName(
   BuildContext context, {
   required String title,
   required String initial,

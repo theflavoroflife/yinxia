@@ -18,10 +18,18 @@ void main() {
     expect(dark.scaffoldBackgroundColor, YxPalette.dark.background);
     expect(light.scaffoldBackgroundColor, YxPalette.light.background);
     expect(light.cardTheme.color, YxPalette.light.card);
-    expect(light.inputDecorationTheme.fillColor, YxPalette.light.card);
-    // 浅色的主色要压暗一档（白底对比度），次级文字也要比深色那套暗。
-    expect(YxPalette.light.primary, isNot(YxPalette.dark.primary));
+    // 输入框底是那层 6% 的底纹，不是卡片白。
+    expect(light.inputDecorationTheme.fillColor, YxPalette.light.fill);
+    // 主色两套是同一个品牌红（网易云的路数，2026-12-02），靠 onPrimary 都是
+    // 白保证对比；浅色那套的正文色是深灰蓝，次级文字比深色那套暗。
+    expect(YxPalette.light.primary, YxPalette.dark.primary);
+    expect(YxPalette.light.onPrimary, Colors.white);
+    expect(YxPalette.dark.onPrimary, Colors.white);
     expect(YxPalette.light.textPrimary.computeLuminance() < 0.1, isTrue);
+    // 次级文字是同一个色的 60% 透明（亮度算法不看透明度，比的是 a）。
+    expect(YxPalette.light.textSecondary.a,
+        lessThan(YxPalette.light.textPrimary.a));
+    expect(YxPalette.light.textSecondary.a, moreOrLessEquals(0.6));
   });
 
   testWidgets('YxColors.of 跟着主题走；没扩展退回深色', (tester) async {

@@ -1,13 +1,20 @@
 // §7.2 的「我喜欢的」页：收藏列表（红心可再点取消）。收藏/歌单的 FFI
 // 不发事件（providers.dart 文件头），取消收藏后显式 invalidate。
+//
+// 2026-12-02 起和网易云的「我喜欢的音乐」一个样子（design.md §7.3 落地注）：
+// 头部一块封面 + 标题 + 「▶ 播放全部」，下面是共用的曲目表（track_table.dart）。
+// 页面自带头部，壳不再给它加标题。
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/models/track.dart';
-import '../../../features/playlist/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/track_cells.dart';
+import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import '../../../features/playlist/providers.dart';
 
 class FavoritesPage extends ConsumerWidget {
   const FavoritesPage({super.key});
@@ -21,55 +28,45 @@ class FavoritesPage extends ConsumerWidget {
       data: (context) {
         final items = tracks.requireValue;
         if (items.isEmpty) return const _NoFavoritesView();
-        return ListView.builder(
-          itemExtent: 56,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          itemCount: items.length,
-          itemBuilder: (context, i) =>
-              _FavoriteTile(track: items[i], view: items, index: i),
+        var totalMs = 0;
+        for (final t in items) {
+          totalMs += t.durationMs;
+        }
+        return Column(
+          children: [
+            TrackListHeader(
+              title: '我喜欢的',
+              icon: Icons.favorite,
+              meta: '${items.length} 首 · 共 ${formatDuration(totalMs)}',
+              actions: [
+                PlayAllButton(
+                  // 整个收藏视图入队，从头开始（§6.3）。
+                  onPressed: () => unawaited(playTrackList(ref, items, 0)),
+                ),
+              ],
+            ),
+            const TrackTableHeader(actionsWidth: trackActionWidth * 2),
+            Expanded(
+              child: ListView.builder(
+                itemExtent: trackRowExtent,
+                padding: const EdgeInsets.only(bottom: 24),
+                itemCount: items.length,
+                itemBuilder: (context, i) => TrackRow(
+                  track: items[i],
+                  index: i,
+                  // 红心就是「取消收藏」（再点回来就是，不需要确认框）。
+                  actions: [
+                    FavoriteButton(trackId: items[i].id),
+                    TrackRowMenu(track: items[i]),
+                  ],
+                  // 点行播放：收藏视图顺序入队，从该行开始（§6.3）。
+                  onTap: () => unawaited(playTrackList(ref, items, i)),
+                ),
+              ),
+            ),
+          ],
         );
       },
-    );
-  }
-}
-
-class _FavoriteTile extends ConsumerWidget {
-  // view：整个视图的曲目（点行播放要整体入队）。
-  const _FavoriteTile(
-      {required this.track, required this.view, required this.index});
-
-  final Track track;
-  final List<Track> view;
-  final int index;
-
-  Future<void> _unfavorite(WidgetRef ref) async {
-    await ref.read(playlistRepositoryProvider).setFavorite(track.id, false);
-    // 没有 favorite.changed 事件：改完自己失效，红心列（songs 页）跟着换。
-    ref.invalidate(favoriteIdsProvider);
-    ref.invalidate(favoriteTracksProvider);
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    return ListTile(
-      dense: true,
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${track.displayArtist} · ${formatDuration(track.durationMs)}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.of(context).textSecondary),
-      ),
-      // 取消收藏不是危险操作（再点回来就是），不需要确认框。
-      trailing: IconButton(
-        icon: Icon(Icons.favorite, color: YxColors.of(context).primary),
-        tooltip: '取消收藏',
-        onPressed: () => _unfavorite(ref),
-      ),
-      // 点行播放：收藏视图顺序入队，从该行开始（§6.3）。
-      onTap: () => playTrackList(ref, view, index),
     );
   }
 }

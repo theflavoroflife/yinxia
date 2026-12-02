@@ -1,6 +1,11 @@
-// §7.2 的「歌曲」页：表格式（红心/标题/艺术家/专辑/时长/格式），表头点
-// 击排序（同列再点切升降序），顶上搜索框（300ms 防抖），滚动到底自动补页。
-// 行尾 ⋯ 菜单「加入歌单」是 M4 组织能力的入口。多选批量操作留后续。
+// §7.2 的「歌曲」页（宽屏是「本地音乐」的「歌曲」标签）：表格式（序号 / 标题
+// 带小封面 / 艺术家 / 专辑 / 时长 / 格式 / 红心 / ⋯），表头点击排序（同列再点
+// 切升降序），滚动到底自动补页。行和表头是共用的 track_table.dart（2026-12-02
+// 起各页的曲目列表同一个样子，design.md §7.3 落地注）。多选批量操作留后续。
+//
+// 搜索框三档：宽屏（≥900）在壳的顶栏里（shell/top_bar.dart），这一页不画；
+// 中间档在表头上方；窄屏两行式时和排序菜单同一行。三档写的是同一个
+// trackQueryProvider.search。
 //
 // 空状态走 §7.4：一个根目录都没有时给插画 + 「添加音乐文件夹」，点了
 // 直接弹系统目录选择框，加完立刻开扫描（进度在侧边栏底部）。
@@ -10,19 +15,20 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../features/library/providers.dart';
-import '../../../features/library/data/library_repository.dart';
-import '../../../features/playlist/providers.dart';
-import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
+import '../../../features/library/data/library_repository.dart';
+import '../../../features/library/providers.dart';
 import '../../../playback/player_providers.dart';
 import '../common/actions.dart';
 import '../common/search_focus.dart';
+import '../common/track_cells.dart';
+import '../common/track_cover.dart';
+import '../common/track_table.dart';
 import '../common/views.dart';
-import '../playlist/add_to_playlist_dialog.dart';
-import 'tag_edit_dialog.dart';
 import '../theme/theme.dart';
-import '../transcode/transcode_dialog.dart';
+
+/// 壳的宽屏分界（app_shell.dart）：这么宽开始搜索框在顶栏。
+const _shellTopBarWidth = 900.0;
 
 class SongsPage extends ConsumerStatefulWidget {
   const SongsPage({super.key});
@@ -60,17 +66,28 @@ class _SongsPageState extends ConsumerState<SongsPage> {
       return const _AddFirstFolderView();
     }
 
-    final narrow = MediaQuery.of(context).size.width < songsTableMinWidth;
+    final width = MediaQuery.of(context).size.width;
+    final narrow = width < songsTableMinWidth;
+    // 宽屏搜索框在壳的顶栏里，这里不再画。
+    final ownSearch = width < _shellTopBarWidth;
     return Column(
       children: [
-        _SearchBar(
-          controller: _search,
-          focusNode: ref.watch(searchFocusProvider),
-          onChanged: _onSearchChanged,
-          // 窄屏两行式没有列可对齐，表头换成搜索框旁的排序菜单。
-          trailing: narrow ? _SortMenu(sort: query.sort) : null,
-        ),
-        if (!narrow) _TableHeader(sort: query.sort),
+        if (ownSearch)
+          _SearchBar(
+            controller: _search,
+            focusNode: ref.watch(searchFocusProvider),
+            onChanged: _onSearchChanged,
+            // 窄屏两行式没有列可对齐，表头换成搜索框旁的排序菜单。
+            trailing: narrow ? _SortMenu(sort: query.sort) : null,
+          ),
+        if (!narrow)
+          TrackTableHeader(
+            sort: query.sort,
+            onSort: (f) => ref.read(trackQueryProvider.notifier).setSort(f),
+            tailLabel: '格式',
+            tailWidth: _formatWidth,
+            actionsWidth: trackActionWidth * 2,
+          ),
         if (query.error != null)
           Expanded(
               child: ErrorView(
@@ -125,10 +142,11 @@ class _SearchBar extends StatelessWidget {
                 controller: controller,
                 focusNode: focusNode,
                 onChanged: onChanged,
+                style: Theme.of(context).textTheme.bodyMedium,
                 // 核心的 LIKE 不转义 % 和 _（LibraryFilter 注释），搜索框
                 // 这里也不拦：把它们当通配符用本来就是合理的搜索姿势。
                 decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search, size: 20),
+                  prefixIcon: Icon(Icons.search, size: 18),
                   hintText: '搜索标题 / 艺术家 / 专辑',
                 ),
               ),
@@ -143,6 +161,9 @@ class _SearchBar extends StatelessWidget {
 
 /// 表格（表头 + 一行一档）的最小宽度；更窄用两行式 + 排序菜单。
 const songsTableMinWidth = 720.0;
+
+/// 「格式」那一列的宽度。
+const _formatWidth = 60.0;
 
 /// 窄屏的排序：和表头同一套 setSort（同字段再选一次切升降序）。
 class _SortMenu extends ConsumerWidget {
@@ -182,64 +203,6 @@ class _SortMenu extends ConsumerWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// 表头。可排序列（标题/艺术家/专辑/时长）带箭头指示当前排序。
-class _TableHeader extends ConsumerWidget {
-  const _TableHeader({required this.sort});
-
-  final TrackSort sort;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    Widget cell(String label, TrackSortField? field, {int flex = 1}) {
-      final theme = Theme.of(context);
-      final active = field != null && sort.field == field;
-      final arrow = active
-          ? Icon(sort.descending ? Icons.arrow_downward : Icons.arrow_upward,
-              size: 14, color: theme.colorScheme.primary)
-          : null;
-      return Expanded(
-        flex: flex,
-        child: InkWell(
-          onTap: field == null
-              ? null
-              : () => ref.read(trackQueryProvider.notifier).setSort(field),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              children: [
-                Text(label,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: active
-                          ? theme.colorScheme.primary
-                          : theme.textTheme.bodySmall?.color,
-                    )),
-                if (arrow != null) ...[const SizedBox(width: 4), arrow],
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          cell('#', null, flex: 0), // 序号列窄列
-          cell('标题', TrackSortField.title, flex: 3),
-          cell('艺术家', TrackSortField.artist, flex: 2),
-          cell('专辑', TrackSortField.album, flex: 2),
-          cell('时长', TrackSortField.durationMs, flex: 0),
-          cell('格式', null, flex: 0),
-          // 红心列和 ⋯ 菜单列没有表头文字，但占同样的宽度让行对齐。
-          const SizedBox(width: 40),
-          const SizedBox(width: 40),
-        ],
-      ),
     );
   }
 }
@@ -284,7 +247,7 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
       controller: _scroll,
       child: ListView.builder(
         controller: _scroll,
-        itemExtent: wide ? 40 : 56,
+        itemExtent: trackRowExtent,
         padding: const EdgeInsets.only(bottom: 24),
         itemCount: widget.items.length + (widget.hasMore ? 1 : 0),
         itemBuilder: (context, i) {
@@ -303,68 +266,31 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
               ),
             );
           }
+          final track = widget.items[i];
           return wide
-              ? _TrackRow(track: widget.items[i], index: i, view: widget.items)
-              : _TrackTile(
-                  track: widget.items[i], index: i, view: widget.items);
+              ? TrackRow(
+                  track: track,
+                  index: i,
+                  tail: SizedBox(
+                    width: _formatWidth,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        (track.format ?? '').toUpperCase(),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: YxColors.of(context).textTertiary),
+                      ),
+                    ),
+                  ),
+                  actions: [
+                    FavoriteButton(trackId: track.id),
+                    TrackRowMenu(track: track),
+                  ],
+                  // 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
+                  onTap: () => unawaited(playTrackList(ref, widget.items, i)),
+                )
+              : _TrackTile(track: track, view: widget.items, index: i);
         },
-      ),
-    );
-  }
-}
-
-/// 桌面行：一行一档，列对齐表头（§7.3 行高 40）。红心 + ⋯ 菜单。
-/// 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
-class _TrackRow extends ConsumerWidget {
-  const _TrackRow(
-      {required this.track, required this.index, required this.view});
-
-  final Track track;
-  final int index;
-
-  /// 当前视图的曲目列表（点行播放要整体入队）。
-  final List<Track> view;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    Widget cell(String text, {int flex = 1, bool secondary = false}) =>
-        Expanded(
-          flex: flex,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: secondary
-                  ? theme.textTheme.bodySmall
-                      ?.copyWith(color: YxColors.of(context).textSecondary)
-                  : theme.textTheme.bodySmall,
-            ),
-          ),
-        );
-    return InkWell(
-      onTap: () => unawaited(playTrackList(ref, view, index)),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 40,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Text('${index + 1}',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: YxColors.of(context).textSecondary)),
-            ),
-          ),
-          _HeartCell(track: track),
-          cell(track.title, flex: 3),
-          cell(track.displayArtist, flex: 2, secondary: true),
-          cell(track.album, flex: 2, secondary: true),
-          cell(formatDuration(track.durationMs)),
-          cell((track.format ?? '').toUpperCase()),
-          _RowMenu(track: track),
-        ],
       ),
     );
   }
@@ -384,6 +310,7 @@ class _TrackTile extends ConsumerWidget {
     final theme = Theme.of(context);
     return ListTile(
       dense: true,
+      leading: TrackCover(trackId: track.id, size: 44),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         // 没标签的歌艺术家是空的：别留个孤零零的「 · 0:20」。
@@ -398,84 +325,12 @@ class _TrackTile extends ConsumerWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _HeartCell(track: track),
-          _RowMenu(track: track),
+          FavoriteButton(trackId: track.id),
+          SizedBox(
+              width: trackActionWidth + 8, child: TrackRowMenu(track: track)),
         ],
       ),
       onTap: () => unawaited(playTrackList(ref, view, index)),
-    );
-  }
-}
-
-/// 红心：点亮 = 收藏，再点取消。favorite.set 幂等，连点无害；这组
-/// FFI 不发事件（features/playlist/providers.dart 文件头），改完手动失效。
-class _HeartCell extends ConsumerWidget {
-  const _HeartCell({required this.track});
-
-  final Track track;
-
-  Future<void> _toggle(WidgetRef ref) async {
-    final favored =
-        ref.read(favoriteIdsProvider).valueOrNull?.contains(track.id) ?? false;
-    await ref.read(playlistRepositoryProvider).setFavorite(track.id, !favored);
-    ref.invalidate(favoriteIdsProvider);
-    ref.invalidate(favoriteTracksProvider);
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final favored =
-        ref.watch(favoriteIdsProvider).valueOrNull?.contains(track.id) ?? false;
-    return SizedBox(
-      width: 40,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        icon: favored
-            ? Icon(Icons.favorite,
-                size: 16, color: YxColors.of(context).primary)
-            : const Icon(Icons.favorite_outline, size: 16),
-        tooltip: favored ? '取消收藏' : '收藏',
-        onPressed: () => _toggle(ref),
-      ),
-    );
-  }
-}
-
-/// 行尾 ⋯：「加入歌单」（M4）和「转换格式…」（M6，§6.6 的单文件入口）。
-/// 多选批量、右键菜单留后续。
-class _RowMenu extends ConsumerWidget {
-  const _RowMenu({required this.track});
-
-  final Track track;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return SizedBox(
-      width: 40,
-      child: PopupMenuButton<String>(
-        icon: const Icon(Icons.more_vert, size: 18),
-        tooltip: '更多',
-        itemBuilder: (context) => [
-          const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
-          const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
-          if (transcodeAvailable)
-            const PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
-        ],
-        onSelected: (action) async {
-          if (action == 'playlist') {
-            await showAddToPlaylistDialog(context, ref, track.id);
-          } else if (action == 'tags') {
-            // FR-1.9：单曲编辑，文件和曲库一起改；改完核心发 library.changed 刷新。
-            await showTagEditDialog(context, ref, tracks: [track]);
-          } else if (action == 'transcode') {
-            // Track.path 是相对 root 的：转码要绝对路径，得对回 root 拼接。
-            final roots = ref.read(libraryRootsProvider).valueOrNull ??
-                const <LibraryRoot>[];
-            await showTranscodeDialog(context,
-                inputs: [absoluteTrackPath(track, roots)], title: track.title);
-          }
-        },
-      ),
     );
   }
 }

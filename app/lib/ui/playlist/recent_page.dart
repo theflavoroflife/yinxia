@@ -1,13 +1,23 @@
 // §7.2 的「最近播放」页：play_history 倒序、同曲折叠（展示策略，见
 // features/playback/providers.dart 的注释）。清空走 history.clear
 // （可选 before 时间戳，这里整页清）+ 显式 invalidate（history 不发事件）。
+//
+// 2026-12-02 起和别的曲目列表同一个样子（design.md §7.3 落地注）：头部 +
+// 「▶ 播放全部」+「清空最近播放」，下面是共用的曲目表（track_table.dart），
+// 行尾那一格是上次播放的时间。页面自带头部，壳不再给它加标题。
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../features/playback/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+
+/// 「上次播放时间」那一格的宽度。
+const _playedAtWidth = 104.0;
 
 class RecentPage extends ConsumerWidget {
   const RecentPage({super.key});
@@ -21,26 +31,52 @@ class RecentPage extends ConsumerWidget {
       data: (context) {
         final items = plays.requireValue;
         if (items.isEmpty) return const _NoRecentView();
+        final view = [for (final p in items) p.track];
         return Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
+            TrackListHeader(
+              title: '最近播放',
+              icon: Icons.history,
+              meta: '${items.length} 首',
+              actions: [
+                PlayAllButton(
+                  // 最近播放这个视图顺序入队，从头开始（§6.3）。
+                  onPressed: () => unawaited(playTrackList(ref, view, 0)),
+                ),
+                const SizedBox(width: 12),
+                TextButton.icon(
                   onPressed: () => _clearAll(context, ref),
                   icon: const Icon(Icons.clear_all, size: 18),
                   label: const Text('清空最近播放'),
                 ),
-              ),
+              ],
+            ),
+            const TrackTableHeader(
+              tailLabel: '上次播放',
+              tailWidth: _playedAtWidth,
             ),
             Expanded(
               child: ListView.builder(
-                itemExtent: 56,
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                itemExtent: trackRowExtent,
+                padding: const EdgeInsets.only(bottom: 24),
                 itemCount: items.length,
-                itemBuilder: (context, i) =>
-                    _RecentTile(play: items[i], view: items, index: i),
+                itemBuilder: (context, i) => TrackRow(
+                  track: items[i].track,
+                  index: i,
+                  tail: SizedBox(
+                    width: _playedAtWidth,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        formatPlayedAt(items[i].playedAt),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: YxColors.of(context).textTertiary),
+                      ),
+                    ),
+                  ),
+                  // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
+                  onTap: () => unawaited(playTrackList(ref, view, i)),
+                ),
               ),
             ),
           ],
@@ -80,43 +116,8 @@ class RecentPage extends ConsumerWidget {
   }
 }
 
-class _RecentTile extends ConsumerWidget {
-  const _RecentTile(
-      {required this.play, required this.view, required this.index});
-
-  final RecentPlay play;
-
-  /// 整个视图（点行播放要整体入队）。
-  final List<RecentPlay> view;
-  final int index;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final track = play.track;
-    return ListTile(
-      dense: true,
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${track.displayArtist} · ${formatDuration(track.durationMs)}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.of(context).textSecondary),
-      ),
-      trailing: Text(
-        _formatPlayedAt(play.playedAt),
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.of(context).textSecondary),
-      ),
-      // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
-      onTap: () => playTrackList(ref, [for (final p in view) p.track], index),
-    );
-  }
-}
-
 /// 最近一次的播放时间。当年省年份（"11-29 14:05"），跨年补上。
-String _formatPlayedAt(int epochMs) {
+String formatPlayedAt(int epochMs) {
   final t = DateTime.fromMillisecondsSinceEpoch(epochMs);
   final now = DateTime.now();
   String two(int v) => v.toString().padLeft(2, '0');
