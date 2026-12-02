@@ -100,7 +100,7 @@ class FloatingLyrics {
   void EnsureFormat(Microsoft::WRL::ComPtr<IDWriteTextFormat>* slot, float px);
   // Measures the lines, sizes and places the window, paints it.
   void Layout();
-  void Render();
+  void Render(POINT* destination = nullptr);
   void DrawLine(IDWriteTextLayout* layout, D2D1_POINT_2F origin, float height,
                 bool karaoke, float sweep);
   float SweepX(IDWriteTextLayout* layout) const;
@@ -119,6 +119,7 @@ class FloatingLyrics {
 
   HWND window_ = nullptr;
   bool shown_ = false;
+  bool moving_ = false;
 
   std::wstring text_;
   std::wstring sub_;
@@ -131,8 +132,6 @@ class FloatingLyrics {
 
   int width_ = 0;
   int height_ = 0;
-  int left_ = 0;
-  int top_ = 0;
   float main_height_ = 0.0f;
   float sub_height_ = 0.0f;
 

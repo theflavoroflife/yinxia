@@ -202,6 +202,7 @@ void FloatingLyrics::SetOptions(const FloatingLyricsOptions& options) {
     Layout();
   } else {
     ApplyClickThrough();
+    Render();
   }
 }
 
@@ -223,7 +224,8 @@ void FloatingLyrics::SetProgress(double played) {
     return;
   }
   played_ = played;
-  // Only the sweep moves: no need to measure again.
+  // Only repaint the sweep. Passing a destination would move the window
+  // back to its old position during the system's drag loop.
   if (window_ != nullptr && shown_) {
     Render();
   }
@@ -314,9 +316,8 @@ void FloatingLyrics::Layout() {
                 : work.top + static_cast<int>(work_height * kDefaultTop);
   left = std::clamp(left, static_cast<int>(work.left), std::max(static_cast<int>(work.left), static_cast<int>(work.right) - width_));
   top = std::clamp(top, static_cast<int>(work.top), std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - height_));
-  left_ = left;
-  top_ = top;
-  Render();
+  POINT destination{left, top};
+  Render(moving_ ? nullptr : &destination);
 }
 
 void FloatingLyrics::EnsureBitmap(int width, int height) {
@@ -352,36 +353,40 @@ void FloatingLyrics::EnsureBitmap(int width, int height) {
   target_->BindDC(memory_dc_, &bounds);
 }
 
-void FloatingLyrics::Render() {
+void FloatingLyrics::Render(POINT* destination) {
   if (target_ == nullptr || bitmap_ == nullptr) {
     return;
   }
-  target_->BeginDraw();
-  target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
   const bool has_text = !text_.empty();
+  const bool has_sub = options_.dual_line && !sub_.empty();
+  // Windows skips alpha-zero pixels before asking for WM_NCHITTEST.
+  // One alpha step makes the gaps and padding part of the drag handle.
+  const float background_alpha =
+      (has_text || has_sub) && !options_.locked ? 1.0f / 255.0f : 0.0f;
+  target_->BeginDraw();
+  target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, background_alpha));
+  const float scale = Scale();
+  const float pad = kPadding * scale;
   if (has_text && main_layout_ != nullptr) {
-    const float scale = Scale();
-    const float pad = kPadding * scale;
     const bool karaoke = played_ >= 0.0;
     DrawLine(main_layout_.Get(), D2D1::Point2F(pad, pad), main_height_,
              karaoke, karaoke ? SweepX(main_layout_.Get()) : 0.0f);
-    if (options_.dual_line && sub_layout_ != nullptr) {
-      DrawLine(sub_layout_.Get(),
-               D2D1::Point2F(pad, pad + main_height_ + kLineGap * scale),
-               sub_height_, false, 0.0f);
-    }
+  }
+  if (has_sub && sub_layout_ != nullptr) {
+    DrawLine(sub_layout_.Get(),
+             D2D1::Point2F(pad, pad + main_height_ + kLineGap * scale),
+             sub_height_, false, 0.0f);
   }
   if (FAILED(target_->EndDraw())) {
     return;
   }
-  POINT destination{left_, top_};
   SIZE size{width_, height_};
   POINT source{0, 0};
   BLENDFUNCTION blend{};
   blend.BlendOp = AC_SRC_OVER;
   blend.SourceConstantAlpha = 255;
   blend.AlphaFormat = AC_SRC_ALPHA;
-  ::UpdateLayeredWindow(window_, screen_dc_, &destination, &size, memory_dc_,
+  ::UpdateLayeredWindow(window_, screen_dc_, destination, &size, memory_dc_,
                         &source, 0, &blend, ULW_ALPHA);
 }
 
@@ -472,8 +477,9 @@ void FloatingLyrics::ApplyClickThrough() {
 }
 
 void FloatingLyrics::ToggleLocked() {
-  options_.locked = !options_.locked;
-  ApplyClickThrough();
+  auto options = options_;
+  options.locked = !options.locked;
+  SetOptions(options);
   NotifyOptions();
 }
 
@@ -582,9 +588,15 @@ LRESULT FloatingLyrics::HandleMessage(UINT message, WPARAM wparam,
     case WM_NCLBUTTONDBLCLK:
       ToggleLocked();
       return 0;
+    case WM_ENTERSIZEMOVE:
+      moving_ = true;
+      return 0;
     case WM_EXITSIZEMOVE: {
+      moving_ = false;
       RECT rect{};
-      ::GetWindowRect(window_, &rect);
+      if (!::GetWindowRect(window_, &rect)) {
+        return 0;
+      }
       anchor_x_ = rect.left;
       anchor_y_ = rect.top;
       if (callbacks_.on_moved) {
@@ -601,6 +613,7 @@ LRESULT FloatingLyrics::HandleMessage(UINT message, WPARAM wparam,
     case WM_DESTROY:
       window_ = nullptr;
       shown_ = false;
+      moving_ = false;
       return 0;
     default:
       return ::DefWindowProcW(window_, message, wparam, lparam);
