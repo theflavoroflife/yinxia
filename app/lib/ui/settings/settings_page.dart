@@ -31,6 +31,7 @@ import '../../../playback/audio_backend.dart' show kEqBands, kEqGainLimit;
 import '../../../playback/player_providers.dart';
 import '../../../platform/desktop_host.dart';
 import '../common/actions.dart';
+import '../common/isolated_semantics.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart' show transcodeAvailable;
@@ -1256,21 +1257,27 @@ class _PlaybackCardState extends ConsumerState<_PlaybackCard> {
                                       style: secondary),
                                   RotatedBox(
                                     quarterTurns: 3,
-                                    child: Slider(
-                                      value: gains[i],
-                                      min: -kEqGainLimit,
-                                      max: kEqGainLimit,
-                                      divisions: (kEqGainLimit * 2).round(),
-                                      label:
-                                          '${gains[i].toStringAsFixed(0)} dB',
-                                      onChanged: (v) {
-                                        config.eqGains = [
-                                          for (var j = 0; j < gains.length; j++)
-                                            j == i ? v : gains[j]
-                                        ];
-                                        setState(() {});
-                                      },
-                                      onChangeEnd: (_) => _apply(),
+                                    // IsolatedSemantics：均衡器一排滑块，每个
+                                    // 都要各占一个语义节点（见它的文件头）。
+                                    child: IsolatedSemantics(
+                                      child: Slider(
+                                        value: gains[i],
+                                        min: -kEqGainLimit,
+                                        max: kEqGainLimit,
+                                        divisions: (kEqGainLimit * 2).round(),
+                                        label:
+                                            '${gains[i].toStringAsFixed(0)} dB',
+                                        onChanged: (v) {
+                                          config.eqGains = [
+                                            for (var j = 0;
+                                                j < gains.length;
+                                                j++)
+                                              j == i ? v : gains[j]
+                                          ];
+                                          setState(() {});
+                                        },
+                                        onChangeEnd: (_) => _apply(),
+                                      ),
                                     ),
                                   ),
                                   Text(_bandLabel(kEqBands[i]),

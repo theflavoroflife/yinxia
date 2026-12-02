@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../features/library/providers.dart';
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
+import '../common/isolated_semantics.dart';
 import '../theme/theme.dart';
 import 'lyrics_view.dart';
 import 'player_bar.dart';
@@ -159,16 +160,20 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           Text(_mmss(service.durationMs), style: theme.textTheme.bodySmall),
         ],
       ),
-      Slider(
-        value: position,
-        max: duration.toDouble(),
-        // duration 未知（loading / 流不稳定）时不给拖，和播放栏一致。
-        // 拖动中只跳不落盘，松手再落（player_bar 同款）。
-        onChanged: service.durationMs > 0
-            ? (v) => service.seek(v.round(), persist: false)
-            : null,
-        onChangeEnd:
-            service.durationMs > 0 ? (v) => service.seek(v.round()) : null,
+      // IsolatedSemantics：见它的文件头（滑块不能和别的滑块落进同一个语义
+      // 节点；窄屏时这一页底下还压着播放栏的滑块）。
+      IsolatedSemantics(
+        child: Slider(
+          value: position,
+          max: duration.toDouble(),
+          // duration 未知（loading / 流不稳定）时不给拖，和播放栏一致。
+          // 拖动中只跳不落盘，松手再落（player_bar 同款）。
+          onChanged: service.durationMs > 0
+              ? (v) => service.seek(v.round(), persist: false)
+              : null,
+          onChangeEnd:
+              service.durationMs > 0 ? (v) => service.seek(v.round()) : null,
+        ),
       ),
       const SizedBox(height: 8),
       Row(

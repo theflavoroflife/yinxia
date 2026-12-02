@@ -16,6 +16,7 @@ import '../../core/models/track.dart';
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../../playback/playback_queue.dart';
+import '../common/isolated_semantics.dart';
 import '../common/track_cells.dart';
 import '../common/track_cover.dart';
 import '../theme/theme.dart';
@@ -93,15 +94,20 @@ class PlayerBar extends ConsumerWidget {
                             style: theme.textTheme.bodySmall
                                 ?.copyWith(color: colors.textTertiary)),
                         Expanded(
-                          child: Slider(
-                            value: position,
-                            max: duration.toDouble(),
-                            onChanged: service.durationMs > 0
-                                ? (v) => service.seek(v.round(), persist: false)
-                                : null,
-                            onChangeEnd: service.durationMs > 0
-                                ? (v) => service.seek(v.round())
-                                : null,
+                          // IsolatedSemantics：见它的文件头（两个滑块不能落进
+                          // 同一个语义节点）。
+                          child: IsolatedSemantics(
+                            child: Slider(
+                              value: position,
+                              max: duration.toDouble(),
+                              onChanged: service.durationMs > 0
+                                  ? (v) =>
+                                      service.seek(v.round(), persist: false)
+                                  : null,
+                              onChangeEnd: service.durationMs > 0
+                                  ? (v) => service.seek(v.round())
+                                  : null,
+                            ),
                           ),
                         ),
                         Text(_mmss(service.durationMs),
@@ -329,18 +335,20 @@ class _WidePlayerBar extends ConsumerWidget {
                           // （轨道才 3px，够了），不会溢出。
                           child: SizedBox(
                             height: 28,
-                            child: Slider(
-                              value: position,
-                              max: duration.toDouble(),
-                              // duration 未知时不给拖；拖动中只跳不落盘，
-                              // 松手（onChangeEnd）再落一次。
-                              onChanged: service.durationMs > 0
-                                  ? (v) =>
-                                      service.seek(v.round(), persist: false)
-                                  : null,
-                              onChangeEnd: service.durationMs > 0
-                                  ? (v) => service.seek(v.round())
-                                  : null,
+                            child: IsolatedSemantics(
+                              child: Slider(
+                                value: position,
+                                max: duration.toDouble(),
+                                // duration 未知时不给拖；拖动中只跳不落盘，
+                                // 松手（onChangeEnd）再落一次。
+                                onChanged: service.durationMs > 0
+                                    ? (v) =>
+                                        service.seek(v.round(), persist: false)
+                                    : null,
+                                onChangeEnd: service.durationMs > 0
+                                    ? (v) => service.seek(v.round())
+                                    : null,
+                              ),
                             ),
                           ),
                         ),
@@ -676,15 +684,17 @@ class _VolumeControl extends ConsumerWidget {
         ),
         SizedBox(
           width: 88,
-          child: Slider(
-            value: volume,
-            max: 1,
-            onChanged: (v) => ref.read(playerServiceProvider).setVolume(v),
-            onChangeEnd: (v) async {
-              final config = ref.read(appConfigProvider);
-              config.volume = v;
-              await config.save();
-            },
+          child: IsolatedSemantics(
+            child: Slider(
+              value: volume,
+              max: 1,
+              onChanged: (v) => ref.read(playerServiceProvider).setVolume(v),
+              onChangeEnd: (v) async {
+                final config = ref.read(appConfigProvider);
+                config.volume = v;
+                await config.save();
+              },
+            ),
           ),
         ),
       ],

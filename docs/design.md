@@ -2261,6 +2261,78 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 4. **真异步文件 IO 永远悬着**（2026-11-30 写设置页用例时踩到，陷阱 3 的近亲）。`await File.writeAsString(...)` / `File.rename(...)` 这类真异步 IO 在 FakeAsync 里**永远不完成**——它等的是真实事件循环的完成通知，`pump`/`pumpAndSettle` 都驱动不了。症状极具迷惑性：按钮回调全 fired、内存里的 config 断言全过，**挂死的偏偏是「重新 load 读回来」那一步**，而且 no-op（看起来什么都没发生）而不是超时红条。解法是釜底抽薪：`AppConfig.save()` 改用 `writeAsStringSync` + `renameSync`（`load` 同款，文件就几 KB 不构成卡顿）——于是 widget 用例可以直接断言「点了保存 → 盘上真的有」（`test/ui/settings_page_test.dart` 的重载断言就吃这个红利）。反过来说：**业务代码里要等真异步 IO 的路径，别指望 testWidgets 能等到**，要么同步化，要么用例里 `runAsync`。
 5. **`runAsync` 里点起来的流程，续体排在真事件循环上**（2026-12-01 写歌词「保存到歌曲旁边」用例时踩到，陷阱 4 的续篇）。`tester.runAsync(() => tap(按钮))` 里起的那次 `_save`，它后面每一步 `await` 的续体都挂在真事件循环上；`runAsync` 结束后普通的 `tester.tap` + `pumpAndSettle` 冲不走它们——按钮看着恢复了、其实还灰着（`_busy` 没来得及清），下一次点下去没反应。所以同一条流程后面的按钮（对话框上的「替换」之类）也得在 `runAsync` 里点。详见 §7.1 落地注。
 
+### 15.8 语义树里的「孤儿节点」：滑块的浮层与 Windows 引擎的崩溃（2026-12-02）
+
+**现象**：Windows 上，启动后第一次改窗口大小（拖边、最大化都算）进程直接没——事件
+查看器里是 `yinxia.exe` 在 `flutter_windows.dll` 里访问违例（`0xc0000005`，偏移
+`0x3cf16`）。**v0.1.0 那版就有**，和自绘标题栏无关：把标题栏的代码全部暂存、
+用上一个提交（`d5090aa`）编 Release 版，同样的流程照样崩。
+
+**触发条件**：机器上有程序在启动时查询窗口的无障碍信息（读屏软件、自动化 / 划词 /
+输入法一类；这台开发机上从终端拉起就必然有）。Flutter 的 Windows 引擎收到
+`WM_GETOBJECT` 就启用语义树。
+
+**根因（三层叠在一起）**：
+
+1. Flutter 的 `Slider` 内部有一个**一直显示**的浮层（拖动时的数值提示；
+   `material_ui` 的 `slider.dart` 里 `OverlayPortalController(...)..show()`）。
+   `OverlayPortal` 让浮层的语义节点成为「遍历子节点」（traversal child），并在滑块
+   所在的那个语义节点上记一个「遍历父节点」标记，建树时把浮层挂到它下面。
+2. 一个语义节点只记得住**一个**这样的标记。播放栏的进度、音量两个滑块落进同一个
+   语义节点时，后一个把前一个盖掉：前一个滑块的浮层节点既不在任何节点的遍历顺序
+   里，也不在点击顺序里。它还留在树里（`SemanticsNode.visitChildren` 走得到），但
+   从根节点沿着发给引擎的那份遍历顺序走不到——下面叫它**孤儿节点**。
+3. 引擎建树（`accessibility_bridge.cc` 的 `CommitUpdates`）时要给一棵空树定根：
+   它从这批待更新的节点里任取一个，沿遍历顺序把走得到的收成一个表，重复到收完，
+   然后取**最后一个表的第一个节点**当根。这依赖「其余节点都能从根走到」——孤儿
+   节点让它不成立，于是把孤儿当成了根。第一次提交就失败，引擎的 stderr 里是：
+
+   ```
+   [ERROR:flutter/shell/platform/common/accessibility_bridge.cc(114)] Failed to update ui::AXTree, error: 0 will not be in the tree and is not the new root
+   ```
+
+   之后的提交接着失败（`N will not be in the tree…`、`Nodes left pending by the
+   update: …`），引擎里那棵树一直是坏的。等来一批「父节点列出了子节点、而子节点在
+   坏树里没有父亲」的更新——改窗口大小会让整棵树重新报一遍——
+   `CreateRemoveReparentedNodesUpdate` 里解引用空指针，进程就没了。
+
+**修法**（`lib/ui/common/isolated_semantics.dart`，`IsolatedSemantics`）：就是一层
+`Semantics(container: true)`。包在 Slider 外面，滑块连同它的浮层挂接标记就落在自己
+单独的一个语义节点里，两个滑块不再共用一个节点，谁也盖不掉谁。现在所有 Slider 都
+包着：`ui/playback/player_bar.dart`（宽屏进度、宽屏音量、MiniPlayer 进度）、
+`ui/playback/player_page.dart`、`ui/settings/settings_page.dart`（均衡器那一排）。
+读屏软件照常读得到滑块（数值、增 / 减动作都在），只是层级上多一层。
+
+**以后的规矩**：新写 Slider（或别的内部带 `OverlayPortal` 浮层的控件）外面套
+`IsolatedSemantics`。
+
+**回归用例**：`test/ui/isolated_semantics_test.dart` 把宽屏的真壳搭起来、打开语义，
+然后比较两份节点集合——`visitChildren` 走得到的（全部）和沿着
+`debugListChildrenInOrder(traversalOrder)` 走得到的（发给引擎的）——差集必须为空。
+去掉播放栏那两层包装，这条用例在「第一帧之后」那一步就红。单独摆两个 Slider 的
+简化布局**复现不出**（试过禁用 + 启用、`Expanded`、带音量按钮几种），所以它必须对着
+真的 `AppShell` 跑。真窗口上的那一半由 `tool/window_frame_check.ps1` 兜：它截下引擎
+的 stderr，出现 `Failed to update ui::AXTree` 就算失败。
+
+**排查时用过、以后还用得上的办法**：
+
+- **先看引擎的 stderr，再查崩溃**。`Start-Process -PassThru -RedirectStandardError`
+  起一个自己的实例（`APPDATA` 指到临时目录，不动用户的配置），窗口出来后
+  `SetWindowPos` 改一次尺寸，看日志里有没有上面那行、进程还在不在。那两行错误日志
+  比崩溃地址好查得多。
+- **看语义树**：帧后回调里从 `PipelineOwner.semanticsOwner.rootSemanticsNode` 出发，
+  把每个节点的 id、父节点、遍历顺序的子节点、点击顺序的子节点打出来
+  （`debugListChildrenInOrder`）。孤儿一眼就看得出：父节点的两个子节点表里都没有它。
+- **是不是自己的改动引起的**：`git stash` 掉改动，用上一个提交编一版跑同样的流程。
+  这次就是这样确定「旧版本也崩」的。
+- **崩没崩**看事件查看器的「应用程序」日志（来源 `Application Error`、事件 1000），
+  比猜进程为什么没了可靠。
+
+**以后**：这是框架（孤儿节点）和引擎（选根）各出一半力的问题。Flutter 升级之后可以先
+去掉 `IsolatedSemantics`，跑一遍 `isolated_semantics_test` 和
+`window_frame_check.ps1`，都绿了再决定要不要留这层包装。要是出现别的「同一个语义节点
+里有两个 `OverlayPortal` 浮层」的控件，同样处理。
+
 ---
 
 ## 16. CMake 构建骨架
