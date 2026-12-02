@@ -1,11 +1,10 @@
 // 自绘标题栏的 Flutter 一半（Windows，design.md §7.1 落地注，2026-12-02）。
 // 原生那一半在 windows/runner/window_frame.cpp：客户区铺满整个窗口，顶栏那一条
 // 是「拖动窗口」的区域，拖拽 / 双击最大化 / 右键系统菜单 / 贴边分屏都还是
-// Windows 自己在做。这边管三件事：
+// Windows 自己在做（光标也由 Windows 换）。这边管两件事：
 //   · 顶栏上要留给自己点的地方（搜索框、主题 / 设置、窗口按钮）量出位置报给
 //     原生（[CaptionRegions] / [ExcludeFromCaption]）；
-//   · 右上角的三个窗口按钮（[WindowButtons]）；
-//   · 窗口四边换成缩放光标（[ResizeCurtain]；缩放本身是原生做的）。
+//   · 右上角的三个窗口按钮（[WindowButtons]）。
 //
 // 「自绘标题栏此刻生效吗」是问原生得来的（[syncWindowFrame] → [DesktopHost.setWindowFrame]）：
 // 原生支不支持，而且用户没关。用例里没有原生端，得到 false，于是宽屏用例里
@@ -277,60 +276,6 @@ class _GlyphPainter extends CustomPainter {
   @override
   bool shouldRepaint(_GlyphPainter old) =>
       old.glyph != glyph || old.color != color || old.background != background;
-}
-
-/// 窗口四边的缩放光标。缩放本身是原生在非客户区做的（顶层的 WM_NCHITTEST），
-/// 这里的鼠标事件其实到不了 Flutter——只是鼠标在边上时 WindowFromPoint 找到的
-/// 是 Flutter 视图，光标得由这边换。不拦任何事件。
-class ResizeCurtain extends StatelessWidget {
-  const ResizeCurtain({super.key});
-
-  /// 和原生的 kSideBorder / kTopBorder 一致（逻辑像素）。
-  static const _side = 6.0;
-  static const _top = 4.0;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget zone(MouseCursor cursor,
-        {double? left,
-        double? top,
-        double? right,
-        double? bottom,
-        double? width,
-        double? height}) {
-      return Positioned(
-        left: left,
-        top: top,
-        right: right,
-        bottom: bottom,
-        width: width,
-        height: height,
-        child: MouseRegion(cursor: cursor, child: const SizedBox.expand()),
-      );
-    }
-
-    // 四角在前：Stack 里靠前的盖住靠后的，角上的斜向光标赢过边上的。
-    return Stack(
-      children: [
-        zone(SystemMouseCursors.resizeUpLeftDownRight,
-            left: 0, top: 0, width: _side * 2, height: _side * 2),
-        zone(SystemMouseCursors.resizeUpRightDownLeft,
-            right: 0, top: 0, width: _side * 2, height: _side * 2),
-        zone(SystemMouseCursors.resizeUpRightDownLeft,
-            left: 0, bottom: 0, width: _side * 2, height: _side * 2),
-        zone(SystemMouseCursors.resizeUpLeftDownRight,
-            right: 0, bottom: 0, width: _side * 2, height: _side * 2),
-        zone(SystemMouseCursors.resizeLeft,
-            left: 0, top: 0, bottom: 0, width: _side),
-        zone(SystemMouseCursors.resizeRight,
-            right: 0, top: 0, bottom: 0, width: _side),
-        zone(SystemMouseCursors.resizeUp,
-            left: 0, right: 0, top: 0, height: _top),
-        zone(SystemMouseCursors.resizeDown,
-            left: 0, right: 0, bottom: 0, height: _side),
-      ],
-    );
-  }
 }
 
 /// 按设置问一遍原生：自绘标题栏开还是关。返回「此刻是否生效」——原生端支持

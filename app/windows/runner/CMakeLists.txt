@@ -39,6 +39,8 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+# window_frame.cpp subclasses the Flutter view (SetWindowSubclass).
+target_link_libraries(${BINARY_NAME} PRIVATE "comctl32.lib")
 # media_session.cpp (system media controls): WinRT activation, the
 # IStream -> IRandomAccessStream bridge, and SHCreateMemStream.
 target_link_libraries(${BINARY_NAME} PRIVATE "runtimeobject.lib" "shcore.lib" "shlwapi.lib")

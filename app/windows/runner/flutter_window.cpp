@@ -34,8 +34,12 @@ bool FlutterWindow::OnCreate() {
       window_frame_.get());
   // Child windows are placed relative to the parent's client area, so the
   // base class keeps the view at the client origin (0, 0) with or without a
-  // system frame. Nothing else to do here for the custom title bar.
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  // system frame. The view also has to step aside for the title strip and the
+  // resize edges (window_frame.h); it is destroyed with the controller, i.e.
+  // after window_frame_, which removes the subclass in its destructor.
+  const HWND view = flutter_controller_->view()->GetNativeWindow();
+  SetChildContent(view);
+  window_frame_->AttachView(view);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();

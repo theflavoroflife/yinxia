@@ -9,6 +9,9 @@
 #   * the client area covers the whole window (no system title bar);
 #   * the top strip drags, except where Dart reported clickable regions;
 #   * resize borders along the edges; the view follows a resize;
+#   * the Flutter view (a child window, and the one the mouse is really over)
+#     yields the title strip and the resize edges to the window itself and
+#     keeps the clickable parts of the strip;
 #   * maximize / restore / minimize / restore; WM_CLOSE exits;
 #   * the engine's accessibility tree came up healthy: a corrupt one makes the
 #     process crash on the next resize (design.md 15.8).
@@ -52,6 +55,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int index);
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
   public delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -71,6 +75,9 @@ public static class W {
     return found;
   }
   public static IntPtr MakeLParam(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
+  [DllImport("user32.dll")] public static extern IntPtr ChildWindowFromPointEx(IntPtr parent, POINT p, uint flags);
+  [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
+  public static string ClassNameOf(IntPtr h) { if (h == IntPtr.Zero) return "(none)"; var sb = new System.Text.StringBuilder(256); GetClassName(h, sb, 256); return sb.ToString(); }
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
@@ -101,6 +108,7 @@ function Check($name, $ok, $detail) {
   if ($ok) { Write-Output "PASS $name ($detail)" } else { Write-Output "FAIL $name ($detail)"; $script:fail++ }
 }
 function Hit([int]$x, [int]$y) { return [W]::SendMessage($h, 0x0084, [IntPtr]::Zero, [W]::MakeLParam($x, $y)).ToInt32() }
+
 function Alive { return [W]::IsWindow($h) -and (-not $p.HasExited) }
 
 $scale = [W]::GetDpiForWindow($h) / 96.0
@@ -130,6 +138,31 @@ if ($TitleBar -eq 'on') {
   $y0 = $y0 + $sys
 }
 Check "search box stays clickable" ((Hit ($x0 + (L 300)) ($y0 + (L 28))) -eq $HTCLIENT) ("hit=" + (Hit ($x0 + (L 300)) ($y0 + (L 28))))
+# The checks above ask the top-level window directly. A real mouse does not:
+# Windows first asks the child window under the cursor, which is the Flutter
+# view (it covers the client area). For dragging / resizing to work that view
+# has to step aside (HTTRANSPARENT, -1) wherever the top-level would answer
+# with a non-client hit. DeepestHit asks the view, the way a mouse click
+# would. The child is looked up inside our own window rather than with
+# WindowFromPoint, so other windows the person at the desk has on top of the
+# test window do not get in the way. (The rest of the routing, falling through
+# to the top-level window, is Windows' own behaviour; a real drag confirms it.)
+function DeepestHit([int]$x, [int]$y) {
+  $pt = New-Object W+POINT; $pt.X = $x; $pt.Y = $y
+  [void][W]::ScreenToClient($h, [ref]$pt)
+  # CWP_SKIPINVISIBLE (1) | CWP_SKIPDISABLED (2)
+  $under = [W]::ChildWindowFromPointEx($h, $pt, 3)
+  if ($under -eq [IntPtr]::Zero) { return $HTCLIENT }
+  return [W]::SendMessage($under, 0x0084, [IntPtr]::Zero, [W]::MakeLParam($x, $y)).ToInt32()
+}
+if ($TitleBar -eq 'on') {
+  Check "mouse routing: the view yields the empty part of the title strip" ((DeepestHit ($x0 + (L 700)) ($y0 + (L 28))) -eq -1) ("hit=" + (DeepestHit ($x0 + (L 700)) ($y0 + (L 28))))
+  Check "mouse routing: the view yields the left resize edge" ((DeepestHit ($x0 + 2) ($y0 + (L 300))) -eq -1) ("hit=" + (DeepestHit ($x0 + 2) ($y0 + (L 300))))
+  Check "mouse routing: the search box still reaches Flutter" ((DeepestHit ($x0 + (L 300)) ($y0 + (L 28))) -eq $HTCLIENT) ("hit=" + (DeepestHit ($x0 + (L 300)) ($y0 + (L 28))))
+
+} else {
+  Check "mouse routing: with the system frame the view keeps its whole client area" ((DeepestHit ($x0 + (L 700)) ($y0 + (L 28))) -eq $HTCLIENT) ("hit=" + (DeepestHit ($x0 + (L 700)) ($y0 + (L 28))))
+}
 
 # The crash this script guards against happens on the first resize after a
 # corrupt start-up: the window is simply gone afterwards.

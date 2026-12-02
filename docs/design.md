@@ -884,8 +884,16 @@ abstract class MusicSource {
 >   `FlutterWindow::OnCreate` 里建 `WindowFrame`（先于 Flutter 视图），
 >   `MessageHandler` 的最前面把消息交给它；`WM_SIZE` 跟踪最大化状态，变了就经
 >   `DesktopHost::NotifyWindowMaximized` 发 `windowMaximized(bool)` 给 Dart，中间那个
->   按钮据此在「最大化 / 还原」之间换图标。Flutter 视图是子窗口、按父窗口客户区
->   定位，所以不用管它的摆位。
+>   按钮据此在「最大化 / 还原」之间换图标。
+> - **Flutter 视图要让路**（2026-12-02 用户实测「顶栏拖不动」之后补的）：视图是一个
+>   盖满客户区的子窗口，鼠标点下去时 Windows 先问的是它。它默认答「这是我的客户区」，
+>   点击就直接进了 Flutter，最外层窗口的 `WM_NCHITTEST` 根本没被问到——所以光有上面
+>   两条消息时，拖动、四边缩放、双击最大化、右键系统菜单全都失灵。`WindowFrame::AttachView`
+>   用 `SetWindowSubclass` 挂到视图上：在视图的 `WM_NCHITTEST` 里，凡是最外层窗口会答
+>   「非客户区」的位置（顶栏空白处、四条边、四个角）一律改答 `HTTRANSPARENT`，Windows
+>   就转去问最外层窗口（和无通知样式的静态控件把点击让给父窗口是同一个机制）；
+>   搜索框、按钮这些登记过的位置照常答 `HTCLIENT`，点击照常进 Flutter。视图按父窗口
+>   客户区定位，摆位不用管。
 > - **原生默认是关的**：窗口带着系统标题栏出生，Dart 启动时按设置调
 >   `setWindowFrame(true)` 才切过去（内部 `SetWindowPos(SWP_FRAMECHANGED)` 让 Windows
 >   重发一次 `WM_NCCALCSIZE`）。这样 Dart 起不来的时候窗口仍有正常的标题栏。
@@ -893,8 +901,7 @@ abstract class MusicSource {
 >   生效；初值直接取设置，所以开着的时候三个窗口按钮从第一帧就在，启动后顶栏
 >   不会跳）、`windowMaximizedProvider`、`CaptionRegions` / `ExcludeFromCaption`
 >   （帧后量自己的位置报给原生，合计没变不重发）、`WindowButtons`（每个 46 宽，
->   自画的细线图标；「关闭」悬停是 Windows 标题栏的红 `#E81123`）、`ResizeCurtain`
->   （窗口四边换成缩放光标，最大化时不铺；缩放本身是原生做的）、
+>   自画的细线图标；「关闭」悬停是 Windows 标题栏的红 `#E81123`）、
 >   `syncWindowFrame`（壳启动和设置页的开关共用）。`shell/top_bar.dart` 把搜索框、
 >   右侧图标组、窗口按钮各包一层 `ExcludeFromCaption`；`app_shell.dart` 负责建
 >   `CaptionRegions`、订阅 `windowMaximized`。
@@ -908,7 +915,8 @@ abstract class MusicSource {
 >   「还原」、区域登记的去重 / 撤回、通道格式、配置键）。
 > - **真窗口验收**：`app/tool/window_frame_check.ps1`——起一个用独立配置目录的自己
 >   的实例，只用窗口消息和 `SetWindowPos` / `ShowWindow` 跟这个窗口打交道，不模拟
->   鼠标键盘；查去边框、拖动区 / 可点区、缩放边、改尺寸 / 最大化 / 最小化 / 关闭、
+>   鼠标键盘；查去边框、拖动区 / 可点区、缩放边、鼠标路由（Flutter 视图在顶栏空白处和
+>   缩放边上答 HTTRANSPARENT、在搜索框上答 HTCLIENT）、改尺寸 / 最大化 / 最小化 / 关闭、
 >   以及引擎的无障碍树有没有建坏（§15.8）。`-TitleBar on|off` 两种都跑，2026-12-02
 >   都是 `failures=0`。它会在桌面上弹一个十几秒的窗口，跑之前确认没有别的
 >   `yinxia.exe`（有的话新实例会让它出来然后自己退出，脚本报 no-window）。

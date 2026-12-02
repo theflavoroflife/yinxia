@@ -25,10 +25,17 @@
 //                  Dart reported as interactive (search box, buttons) stay
 //                  HTCLIENT so the Flutter view gets those clicks.
 //
-// The Flutter view is a child window covering the client area. Nothing has to
-// be done for it here: child windows are positioned relative to the parent's
-// client area, so the usual "child at (0, 0), client size" placement is right
-// with and without a system frame.
+// The Flutter view is a child window covering the whole client area, so it is
+// the window the mouse is over and the one Windows asks first (WM_NCHITTEST).
+// Its default answer, HTCLIENT, would send every click straight to Flutter and
+// the two messages above would never be consulted: the title strip could not
+// be dragged and the edges could not be resized. AttachView subclasses the
+// view and makes it answer HTTRANSPARENT wherever this frame would answer
+// with a non-client hit; Windows then falls through to the top-level window,
+// which gets the real WM_NCHITTEST and with it the standard move loop,
+// double-click maximize, system menu and snapping. (Its placement needs no
+// help: child windows are positioned relative to the parent's client area, so
+// the usual "child at (0, 0), client size" is right with and without a frame.)
 //
 // The frame starts out disabled: the window is born with the system title bar
 // and Dart turns the custom one on (setWindowFrame) when the user's setting
@@ -43,6 +50,10 @@
 class WindowFrame {
  public:
   explicit WindowFrame(HWND window);
+  ~WindowFrame();
+
+  WindowFrame(const WindowFrame&) = delete;
+  WindowFrame& operator=(const WindowFrame&) = delete;
 
   bool enabled() const { return enabled_; }
   bool maximized() const { return maximized_; }
@@ -60,6 +71,11 @@ class WindowFrame {
   // a monitor with another DPI needs no round trip.
   void SetCaption(double height, std::vector<RECT> exclusions);
 
+  // Subclasses the Flutter view (see the top of this file). Must be called
+  // after the view exists and while this object is alive; the destructor
+  // removes the subclass.
+  void AttachView(HWND view);
+
   void Minimize();
   void ToggleMaximized();
   void Close();
@@ -72,10 +88,15 @@ class WindowFrame {
                                        LPARAM lparam);
 
  private:
+  static LRESULT CALLBACK ViewProc(HWND window, UINT message, WPARAM wparam,
+                                   LPARAM lparam, UINT_PTR subclass_id,
+                                   DWORD_PTR ref_data);
+
   double Scale() const;
   LRESULT HitTest(POINT screen) const;
 
   HWND window_ = nullptr;
+  HWND view_ = nullptr;
   bool enabled_ = false;
   bool maximized_ = false;
   double caption_height_ = 56;

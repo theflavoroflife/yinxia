@@ -1,8 +1,12 @@
 #include "window_frame.h"
 
+#include <commctrl.h>
 #include <windowsx.h>
 
 namespace {
+
+// Subclass id of the Flutter view (AttachView).
+constexpr UINT_PTR kViewSubclassId = 1;
 
 // Thickness of the resize zones, in logical pixels. Left / right / bottom
 // sit in the invisible frame a WS_THICKFRAME window has outside its visible
@@ -24,6 +28,39 @@ RECT Scaled(const RECT& logical, double scale) {
 
 WindowFrame::WindowFrame(HWND window) : window_(window) {
   maximized_ = ::IsZoomed(window) != FALSE;
+}
+
+WindowFrame::~WindowFrame() {
+  if (view_ != nullptr) {
+    ::RemoveWindowSubclass(view_, &WindowFrame::ViewProc, kViewSubclassId);
+  }
+}
+
+void WindowFrame::AttachView(HWND view) {
+  if (view == nullptr || view_ != nullptr) {
+    return;
+  }
+  if (::SetWindowSubclass(view, &WindowFrame::ViewProc, kViewSubclassId,
+                          reinterpret_cast<DWORD_PTR>(this))) {
+    view_ = view;
+  }
+}
+
+LRESULT CALLBACK WindowFrame::ViewProc(HWND window, UINT message,
+                                       WPARAM wparam, LPARAM lparam,
+                                       UINT_PTR subclass_id,
+                                       DWORD_PTR ref_data) {
+  auto* frame = reinterpret_cast<WindowFrame*>(ref_data);
+  if (message == WM_NCHITTEST && frame->enabled_) {
+    const LRESULT hit = frame->HitTest(
+        POINT{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+    // Anything that is not plain client area (title strip, resize edges) is
+    // left to the top-level window, which answers with that same hit.
+    if (hit != HTCLIENT) {
+      return HTTRANSPARENT;
+    }
+  }
+  return ::DefSubclassProc(window, message, wparam, lparam);
 }
 
 void WindowFrame::Refresh() {

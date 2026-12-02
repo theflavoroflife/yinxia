@@ -294,34 +294,25 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 桌面悬浮歌词（§7.8）同理：控制器不挂在 widget 树上，壳读一次让它活到退出。
     ref.watch(floatingLyricsControllerProvider);
     if (wide) {
-      // 自绘标题栏（§7.1 落地注）生效时窗口四边换成缩放光标；最大化的窗口
-      // 不能缩放，不铺。
-      final frame = ref.watch(windowFrameProvider);
-      final curtain = frame && !ref.watch(windowMaximizedProvider);
       return _withShortcuts(Scaffold(
-        body: Stack(
+        body: Row(
           children: [
-            Row(
-              children: [
-                YxSidebar(section: _section, onSelect: _select),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  child: Column(
-                    children: [
-                      YxTopBar(
-                        searchController: _search,
-                        onSearchChanged: _onSearchChanged,
-                        onSettings: () => _select(YxSection.settings),
-                        captionRegions: _caption,
-                      ),
-                      Expanded(child: _desktopPage()),
-                      const PlayerBar(),
-                    ],
+            YxSidebar(section: _section, onSelect: _select),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Column(
+                children: [
+                  YxTopBar(
+                    searchController: _search,
+                    onSearchChanged: _onSearchChanged,
+                    onSettings: () => _select(YxSection.settings),
+                    captionRegions: _caption,
                   ),
-                ),
-              ],
+                  Expanded(child: _desktopPage()),
+                  const PlayerBar(),
+                ],
+              ),
             ),
-            if (curtain) const Positioned.fill(child: ResizeCurtain()),
           ],
         ),
       ));
