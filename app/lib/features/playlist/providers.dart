@@ -16,30 +16,25 @@ final playlistRepositoryProvider = Provider<PlaylistRepository>(
 
 /// 收藏的曲目 id 集合。歌曲列表的红心列靠它判断点亮状态。
 /// limit 500：收藏列表本身没有分页 UI，超了也只是列表截断，先够用。
-final favoriteIdsProvider = FutureProvider.autoDispose<Set<String>>((ref) async {
-  final page = await ref.watch(playlistRepositoryProvider).favorites(limit: 500);
+final favoriteIdsProvider =
+    FutureProvider.autoDispose<Set<String>>((ref) async {
+  final page =
+      await ref.watch(playlistRepositoryProvider).favorites(limit: 500);
   return {for (final f in page.items) f.trackId};
 });
 
-/// 我喜欢的页面的曲目（核心按收藏时间倒序返回）。Favorite 只有 trackId，
-/// 曲目详情得逐首 tracks.get——CoreClient 本来就是串行队列（§15.2），
-/// 这里逐个 await 只是把请求排进同一条队，不会打爆核心。
+/// 批量查「我喜欢的」曲目，按收藏时间倒序，只展示可解析的本地曲目。
 final favoriteTracksProvider =
     FutureProvider.autoDispose<List<Track>>((ref) async {
-  final favorites = await ref.watch(playlistRepositoryProvider).favorites(limit: 500);
   final library = ref.watch(libraryRepositoryProvider);
-  final tracks = <Track>[];
-  for (final f in favorites.items) {
-    // 收藏的在线曲目（trackRef）在 M5 之前取不到本地 Track，跳过而不是
-    // 让整页红——那是 M5「下载后入库」的链路。
-    if (f.trackId.isEmpty) continue;
-    try {
-      tracks.add(await library.getTrack(f.trackId));
-    } on Object {
-      // 曲目被删了但收藏还在（removeRoot 的保留曲目分支）。跳过。
-    }
-  }
-  return tracks;
+  final favorites =
+      await ref.watch(playlistRepositoryProvider).favorites(limit: 500);
+  final ids = favorites.items.map((favorite) => favorite.trackId);
+  final tracks = await library.getTracksById(ids);
+  return [
+    for (final id in ids)
+      if (tracks[id] case final track?) track
+  ];
 });
 
 /// 歌单列表。
@@ -51,4 +46,20 @@ final playlistsProvider = FutureProvider.autoDispose<List<Playlist>>((ref) {
 final playlistItemsProvider =
     FutureProvider.autoDispose.family<List<PlaylistItem>, String>((ref, id) {
   return ref.watch(playlistRepositoryProvider).items(id);
+});
+
+typedef PlaylistTrackRow = ({PlaylistItem item, Track? track});
+
+/// 把歌单条目与批量查询结果绑在同一份快照上，保留在线或缺失条目的位置。
+final playlistTrackRowsProvider =
+    FutureProvider.autoDispose.family<List<PlaylistTrackRow>, String>((
+  ref,
+  id,
+) async {
+  final library = ref.watch(libraryRepositoryProvider);
+  final items = await ref.watch(playlistItemsProvider(id).future);
+  final tracks = await library.getTracksById(
+    items.map((item) => item.trackId).nonNulls,
+  );
+  return [for (final item in items) (item: item, track: tracks[item.trackId])];
 });

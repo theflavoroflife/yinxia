@@ -99,6 +99,9 @@ std::vector<std::string> softDeleteMissing(Database& db,
 // 隐藏起来，交给调用方按业务场景自己判断）。查不到返回 std::nullopt。
 std::optional<TrackRecord> getById(Database& db, std::string_view id);
 
+// 按一批 id 查询。每首曲目最多返回一次，顺序由调用方决定，含已软删的行。
+std::vector<TrackRecord> getByIds(Database& db, const std::vector<std::string>& ids);
+
 // FR-1.9 手动编辑标签要改的那几列。三态和 meta::TagEdit 一致：nullopt = 不动，
 // 有值 = 改成它；字符串空串 / 数字 0 = 清掉（库里落 NULL / 空串）。
 // 不直接用 meta::TagEdit 是为了不让 db/ 依赖 meta/。

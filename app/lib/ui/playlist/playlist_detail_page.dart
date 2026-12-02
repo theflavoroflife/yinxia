@@ -17,8 +17,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../config/providers.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
-import '../../../features/library/data/library_repository.dart';
-import '../../../features/library/providers.dart';
 import '../../../features/playlist/providers.dart';
 import '../../../features/sync/l2_sync.dart';
 import '../../../features/sync/providers.dart';
@@ -27,30 +25,6 @@ import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
-/// 歌单条目对应的曲目详情（trackRef 的在线条目为 null）。
-/// watch 歌单条目 provider，条目一变（拖拽/移除后 invalidate）曲目跟着重解析。
-final playlistTracksProvider =
-    FutureProvider.autoDispose.family<List<Track?>, String>((ref, id) async {
-  final items = await ref.watch(playlistItemsProvider(id).future);
-  final library = ref.watch(libraryRepositoryProvider);
-  return [
-    for (final item in items)
-      if (item.trackId == null || item.trackId!.isEmpty)
-        null // trackRef 的在线条目（M5 的播放目标）。
-      else
-        await _getTrackOrNull(library, item.trackId!),
-  ];
-});
-
-/// 曲目可能已被移出库（favorite/playlist 不级联）：解析失败按缺席处理。
-Future<Track?> _getTrackOrNull(LibraryRepository library, String id) async {
-  try {
-    return await library.getTrack(id);
-  } on Object {
-    return null;
-  }
-}
-
 class PlaylistDetailPage extends ConsumerWidget {
   const PlaylistDetailPage({super.key, required this.playlist});
 
@@ -58,7 +32,7 @@ class PlaylistDetailPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final items = ref.watch(playlistItemsProvider(playlist.id));
+    final trackRows = ref.watch(playlistTrackRowsProvider(playlist.id));
     // 「随身携带」（L2 文件同步，requirements §8.4）：只有配对了同步服务器才有
     // 意义——歌就是从那儿拉的。
     final l2 = ref.watch(l2SyncProvider);
@@ -70,88 +44,81 @@ class PlaylistDetailPage extends ConsumerWidget {
         ],
       ),
       body: AsyncSectionView(
-        async: items,
-        onRetry: () => ref.invalidate(playlistItemsProvider(playlist.id)),
+        async: trackRows,
+        onRetry: () {
+          ref.invalidate(playlistItemsProvider(playlist.id));
+          ref.invalidate(playlistTrackRowsProvider(playlist.id));
+        },
         data: (context) {
-          if (items.requireValue.isEmpty) return const _EmptyPlaylistView();
-          return Consumer(
-            builder: (context, ref, _) {
-              final tracks = ref.watch(playlistTracksProvider(playlist.id));
-              return AsyncSectionView(
-                async: tracks,
-                onRetry: () =>
-                    ref.invalidate(playlistTracksProvider(playlist.id)),
-                data: (context) {
-                  final resolved = tracks.requireValue;
-                  final playable = [
-                    for (final t in resolved)
-                      if (t != null) t,
-                  ];
-                  var totalMs = 0;
-                  for (final t in playable) {
-                    totalMs += t.durationMs;
-                  }
-                  return Column(
-                    children: [
-                      TrackListHeader(
-                        title: playlist.name,
-                        icon: Icons.queue_music,
-                        meta:
-                            '${items.requireValue.length} 首 · 共 ${formatDuration(totalMs)}',
-                        actions: [
-                          PlayAllButton(
-                            // 歌单里的库内曲目按顺序入队，从头开始（§6.3）。
-                            onPressed: playable.isEmpty
-                                ? null
-                                : () =>
-                                    unawaited(playTrackList(ref, playable, 0)),
-                          ),
-                        ],
-                      ),
-                      const TrackTableHeader(
-                          actionsWidth: trackActionWidth * 2),
-                      Expanded(
-                        child: _PlaylistReorderList(
-                          items: items.requireValue,
-                          tracks: resolved,
-                          playlistId: playlist.id,
-                          onReorder: (oldIndex, newIndex) =>
-                              _onReorder(ref, oldIndex, newIndex),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              );
-            },
+          final rows = trackRows.requireValue;
+          if (rows.isEmpty) return const _EmptyPlaylistView();
+          final playable = <Track>[];
+          final playableIndices = <String, int>{};
+          var totalMs = 0;
+          for (final row in rows) {
+            final track = row.track;
+            if (track == null) continue;
+            playableIndices[row.item.id] = playable.length;
+            playable.add(track);
+            totalMs += track.durationMs;
+          }
+          return Column(
+            children: [
+              TrackListHeader(
+                title: playlist.name,
+                icon: Icons.queue_music,
+                meta: '${rows.length} 首 · 共 ${formatDuration(totalMs)}',
+                actions: [
+                  PlayAllButton(
+                    onPressed: playable.isEmpty
+                        ? null
+                        : () => unawaited(playTrackList(ref, playable, 0)),
+                  ),
+                ],
+              ),
+              const TrackTableHeader(actionsWidth: trackActionWidth * 2),
+              Expanded(
+                child: _PlaylistReorderList(
+                  rows: rows,
+                  playlistId: playlist.id,
+                  onPlay: (itemId) => unawaited(
+                    playTrackList(ref, playable, playableIndices[itemId]!),
+                  ),
+                  onReorder: (oldIndex, newIndex) =>
+                      _onReorder(context, ref, rows, oldIndex, newIndex),
+                ),
+              ),
+            ],
           );
         },
       ),
     );
   }
 
-  Future<void> _onReorder(WidgetRef ref, int oldIndex, int newIndex) async {
-    final items = ref.read(playlistItemsProvider(playlist.id)).requireValue;
-    if (oldIndex < 0 || oldIndex >= items.length) return;
+  Future<void> _onReorder(
+    BuildContext context,
+    WidgetRef ref,
+    List<PlaylistTrackRow> rows,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    if (oldIndex < 0 || oldIndex >= rows.length) return;
     // onReorderItem 的 newIndex 已按「先移除 oldIndex 再插入」调好（框架
     // 内部做了 -1），且原地放下不会回调，这里不用再自己调。
     final insertAt = newIndex;
-    if (insertAt < 0 || insertAt >= items.length) return;
+    if (insertAt < 0 || insertAt >= rows.length || insertAt == oldIndex) return;
 
     // 邻居语义（对拖之前的 items 说）：
     // - 拖到末尾 → after 最后一条；拖到开头 → before 第一条；
     // - 向下拖 → 落在 items[insertAt] 之后；向上拖 → 之前。
     String? before, after;
-    if (insertAt == items.length - 1) {
-      after = items.last.id;
-    } else if (insertAt == 0) {
-      before = items.first.id;
-    } else if (oldIndex < insertAt) {
-      after = items[insertAt].id;
+    final neighborId = rows[insertAt].item.id;
+    if (oldIndex < insertAt) {
+      after = neighborId;
     } else {
-      before = items[insertAt].id;
+      before = neighborId;
     }
-    final moved = items[oldIndex];
+    final moved = rows[oldIndex].item;
 
     try {
       await ref.read(playlistRepositoryProvider).moveItem(
@@ -161,13 +128,13 @@ class PlaylistDetailPage extends ConsumerWidget {
             afterItemId: after,
           );
     } on Object catch (e) {
-      if (ref.context.mounted) {
-        ScaffoldMessenger.of(ref.context)
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('挪不动：$e')));
       }
       return; // 失败保持原序，不 invalidate（核心没改）。
     }
-    ref.invalidate(playlistItemsProvider(playlist.id));
+    if (context.mounted) ref.invalidate(playlistItemsProvider(playlist.id));
   }
 }
 
@@ -175,38 +142,27 @@ class PlaylistDetailPage extends ConsumerWidget {
 /// 占位标题（试听/下载是 M5 的 UI）。
 class _PlaylistReorderList extends ConsumerWidget {
   const _PlaylistReorderList({
-    required this.items,
-    required this.tracks,
+    required this.rows,
     required this.playlistId,
+    required this.onPlay,
     required this.onReorder,
   });
 
-  final List<PlaylistItem> items;
-  final List<Track?> tracks;
+  final List<PlaylistTrackRow> rows;
   final String playlistId;
+  final void Function(String) onPlay;
   final void Function(int, int) onReorder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return ReorderableListView.builder(
-      itemCount: items.length,
+      itemCount: rows.length,
       onReorderItem: onReorder,
       itemExtent: trackRowExtent,
       padding: const EdgeInsets.only(bottom: 24),
       proxyDecorator: _dragProxy,
       itemBuilder: (context, i) {
-        final item = items[i];
-        final track = i < tracks.length ? tracks[i] : null;
-        // 能播的曲目平铺 + 点到的行在其中的位置（在线占位条目没有
-        // 对应曲目，没得播）。
-        final playable = <Track>[];
-        var playableIndex = -1;
-        for (var j = 0; j < tracks.length; j++) {
-          final t = tracks[j];
-          if (t == null) continue;
-          if (j == i) playableIndex = playable.length;
-          playable.add(t);
-        }
+        final (:item, :track) = rows[i];
         if (track == null) {
           return _OnlineRow(key: ValueKey(item.id), index: i);
         }
@@ -228,7 +184,7 @@ class _PlaylistReorderList extends ConsumerWidget {
             ),
           ],
           // 库内曲目按视图顺序入队，从该行开始（§6.3）。
-          onTap: () => unawaited(playTrackList(ref, playable, playableIndex)),
+          onTap: () => onPlay(item.id),
         );
       },
     );
@@ -244,10 +200,12 @@ class _PlaylistReorderList extends ConsumerWidget {
           .read(playlistRepositoryProvider)
           .removeItems(playlistId, [item.id]);
     } on Object catch (e) {
-      scaffold.showSnackBar(SnackBar(content: Text('移除失败：$e')));
+      if (context.mounted) {
+        scaffold.showSnackBar(SnackBar(content: Text('移除失败：$e')));
+      }
       return;
     }
-    ref.invalidate(playlistItemsProvider(playlistId));
+    if (context.mounted) ref.invalidate(playlistItemsProvider(playlistId));
   }
 
   // 拖起来的幽灵行：浮起 + 阴影，和静置行区分开。

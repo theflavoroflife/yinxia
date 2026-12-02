@@ -3,15 +3,21 @@
 // 核心自己的 core/tests/test_ffi_*.cpp 验的是同一批方法的 C 侧行为。
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/core/models/playlist.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
+import 'package:yinxia/features/library/providers.dart'
+    show libraryRepositoryProvider;
 import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/features/playlist/data/playlist_repository.dart';
+import 'package:yinxia/features/playlist/providers.dart';
 
 import '../core_test_util.dart';
 
 void main() {
-  group('repositories', skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
+  group('repositories',
+      skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
     /// 造一个有两首歌 + 一张同目录封面的 root，扫完返回 repo。
     Future<(LibraryRepository, CoreFixture, String)> scannedLibrary() async {
       final f = await CoreFixture.open();
@@ -73,13 +79,15 @@ void main() {
         sort: const TrackSort(field: TrackSortField.title, descending: true),
         limit: 1,
       );
-      expect(descending.items.single.title, isNot(firstPage.items.single.title));
+      expect(
+          descending.items.single.title, isNot(firstPage.items.single.title));
     });
 
     test('a filter narrows the result and the total with it', () async {
       final (repo, _, rootId) = await scannedLibrary();
 
-      final byRoot = await repo.queryTracks(filter: TrackFilter(rootId: rootId));
+      final byRoot =
+          await repo.queryTracks(filter: TrackFilter(rootId: rootId));
       expect(byRoot.total, 2);
 
       final nothing = await repo.queryTracks(
@@ -95,6 +103,51 @@ void main() {
       final fetched = await repo.getTrack(listed.id);
       expect(fetched.id, listed.id);
       expect(fetched.path, listed.path);
+    });
+
+    test('getTracksById skips missing ids and splits requests over 500',
+        () async {
+      final (repo, _, _) = await scannedLibrary();
+      final tracks = (await repo.queryTracks()).items;
+      final batch = await repo.getTracksById([
+        tracks.first.id,
+        for (var i = 0; i < 500; i++) 'missing-$i',
+        tracks.last.id,
+        tracks.first.id,
+        '',
+      ]);
+      expect(batch.keys, unorderedEquals(tracks.map((track) => track.id)));
+      expect(batch[tracks.last.id]?.path, tracks.last.path);
+      expect(await repo.getTracksById([]), isEmpty);
+    });
+
+    test('playlist rows retain the position of missing and repeated tracks',
+        () async {
+      final (repo, _, _) = await scannedLibrary();
+      final tracks = (await repo.queryTracks()).items;
+      PlaylistItem item(String id, {String? trackId, String? trackRef}) =>
+          PlaylistItem.fromJson({
+            'id': id,
+            'playlistId': 'p',
+            'trackId': trackId,
+            'trackRef': trackRef,
+          });
+      final items = [
+        item('1', trackId: tracks.last.id),
+        item('2', trackRef: 'source:remote'),
+        item('3', trackId: 'missing'),
+        item('4', trackId: tracks.first.id),
+        item('5', trackId: tracks.last.id),
+      ];
+      final container = ProviderContainer(overrides: [
+        libraryRepositoryProvider.overrideWithValue(repo),
+        playlistItemsProvider('p').overrideWith((ref) async => items),
+      ]);
+      addTearDown(container.dispose);
+      final rows = await container.read(playlistTrackRowsProvider('p').future);
+      expect(rows.map((row) => row.item.id), items.map((item) => item.id));
+      expect(rows.map((row) => row.track?.id),
+          [tracks.last.id, null, null, tracks.first.id, tracks.last.id]);
     });
 
     test('albums, artists and stats aggregate the same scan', () async {
@@ -162,8 +215,8 @@ void main() {
       final all = await repo.queryTracks();
       expect(all.total, 2);
 
-      final untagged =
-          await repo.queryTracks(filter: const TrackFilter(album: '', albumArtist: ''));
+      final untagged = await repo.queryTracks(
+          filter: const TrackFilter(album: '', albumArtist: ''));
       expect(untagged.total, 2);
       expect(untagged.items.length, 2);
 
@@ -174,10 +227,11 @@ void main() {
       expect(none.items, isEmpty);
 
       // artist 键同构；和 search 可以叠加。
-      final byArtist = await repo.queryTracks(filter: const TrackFilter(artist: ''));
+      final byArtist =
+          await repo.queryTracks(filter: const TrackFilter(artist: ''));
       expect(byArtist.total, 2);
-      final narrowed =
-          await repo.queryTracks(filter: const TrackFilter(artist: '', search: '01'));
+      final narrowed = await repo.queryTracks(
+          filter: const TrackFilter(artist: '', search: '01'));
       expect(narrowed.total, 1);
       expect(narrowed.items.single.title, '01');
     });
@@ -198,7 +252,8 @@ void main() {
       expect(await repo.coverPath(track.id), isNull);
     });
 
-    test('scan progress and done events reach the repository streams', () async {
+    test('scan progress and done events reach the repository streams',
+        () async {
       final f = await CoreFixture.open();
       final sep = Platform.pathSeparator;
       final music = f.sub('music');
@@ -229,7 +284,8 @@ void main() {
       final id = await playlists.create('晚上听的');
       expect((await playlists.list()).single.name, '晚上听的');
 
-      final itemIds = await playlists.addItems(id, [for (final t in tracks) t.id]);
+      final itemIds =
+          await playlists.addItems(id, [for (final t in tracks) t.id]);
       expect(itemIds, hasLength(2));
 
       var items = await playlists.items(id);

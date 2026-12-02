@@ -374,6 +374,20 @@ std::optional<TrackRecord> getById(Database& db, std::string_view id) {
   return rowToRecord(stmt);
 }
 
+std::vector<TrackRecord> getByIds(Database& db, const std::vector<std::string>& ids) {
+  if (ids.empty()) return {};
+  std::string sql = std::string("SELECT ") + kTrackColumns + " FROM tracks WHERE id IN (?";
+  for (size_t i = 1; i < ids.size(); ++i) sql += ",?";
+  sql += ")";
+  auto stmt = db.prepare(sql);
+  int index = 1;
+  for (const auto& id : ids) stmt.bindText(index++, id);
+
+  std::vector<TrackRecord> tracks;
+  while (stmt.step()) tracks.push_back(rowToRecord(stmt));
+  return tracks;
+}
+
 TrackPage queryPage(Database& db,
                      const TrackFilter& filter,
                      const TrackSort& sort,

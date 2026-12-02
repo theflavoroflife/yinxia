@@ -25,24 +25,20 @@ class RecentPlay {
 /// 五遍只占一行，位置取最近那次。已被移出库的条目跳过（不级联，同收藏）。
 final recentPlaysProvider =
     FutureProvider.autoDispose<List<RecentPlay>>((ref) async {
+  final library = ref.watch(libraryRepositoryProvider);
   final entries =
       await ref.watch(playbackRepositoryProvider).history(limit: 500);
-  final library = ref.watch(libraryRepositoryProvider);
-  final plays = <RecentPlay>[];
-  final seen = <String>{};
-  for (final e in entries) {
-    // entries 已按 played_at DESC；同曲第一遍出现就是最近那次。
-    if (e.trackId == null || e.trackId!.isEmpty || !seen.add(e.trackId!)) {
-      continue;
-    }
-    try {
-      plays.add(RecentPlay(
-        track: await library.getTrack(e.trackId!),
-        playedAt: e.playedAt,
-      ));
-    } on Object {
-      // 曲目删了、历史还在：跳过（history.clear 会一并清掉）。
+  final playedAtById = <String, int>{};
+  for (final entry in entries) {
+    final id = entry.trackId;
+    if (id != null && id.isNotEmpty) {
+      playedAtById.putIfAbsent(id, () => entry.playedAt);
     }
   }
-  return plays;
+  final tracks = await library.getTracksById(playedAtById.keys);
+  return [
+    for (final entry in playedAtById.entries)
+      if (tracks[entry.key] case final track?)
+        RecentPlay(track: track, playedAt: entry.value),
+  ];
 });

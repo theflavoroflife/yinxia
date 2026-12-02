@@ -104,6 +104,20 @@ Json handleTracksGet(CoreContext& ctx, const Json& args) {
   return Json{{"track", trackToJson(*track)}};
 }
 
+Json handleTracksGetMany(CoreContext& ctx, const Json& args) {
+  constexpr size_t kMaxIds = 500;
+  auto it = args.find("ids");
+  if (it != args.end() && it->is_array() && it->size() > kMaxIds) {
+    throw std::runtime_error("invalid_arg: ids may contain at most 500 entries");
+  }
+  auto ids = requireStringArray(args, "ids");
+  auto items = Json::array();
+  for (const auto& track : db::getByIds(ctx.db(), ids)) {
+    items.push_back(trackToJson(track));
+  }
+  return Json{{"items", std::move(items)}};
+}
+
 Json handleTracksQuery(CoreContext& ctx, const Json& args) {
   db::TrackFilter filter;
   if (args.is_object()) {

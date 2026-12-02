@@ -79,6 +79,44 @@ TEST_CASE("library.tracks.get rejects a missing id argument", "[ffi][library]") 
   CHECK(errorCode(ctx.ptr, "library.tracks.get", "{}") == "invalid_arg");
 }
 
+TEST_CASE("library.tracks.getMany returns each existing track once including tombstones",
+          "[ffi][library]") {
+  TempDir dir;
+  auto ids = seed(dir);
+  {
+    auto db = yinxia::db::Database::open(dir.dbPath());
+    auto txn = db.begin();
+    REQUIRE(yinxia::db::softDeleteMissing(db, "r2", {}, 4000, "dev-a") ==
+            std::vector<std::string>{ids[2]});
+    txn.commit();
+  }
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  auto items = data(ctx.ptr, "library.tracks.getMany",
+                    json{{"ids", {ids[2], "missing", ids[0], ids[2]}}}.dump())["items"];
+  REQUIRE(items.size() == 2);
+  for (const auto& item : items) {
+    auto single = data(ctx.ptr, "library.tracks.get",
+                       json{{"id", item.at("id")}}.dump());
+    CHECK(item == single["track"]);
+  }
+}
+
+TEST_CASE("library.tracks.getMany validates batch size and id types", "[ffi][library]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  CHECK(errorCode(ctx.ptr, "library.tracks.getMany", R"({"ids":[]})") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "library.tracks.getMany", R"({"ids":[""]})") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "library.tracks.getMany", R"({"ids":[42]})") == "invalid_arg");
+  const std::vector<std::string> ids(500, "missing");
+  CHECK(data(ctx.ptr, "library.tracks.getMany", json{{"ids", ids}}.dump())["items"].empty());
+  const std::vector<std::string> oversized(501, "missing");
+  CHECK(errorCode(ctx.ptr, "library.tracks.getMany",
+                  json{{"ids", oversized}}.dump()) == "invalid_arg");
+}
+
 TEST_CASE("library.tracks.query returns total and items with defaults", "[ffi][library]") {
   TempDir dir;
   seed(dir);

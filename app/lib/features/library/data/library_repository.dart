@@ -121,6 +121,26 @@ class LibraryRepository {
     return Track.fromJson(data['track'] as Map<String, dynamic>);
   }
 
+  /// 按 id 批量加载曲目，缺失的 id 不进结果。
+  /// 每批最多 500 个 id，与 §4.2 的跨 FFI 约定一致。
+  Future<Map<String, Track>> getTracksById(Iterable<String> ids) async {
+    const batchSize = 500;
+    final uniqueIds = ids.where((id) => id.isNotEmpty).toSet().toList();
+    final tracks = <String, Track>{};
+    for (var start = 0; start < uniqueIds.length; start += batchSize) {
+      final remaining = uniqueIds.length - start;
+      final count = remaining < batchSize ? remaining : batchSize;
+      final data = await _core.call(CoreMethods.libraryTracksGetMany, {
+        'ids': uniqueIds.sublist(start, start + count),
+      });
+      for (final item in data['items'] as List) {
+        final track = Track.fromJson(item as Map<String, dynamic>);
+        tracks[track.id] = track;
+      }
+    }
+    return tracks;
+  }
+
   /// FR-1.9 手动编辑标签。[fields] 只放要改的键：`title / artist / album /
   /// albumArtist / genre`（String，空串 = 清掉）、`trackNo / discNo / year`
   /// （int，null = 清掉）；没放的键不动。`title / trackNo / discNo` 只能配单个
