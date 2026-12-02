@@ -3,6 +3,8 @@
 // [select] / [press] / [seekTo]。
 import 'dart:async';
 
+import 'dart:ui' show Rect;
+
 import 'package:yinxia/platform/desktop_host.dart';
 
 class FakeDesktopHost extends DesktopHost {
@@ -14,6 +16,10 @@ class FakeDesktopHost extends DesktopHost {
   /// showTray 的返回值（Explorer 没起来时原生给 false）。
   bool trayResult = true;
 
+  /// setWindowFrame 的返回值：原生端支不支持自绘标题栏（§7.1 落地注）。
+  /// 缺省 false——和没有原生端的用例一个表现（不画窗口按钮）。
+  bool frameResult = false;
+
   final _menu = StreamController<int>.broadcast();
 
   @override
@@ -21,6 +27,23 @@ class FakeDesktopHost extends DesktopHost {
 
   /// 模拟用户在托盘菜单点了 [id]。
   void select(int id) => _menu.add(id);
+
+  final _maximized = StreamController<bool>.broadcast();
+
+  @override
+  Stream<bool> get windowMaximized => _maximized.stream;
+
+  /// 模拟窗口最大化 / 从最大化还原。
+  void setMaximized(bool value) => _maximized.add(value);
+
+  /// 最近一次 setCaptionRegions 报上去的区域 [l, t, r, b]（逻辑像素）。
+  List<List<double>> get captionRegions {
+    final args = lastArgs('setCaptionRegions');
+    return [
+      for (final r in (args?['exclusions'] as List? ?? const []))
+        [for (final v in r as List) (v as num).toDouble()],
+    ];
+  }
 
   final _buttons = StreamController<MediaButton>.broadcast();
   final _seeks = StreamController<int>.broadcast();
@@ -79,6 +102,7 @@ class FakeDesktopHost extends DesktopHost {
     await _menu.close();
     await _buttons.close();
     await _seeks.close();
+    await _maximized.close();
   }
 
   Future<void> _record(String method, [Map<String, Object>? args]) async =>
@@ -98,12 +122,13 @@ class FakeDesktopHost extends DesktopHost {
       _record('setTooltip', {'tooltip': tooltip});
 
   @override
-  Future<void> setMenu(List<TrayMenuItem> items) => _record(
-      'setMenu', {'items': [for (final i in items) i.toMap()]});
+  Future<void> setMenu(List<TrayMenuItem> items) => _record('setMenu', {
+        'items': [for (final i in items) i.toMap()]
+      });
 
   @override
-  Future<void> notify(String title, String body) => _record(
-      'notify', {'title': title, 'body': body});
+  Future<void> notify(String title, String body) =>
+      _record('notify', {'title': title, 'body': body});
 
   @override
   Future<void> hideWindow() => _record('hideWindow');
@@ -116,4 +141,33 @@ class FakeDesktopHost extends DesktopHost {
     media.add(state);
     await _record('media', state.toMap());
   }
+
+  // —— 自绘标题栏（§7.1 落地注）——
+
+  @override
+  Future<bool> setWindowFrame(bool enabled) async {
+    await _record('setWindowFrame', {'enabled': enabled});
+    return frameResult;
+  }
+
+  @override
+  Future<void> setCaptionRegions({
+    required double height,
+    required List<Rect> exclusions,
+  }) =>
+      _record('setCaptionRegions', {
+        'height': height,
+        'exclusions': [
+          for (final r in exclusions) [r.left, r.top, r.right, r.bottom],
+        ],
+      });
+
+  @override
+  Future<void> minimizeWindow() => _record('minimizeWindow');
+
+  @override
+  Future<void> toggleMaximizeWindow() => _record('toggleMaximizeWindow');
+
+  @override
+  Future<void> closeWindow() => _record('closeWindow');
 }

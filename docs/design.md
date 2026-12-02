@@ -864,6 +864,62 @@ abstract class MusicSource {
 > 栏撑出去（没有主题的用例里 IconButton 也是 48）。
 > 用例跟着改的两处：`playlist_pages_test` 里「夜跑」现在两处（侧栏 + 列表页）、点
 > `.last`；最近播放的行是 `TrackRow` 不是 `ListTile`。
+>
+> **自绘标题栏（2026-12-02，Windows，缺省开）**
+>
+> 开关 `desktop.customTitleBar`（§8.2，缺省 true）：设置页「桌面」卡的「自绘标题栏」
+> 可以关，关掉回到系统标题栏。只在 Windows 上有原生端；别的平台上
+> `setWindowFrame` 回 false，界面照常。
+>
+> - **原生一半** `windows/runner/window_frame.{h,cpp}`（`WindowFrame`，纯 ASCII）。
+>   窗口样式不动，还是 `WS_OVERLAPPEDWINDOW`——阴影、贴边分屏、`Alt+Space`、任务栏
+>   缩略图都还是 Windows 自己的；只接管两条消息：
+>   · `WM_NCCALCSIZE`：返回 0，客户区铺满整个窗口。最大化时把客户区钉到显示器的
+>     工作区（最大化窗口本来比工作区大一圈边框）；贴边 / 部分出屏时把出屏的边裁掉。
+>   · `WM_NCHITTEST`：四条边和四个角返回缩放码（左右下 6px、上 4px，逻辑像素；
+>     最大化时不给）；顶栏那一条（Dart 报上来的高度）返回 `HTCAPTION`——拖动、
+>     双击最大化、右键系统菜单都由 Windows 做，不用自己写；Dart 登记过「留给自己点」
+>     的地方（搜索框、主题 / 设置、窗口按钮）返回 `HTCLIENT`，点击照常进 Flutter。
+>   `CS_DBLCLKS` 是为双击最大化加进窗口类风格的（`win32_window.cpp`）。
+>   `FlutterWindow::OnCreate` 里建 `WindowFrame`（先于 Flutter 视图），
+>   `MessageHandler` 的最前面把消息交给它；`WM_SIZE` 跟踪最大化状态，变了就经
+>   `DesktopHost::NotifyWindowMaximized` 发 `windowMaximized(bool)` 给 Dart，中间那个
+>   按钮据此在「最大化 / 还原」之间换图标。Flutter 视图是子窗口、按父窗口客户区
+>   定位，所以不用管它的摆位。
+> - **原生默认是关的**：窗口带着系统标题栏出生，Dart 启动时按设置调
+>   `setWindowFrame(true)` 才切过去（内部 `SetWindowPos(SWP_FRAMECHANGED)` 让 Windows
+>   重发一次 `WM_NCCALCSIZE`）。这样 Dart 起不来的时候窗口仍有正常的标题栏。
+> - **Dart 一半** `lib/ui/shell/window_frame.dart`：`windowFrameProvider`（此刻是否
+>   生效；初值直接取设置，所以开着的时候三个窗口按钮从第一帧就在，启动后顶栏
+>   不会跳）、`windowMaximizedProvider`、`CaptionRegions` / `ExcludeFromCaption`
+>   （帧后量自己的位置报给原生，合计没变不重发）、`WindowButtons`（每个 46 宽，
+>   自画的细线图标；「关闭」悬停是 Windows 标题栏的红 `#E81123`）、`ResizeCurtain`
+>   （窗口四边换成缩放光标，最大化时不铺；缩放本身是原生做的）、
+>   `syncWindowFrame`（壳启动和设置页的开关共用）。`shell/top_bar.dart` 把搜索框、
+>   右侧图标组、窗口按钮各包一层 `ExcludeFromCaption`；`app_shell.dart` 负责建
+>   `CaptionRegions`、订阅 `windowMaximized`。
+> - **通道 `yinxia/desktop` 新增**（§7.6 落地注那张表的后继）：
+>   `setWindowFrame {enabled} → bool`（原生支不支持）、
+>   `setCaptionRegions {height, exclusions: [[l, t, r, b], …]}`（逻辑像素，相对 Flutter
+>   视图左上角；原生按窗口当前 DPI 现算，换 DPI 的显示器不用重报）、
+>   `minimizeWindow`、`toggleMaximizeWindow`、`closeWindow`（发 `WM_CLOSE`，和系统
+>   的 × 同一条路——「关窗缩到托盘」照样生效）；反向 `windowMaximized bool`。
+> - **用例**：`test/ui/window_frame_test.dart`（按钮各调各的原生方法、最大化后换
+>   「还原」、区域登记的去重 / 撤回、通道格式、配置键）。
+> - **真窗口验收**：`app/tool/window_frame_check.ps1`——起一个用独立配置目录的自己
+>   的实例，只用窗口消息和 `SetWindowPos` / `ShowWindow` 跟这个窗口打交道，不模拟
+>   鼠标键盘；查去边框、拖动区 / 可点区、缩放边、改尺寸 / 最大化 / 最小化 / 关闭、
+>   以及引擎的无障碍树有没有建坏（§15.8）。`-TitleBar on|off` 两种都跑，2026-12-02
+>   都是 `failures=0`。它会在桌面上弹一个十几秒的窗口，跑之前确认没有别的
+>   `yinxia.exe`（有的话新实例会让它出来然后自己退出，脚本报 no-window）。
+> - **刻意没做**：窗口位置 / 大小的记忆（系统标题栏方案下也没有）；高 DPI 只做了
+>   「按窗口当前 DPI 现算」，没在真的高 DPI 屏幕上看过；用鼠标把窗口拖出一部分
+>   到屏幕外时客户区不跟着平移（和普通窗口一样，出去的就是看不见；只有最大化 /
+>   贴边时才裁到工作区）。
+> - **待用户验收的交互**（不能替用户点）：拖动顶栏空白处、双击最大化 / 还原、右键
+>   系统菜单、贴边分屏、`Alt+Space`、三个窗口按钮的悬停效果、高 DPI 屏幕。
+> - 做这个功能时顺带查出一个**和它无关、v0.1.0 就有的闪退**（有读屏 / 自动化类
+>   程序查询窗口的机器上，启动后改窗口大小就崩），根因和修法见 §15.8。
 
 ### 7.2 页面清单
 
@@ -977,9 +1033,9 @@ abstract class MusicSource {
 >   · **缺省主题仍是 dark**：用户装了网易云但没说过自己那边用白色还是深色，
 >     这边的 config 也没设过 `theme`。网易云缺省是白色那套——要跟着改缺省，
 >     改 `AppConfig.theme` 的回退值一行即可。
->   · 没做：自绘标题栏（网易云是自绘的，搜索框和窗口按钮在同一条上；我们还是
->     系统标题栏 + 客户区里的顶栏，要做得上无边框窗口 + 拖拽区，runner 那边
->     是另一块活）；桌面浮动歌词窗。
+>   · 自绘标题栏**已做**（2026-12-02，Windows，缺省开；见 §7.1 落地注末尾）：
+>     搜索框、主题 / 设置和最小化 / 最大化 / 关闭在同一条上，窗口没有系统标题栏。
+>   · 没做：桌面浮动歌词窗。
 
 ### 7.4 状态与异常
 
@@ -1107,6 +1163,10 @@ abstract class MusicSource {
 >   `PostMessage(WM_NULL)`——少了这一对，点菜单外面不消失（KB135788）；气泡用
 >   `NIF_INFO` + `NIIF_NOSOUND`，别响；Explorer 重启会发 `TaskbarCreated`
 >   注册消息，收到就重新 Add。
+> - 2026-12-02 自绘标题栏（§7.1 落地注）往同一个通道加了
+>   `setWindowFrame / setCaptionRegions / minimizeWindow / toggleMaximizeWindow /
+>   closeWindow` 和反向的 `windowMaximized`；`DesktopHost` 的构造多了一个
+>   `WindowFrame*`，由 `FlutterWindow` 持有、先于它销毁。
 > - Runner 的 C++ 源码保持纯 ASCII（dev 机 zh-CN 936 代码页 + `/WX`，非 ASCII
 >   注释直接 C4819），中文一律 `\uXXXX` 字面量或留在 Flutter 侧。
 > - 测试：`test/platform/tray_controller_test.dart`（tooltip 截断/代理对、菜单
@@ -1249,7 +1309,7 @@ Android:
   "sources": { "jamendo": { "enabled": true, "clientId": "" } },
   "lyrics": { "online": true, "qq": { "enabled": true }, "lrclib": { "enabled": true } },
   "sync": { "enabled": false, "server": "", "cursor": 0 },
-  "desktop": { "closeToTray": true, "trayHintShown": false },
+  "desktop": { "closeToTray": true, "trayHintShown": false, "customTitleBar": true },
   "lastSession": { "trackId": "", "positionMs": 0 }
 }
 ```
@@ -1279,7 +1339,9 @@ Android:
 > 缺省顺序 `jamendo, archive` 补在后面）/`sources.<id>.enabled`（缺省开，
 > 非 bool 回开）——都由设置页「在线曲源」卡写（P1 多曲源，§6.4）；
 > `desktop.closeToTray`/`desktop.trayHintShown`（M7 托盘，§7.6：设置页「桌面」
-> 卡写前者，`TrayController` 读前者、第一次藏窗口时写后者）。
+> 卡写前者，`TrayController` 读前者、第一次藏窗口时写后者）；
+> `desktop.customTitleBar`（自绘标题栏，缺省开，非 bool 回开；设置页「桌面」卡
+> 写，壳启动时读，§7.1 落地注）。
 > **没接的**：`theme`（App 只有暗色主题，亮色 P1，透传）、`roots`（库根
 > 目录的唯一真源是 library.db，再写一份进 config 会两头真源打架）、
 > `download.wifiOnly`/`quotaBytes`（移动端计费/限额，P2，透传）、
@@ -1337,6 +1399,7 @@ G:\EvolMusic\
 │  │                         #   存储占用 + 整组删除）/ playback\{player_bar,player_page}
 │  │                         #   （M3 / M5 收尾，§7.1 落地注）
 │  ├─ test\
+│  ├─ tool\window_frame_check.ps1  # 自绘标题栏的真窗口验收（§7.1 落地注）
 │  ├─ ffigen.yaml            # 只用于和手写绑定对拍，不参与构建（§15.1）
 │  └─ pubspec.yaml
 ├─ core\                     # C++20

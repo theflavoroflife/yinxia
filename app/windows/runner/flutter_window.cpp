@@ -14,6 +14,10 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  // Self-drawn title bar (window_frame.h). Off at first: the window starts
+  // with the system frame and Dart switches it on per the user's setting.
+  window_frame_ = std::make_unique<WindowFrame>(GetHandle());
+
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -26,7 +30,11 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   desktop_host_ = std::make_unique<DesktopHost>(
-      flutter_controller_->engine()->messenger(), GetHandle());
+      flutter_controller_->engine()->messenger(), GetHandle(),
+      window_frame_.get());
+  // Child windows are placed relative to the parent's client area, so the
+  // base class keeps the view at the client origin (0, 0) with or without a
+  // system frame. Nothing else to do here for the custom title bar.
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -43,6 +51,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   desktop_host_ = nullptr;
+  window_frame_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -54,6 +63,19 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (window_frame_) {
+    const bool was_maximized = window_frame_->maximized();
+    // WM_NCCALCSIZE / WM_NCHITTEST while the custom title bar is on.
+    if (std::optional<LRESULT> result =
+            window_frame_->HandleMessage(message, wparam, lparam)) {
+      return *result;
+    }
+    if (message == WM_SIZE && window_frame_->maximized() != was_maximized &&
+        desktop_host_) {
+      desktop_host_->NotifyWindowMaximized(window_frame_->maximized());
+    }
+  }
+
   if (desktop_host_) {
     std::optional<LRESULT> result =
         desktop_host_->HandleMessage(hwnd, message, wparam, lparam);

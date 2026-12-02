@@ -8,6 +8,7 @@
 
 #include "desktop_host.h"
 #include "win32_window.h"
+#include "window_frame.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -29,6 +30,10 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Self-drawn title bar state (window_frame.h). Must die before
+  // flutter_controller_ is torn down: the desktop host holds a pointer.
+  std::unique_ptr<WindowFrame> window_frame_;
 
   // Tray icon / window hide-restore channel (desktop_host.h). Must die
   // before flutter_controller_: it holds the engine's messenger.

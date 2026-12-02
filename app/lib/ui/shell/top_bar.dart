@@ -2,6 +2,10 @@
 // （搜本地曲库），右边主题切换和设置。网易云的顶栏也是这个路数——搜索框
 // 不跟着页面走，人在哪一页都能直接搜。
 //
+// 自绘标题栏开着的时候（window_frame.dart，Windows）这一条就是窗口的标题栏：
+// 搜索框、右边几个按钮都登记成「留给自己点」的区域，其余地方拖动窗口；
+// 最右再多出最小化 / 最大化 / 关闭三个窗口按钮。
+//
 // 搜索框只是个壳：文字交给壳（app_shell.dart）去写 trackQueryProvider，
 // 歌曲页在宽屏下不再画自己的搜索框（窄屏没有顶栏，还在页面里）。
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -12,6 +16,7 @@ import '../../config/app_config.dart';
 import '../../config/providers.dart' show themeModeProvider;
 import '../theme/theme.dart';
 import 'section.dart';
+import 'window_frame.dart';
 
 /// 顶栏搜索框的焦点（宽屏 Ctrl+F）。和 `searchFocusProvider` 分开：那个
 /// 挂在页面自己的搜索框上（发现页、窄屏的歌曲页），一个 FocusNode 同时
@@ -28,32 +33,56 @@ class YxTopBar extends ConsumerWidget {
     required this.searchController,
     required this.onSearchChanged,
     required this.onSettings,
+    required this.captionRegions,
   });
 
   final TextEditingController searchController;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onSettings;
 
+  /// 自绘标题栏用：顶栏上哪些地方要留给自己点（见 window_frame.dart）。
+  final CaptionRegions captionRegions;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final frame = ref.watch(windowFrameProvider);
     return SizedBox(
       height: YxShell.topBarHeight,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        // 自绘标题栏开着时窗口按钮要贴到窗口的右上角，右边不留白。
+        padding: EdgeInsets.only(left: 20, right: frame ? 0 : 20),
         child: Row(
           children: [
-            _SearchField(
-              controller: searchController,
-              focusNode: ref.watch(topBarSearchFocusProvider),
-              onChanged: onSearchChanged,
+            ExcludeFromCaption(
+              regions: captionRegions,
+              child: _SearchField(
+                controller: searchController,
+                focusNode: ref.watch(topBarSearchFocusProvider),
+                onChanged: onSearchChanged,
+              ),
             ),
             const Spacer(),
-            const _ThemeMenu(),
-            IconButton(
-              tooltip: '设置',
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: onSettings,
+            ExcludeFromCaption(
+              regions: captionRegions,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _ThemeMenu(),
+                  IconButton(
+                    tooltip: '设置',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: onSettings,
+                  ),
+                ],
+              ),
             ),
+            if (frame) ...[
+              const SizedBox(width: 8),
+              ExcludeFromCaption(
+                regions: captionRegions,
+                child: const WindowButtons(),
+              ),
+            ],
           ],
         ),
       ),

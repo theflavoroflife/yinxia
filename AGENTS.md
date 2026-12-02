@@ -17,7 +17,7 @@
 ```
 core/      C++ 核心（src/{db,scan,meta,cover,download,transcode,ffi,util,sync}，tests/，third_party/ 全部 vendor）
 cli/       yinxia-convert（转码 CLI，链核心静态库）
-app/       Flutter 应用（lib/{core,features,platform,playback,ui,config}，test/，windows/runner，android/，installer/）
+app/       Flutter 应用（lib/{core,features,platform,playback,ui,config}，test/，windows/runner，android/，installer/，tool/ 真窗口验收脚本）
 server/    yinxiad（NAS / 局域网同步中枢：health / 配对 / sync pull·push / tracks，design.md §17.5）
 docs/      三份文档
 legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，不再维护）
@@ -38,7 +38,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；506 条）
+# Dart（在 app/ 下；518 条）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -72,6 +72,8 @@ dart format <改过的文件> && flutter analyze && flutter test
 - **界面风格参照网易云音乐桌面端**（用户 2026-12-02 定的，设计语言在 design.md §7.3 的落地注）。改样式只动 `app/lib/ui/theme/theme.dart`（令牌 `YxPalette`），页面里用 `YxColors.of(context).xxx`，别写死色值；「一列歌」一律用 `ui/common/track_table.dart` 的行和表头；壳在 `ui/shell/`。只取网易云的色值和尺寸，不搬它的图标 / 图片 / 字体。
 - 要看界面长什么样又不能动用户的桌面：临时 `testWidgets` 里挂系统字体、把根 `RepaintBoundary` 存成 PNG 再看图，办法和坑在 handoff.md「用户偏好」末尾。
 - material 已拆包：`import 'package:material_ui/material_ui.dart'`。
+- **`Slider` 外面必须套 `IsolatedSemantics`**（`ui/common/isolated_semantics.dart`）：两个滑块落进同一个语义节点会让 Windows 引擎把无障碍树建坏，之后改窗口大小就闪退。原因和排查办法见 design.md §15.8。
+- Windows 窗口的行为（自绘标题栏、拖动区、缩放边）用 `app/tool/window_frame_check.ps1` 在真窗口上验：只用窗口消息，不模拟鼠标键盘；改了 `windows/runner/window_frame.*` 或升级 Flutter 之后跑一遍（design.md §7.1 落地注）。
 
 ## 提交与 CI
 

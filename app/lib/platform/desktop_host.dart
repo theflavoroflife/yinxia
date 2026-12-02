@@ -25,6 +25,18 @@
 //                                     next/previous（别的按钮原生直接丢）
 //     mediaSeek     positionMs(int)   浮窗进度条拖动（Win11 才有进度条）
 //     audioDeviceChanged {}            默认音频输出设备变了（拔耳机等，FR-5.6；仅 Windows）
+//     windowMaximized maximized(bool)  窗口在「最大化 / 不是」之间切换了（自绘标题栏）
+//   自绘标题栏（Windows，design.md §7.1 落地注；原生在 runner/window_frame.cpp）：
+//     setWindowFrame {enabled}         客户区铺满整个窗口、顶栏由 Flutter 画，还是
+//                                     回到系统标题栏。返回 bool：原生端支持不支持
+//                                     （不支持 / 没原生端 = false）
+//     setCaptionRegions {height, exclusions:[[l,t,r,b],…]}
+//                                     顶栏那一条有多高（逻辑像素）、里面哪些地方
+//                                     要留给自己点（搜索框、按钮）；其余部分拖动
+//                                     窗口、双击最大化、右键出系统菜单
+//     minimizeWindow / toggleMaximizeWindow / closeWindow {}
+//                                     自绘的三个窗口按钮。close 发的就是系统标题栏
+//                                     × 那条 WM_CLOSE：关窗缩托盘照常生效
 //   托盘左键单击、第二个实例启动都由原生直接唤回窗口，不经 Dart。
 //
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
@@ -197,6 +209,12 @@ class DesktopHost {
   /// 的 MMDevice 通知（runner/audio_devices.cpp）；Android 不发这个。
   Stream<void> get audioDeviceChanges => _audioDeviceChanges.stream;
 
+  final _windowMaximized = StreamController<bool>.broadcast();
+
+  /// 自绘标题栏：窗口在「最大化 / 不是」之间切换了（Windows）。标题栏中间
+  /// 那个按钮据此在「最大化 / 还原」之间换。
+  Stream<bool> get windowMaximized => _windowMaximized.stream;
+
   Future<Object?> _onCall(MethodCall call) async {
     final args = call.arguments;
     switch (call.method) {
@@ -209,6 +227,8 @@ class DesktopHost {
         _mediaSeeks.add(args);
       case 'audioDeviceChanged':
         _audioDeviceChanges.add(null);
+      case 'windowMaximized' when args is bool:
+        _windowMaximized.add(args);
     }
     return null;
   }
@@ -255,6 +275,34 @@ class DesktopHost {
   /// 同一个原生端（MediaBridge.kt），所以按 [mediaSupported] 放行；Windows
   /// 那边没实现，调了也只是 MissingPlugin 被吞掉，壳只在 Android 上调。
   Future<void> moveTaskToBack() => _invoke<void>('moveTaskToBack', null, true);
+
+  // —— 自绘标题栏（design.md §7.1 落地注，2026-12-02）。只有 Windows 的 runner
+  // 实现；别处一律「不支持」。——
+
+  /// 自绘标题栏开（客户区铺满窗口、顶栏由 Flutter 画）还是关（系统标题栏）。
+  /// 返回原生端支持不支持：不支持时 Dart 这边就不画窗口按钮。
+  Future<bool> setWindowFrame(bool enabled) async =>
+      await _invoke<bool>('setWindowFrame', {'enabled': enabled}) ?? false;
+
+  /// 告诉原生顶栏那一条（[height] 逻辑像素高）里哪些地方要留给自己点
+  /// （[exclusions]，相对 Flutter 视图左上角）；其余地方拖动窗口、双击最大化。
+  Future<void> setCaptionRegions({
+    required double height,
+    required List<Rect> exclusions,
+  }) =>
+      _invoke<void>('setCaptionRegions', {
+        'height': height,
+        'exclusions': [
+          for (final r in exclusions) [r.left, r.top, r.right, r.bottom],
+        ],
+      });
+
+  Future<void> minimizeWindow() => _invoke<void>('minimizeWindow');
+
+  Future<void> toggleMaximizeWindow() => _invoke<void>('toggleMaximizeWindow');
+
+  /// 等同于点系统标题栏的 ×：走同一条关窗路（缩托盘与否由 §7.6 决定）。
+  Future<void> closeWindow() => _invoke<void>('closeWindow');
 }
 
 /// 进程里唯一的一份（channel handler 只能挂一个）。用例 override 成

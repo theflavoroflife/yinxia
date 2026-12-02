@@ -27,6 +27,7 @@ import '../../../features/settings/providers.dart';
 import '../../features/sync/data/sync_server.dart';
 import '../../features/sync/mdns_discovery.dart';
 import '../../features/sync/providers.dart';
+import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
 import '../../../playback/audio_backend.dart' show kEqBands, kEqGainLimit;
 import '../../../playback/player_providers.dart';
 import '../../../platform/desktop_host.dart';
@@ -262,6 +263,7 @@ class _DesktopCardState extends ConsumerState<_DesktopCard> {
       );
     }
     final config = ref.watch(appConfigProvider);
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
     return Card(
       child: Column(
         children: [
@@ -274,6 +276,26 @@ class _DesktopCardState extends ConsumerState<_DesktopCard> {
             },
             title: const Text('关闭窗口时最小化到托盘'),
             subtitle: const Text('关闭时继续播放；从托盘菜单或 Ctrl+Q 才真正退出'),
+          ),
+          // 自绘标题栏（design.md §7.1 落地注）：窗口没有系统标题栏，顶栏由
+          // App 自己画。拖动、缩放、贴边分屏这些要是出了问题，关掉它就回到
+          // 系统标题栏。
+          SwitchListTile(
+            value: config.desktopCustomTitleBar,
+            onChanged: (v) async {
+              config.desktopCustomTitleBar = v;
+              await config.save();
+              final on = await syncWindowFrame(ref);
+              if (!mounted) return;
+              ref.read(windowFrameProvider.notifier).state = on;
+              setState(() {});
+            },
+            title: const Text('自绘标题栏'),
+            subtitle: Text(
+              '顶栏由音匣自己画：搜索框、主题、设置和窗口按钮在同一条上，'
+              '按住空白处拖动窗口。关掉回到系统标题栏',
+              style: secondary,
+            ),
           ),
         ],
       ),

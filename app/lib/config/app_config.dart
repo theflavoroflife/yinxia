@@ -557,6 +557,18 @@ class AppConfig {
 
   set trayHintShown(bool value) => _group('desktop')['trayHintShown'] = value;
 
+  /// 自绘标题栏（design.md §7.1 落地注，2026-12-02）：窗口没有系统标题栏，
+  /// 顶栏（标志、搜索框、主题 / 设置、最小化 / 最大化 / 关闭）由 App 自己画。
+  /// 缺省开——网易云这样的桌面播放器都是这个样子。关掉回到系统标题栏。
+  /// 只在 Windows 上有用；别的平台读到 true 也没有原生端接。
+  bool get desktopCustomTitleBar {
+    final v = _group('desktop')['customTitleBar'];
+    return v is bool ? v : true;
+  }
+
+  set desktopCustomTitleBar(bool value) =>
+      _group('desktop')['customTitleBar'] = value;
+
   /// 落盘：临时文件 + rename（§8.2）。同一目录下 rename 是原子的，
   /// 断电只可能丢这一次写，不可能留半截。测试实例（没有文件）是空操作。
   ///

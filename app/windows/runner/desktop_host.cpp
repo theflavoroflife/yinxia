@@ -94,6 +94,52 @@ MediaSession::Status StatusField(const flutter::EncodableMap& map) {
   return MediaSession::Status::kClosed;
 }
 
+// A number that arrives as either a Dart double or an int (a whole number
+// in a List<double> is still sent as a double, but be lenient).
+double NumberValue(const flutter::EncodableValue& value, double fallback) {
+  if (const auto* d = std::get_if<double>(&value)) {
+    return *d;
+  }
+  if (const auto* i = std::get_if<int32_t>(&value)) {
+    return static_cast<double>(*i);
+  }
+  if (const auto* l = std::get_if<int64_t>(&value)) {
+    return static_cast<double>(*l);
+  }
+  return fallback;
+}
+
+double DoubleField(const flutter::EncodableMap& map, const char* key,
+                   double fallback) {
+  const flutter::EncodableValue* value = Field(map, key);
+  return value == nullptr ? fallback : NumberValue(*value, fallback);
+}
+
+// [[left, top, right, bottom], ...] (logical pixels) -> RECTs.
+std::vector<RECT> RectListField(const flutter::EncodableMap& map,
+                                const char* key) {
+  std::vector<RECT> out;
+  const flutter::EncodableValue* value = Field(map, key);
+  const auto* list =
+      value != nullptr ? std::get_if<flutter::EncodableList>(value) : nullptr;
+  if (list == nullptr) {
+    return out;
+  }
+  for (const auto& entry : *list) {
+    const auto* coords = std::get_if<flutter::EncodableList>(&entry);
+    if (coords == nullptr || coords->size() != 4) {
+      continue;
+    }
+    RECT rect{};
+    rect.left = static_cast<LONG>(NumberValue((*coords)[0], 0));
+    rect.top = static_cast<LONG>(NumberValue((*coords)[1], 0));
+    rect.right = static_cast<LONG>(NumberValue((*coords)[2], 0));
+    rect.bottom = static_cast<LONG>(NumberValue((*coords)[3], 0));
+    out.push_back(rect);
+  }
+  return out;
+}
+
 // Fills a fixed-size NOTIFYICONDATAW buffer, truncating instead of failing.
 template <size_t N>
 void CopyTruncated(wchar_t (&dest)[N], const std::wstring& src) {
@@ -110,8 +156,10 @@ NOTIFYICONDATAW BaseIconData(HWND window) {
 
 }  // namespace
 
-DesktopHost::DesktopHost(flutter::BinaryMessenger* messenger, HWND window)
+DesktopHost::DesktopHost(flutter::BinaryMessenger* messenger, HWND window,
+                         WindowFrame* frame)
     : window_(window),
+      frame_(frame),
       channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, kChannelName,
           &flutter::StandardMethodCodec::GetInstance())),
@@ -148,6 +196,12 @@ UINT DesktopHost::ActivateMessage() {
 void DesktopHost::RestoreWindow(HWND window) {
   ::ShowWindow(window, ::IsIconic(window) ? SW_RESTORE : SW_SHOW);
   ::SetForegroundWindow(window);
+}
+
+void DesktopHost::NotifyWindowMaximized(bool maximized) {
+  channel_->InvokeMethod(
+      "windowMaximized",
+      std::make_unique<flutter::EncodableValue>(maximized));
 }
 
 std::optional<LRESULT> DesktopHost::HandleMessage(HWND hwnd, UINT message,
@@ -261,6 +315,35 @@ void DesktopHost::HandleMethodCall(
     state.position_ms = Int64Field(map, "positionMs");
     state.duration_ms = Int64Field(map, "durationMs");
     media_.Update(state);
+    result->Success();
+  } else if (method == "setWindowFrame") {
+    // Self-drawn title bar on or off. The answer tells Dart whether this
+    // build has it at all (a MissingPluginException on Dart's side reads as
+    // "no": the platform keeps its system title bar).
+    if (frame_ != nullptr) {
+      frame_->SetEnabled(BoolField(map, "enabled", true));
+    }
+    result->Success(flutter::EncodableValue(frame_ != nullptr));
+  } else if (method == "setCaptionRegions") {
+    if (frame_ != nullptr) {
+      frame_->SetCaption(DoubleField(map, "height", 56),
+                         RectListField(map, "exclusions"));
+    }
+    result->Success();
+  } else if (method == "minimizeWindow") {
+    if (frame_ != nullptr) {
+      frame_->Minimize();
+    }
+    result->Success();
+  } else if (method == "toggleMaximizeWindow") {
+    if (frame_ != nullptr) {
+      frame_->ToggleMaximized();
+    }
+    result->Success();
+  } else if (method == "closeWindow") {
+    if (frame_ != nullptr) {
+      frame_->Close();
+    }
     result->Success();
   } else {
     result->NotImplemented();

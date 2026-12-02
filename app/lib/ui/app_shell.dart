@@ -53,6 +53,7 @@ import 'settings/settings_page.dart';
 import 'shell/section.dart';
 import 'shell/sidebar.dart';
 import 'shell/top_bar.dart';
+import 'shell/window_frame.dart';
 import 'theme/theme.dart';
 
 export 'shell/section.dart' show YxSection;
@@ -95,6 +96,10 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// §7.7 系统媒体控制（媒体键 + 系统媒体浮窗）。同样随 supported 退化。
   late final MediaControlsController _media;
 
+  /// 自绘标题栏（§7.1 落地注，Windows）：顶栏上哪些地方要留给自己点。
+  late final CaptionRegions _caption;
+  StreamSubscription<bool>? _maximizedSub;
+
   final _keyAction = _TypingAwareAction();
 
   @override
@@ -135,6 +140,18 @@ class _AppShellState extends ConsumerState<AppShell> {
           ref.read(appConfigProvider).playbackPauseOnUnplug,
     );
     unawaited(_media.start());
+    // 自绘标题栏（§7.1 落地注）：原生那边一开始是关的（系统标题栏），这里按
+    // 设置打开；没有原生端的平台 / 用例里得到 false，界面照常带系统标题栏。
+    // 顶栏上要留给自己点的区域一变就报给原生；没生效时原生不读它。
+    final host = ref.read(desktopHostProvider);
+    _caption = CaptionRegions(
+      send: (rects) => unawaited(host.setCaptionRegions(
+          height: YxShell.topBarHeight, exclusions: rects)),
+    );
+    unawaited(_syncWindowFrame());
+    _maximizedSub = host.windowMaximized.listen((maximized) {
+      if (mounted) ref.read(windowMaximizedProvider.notifier).state = maximized;
+    });
     // 托盘提示 / 系统媒体浮窗跟着换曲走（nowPlaying 只在 currentId 变时
     // 重查，见 player_providers.dart 的 select）。核心没起来时是 error 态，
     // 跳过。fireImmediately：壳建起来之前就已恢复好的那首（§8.2
@@ -216,9 +233,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     unawaited(_noticesSub?.cancel());
     unawaited(_tray.dispose());
     unawaited(_media.dispose());
+    unawaited(_maximizedSub?.cancel());
     _searchDebounce?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  /// 自绘标题栏：按设置问原生开 / 关，结果写进 [windowFrameProvider]。没生效
+  /// 时把登记过的「留给自己点」的区域清掉。
+  Future<void> _syncWindowFrame() async {
+    final on = await syncWindowFrame(ref);
+    if (!mounted) return;
+    ref.read(windowFrameProvider.notifier).state = on;
+    if (!on) _caption.clear();
   }
 
   /// 侧栏点了某一项。「本地音乐」记住上次的子标签，别的分区照切。
@@ -264,24 +291,34 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 监视文件夹（§13.1）同理：非 autoDispose，壳读一次活到退出。
     ref.watch(folderWatcherProvider);
     if (wide) {
+      // 自绘标题栏（§7.1 落地注）生效时窗口四边换成缩放光标；最大化的窗口
+      // 不能缩放，不铺。
+      final frame = ref.watch(windowFrameProvider);
+      final curtain = frame && !ref.watch(windowMaximizedProvider);
       return _withShortcuts(Scaffold(
-        body: Row(
+        body: Stack(
           children: [
-            YxSidebar(section: _section, onSelect: _select),
-            const VerticalDivider(width: 1),
-            Expanded(
-              child: Column(
-                children: [
-                  YxTopBar(
-                    searchController: _search,
-                    onSearchChanged: _onSearchChanged,
-                    onSettings: () => _select(YxSection.settings),
+            Row(
+              children: [
+                YxSidebar(section: _section, onSelect: _select),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: Column(
+                    children: [
+                      YxTopBar(
+                        searchController: _search,
+                        onSearchChanged: _onSearchChanged,
+                        onSettings: () => _select(YxSection.settings),
+                        captionRegions: _caption,
+                      ),
+                      Expanded(child: _desktopPage()),
+                      const PlayerBar(),
+                    ],
                   ),
-                  Expanded(child: _desktopPage()),
-                  const PlayerBar(),
-                ],
-              ),
+                ),
+              ],
             ),
+            if (curtain) const Positioned.fill(child: ResizeCurtain()),
           ],
         ),
       ));

@@ -3,8 +3,9 @@
 
 // Native half of the "yinxia/desktop" method channel: tray icon, tray menu,
 // hiding/restoring the main window, the activation message a second
-// instance sends to the running one, and the system media controls
-// (media_session.h). The Dart half (and the protocol) lives
+// instance sends to the running one, the system media controls
+// (media_session.h), and the self-drawn title bar's window buttons
+// (window_frame.h). The Dart half (and the protocol) lives
 // in lib/platform/desktop_host.dart.
 //
 // Keep this file and desktop_host.cpp pure ASCII (see main.cpp): every
@@ -19,6 +20,7 @@
 
 #include "audio_devices.h"
 #include "media_session.h"
+#include "window_frame.h"
 
 #include <memory>
 #include <optional>
@@ -27,7 +29,9 @@
 
 class DesktopHost {
  public:
-  DesktopHost(flutter::BinaryMessenger* messenger, HWND window);
+  // |frame| is owned by the caller (FlutterWindow) and outlives this object.
+  DesktopHost(flutter::BinaryMessenger* messenger, HWND window,
+              WindowFrame* frame);
   ~DesktopHost();
 
   DesktopHost(const DesktopHost&) = delete;
@@ -37,6 +41,10 @@ class DesktopHost {
   // when the message was ours (tray callback, activation, taskbar restart).
   std::optional<LRESULT> HandleMessage(HWND hwnd, UINT message, WPARAM wparam,
                                        LPARAM lparam);
+
+  // Tells Dart the window switched between maximized and not (the title
+  // bar's middle button flips between maximize and restore).
+  void NotifyWindowMaximized(bool maximized);
 
   // Registered message a second instance posts to the first (main.cpp).
   static UINT ActivateMessage();
@@ -72,6 +80,7 @@ class DesktopHost {
   std::wstring tooltip_;
   std::vector<MenuItem> menu_;
   UINT taskbar_created_ = 0;
+  WindowFrame* frame_ = nullptr;
   MediaSession media_;
   // Default audio output device changes (headphones unplugged, FR-5.6).
   AudioDeviceWatcher audio_devices_;
