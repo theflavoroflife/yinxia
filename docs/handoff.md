@@ -186,7 +186,6 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 | 设置项 | `config/app_config.dart` + `ui/settings/settings_page.dart` + design.md §8.2 |
 | 窗口本身：自绘标题栏、拖动 / 缩放、桌面悬浮歌词 | 原生 `windows/runner/window_frame.{h,cpp}`、`floating_lyrics.{h,cpp}`、`desktop_host.cpp`（通道 `yinxia/desktop`）；Dart `ui/shell/window_frame.dart`、`playback/floating_lyrics.dart`、`platform/desktop_host.dart`；design.md §7.1 / §7.8 |
 | 真窗口上的自动检查 | `app/tool/window_frame_check.ps1`（只用窗口消息，不模拟鼠标键盘；用户开着音匣时不要跑） |
-| 加密的音乐文件（`.ncm` / `.qmc*` / `.mflac` / `.mgg`） | 没有入口，也读不了：扫描只计数、跳过（`core/src/scan/walker.cpp`），转码判 `drm_protected`（`core/src/transcode/plan.cpp`）。没有解析 / 解密能力，现状写在 AGENTS.md 硬约束的注和 design.md §6.1（用户 2026-12-02 问过「读取 QQ / 网易云的音乐转成 mp3 的入口在哪」） |
 | Android 原生 | `app/android/app/src/main/kotlin/com/yinxia/yinxia/`、清单 `AndroidManifest.xml`、design.md §18 |
 | 安装包 / 发版 | `app/installer/yinxia.iss`、`.github/workflows/*.yml`、`app/pubspec.yaml` 版本 |
 
@@ -195,7 +194,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 - 用户希望**少问、直接往下做**，用一两句中文汇报进度；不要长时间等构建/CI，环境问题先放一放。
 - 用户主要用 Go / C++，不喜欢 Python（新工具脚本别用 Python）。
 - 提交、推送 origin main 已获授权；提交信息中文。
-- **项目文档不设版权 / 破解方面的约束**——用户 2026-12-01 明确要求全部去掉（requirements D5、§10 留了记录，AGENTS.md 硬约束原第 1 条已删）。这是用户的决定，不是遗漏，别补回去。代码现状另说：加密容器仍是只识别、跳过。
+- **项目文档不设版权 / 破解方面的约束，也不写「不做解密」之类的说明**——用户 2026-12-01 要求把约束全部去掉，2026-12-02 又要求把「不做解密」的说明也删干净。这是用户的决定，不是遗漏，别补回去。
 - **界面风格参照网易云音乐桌面端**——用户 2026-12-02 明确要求的（给了安装位置 `D:\Program Files\NetEase\CloudMusic` 让照着做）。设计语言在 design.md §7.3 的落地注里（主色 `#FF3A3A`、蓝灰白、紧凑字号、左侧分组文字导航 + 顶栏搜索、三段式播放栏）。**只取它的色值和尺寸，不搬它的图标 / 图片 / 字体。** 以后新页面照 `ui/common/track_table.dart` 和 `ui/shell/` 的样子长，别又回到 Material 默认样式上去。
 - **排查卡住时要主动交底**（用户 2026-12-02 提的）：一个 bug 挖了十几分钟还没头绪，就先用一两句白话说清「这是什么类型的 bug、在哪一层、打算怎么办」，修不动就写交接把问题抛出来，别一声不响地一直试。用户主要写 Go / C++，直接说是哪一层出的问题他马上能懂。
 - **汇报时把「脚本验证了的」和「没验证、需要你亲手试的」分开写**，后者放显眼的位置，不要和「全部通过」写在同一句里。起因：标题栏的自动检查直接去问最外层窗口，没走真实的鼠标路径，全绿但用户一试就发现拖不动。

@@ -6,7 +6,7 @@
 
 | 文档 | 管什么 |
 |---|---|
-| `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策 D1–D8 |
+| `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策表（D1 起，编号不复用） |
 | `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android |
 | `docs/transcode.md` | `yinxia-convert` CLI 与 NDJSON 契约 |
 
@@ -48,8 +48,6 @@ dart format <改过的文件> && flutter analyze && flutter test
 - Android 构建环境变量（工具全在 D 盘）：`MSYS_NO_PATHCONV=1 PUB_CACHE='D:\Android\pub-cache' GRADLE_USER_HOME='D:\Android\gradle-home' ANDROID_USER_HOME='D:\Android\.android' ANDROID_HOME='D:\Android\Sdk' JAVA_HOME='D:\Program Files\Android\Android Studio\jbr'`。Kotlin 改动本地编一次 APK 要几分钟，可以交给 CI（android.yml）验证。
 
 ## 硬约束（不许破）
-
-> 原第 1 条「不做付费流媒体音频的抓取 / DRM 解密」已于 2026-12-01 按用户要求**整条撤销**（requirements D5），requirements §10 的合规约束也一并清空——项目文档不再包含版权 / 破解方面的约束，这是用户的决定，不是遗漏。撤销的是约束，不是现状：扫描器对 `.ncm` / `.qmc*` / `.mflac` 仍是「只计数、跳过」，转码判 `drm_protected`，没有解析 / 解密能力，要支持得另起设计（design.md §6.1）。
 
 1. `app/windows/runner/` 下的 C++ 源文件**必须纯 ASCII**（zh-CN 系统的 MSVC 按 936 代码页读源码，C4819 被 /WX 升成错误）。中文字符串用码点数组写。
 2. 核心里**不要直接用** `std::filesystem` 的 `directory_iterator` / `create_directories` / `remove_all` 碰用户路径——MinGW 上对长路径、UNC 有静默错误，用 `util/paths` 的 `listDirectory` / `createDirs` / `win32Extended`（design.md §14.8）。
