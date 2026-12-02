@@ -36,6 +36,8 @@
 
 #include "db/repo_downloads.h"
 #include "download/http_client.h"
+#include "download/download_task.h"
+#include "meta/tag_reader.h"
 #include "yx/context.h"
 
 namespace yinxia::download {
@@ -119,8 +121,7 @@ class DownloadManager {
   /// 返回 false = 这个 id 不存在，或者它已经处于不能暂停的状态（done/failed）。
   bool pause(std::string_view id);
 
-  /// 重新排队。paused / failed / cancelled 都能 resume；done 不行
-  /// （要重下就重新 enqueue，那会复用同一行并清空进度）。
+  /// 重新排队。paused / failed / cancelled 都能 resume；done 保留成品。
   bool resume(std::string_view id);
 
   /// 取消。和暂停的区别是**`.part` 会被删掉**——取消意味着不打算再下了。
@@ -136,18 +137,18 @@ class DownloadManager {
   /// `.part`；入库过的曲目按 (sourceId, remoteId) 打墓碑（repo_tracks::
   /// softDeleteBySource），并像下载入库时那样发一条 `library.changed`。
   ///
-  /// 成品只认 **done 行的 file_path**（库里记的真实落点），绝不按落盘规则
+  /// 成品只认 **file_path**（已改名后登记的真实落点），绝不按落盘规则
   /// 重算：uniquePath 可能给它加过 " (2)"，下载目录也可能改过，重算出来的
   /// 那个名字可能正是用户自己的文件、或 remove() 时说好要保留的旧文件。
-  /// 没下完的行只有 `.part` 可删。
+  /// 未登记落点的行只有 `.part` 可删。
   ///
   /// 匹配键是 downloads 表里的**原始字符串**（空串 = 未知艺术家/未知专辑
   /// 那一组），UI 的分组键是同一份。没有匹配返回全 0，不是错误。
   ///
   /// 正在跑的任务先置停止标志，文件删除交给 worker 收尾（removeFilesAfter
   /// 标志）——理由同 remove()：现在就删库那一步，worker 会在收尾时 UPDATE
-  /// 一行已经不存在的记录；文件更是可能还没落盘。收尾走 Done 分支时文件
-  /// 刚落地，照样删。分组目录在清完之后**空才删**（fs::remove 对非空目录
+  /// 一行已经不存在的记录；文件更是可能还没落盘。文件刚落地时也会删除，
+  /// 并跳过入库。分组目录在清完之后**空才删**（fs::remove 对非空目录
   /// 失败，正好不会碰用户自己放进 <根>/<艺术家>/<专辑>/ 里的文件）。
   ///
   /// 同锁序约定：调用方（dispatch）已持有 ctx.dbMutex()。
@@ -167,23 +168,26 @@ class DownloadManager {
   /// 一个正在跑的任务的控制块。worker 持有 shared_ptr，所以即使任务刚好
   /// 在 cancel 之后结束、从 active_ 里摘掉了，worker 那边的引用仍然有效。
   struct Active {
+    // HTTP 回调和析构线程只看/改 stop。其余字段整体受 dbMutex 保护。
     std::atomic<bool> stop{false};
     /// true = 取消（删 `.part`），false = 暂停（留着）。
-    std::atomic<bool> cancelling{false};
+    bool cancelling = false;
     /// 结束之后把这行记录也删掉（remove 落在正在跑的任务上时置位）。
-    std::atomic<bool> removeAfter{false};
+    bool removeAfter = false;
     /// removeAfter 之外**连文件一起删**（removeAlbum 落在正在跑的任务上时
     /// 置位）。remove() 不置它——那是"清记录"，文件保留；两个标志分开，
     /// 同一个收尾路径才伺候得动两种语义。
-    std::atomic<bool> removeFilesAfter{false};
+    bool removeFilesAfter = false;
     /// 收尾时别落终态、改回 queued 再排一次（enqueue 落在正在跑的同一首上时
     /// 置位：用户又点了一次下载，不能让 worker 收尾时把这次入队覆盖掉）。
-    /// 结局是 Done 时不管它——已经下好了。
-    std::atomic<bool> requeue{false};
-    /// finish() 已经把终态写进库（在 dbMutex 里置位）。之后任务虽然还在
+    /// 同一份内容传完时直接收尾，任务已停止时按请求重新排队。
+    bool requeue = false;
+    /// 旧请求的内容已被替换。接下来的暂停或继续也不能把旧内容接回去。
+    bool discardPartial = false;
+    /// 收尾已写进库。之后任务虽然还在
     /// active_ 里（workerLoop 收尾时才摘），但不会再碰库里这一行，标志置了
     /// 也没人看——公开方法见到它要按"不在跑"处理，见 liveLocked()。
-    std::atomic<bool> finalized{false};
+    bool finalized = false;
   };
 
   /// active_ 里**还没收尾**的任务；不在或已 finalized 返回 nullptr。
@@ -210,6 +214,12 @@ class DownloadManager {
   bool claimLocked(db::DownloadRecord& out, std::shared_ptr<Active>& control);
 
   void runOne(const db::DownloadRecord& record, const std::shared_ptr<Active>& control);
+  void finishAttempt(const db::DownloadRecord& record, const std::shared_ptr<Active>& control,
+                     const std::filesystem::path& part, const TaskResult& result);
+  /// 调用方持有 dbMutex。处理已请求的暂停、取消、删除或重排，返回是否已收尾。
+  bool finishStopped(const db::DownloadRecord& record, Active& control,
+                     const std::filesystem::path& part, const std::filesystem::path& file,
+                     const TaskResult& result);
 
   /// §6.5 的落盘路径规则。
   std::filesystem::path rootDir() const;
@@ -223,11 +233,7 @@ class DownloadManager {
   /// （§14.8），这里统一包掉。
   bool deleteFileIfPresent(const std::filesystem::path& file, int64_t& bytesFreed);
 
-  /// removeAlbum 落在「正在收尾」的任务上的那半边（worker 线程里跑）：
-  /// 文件刚落盘用户已经说了不要它——删成品 + sidecar、给入库的曲目打
-  /// 墓碑、发 `library.changed`、清空目录（空才删）。
-  void cleanupAfterRemove(const db::DownloadRecord& record,
-                          const std::filesystem::path& file);
+  void deletePublishedFile(const std::filesystem::path& file, AlbumRemoval& removal);
 
   /// 把曲源给的元数据写回文件（§6.5 "完成后：TagLib 写入完整标签 + 内嵌封面"）。
   ///
@@ -242,9 +248,10 @@ class DownloadManager {
 
   /// 把下好的文件并入音乐库（§6.5 "下载即入库"）。返回 track id；
   /// 文件不在任何一个已知根目录下时返回空串——那不是错误，只是这台机器
-  /// 还没把下载目录加成音乐库根。
+  /// 还没把下载目录加成音乐库根。调用方持有 dbMutex 并已开启事务。
   std::string importToLibrary(const db::DownloadRecord& record,
-                              const std::filesystem::path& file);
+                              const std::filesystem::path& file,
+                              const std::optional<meta::RawTags>& tags);
 
   /// 写 `<文件名>.license.json`（§6.5）。没有许可信息就不写。
   void writeLicenseSidecar(const db::DownloadRecord& record,

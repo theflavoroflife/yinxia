@@ -44,6 +44,10 @@ constexpr int64_t kMaxFetchedCoverBytes = 2 * 1024 * 1024;
 
 int64_t nowMs() { return core::CoreContext::nowMs(); }
 
+fs::path partPath(const fs::path& destination, const std::string& id) {
+  return destination.parent_path() / ".yinxia-tmp" / (id + ".part");
+}
+
 /// 删完文件后把 `<根>/<艺术家>/<专辑>/` 这一串空壳剪掉。**空才删**：
 /// fs::remove 对非空目录报错，用户自己放进去的文件就这么被保下来。
 /// `.yinxia-tmp` 多数时候是空壳，先清它，专辑目录才有机会空出来。
@@ -144,7 +148,7 @@ void DownloadManager::setHttpClient(std::unique_ptr<HttpClient> http) {
 
 std::shared_ptr<DownloadManager::Active> DownloadManager::liveLocked(const std::string& id) const {
   auto it = active_.find(id);
-  if (it == active_.end() || it->second->finalized.load()) return nullptr;
+  if (it == active_.end() || it->second->finalized) return nullptr;
   return it->second;
 }
 
@@ -167,26 +171,31 @@ std::string DownloadManager::enqueue(const db::DownloadRequest& request) {
       if (live) {
         // 正在跑（可能已经被暂停/取消/删除叫停，只是 worker 还没收尾）。
         // 这次入队要算数：撤掉删除标志，让 finish() 收尾时改回 queued。
-        live->removeAfter.store(false);
-        live->removeFilesAfter.store(false);
-        live->requeue.store(true);
+        live->removeAfter = false;
+        live->removeFilesAfter = false;
+        live->requeue = true;
         if (stalePart) {
           // 手上这份是旧 URL 的：停下、扔掉 `.part`，重新排队从头下。
-          live->cancelling.store(true);
+          live->cancelling = true;
+          live->discardPartial = true;
           live->stop.store(true);
         } else {
           // 同一个源：已经叫停的就留着 `.part`，重新排队时接着下。
-          live->cancelling.store(false);
+          live->cancelling = false;
         }
       }
     }
     if (!live && stalePart) {
       std::error_code ec;
       fs::remove(util::win32Extended(tempPathFor(*before)), ec);
+      if (before->filePath) {
+        AlbumRemoval discarded;
+        deletePublishedFile(fs::path(*before->filePath), discarded);
+        db::setFilePath(ctx_.db(), id, std::nullopt, nowMs());
+      }
     }
-    if (live && !live->stop.load()) {
-      // db::enqueue 把行改成了 queued，可它其实还在跑、进度还在涨——改回来，
-      // 免得 UI 显示一个"排队中"却在走进度条的任务。
+    if (live) {
+      // worker 仍负责本次传输或清理，等它写完收尾状态才真正重新排队。
       db::setState(ctx_.db(), id, db::DownloadState::kRunning, std::nullopt, nowMs());
     }
   }
@@ -198,8 +207,8 @@ bool DownloadManager::pause(std::string_view id) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto live = liveLocked(std::string(id))) {
-      live->cancelling.store(false);
-      live->requeue.store(false);
+      live->cancelling = false;
+      live->requeue = false;
       live->stop.store(true);
       return true;
     }
@@ -214,7 +223,7 @@ bool DownloadManager::pause(std::string_view id) {
 bool DownloadManager::resume(std::string_view id) {
   auto row = db::getDownloadById(ctx_.db(), id);
   if (!row) return false;
-  // done 不能 resume：要重下得重新 enqueue（那会复用同一行并清空进度）。
+  // done 不能 resume：已完成的记录仍代表这份成品。
   // queued / running 本来就在跑，resume 它们是空操作而不是错误。
   if (row->state == db::DownloadState::kDone) return false;
   if (row->state == db::DownloadState::kQueued || row->state == db::DownloadState::kRunning) {
@@ -229,9 +238,9 @@ bool DownloadManager::cancel(std::string_view id) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto live = liveLocked(std::string(id))) {
-      live->cancelling.store(true);
+      live->cancelling = true;
       live->stop.store(true);
-      live->requeue.store(false);
+      live->requeue = false;
       return true;
     }
   }
@@ -243,6 +252,12 @@ bool DownloadManager::cancel(std::string_view id) {
   db::setState(ctx_.db(), id, db::DownloadState::kCancelled, std::nullopt, nowMs());
   std::error_code ec;
   fs::remove(util::win32Extended(tempPathFor(*row)), ec);
+  if (row->filePath) {
+    AlbumRemoval discarded;
+    deletePublishedFile(fs::path(*row->filePath), discarded);
+    db::setFilePath(ctx_.db(), id, std::nullopt, nowMs());
+  }
+  db::updateProgress(ctx_.db(), id, 0, std::nullopt, nowMs());
   return true;
 }
 
@@ -254,9 +269,9 @@ bool DownloadManager::remove(std::string_view id) {
     if (auto live = liveLocked(std::string(id))) {
       // 正在下。先让它停下来，删库那一步交给 worker——现在就删会让 worker
       // 在收尾时 UPDATE 一行已经不存在的记录。
-      live->cancelling.store(true);
-      live->removeAfter.store(true);
-      live->requeue.store(false);
+      live->cancelling = true;
+      live->removeAfter = true;
+      live->requeue = false;
       live->stop.store(true);
       return true;
     }
@@ -274,10 +289,16 @@ bool DownloadManager::deleteFileIfPresent(const fs::path& file, int64_t& bytesFr
   // 超 260 的路径在这里就被当成"不存在"，文件根本删不着。
   const int64_t size = static_cast<int64_t>(fs::file_size(util::win32Extended(file), ec));
   if (ec) return false;
-  fs::remove(util::win32Extended(file), ec);
-  if (ec) return false;
+  if (!fs::remove(util::win32Extended(file), ec) || ec) return false;
   bytesFreed += size;
   return true;
+}
+
+void DownloadManager::deletePublishedFile(const fs::path& file, AlbumRemoval& removal) {
+  if (deleteFileIfPresent(file, removal.bytesFreed)) ++removal.filesDeleted;
+  fs::path sidecar = file;
+  sidecar += ".license.json";
+  if (deleteFileIfPresent(sidecar, removal.bytesFreed)) ++removal.filesDeleted;
 }
 
 AlbumRemoval DownloadManager::removeAlbum(std::string_view artist, std::string_view album) {
@@ -296,23 +317,19 @@ AlbumRemoval DownloadManager::removeAlbum(std::string_view artist, std::string_v
       if (auto live = liveLocked(row.id)) {
         // 正在跑：置标志走 worker 收尾（removeFilesAfter 让 Done 分支连刚落地
         // 的文件一起删）。库里那行现在不动，理由同 remove()。
-        live->cancelling.store(true);
-        live->removeAfter.store(true);
-        live->removeFilesAfter.store(true);
-        live->requeue.store(false);
+        live->cancelling = true;
+        live->removeAfter = true;
+        live->removeFilesAfter = true;
+        live->requeue = false;
         live->stop.store(true);
         ++out.removed;
         continue;
       }
     }
-    // 成品只认 done 行的 file_path（见头文件 removeAlbum 的说明）：按规则
-    // 重算的路径可能指着用户留下的另一份同名文件。
-    if (row.state == db::DownloadState::kDone && row.filePath) {
+    // file_path 在改名完成后登记。按规则重算可能指到用户的同名文件。
+    if (row.filePath) {
       const fs::path file(*row.filePath);
-      if (deleteFileIfPresent(file, out.bytesFreed)) ++out.filesDeleted;
-      fs::path sidecar = file;
-      sidecar += ".license.json"; // 追加不换扩展名，同 writeLicenseSidecar
-      if (deleteFileIfPresent(sidecar, out.bytesFreed)) ++out.filesDeleted;
+      deletePublishedFile(file, out);
       dirs.push_back(file.parent_path());
     }
     // `.part` 的名字带任务 id，不会撞上别人的文件，按规则算就是它。
@@ -343,37 +360,12 @@ AlbumRemoval DownloadManager::removeAlbum(std::string_view artist, std::string_v
   return out;
 }
 
-void DownloadManager::cleanupAfterRemove(const db::DownloadRecord& record,
-                                         const fs::path& file) {
-  int64_t freed = 0;
-  deleteFileIfPresent(file, freed);
-  fs::path sidecar = file;
-  sidecar += ".license.json";
-  deleteFileIfPresent(sidecar, freed);
-
-  bool tombstoned = false;
-  {
-    // worker 线程：db 要走锁序（先 dbMutex）。
-    std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
-    auto tx = ctx_.db().begin();
-    tombstoned = !db::softDeleteBySource(ctx_.db(), record.sourceId, record.remoteId,
-                                         nowMs(), ctx_.deviceId())
-                     .empty();
-    tx.commit();
-  }
-  if (tombstoned) {
-    ctx_.events().emit("library.changed", "", Json{{"scope", "tracks"}});
-  }
-
-  pruneEmptyDirs(file.parent_path());
-}
-
 void DownloadManager::pauseAll() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& [id, control] : active_) {
-      control->cancelling.store(false);
-      control->stop.store(true);
+      // 退出只为仍在下载的任务请求暂停，保留已提交的取消和删除意图。
+      if (!control->stop.exchange(true)) control->cancelling = false;
     }
   }
   for (const auto& row : db::listDownloads(ctx_.db(), db::DownloadState::kQueued, 0, 1000)) {
@@ -415,16 +407,14 @@ void DownloadManager::kick() {
 
 bool DownloadManager::claimLocked(db::DownloadRecord& out, std::shared_ptr<Active>& control) {
   if (busy_ >= settings_.concurrency) return false; // 并发闸门（§6.5 的 1–6）
-  // listDownloads 是 created_at DESC（"最近入队在前"），而队列该先进先出，
-  // 所以整窗取出来倒着看。窗口开得够大，否则队列长过窗口时取到的会是"最近
-  // 50 条里最老的那条"，而不是全局最老的那条。
-  const auto queued = db::listDownloads(ctx_.db(), db::DownloadState::kQueued, 0, 10000);
-  for (auto it = queued.rbegin(); it != queued.rend(); ++it) {
-    if (active_.count(it->id) != 0) continue;
-    db::setState(ctx_.db(), it->id, db::DownloadState::kRunning, std::nullopt, nowMs());
+  // 重排的任务可能还在 active_ 等 worker 摘除，所以额外取这些槽位。
+  const auto queued = db::listOldestQueued(ctx_.db(), static_cast<int64_t>(active_.size()) + 1);
+  for (const auto& candidate : queued) {
+    if (active_.count(candidate.id) != 0) continue;
+    db::setState(ctx_.db(), candidate.id, db::DownloadState::kRunning, std::nullopt, nowMs());
     control = std::make_shared<Active>();
-    active_[it->id] = control;
-    out = *it;
+    active_[candidate.id] = control;
+    out = candidate;
     out.state = db::DownloadState::kRunning;
     return true;
   }
@@ -491,15 +481,26 @@ void DownloadManager::failUnexpectedly(const db::DownloadRecord& record,
   }
   try {
     std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
-    if (!control->finalized.load()) {
-      control->finalized.store(true);
-      if (control->removeAfter.load()) {
-        db::removeDownload(ctx_.db(), record.id);
-      } else {
-        db::setState(ctx_.db(), record.id, db::DownloadState::kFailed,
-                     std::optional<std::string_view>("internal"), nowMs());
+    if (control->finalized) return;
+    if (control->stop.load()) {
+      try {
+        const auto row = db::getDownloadById(ctx_.db(), record.id);
+        TaskResult stopped;
+        if (row) stopped.bytesDone = row->bytesDone;
+        const auto file = row && row->filePath ? fs::path(*row->filePath) : fs::path();
+        if (finishStopped(record, *control, tempPathFor(record), file, stopped)) return;
+      } catch (...) {
+        if (control->finalized) return;
+        // 仍试着标记失败，保留库里已经登记的落点供重试。
       }
     }
+    if (control->removeAfter && !control->removeFilesAfter) {
+      db::removeDownload(ctx_.db(), record.id);
+    } else {
+      db::setState(ctx_.db(), record.id, db::DownloadState::kFailed,
+                   std::optional<std::string_view>("internal"), nowMs());
+    }
+    control->finalized = true;
   } catch (...) {
   }
   try {
@@ -533,7 +534,7 @@ fs::path DownloadManager::destinationFor(const db::DownloadRecord& record) const
 }
 
 fs::path DownloadManager::tempPathFor(const db::DownloadRecord& record) const {
-  return destinationFor(record).parent_path() / ".yinxia-tmp" / (record.id + ".part");
+  return partPath(destinationFor(record), record.id);
 }
 
 void DownloadManager::writeLicenseSidecar(const db::DownloadRecord& record,
@@ -639,12 +640,8 @@ void DownloadManager::applyTags(const db::DownloadRecord& record, const fs::path
 }
 
 std::string DownloadManager::importToLibrary(const db::DownloadRecord& record,
-                                             const fs::path& file) {
-  // 标签解析不碰库，放在锁外面做——一首歌几十毫秒，拿着 dbMutex 等它会把
-  // 所有 yx_call 堵住。
-  const auto tags = meta::readTags(file);
-
-  std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
+                                             const fs::path& file,
+                                             const std::optional<meta::RawTags>& tags) {
   const auto roots = db::listRoots(ctx_.db());
   // error_code 版本：抛出来的 filesystem_error 在这里等于让一次已经落盘成功
   // 的下载变成失败。规范化不了就按字面路径比。
@@ -656,16 +653,17 @@ std::string DownloadManager::importToLibrary(const db::DownloadRecord& record,
     auto rootPath = fs::weakly_canonical(fs::path(root.path), canonEc);
     if (canonEc) rootPath = fs::path(root.path).lexically_normal();
     auto rel = canonical.lexically_relative(rootPath);
-    if (rel.empty() || rel.native().rfind(fs::path("..").native(), 0) == 0) continue;
+    if (rel.empty() || *rel.begin() == "..") continue;
 
     scan::FileEntry entry;
     entry.relativePath = rel.generic_string();
     std::error_code ec;
-    entry.size = static_cast<int64_t>(fs::file_size(file, ec));
+    const auto size = fs::file_size(util::win32Extended(file), ec);
+    entry.size = ec ? 0 : static_cast<int64_t>(size);
     // 和扫描器同一个口径（unix 秒）。file_time_type 的纪元不是 unix 纪元，
     // 直接取 time_since_epoch 的话下一次扫描必然判成"改过了"重新解析。
     std::error_code timeEc;
-    const auto mtime = fs::last_write_time(file, timeEc);
+    const auto mtime = fs::last_write_time(util::win32Extended(file), timeEc);
     entry.mtime = timeEc ? 0 : scan::toUnixSeconds(mtime);
 
     auto built = meta::buildTrack(root.id, entry, tags);
@@ -673,11 +671,7 @@ std::string DownloadManager::importToLibrary(const db::DownloadRecord& record,
     built.input.sourceId = record.sourceId;
     built.input.remoteId = record.remoteId;
 
-    auto tx = ctx_.db().begin();
-    const auto trackId =
-        db::upsertFromScan(ctx_.db(), built.input, nowMs(), ctx_.deviceId());
-    tx.commit();
-    return trackId;
+    return db::upsertFromScan(ctx_.db(), built.input, nowMs(), ctx_.deviceId());
   }
   // 下载目录没被加成音乐库根。不是错误：文件已经在盘上了，用户随时可以
   // 把那个目录加进来。
@@ -688,39 +682,10 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
                              const std::shared_ptr<Active>& control) {
   auto& events = ctx_.events();
 
-  // 落终态。返回 true = 这次入队又被点了一回（Active::requeue），行改回了
-  // queued 而不是 [state]——调用方据此不发收尾事件，任务马上会再跑一次。
-  // finalized 和终态在同一把 dbMutex 里落：持锁的公开方法看到的要么是
-  // "还在跑、标志有人看"，要么是"已经收尾、按库里的行处理"，没有中间态。
-  auto finish = [&](db::DownloadState state, const std::string& code) {
-    std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
-    control->finalized.store(true);
-    if (control->removeAfter.load()) {
-      db::removeDownload(ctx_.db(), record.id);
-      return false;
-    }
-    if (control->requeue.load() && state != db::DownloadState::kDone) {
-      db::setState(ctx_.db(), record.id, db::DownloadState::kQueued, std::nullopt, nowMs());
-      return true;
-    }
-    db::setState(ctx_.db(), record.id, state,
-                 code.empty() ? std::nullopt : std::optional<std::string_view>(code), nowMs());
-    return false;
-  };
-
-  if (http_ == nullptr) {
-    finish(db::DownloadState::kFailed, "unsupported");
-    events.emit("download.error", record.id,
-                Json{{"id", record.id},
-                     {"code", "unsupported"},
-                     {"message", "这个构建没有网络能力（没有链接 libcurl）"}});
-    return;
-  }
-
   TaskSpec spec;
   spec.url = record.url;
   spec.finalPath = destinationFor(record);
-  spec.tempPath = tempPathFor(record);
+  spec.tempPath = partPath(spec.finalPath, record.id);
   spec.expectedTotal = record.bytesTotal.value_or(-1);
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -738,6 +703,34 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
     }
   }
 
+  // 已落盘但尚未入库的任务直接从实际路径收尾，例如上次写库失败。
+  if (record.filePath) {
+    const fs::path file(*record.filePath);
+    std::error_code ec;
+    if (fs::is_regular_file(util::win32Extended(file), ec)) {
+      TaskResult landed;
+      landed.outcome = TaskOutcome::Done;
+      landed.path = file;
+      landed.bytesDone = record.bytesDone;
+      landed.total = record.bytesTotal.value_or(-1);
+      finishAttempt(record, control, spec.tempPath, landed);
+      return;
+    }
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+      throw fs::filesystem_error("download: 无法访问已下载的文件", file, ec);
+    }
+    std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
+    db::setFilePath(ctx_.db(), record.id, std::nullopt, nowMs());
+  }
+
+  if (http_ == nullptr) {
+    TaskResult unavailable;
+    unavailable.errorCode = "unsupported";
+    unavailable.errorMessage = "这个构建没有网络能力（没有链接 libcurl）";
+    finishAttempt(record, control, spec.tempPath, unavailable);
+    return;
+  }
+
   int64_t total = spec.expectedTotal;
   auto lastDbWrite = std::chrono::steady_clock::now();
   auto lastSpeedAt = lastDbWrite;
@@ -752,7 +745,9 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
     total = v;
     try {
       std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
-      db::updateProgress(ctx_.db(), record.id, record.bytesDone, v, nowMs());
+      if (!control->discardPartial) {
+        db::updateProgress(ctx_.db(), record.id, record.bytesDone, v, nowMs());
+      }
     } catch (const std::exception& e) {
       util::logWarn(std::string("download: 总长写库失败 ") + e.what());
     }
@@ -770,7 +765,9 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
       if (now - lastDbWrite >= kDbProgressInterval) {
         lastDbWrite = now;
         std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
-        db::updateProgress(ctx_.db(), record.id, bytesDone, std::nullopt, nowMs());
+        if (!control->discardPartial) {
+          db::updateProgress(ctx_.db(), record.id, bytesDone, std::nullopt, nowMs());
+        }
       }
       events.emitThrottled("download.progress", record.id,
                            Json{{"id", record.id},
@@ -783,89 +780,158 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
   };
   hooks.shouldStop = [&] { return control->stop.load(); };
 
-  const TaskResult result = runTask(*http_, spec, hooks);
+  finishAttempt(record, control, spec.tempPath, runTask(*http_, spec, hooks));
+}
 
-  // 不管结局如何，先把进度落库——暂停之后 UI 要显示"已下载 37%"。
-  {
-    std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
-    db::updateProgress(ctx_.db(), record.id, result.bytesDone,
-                       result.total >= 0 ? std::optional<int64_t>(result.total) : std::nullopt,
-                       nowMs());
+bool DownloadManager::finishStopped(const db::DownloadRecord& record, Active& control,
+                                    const fs::path& part, const fs::path& file,
+                                    const TaskResult& result) {
+  if (!control.stop.load()) return false;
+  const bool remove = control.removeAfter;
+  const bool removeFiles = control.removeFilesAfter;
+  // 普通「清记录」保留已完成的文件，并走正常入库。整组删除则不发布它。
+  if (remove && !removeFiles && !file.empty()) return false;
+
+  const bool cancelling = control.cancelling;
+  const bool discard = cancelling || remove || control.discardPartial;
+  const bool requeue = control.requeue && !remove;
+  const auto state = requeue ? db::DownloadState::kQueued
+                             : cancelling ? db::DownloadState::kCancelled
+                                          : db::DownloadState::kPaused;
+  auto& db = ctx_.db();
+  auto tx = db.begin();
+  if (discard) {
+    std::error_code ec;
+    fs::remove(util::win32Extended(part), ec);
+    if (!file.empty()) {
+      AlbumRemoval discarded;
+      deletePublishedFile(file, discarded);
+      if (!remove) db::setFilePath(db, record.id, std::nullopt, nowMs());
+    }
   }
 
-  switch (result.outcome) {
-    case TaskOutcome::Done: {
-      // L2 拉回来的是我们自己库里的文件：标签 / 封面 / 许可 sidecar 都本来就有，
-      // 不碰（曲源下载那套「补缺」逻辑对它只会帮倒忙）。
-      const bool fromServer = record.kind == db::kDownloadKindL2;
-      if (!fromServer) {
-        writeLicenseSidecar(record, result.path);
-        // 先写标签再入库：importToLibrary 读的就是文件里的标签。
-        applyTags(record, result.path);
-      }
-      std::string trackId = importToLibrary(record, result.path);
-      {
-        std::lock_guard<std::mutex> dbLock(ctx_.dbMutex());
-        db::setFilePath(ctx_.db(), record.id, result.path.string(), nowMs());
-        // 文件入库后，同步的挂起队列里指向这首歌的收藏 / 歌单项可能就能解析了
-        // （手机上歌单先同步过来、文件后到，正是 L2 的常规顺序）。
-        sync::retryPending(ctx_.db());
-      }
-      finish(db::DownloadState::kDone, {});
-      events.emit("download.done", record.id,
-                  Json{{"id", record.id},
-                       {"state", "done"},
-                       {"trackId", trackId},
-                       {"path", result.path.string()}});
-      if (!trackId.empty()) {
-        events.emit("library.changed", "", Json{{"scope", "tracks"}});
-      }
-      // removeAlbum 赶在这之前把整组标成「连文件一起删」：文件刚刚落地，
-      // 用户已经明确说了不要它。清完再发 library.changed（墓碑那条）。
-      if (control->removeAfter.load() && control->removeFilesAfter.load()) {
-        cleanupAfterRemove(record, result.path);
-      }
-      break;
+  bool libraryChanged = false;
+  if (remove) {
+    if (removeFiles) {
+      libraryChanged = !db::softDeleteBySource(db, record.sourceId, record.remoteId,
+                                             nowMs(), ctx_.deviceId()).empty();
     }
-    case TaskOutcome::Stopped: {
-      const bool cancelling = control->cancelling.load();
-      if (cancelling) {
+    db::removeDownload(db, record.id);
+  } else {
+    db::updateProgress(db, record.id, discard ? 0 : result.bytesDone, std::nullopt, nowMs());
+    db::setState(db, record.id, state, std::nullopt, nowMs());
+  }
+  tx.commit();
+  control.finalized = true;
+
+  if (remove && removeFiles) {
+    pruneEmptyDirs(part.parent_path().parent_path());
+    if (!file.empty() && file.parent_path() != part.parent_path().parent_path()) {
+      pruneEmptyDirs(file.parent_path());
+    }
+  }
+  if (libraryChanged) {
+    ctx_.events().emit("library.changed", "", Json{{"scope", "tracks"}});
+  }
+  if (cancelling && !requeue) {
+    ctx_.events().emit("download.done", record.id,
+                      Json{{"id", record.id}, {"state", "cancelled"}, {"trackId", ""},
+                           {"path", ""}});
+  }
+  return true;
+}
+
+void DownloadManager::finishAttempt(const db::DownloadRecord& record,
+                                    const std::shared_ptr<Active>& control,
+                                    const fs::path& part, const TaskResult& result) {
+  auto& db = ctx_.db();
+  auto& events = ctx_.events();
+  if (result.outcome != TaskOutcome::Done) {
+    {
+      std::lock_guard<std::mutex> lock(ctx_.dbMutex());
+      if (finishStopped(record, *control, part, {}, result)) return;
+
+      const bool requeue = control->requeue;
+      auto tx = db.begin();
+      db::updateProgress(db, record.id, result.bytesDone,
+                         result.total >= 0 ? std::optional<int64_t>(result.total) : std::nullopt,
+                         nowMs());
+      db::setState(db, record.id,
+                   requeue ? db::DownloadState::kQueued : db::DownloadState::kFailed,
+                   requeue ? std::nullopt : std::optional<std::string_view>(result.errorCode),
+                   nowMs());
+      tx.commit();
+      control->finalized = true;
+      if (requeue) return;
+    }
+    util::logWarn("download: 任务失败 " + record.id + " [" + result.errorCode + "] " +
+                  result.errorMessage);
+    events.emit("download.error", record.id,
+                Json{{"id", record.id}, {"code", result.errorCode},
+                     {"message", result.errorMessage}});
+    return;
+  }
+
+  const auto& file = result.path;
+  const auto path = file.string();
+  {
+    std::lock_guard<std::mutex> lock(ctx_.dbMutex());
+    if (control->stop.load() &&
+        (control->cancelling || control->discardPartial) &&
+        finishStopped(record, *control, part, file, result)) return;
+    try {
+      // 登记真正的落点（可能带重名后缀）。此后标签或入库失败时可续做收尾。
+      auto tx = db.begin();
+      db::setFilePath(db, record.id, path, nowMs());
+      db::updateProgress(db, record.id, result.bytesDone,
+                         result.total >= 0 ? std::optional<int64_t>(result.total) : std::nullopt,
+                         nowMs());
+      tx.commit();
+    } catch (...) {
+      // 旧落点已在库里；新文件没登记成功时尽量搬回 .part，避免下一次下出副本。
+      if (!record.filePath || *record.filePath != path) {
         std::error_code ec;
-        fs::remove(util::win32Extended(spec.tempPath), ec);
+        fs::rename(util::win32Extended(file), util::win32Extended(part), ec);
+        if (ec) util::logWarn("download: 无法恢复暂存文件 " + path + "：" + ec.message());
       }
-      const bool requeued =
-          finish(cancelling ? db::DownloadState::kCancelled : db::DownloadState::kPaused, {});
-      if (control->removeAfter.load() && control->removeFilesAfter.load()) {
-        pruneEmptyDirs(spec.tempPath.parent_path().parent_path());
-      }
-      if (cancelling && !requeued) {
-        // 取消也是"这个任务不会再有事件了"，按 §4.3 的必发规则发一条收尾。
-        // 暂停不发：它随时可能 resume，发一条 done 会让 UI 把这一行收起来。
-        events.emit("download.done", record.id,
-                    Json{{"id", record.id}, {"state", "cancelled"}, {"trackId", ""},
-                         {"path", ""}});
-      }
-      break;
+      throw;
     }
-    case TaskOutcome::Failed: {
-      const bool requeued = finish(db::DownloadState::kFailed, result.errorCode);
-      util::logWarn("download: 任务失败 " + record.id + " [" + result.errorCode + "] " +
-                    result.errorMessage + "（" + record.url + "）");
-      if (!requeued) {
-        events.emit("download.error", record.id,
-                    Json{{"id", record.id},
-                         {"code", result.errorCode},
-                         {"message", result.errorMessage}});
-      }
-      // removeAlbum 的整组删除：半截的 `.part` 也不要了（记录已由上面的
-      // finish 顺 removeAfter 删掉）。普通的 remove() 不删它——暂停语义要留。
-      if (control->removeAfter.load() && control->removeFilesAfter.load()) {
-        std::error_code ec;
-        fs::remove(util::win32Extended(spec.tempPath), ec);
-        pruneEmptyDirs(spec.tempPath.parent_path().parent_path());
-      }
-      break;
+    if (finishStopped(record, *control, part, file, result)) return;
+  }
+
+  // L2 保留服务器文件原样。普通曲源先写标签，入库以文件的实际标签为准。
+  if (record.kind != db::kDownloadKindL2) {
+    writeLicenseSidecar(record, file);
+    applyTags(record, file);
+  }
+  const auto tags = meta::readTags(file);
+  std::string trackId;
+  {
+    std::lock_guard<std::mutex> lock(ctx_.dbMutex());
+    if (finishStopped(record, *control, part, file, result)) return;
+    // 曲库和下载终态一起提交；失败时只保留已登记文件，下次继续做入库。
+    auto tx = db.begin();
+    trackId = importToLibrary(record, file, tags);
+    if (control->removeAfter) {
+      db::removeDownload(db, record.id);
+    } else {
+      db::setState(db, record.id, db::DownloadState::kDone, std::nullopt, nowMs());
     }
+    tx.commit();
+    control->finalized = true;
+    if (!trackId.empty()) {
+      try {
+        sync::retryPending(db);
+      } catch (const std::exception& e) {
+        util::logWarn(std::string("download: 同步挂起项稍后重试：") + e.what());
+      }
+    }
+  }
+
+  events.emit("download.done", record.id,
+              Json{{"id", record.id}, {"state", "done"}, {"trackId", trackId}, {"path", path}});
+  if (!trackId.empty()) {
+    events.emit("library.changed", "", Json{{"scope", "tracks"}});
   }
 }
 

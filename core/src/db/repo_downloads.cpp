@@ -183,10 +183,11 @@ void setState(Database& db,
   upd.step();
 }
 
-void setFilePath(Database& db, std::string_view id, std::string_view filePath, int64_t now) {
+void setFilePath(Database& db, std::string_view id, std::optional<std::string_view> filePath,
+                 int64_t now) {
   requireExists(db, id);
   auto upd = db.prepare("UPDATE downloads SET file_path = ?, updated_at = ? WHERE id = ?");
-  upd.bindText(1, filePath);
+  if (filePath) upd.bindText(1, *filePath); else upd.bindNull(1);
   upd.bindInt64(2, now);
   upd.bindText(3, id);
   upd.step();
@@ -224,6 +225,16 @@ std::vector<DownloadRecord> listDownloads(Database& db,
   stmt.bindInt64(idx++, limit);
   stmt.bindInt64(idx++, offset);
 
+  std::vector<DownloadRecord> out;
+  while (stmt.step()) out.push_back(rowToDownload(stmt));
+  return out;
+}
+
+std::vector<DownloadRecord> listOldestQueued(Database& db, int64_t limit) {
+  auto stmt = db.prepare(std::string("SELECT ") + kDownloadColumns +
+                         " FROM downloads WHERE state = 'queued'"
+                         " ORDER BY created_at ASC, id DESC LIMIT ?");
+  stmt.bindInt64(1, limit);
   std::vector<DownloadRecord> out;
   while (stmt.step()) out.push_back(rowToDownload(stmt));
   return out;

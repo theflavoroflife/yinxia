@@ -288,6 +288,11 @@ TaskResult runTask(HttpClient& http, const TaskSpec& spec, const TaskHooks& hook
       result.errorMessage = "传输被意外中止";
       return result;
     }
+    if (attempt.file.fail()) {
+      result.errorCode = "io_error";
+      result.errorMessage = "无法写完下载暂存文件";
+      return result;
+    }
 
     // 大小校验（§6.5）。总长未知时跳过——chunked 传输下没有可比的数字，
     // 硬拿曲源元数据里的 expectedTotal 去比会把正常的下载判成失败。

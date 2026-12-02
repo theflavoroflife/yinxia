@@ -100,8 +100,11 @@ void setState(Database& db,
                std::optional<std::string_view> errorCode,
                int64_t now);
 
-// 下载完成后记录落盘路径。不负责移动/校验文件，那是 download/ 的职责。
-void setFilePath(Database& db, std::string_view id, std::string_view filePath, int64_t now);
+// 实际文件落盘后登记路径，丢弃文件时传 nullopt 清除。移动/校验在 download/。
+void setFilePath(Database& db, std::string_view id, std::optional<std::string_view> filePath,
+                 int64_t now);
+// 队列领取按全局入队顺序，只取 worker 本次可能用到的候选任务。
+std::vector<DownloadRecord> listOldestQueued(Database& db, int64_t limit);
 
 // 按任务 id 查。名字带 Download 前缀是因为 repo_tracks.h 里已经有一个
 // 同参数、只是返回类型不同的 getById——同一 namespace 下这构不成合法重载，

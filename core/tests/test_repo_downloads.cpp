@@ -31,6 +31,7 @@ using yinxia::db::findByRemote;
 using yinxia::db::getDownloadById;
 using yinxia::db::listDownloads;
 using yinxia::db::listDownloadsByAlbum;
+using yinxia::db::listOldestQueued;
 using yinxia::db::migrate;
 using yinxia::db::parseDownloadState;
 using yinxia::db::removeDownload;
@@ -66,6 +67,18 @@ int64_t countChangeRows(Database& db) {
 }
 
 } // namespace
+
+TEST_CASE("the worker query starts at the oldest queued download", "[db][downloads]") {
+  auto db = freshDb();
+  enqueue(db, basicRequest("source", "newest", "http://x/new"), 30);
+  const auto oldest = enqueue(db, basicRequest("source", "oldest", "http://x/old"), 10);
+  const auto running = enqueue(db, basicRequest("source", "running", "http://x/run"), 5);
+  setState(db, running, DownloadState::kRunning, std::nullopt, 40);
+
+  const auto first = listOldestQueued(db, 1);
+  REQUIRE(first.size() == 1);
+  CHECK(first[0].id == oldest);
+}
 
 TEST_CASE("repo_downloads: download state round-trips through text", "[repo_downloads]") {
   const DownloadState all[] = {DownloadState::kQueued,  DownloadState::kRunning,

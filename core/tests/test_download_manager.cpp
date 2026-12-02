@@ -323,6 +323,63 @@ TEST_CASE("cancelling a queued download needs no worker", "[download][manager]")
   CHECK_FALSE(withDb(f.ctx, [&] { return f.mgr->cancel("不存在的 id"); }));
 }
 
+TEST_CASE("cancelling on the final chunk wins before the download is committed",
+          "[download][manager]") {
+  Fixture f;
+  bool cancelled = false;
+  yxtest::FakeHttp::Route route;
+  route.body = payload(100);
+  route.afterChunk = [&] {
+    withDb(f.ctx, [&] {
+      for (const auto& row : f.mgr->list(DownloadState::kRunning, 0, 10)) {
+        cancelled = f.mgr->cancel(row.id);
+      }
+    });
+  };
+  f.http->addRoute("http://x/last", route);
+  const auto id = f.enqueue("歌名", "http://x/last");
+  f.settle();
+
+  CHECK(cancelled);
+  const auto row = f.record(id);
+  CHECK(row.state == DownloadState::kCancelled);
+  CHECK(row.bytesDone == 0);
+  CHECK_FALSE(row.filePath);
+  CHECK_FALSE(fs::exists(f.musicDir() / "艺术家" / "专辑" / "歌名.mp3"));
+  const auto events = f.sink.ofType("download.done");
+  REQUIRE(events.size() == 1);
+  CHECK(events[0]["state"] == "cancelled");
+}
+
+TEST_CASE("pausing on the final chunk resumes from the published file",
+          "[download][manager]") {
+  Fixture f;
+  yxtest::FakeHttp::Route route;
+  route.body = payload(100);
+  route.afterChunk = [&] {
+    withDb(f.ctx, [&] {
+      for (const auto& row : f.mgr->list(DownloadState::kRunning, 0, 10)) {
+        f.mgr->pause(row.id);
+      }
+    });
+  };
+  f.http->addRoute("http://x/last", route);
+  const auto id = f.enqueue("歌名", "http://x/last");
+  f.settle();
+
+  const auto paused = f.record(id);
+  CHECK(paused.state == DownloadState::kPaused);
+  REQUIRE(paused.filePath);
+  CHECK(fs::exists(*paused.filePath));
+  CHECK(f.sink.ofType("download.done").empty());
+  CHECK(withDb(f.ctx, [&] { return f.mgr->resume(id); }));
+  f.settle();
+  const auto done = f.record(id);
+  CHECK(done.state == DownloadState::kDone);
+  CHECK(done.filePath == paused.filePath);
+  CHECK(f.http->rangeStarts().size() == 1);
+}
+
 TEST_CASE("resume only applies to tasks that stopped", "[download][manager]") {
   Fixture f;
   f.http->addFile("http://x/a", payload(100));
@@ -487,11 +544,9 @@ TEST_CASE("removeAlbum on queued tasks needs no worker", "[download][manager]") 
   CHECK(withDb(f.ctx, [&] { return f.mgr->list(std::nullopt, 0, 10).size(); }) == 1);
 }
 
-TEST_CASE("removeAlbum during the final chunk deletes the file after it lands",
+TEST_CASE("removeAlbum during the final chunk deletes the file without importing it",
           "[download][manager]") {
-  // removeFilesAfter 的主场：整组删除落在**正在跑**的任务上。挑最后一块
-  // 交付完那一刻触发——传输已经交完、runTask 的停止检查只在收数据时看，
-  // 所以结局照样是 Done，文件刚 rename 落地就会被 worker 删掉。
+  // 最后一块交付后请求整组删除。即使文件已改名，worker 也应先收尾删除。
   Fixture f;
   const std::string body = payload(10000);
   const auto musicDir = f.musicDir();
@@ -525,10 +580,10 @@ TEST_CASE("removeAlbum during the final chunk deletes the file after it lands",
   CHECK_FALSE(withDb(f.ctx, [&] { return db::getDownloadById(f.ctx.db(), id).has_value(); }));
   CHECK_FALSE(fs::exists(f.musicDir() / "艺术家" / "专辑" / "歌名.mp3"));
   CHECK_FALSE(fs::exists(f.musicDir() / "艺术家"));
-  // 入过库（根登记了）又整组删了：墓碑 + library.changed（入库一条、
-  // 墓碑一条）。
-  REQUIRE_FALSE(f.sink.ofType("download.done").empty());
-  REQUIRE(waitFor([&] { return f.sink.ofType("library.changed").size() == 2; }));
+  const auto events = f.sink.ofType("download.done");
+  REQUIRE(events.size() == 1);
+  CHECK(events[0]["state"] == "cancelled");
+  CHECK(f.sink.ofType("library.changed").empty());
   CHECK(withDb(f.ctx, [&] {
     return db::queryPage(f.ctx.db(), db::TrackFilter{}, db::TrackSort{}, 0, 10).total;
   }) == 0);
@@ -655,6 +710,32 @@ TEST_CASE("enqueueing again after removing a running task brings it back",
   CHECK(readAll(*row.filePath).find(body) != std::string::npos);
   // 停下时的 `.part` 是同一个源的，重排之后接着下。
   CHECK(f.http->rangeStarts().back() == 2500);
+}
+
+TEST_CASE("replacing a url on the final chunk downloads only the new content",
+          "[download][manager]") {
+  Fixture f;
+  const std::string fresh(230, 'z');
+  yxtest::FakeHttp::Route route;
+  route.body = payload(100);
+  std::string replacementId;
+  route.afterChunk = [&] { replacementId = f.enqueue("歌名", "http://x/new"); };
+  f.http->addRoute("http://x/old", route);
+  f.http->addFile("http://x/new", fresh);
+  const auto id = f.enqueue("歌名", "http://x/old");
+  f.settle();
+
+  const auto row = f.record(id);
+  CHECK(replacementId == id);
+  CHECK(row.state == DownloadState::kDone);
+  REQUIRE(row.filePath);
+  // 曲源文件可能被补写 ID3 标签，正文仍应完整且没有旧请求的内容。
+  const auto bytes = readAll(*row.filePath);
+  CHECK(bytes.find(fresh) != std::string::npos);
+  CHECK(bytes.find(payload(100)) == std::string::npos);
+  CHECK(fs::path(*row.filePath).filename() == "歌名.mp3");
+  CHECK(f.http->rangeStarts() == std::vector<int64_t>{0, 0});
+  CHECK(f.sink.ofType("download.done").size() == 1);
 }
 
 TEST_CASE("a format that is not a plain extension is not used as one", "[download][manager]") {
@@ -866,6 +947,42 @@ TEST_CASE("a download outside every root is still kept on disk", "[download][man
   CHECK(fs::exists(*row.filePath));
   REQUIRE(waitFor([&] { return !f.sink.ofType("download.done").empty(); }));
   CHECK(f.sink.ofType("download.done")[0]["trackId"] == "");
+}
+
+TEST_CASE("retrying a failed database commit reuses the file and imports once",
+          "[download][manager]") {
+  Fixture f;
+  f.http->addFile("http://x/a", payload(2000));
+  fs::create_directories(f.musicDir());
+  withDb(f.ctx, [&] {
+    db::addRoot(f.ctx.db(), f.musicDir().string(), core::CoreContext::nowMs());
+    f.ctx.db().prepare(
+        "CREATE TRIGGER reject_download_done BEFORE UPDATE OF state ON downloads "
+        "WHEN NEW.state = 'done' BEGIN SELECT RAISE(ABORT, 'test'); END").step();
+  });
+  const auto id = f.enqueue("歌名", "http://x/a");
+  f.settle();
+
+  const auto failed = f.record(id);
+  CHECK(failed.state == DownloadState::kFailed);
+  REQUIRE(failed.filePath);
+  CHECK(fs::exists(*failed.filePath));
+  CHECK(f.sink.ofType("download.done").empty());
+  CHECK(withDb(f.ctx, [&] {
+    return db::queryPage(f.ctx.db(), {}, {}, 0, 10).total;
+  }) == 0);
+
+  withDb(f.ctx, [&] { f.ctx.db().prepare("DROP TRIGGER reject_download_done").step(); });
+  REQUIRE(withDb(f.ctx, [&] { return f.mgr->resume(id); }));
+  f.settle();
+  const auto done = f.record(id);
+  CHECK(done.state == DownloadState::kDone);
+  CHECK(done.filePath == failed.filePath);
+  CHECK(f.http->rangeStarts().size() == 1);
+  CHECK(withDb(f.ctx, [&] {
+    return db::queryPage(f.ctx.db(), {}, {}, 0, 10).total;
+  }) == 1);
+  CHECK(f.sink.ofType("download.done").size() == 1);
 }
 
 TEST_CASE("the license sidecar is written next to the file", "[download][manager]") {
