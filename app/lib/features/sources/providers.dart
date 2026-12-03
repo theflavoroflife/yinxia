@@ -1,0 +1,74 @@
+// design.md §19.4、§19.7、§19.8：音乐源仓库、扫描和播放的依赖注入。
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/ffi/core_methods.dart';
+import '../../config/providers.dart' show appConfigProvider;
+import '../library/providers.dart';
+import '../settings/providers.dart' show appInfoProvider;
+import '../../platform/android_storage.dart' show meteredNetworkProvider;
+import 'account_repository.dart';
+import 'credential_store.dart';
+import 'offline_cache.dart';
+import 'remote_scanner.dart';
+import 'track_resolver.dart';
+
+final accountRepositoryProvider = Provider<AccountRepository>((ref) {
+  final accounts =
+      AccountRepository(ref.watch(coreClientProvider), SecureCredentialStore());
+  ref.onDispose(accounts.close);
+  return accounts;
+});
+
+final storageAccountsProvider = FutureProvider.autoDispose(
+    (ref) => ref.watch(accountRepositoryProvider).list());
+
+final remoteScannerProvider = FutureProvider((ref) async {
+  final core = ref.watch(coreClientProvider);
+  final info = await core.call(CoreMethods.appInfo);
+  return RemoteScanner(core, info['dataDir'] as String);
+});
+
+final offlineCacheProvider = FutureProvider<OfflineCache>((ref) async {
+  final info = await ref.watch(appInfoProvider.future);
+  final config = ref.watch(appConfigProvider);
+  final cache = OfflineCache(
+    core: ref.watch(coreClientProvider),
+    library: ref.watch(libraryRepositoryProvider),
+    accounts: ref.watch(accountRepositoryProvider),
+    dataDir: info['dataDir'] as String,
+    maxBytes: config.cacheMaxBytes,
+    wifiOnly: config.downloadWifiOnly,
+    isMetered: ref.read(meteredNetworkProvider),
+  );
+  await cache.reconcile();
+  return cache;
+});
+
+final cachedTrackIdsProvider = FutureProvider<Set<String>>((ref) async {
+  final cache = await ref.watch(offlineCacheProvider.future);
+  return (await cache.list())
+      .map((row) => row['trackId'] as String? ?? '')
+      .where((id) => id.isNotEmpty)
+      .toSet();
+});
+
+final offlineCacheStatsProvider = FutureProvider.autoDispose((ref) async {
+  final cache = await ref.watch(offlineCacheProvider.future);
+  return cache.stats();
+});
+
+final trackResolverProvider = Provider<TrackResolver>((ref) {
+  final resolver = TrackResolver(
+      ref.watch(libraryRepositoryProvider),
+      ref.watch(accountRepositoryProvider),
+      ref.watch(offlineCacheProvider.future),
+      autoCacheOnPlay: ref.watch(appConfigProvider).cacheAutoOnPlay,
+      onCacheChanged: () {
+    ref.invalidate(cachedTrackIdsProvider);
+    ref.invalidate(offlineCacheStatsProvider);
+  });
+  ref.onDispose(() => unawaited(resolver.close()));
+  return resolver;
+});

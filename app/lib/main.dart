@@ -24,6 +24,10 @@ import 'features/downloads/providers.dart';
 import 'features/library/data/library_repository.dart';
 import 'features/library/providers.dart';
 import 'features/settings/diagnostics.dart';
+import 'features/sources/account_repository.dart';
+import 'features/sources/credential_store.dart';
+import 'features/sources/providers.dart';
+import 'features/sources/remote_scanner.dart';
 import 'features/sync/data/sync_repository.dart';
 import 'ui/app_shell.dart';
 import 'ui/shell/window_frame.dart' show CaptionStripGuard, RouteDepthObserver;
@@ -41,8 +45,11 @@ Future<void> main() async {
   DownloadSettings? downloadSettings;
   // config.json（§8.2）。读坏了也不致命：默认值先跑，第一次写盘修回来。
   AppConfig? appConfig;
+  AccountRepository? storageAccounts;
+  String? sourceDataDir;
   try {
     final dataDir = await defaultDataDir();
+    sourceDataDir = dataDir;
     // §7.4「崩溃」的 Dart 一半：装在核心初始化之前——核心起不起得来，
     // 未捕获错误都得先有地方落盘（<dataDir>\crash，§8.1）。用户可见的
     // 出口是设置页的「导出日志」。
@@ -74,6 +81,8 @@ Future<void> main() async {
   // 核心起来之后的几步各管各的：哪一步失败都不该把已经好好的核心判成
   // 「没起来」（那样错误页一挂，核心还泄漏着）。
   if (core != null && appConfig != null) {
+    final accounts =
+        storageAccounts = AccountRepository(core, SecureCredentialStore());
     try {
       // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
       // 文档头）：核心在收到它之前不让队列跑。目录/并发度来自 config.json
@@ -96,15 +105,8 @@ Future<void> main() async {
     // 外部动过文件的情况靠这一下追平（核心按 mtime 增量，很快）。空库
     // 不扫：首启引导（§7.4 的「添加音乐文件夹」）自己会带起第一次扫描。
     if (appConfig.scanOnStart) {
-      try {
-        final repo = LibraryRepository(core);
-        if ((await repo.roots()).isNotEmpty) {
-          await repo.startScan();
-        }
-      } on Object catch (e) {
-        // 启动扫描没跑起来：库还是上次的样子，设置页可以手动重扫。
-        debugPrint('启动：scanOnStart 失败：$e');
-      }
+      unawaited(_scanOnStart(LibraryRepository(core), accounts,
+          RemoteScanner(core, sourceDataDir!)));
     }
     // design.md §6.7：配对过的设备每次扫描完成后重试一遍同步的挂起队列——
     // 别的设备收藏的歌这时才刚进本机库。不挡启动，失败只记一行。启动 / 定时
@@ -122,6 +124,7 @@ Future<void> main() async {
   }
   // 闭包里保不住 appConfig 的非空提升，先抓一份。
   final AppConfig? configOrNull = appConfig;
+  final accountsOrNull = storageAccounts;
   // 在线歌词（design.md §6.2「在线歌词」）的 HTTP 出口：每家歌词接口各一道
   // 限速闸，共用一个连接池。App 活多久它活多久，不用关。超时比曲源短
   // （默认 15 秒）：歌词就几 KB，某家接口在当前网络下连不通（比如人在国外、
@@ -135,6 +138,11 @@ Future<void> main() async {
       // 核心没起来时干脆不 override：错误页不会碰任何 provider，
       // 真碰到了 coreClientProvider 自己会给出「谁忘了注入」的说明。
       if (core != null) coreClientProvider.overrideWithValue(core),
+      if (accountsOrNull != null)
+        accountRepositoryProvider.overrideWith((ref) {
+          ref.onDispose(accountsOrNull.close);
+          return accountsOrNull;
+        }),
       // 实际生效的那一份（并发度可能被核心夹断）：设置页读它刷新控件。
       // FutureProvider 没有 overrideWithValue，用 overrideWith 返回已备好
       // 的值——和 overrideWithValue 等价，configure 已经在启动期跑完了。
@@ -148,6 +156,54 @@ Future<void> main() async {
     ],
     child: YinxiaApp(startupError: startupError),
   ));
+}
+
+Future<void> _scanOnStart(LibraryRepository library, AccountRepository accounts,
+    RemoteScanner scanner) async {
+  try {
+    final roots = await library.roots();
+    if (roots.any((root) => !root.isRemote && root.enabled)) {
+      // 订阅先于 start，极小的文件夹也来得及接收完成事件。
+      final finished = Completer<void>();
+      String? scanId;
+      final early = <Object?>{};
+      final subscription = library.scanDone.listen((event) {
+        if (scanId == null) {
+          early.add(event['scanId']);
+        } else if (event['scanId'] == scanId && !finished.isCompleted) {
+          finished.complete();
+        }
+      });
+      try {
+        scanId = await library.startScan();
+        if (!early.contains(scanId)) {
+          await finished.future.timeout(const Duration(hours: 1));
+        }
+      } finally {
+        await subscription.cancel();
+      }
+    }
+    final cutoff = DateTime.now()
+        .subtract(const Duration(hours: 6))
+        .millisecondsSinceEpoch;
+    for (final root in roots) {
+      final account = root.accountId;
+      if (!root.isRemote ||
+          !root.enabled ||
+          root.state != 'ready' ||
+          account == null ||
+          root.lastScanAt >= cutoff) {
+        continue;
+      }
+      try {
+        await scanner.scan(root, await accounts.providerFor(account));
+      } on Object catch (error) {
+        debugPrint('启动：远程扫描失败：$error');
+      }
+    }
+  } on Object catch (error) {
+    debugPrint('启动：scanOnStart 失败：$error');
+  }
 }
 
 /// §6.5 的下载落盘目录：`Music\Yinxia`。Windows 上挂在用户主目录的

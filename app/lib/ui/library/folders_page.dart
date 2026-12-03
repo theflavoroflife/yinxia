@@ -55,7 +55,8 @@ class _FoldersPageState extends ConsumerState<FoldersPage> {
                 async: tree,
                 onRetry: () => ref.invalidate(foldersProvider(rootId)),
                 data: (context) => _FolderTreeView(
-                    root: tree.requireValue, rootPath: _rootPath(list, rootId)),
+                    root: tree.requireValue,
+                    rootPath: _localRootPath(list, rootId)),
               ),
             ),
           ],
@@ -64,8 +65,10 @@ class _FoldersPageState extends ConsumerState<FoldersPage> {
     );
   }
 
-  String _rootPath(List<LibraryRoot> list, String rootId) =>
-      list.firstWhere((r) => r.id == rootId).path;
+  String? _localRootPath(List<LibraryRoot> list, String rootId) {
+    final root = list.firstWhere((r) => r.id == rootId);
+    return root.isRemote ? null : root.path;
+  }
 }
 
 class _RootSelector extends StatelessWidget {
@@ -80,14 +83,14 @@ class _RootSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     if (roots.length == 1) {
       // 单 root 直接展示路径，不摆一个只有一个选项的下拉框。
-      return Text(roots.single.path,
+      return Text(roots.single.displayName ?? roots.single.path,
           style: Theme.of(context).textTheme.bodySmall);
     }
     return DropdownButton<String>(
       value: selected,
       items: [
         for (final r in roots)
-          DropdownMenuItem(value: r.id, child: Text(r.path)),
+          DropdownMenuItem(value: r.id, child: Text(r.displayName ?? r.path)),
       ],
       onChanged: (id) {
         if (id != null) onSelect(id);
@@ -101,7 +104,7 @@ class _FolderTreeView extends StatelessWidget {
 
   /// 根节点：name/path 都是空串，children 是第一层目录。
   final FolderNode root;
-  final String rootPath;
+  final String? rootPath;
 
   @override
   Widget build(BuildContext context) {
@@ -129,7 +132,7 @@ class _FolderNode extends StatefulWidget {
 
   /// 所属 root 的绝对路径。树节点的 path 是按 '/' 拼的相对路径
   /// （repo_library 的 descend），转码要绝对路径，由这一层拼回去。
-  final String rootPath;
+  final String? rootPath;
 
   final int depth;
 
@@ -184,7 +187,7 @@ class _FolderNodeState extends State<_FolderNode> {
                       ?.copyWith(color: YxColors.of(context).textSecondary),
                 ),
                 // §6.6 的目录入口：整目录递归转码（含子目录）。
-                if (transcodeAvailable)
+                if (transcodeAvailable && widget.rootPath != null)
                   IconButton(
                     icon: const Icon(Icons.output, size: 18),
                     tooltip: '转换这个文件夹…',

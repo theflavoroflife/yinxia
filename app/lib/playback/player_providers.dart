@@ -17,18 +17,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/providers.dart';
 import '../core/models/lyrics.dart';
 import '../core/models/track.dart';
-import '../features/library/data/library_repository.dart';
 import '../features/lyrics/lyric_match.dart' show LyricsQuery;
+import '../features/lyrics/lyrics_sidecar.dart';
 import '../features/lyrics/providers.dart'
     show lyricsOnlineProvider, lyricsServiceProvider;
 import '../features/library/providers.dart';
 import '../features/playback/providers.dart';
+import '../features/sources/providers.dart';
 import 'audio_backend.dart';
 import 'player_service.dart';
 
 final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   // main 里 MediaKit.ensureInitialized() 已经跑过（否则 Player 构造就炸）。
-  final library = ref.watch(libraryRepositoryProvider);
+  final resolver = ref.watch(trackResolverProvider);
   final playback = ref.watch(playbackRepositoryProvider);
   final config = ref.watch(appConfigProvider);
   final service = PlayerService(
@@ -43,16 +44,7 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
       config.setLastSession(id, ms);
       await config.save();
     },
-    resolvePath: (id) async {
-      // 曲目被移出库（getTrack 抛 not_found）按「不在库里」处理：
-      // PlayerService 会走通知 + 自动下一首。
-      try {
-        final track = await library.getTrack(id);
-        return absoluteTrackPath(track, await library.roots());
-      } on Object {
-        return null;
-      }
-    },
+    resolvePath: resolver.resolve,
   );
   // config 里的音量/倍速/模式接上（音量是线性存储，v² 在 service 里做）。
   unawaited(service.setVolume(config.volume));
@@ -115,11 +107,27 @@ final lyricsProvider =
   final service = ref.watch(lyricsOnlineProvider)
       ? ref.watch(lyricsServiceProvider.future)
       : null;
-  final local = await repo.lyrics(trackId);
+  final container = ref.container;
+  var local = await repo.lyrics(trackId);
+  Track? track;
+  if (local.isEmpty) {
+    try {
+      final current = track = await repo.getTrack(trackId);
+      final root = (await repo.roots())
+          .where((root) => root.id == current.rootId && root.isRemote)
+          .firstOrNull;
+      if (root != null) {
+        final accounts = container.read(accountRepositoryProvider);
+        local = await readRemoteSidecar(repo, accounts, root, current);
+      }
+    } on Object {
+      // 远程歌词失败后仍可查在线歌词。
+    }
+  }
   if (local.synced || service == null) return local;
   try {
-    final track = await repo.getTrack(trackId);
-    final online = await (await service).lookup(LyricsQuery.of(track));
+    final current = track ?? await repo.getTrack(trackId);
+    final online = await (await service).lookup(LyricsQuery.of(current));
     return online ?? local;
   } on Object {
     return local;

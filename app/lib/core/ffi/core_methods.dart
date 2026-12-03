@@ -10,6 +10,16 @@
 abstract final class CoreMethods {
   // —— app ——
   static const appInfo = 'app.info';
+  static const accountList = 'account.list';
+  static const accountUpsert = 'account.upsert';
+  static const accountRemove = 'account.remove';
+  static const libraryUpdateRoot = 'library.updateRoot';
+  static const libraryScanExtensions = 'library.scan.extensions';
+  static const libraryRemoteBegin = 'library.scan.remote.begin';
+  static const libraryRemoteDiff = 'library.scan.remote.diff';
+  static const libraryRemoteParse = 'library.scan.remote.parse';
+  static const libraryRemoteFolderCover = 'library.scan.remote.folderCover';
+  static const libraryRemoteFinish = 'library.scan.remote.finish';
 
   // —— library（§4.2 M2）——
   static const libraryAddRoot = 'library.addRoot';
@@ -18,6 +28,15 @@ abstract final class CoreMethods {
   static const libraryStats = 'library.stats';
   static const libraryTracksGet = 'library.tracks.get';
   static const libraryTracksGetMany = 'library.tracks.getMany';
+  static const libraryTracksAlternates = 'library.tracks.alternates';
+  static const cachePut = 'cache.put';
+  static const cacheTouch = 'cache.touch';
+  static const cacheRemove = 'cache.remove';
+  static const cacheList = 'cache.list';
+  static const cacheStats = 'cache.stats';
+  static const cachePin = 'cache.pin';
+  static const cacheClearUnpinned = 'cache.clearUnpinned';
+  static const cacheTrim = 'cache.trim';
 
   /// FR-1.9 手动编辑标签：`{ids, title?/artist?/album?/…, writeFile?}` ->
   /// `{ok, items:[{id, fileWritten}]}`。只改给出的键；空串 / null = 清掉。
@@ -117,12 +136,31 @@ abstract final class CoreMethods {
   /// 核心 dispatch 表应当恰好包含这些方法，不多不少。
   static const List<String> kAllMethods = [
     appInfo,
+    accountList,
+    accountUpsert,
+    accountRemove,
+    libraryUpdateRoot,
+    libraryScanExtensions,
+    libraryRemoteBegin,
+    libraryRemoteDiff,
+    libraryRemoteParse,
+    libraryRemoteFolderCover,
+    libraryRemoteFinish,
     libraryAddRoot,
     libraryRemoveRoot,
     libraryRoots,
     libraryStats,
     libraryTracksGet,
     libraryTracksGetMany,
+    libraryTracksAlternates,
+    cachePut,
+    cacheTouch,
+    cacheRemove,
+    cacheList,
+    cacheStats,
+    cachePin,
+    cacheClearUnpinned,
+    cacheTrim,
     libraryTracksUpdateTags,
     libraryTracksQuery,
     libraryAlbumsQuery,

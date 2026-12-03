@@ -35,6 +35,7 @@ class Track {
     required this.rev,
     required this.updatedAt,
     required this.deletedAt,
+    this.locator,
   });
 
   factory Track.fromJson(Map<String, dynamic> json) => Track(
@@ -64,6 +65,7 @@ class Track {
         rev: asInt(json['rev']),
         updatedAt: asInt(json['updatedAt']),
         deletedAt: asIntOrNull(json['deletedAt']),
+        locator: asStringOrNull(json['locator']),
       );
 
   /// UUIDv7，§5.1 的曲目身份。
@@ -72,6 +74,7 @@ class Track {
 
   /// 相对 root 的路径，分隔符统一是 `/`（§5.2）。
   final String path;
+  final String? locator;
 
   /// 音频帧的指纹，用于"文件移动了但内容没变"的识别。可能为空。
   final String? contentId;

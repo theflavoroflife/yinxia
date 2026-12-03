@@ -18,6 +18,9 @@ import '../../../config/providers.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
 import '../../../features/playlist/providers.dart';
+import '../../../features/library/providers.dart' show libraryRootsProvider;
+import '../../../features/sources/providers.dart'
+    show cachedTrackIdsProvider, offlineCacheProvider;
 import '../../../features/sync/l2_sync.dart';
 import '../../../features/sync/providers.dart';
 import '../../../playback/player_providers.dart';
@@ -33,14 +36,22 @@ class PlaylistDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final trackRows = ref.watch(playlistTrackRowsProvider(playlist.id));
-    // 「随身携带」（L2 文件同步，requirements §8.4）：只有配对了同步服务器才有
-    // 意义——歌就是从那儿拉的。
     final l2 = ref.watch(l2SyncProvider);
+    final roots = ref.watch(libraryRootsProvider).valueOrNull ?? const [];
+    final hasRemote = trackRows.valueOrNull?.any((row) =>
+            row.track != null &&
+            roots.any(
+                (root) => root.id == row.track!.rootId && root.isRemote)) ??
+        false;
     return Scaffold(
       appBar: AppBar(
         title: Text(playlist.name),
         actions: [
-          if (l2 != null) _CarryButton(playlistId: playlist.id, l2: l2),
+          if (hasRemote || l2 != null)
+            _CarryButton(
+                playlistId: playlist.id,
+                l2: l2,
+                rows: trackRows.valueOrNull ?? const []),
         ],
       ),
       body: AsyncSectionView(
@@ -281,10 +292,11 @@ class _EmptyPlaylistView extends StatelessWidget {
 /// 「随身携带」开关（L2 文件同步）。自己做状态：AppConfig 是可变对象、
 /// appConfigProvider 是值 provider，改了它这个图标不会自己翻。
 class _CarryButton extends ConsumerStatefulWidget {
-  const _CarryButton({required this.playlistId, required this.l2});
+  const _CarryButton({required this.playlistId, required this.rows, this.l2});
 
   final String playlistId;
-  final L2Sync l2;
+  final List<PlaylistTrackRow> rows;
+  final L2Sync? l2;
 
   @override
   ConsumerState<_CarryButton> createState() => _CarryButtonState();
@@ -302,8 +314,41 @@ class _CarryButtonState extends ConsumerState<_CarryButton> {
     final on = config.toggleCarryPlaylist(widget.playlistId);
     await config.save();
     setState(() => _carried = on);
-    final report = await widget.l2.plan();
-    messenger.showSnackBar(SnackBar(content: Text(report.summary())));
+    final roots = ref.read(libraryRootsProvider).valueOrNull ?? const [];
+    final remoteIds = widget.rows
+        .map((row) => row.track)
+        .whereType<Track>()
+        .where((track) =>
+            roots.any((root) => root.id == track.rootId && root.isRemote))
+        .map((track) => track.id)
+        .toList();
+    var skipped = 0;
+    if (remoteIds.isNotEmpty && on) {
+      final cache = await ref.read(offlineCacheProvider.future);
+      final results = await Future.wait(remoteIds.map((id) async {
+        try {
+          return await cache.download(id, pinned: true);
+        } on Object {
+          return false;
+        }
+      }));
+      skipped = results.where((stored) => !stored).length;
+    } else if (remoteIds.isNotEmpty) {
+      final cache = await ref.read(offlineCacheProvider.future);
+      await cache.pin(remoteIds, false);
+    }
+    if (remoteIds.isNotEmpty) ref.invalidate(cachedTrackIdsProvider);
+    if (widget.l2 case final l2?) {
+      final report = await l2.plan();
+      messenger.showSnackBar(SnackBar(content: Text(report.summary())));
+    } else {
+      messenger.showSnackBar(
+          SnackBar(content: Text(on ? '已开始缓存歌单中的远程歌曲' : '已取消钉住，缓存将按空间规则清理')));
+    }
+    if (on && skipped > 0 && widget.l2 == null) {
+      messenger.showSnackBar(
+          SnackBar(content: Text('$skipped 首未能缓存，检查网络和“仅 Wi-Fi 下载”设置')));
+    }
   }
 
   @override
@@ -312,7 +357,11 @@ class _CarryButtonState extends ConsumerState<_CarryButton> {
       icon: Icon(_carried
           ? Icons.download_for_offline
           : Icons.download_for_offline_outlined),
-      tooltip: _carried ? '取消随身携带' : '随身携带（从同步服务器拉到本机）',
+      tooltip: _carried
+          ? '取消随身携带'
+          : widget.l2 != null
+              ? '随身携带（从同步服务器拉到本机）'
+              : '随身携带（缓存歌单中的远程歌曲）',
       onPressed: _toggle,
     );
   }

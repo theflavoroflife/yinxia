@@ -46,6 +46,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "comctl32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "runtimeobject.lib" "shcore.lib" "shlwapi.lib")
 # audio_devices.cpp (headphone unplug): CoCreateInstance(MMDeviceEnumerator).
 target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "Advapi32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
 # floating_lyrics.cpp: text into a layered window (DirectWrite + Direct2D).
 target_link_libraries(${BINARY_NAME} PRIVATE "dwrite.lib" "d2d1.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

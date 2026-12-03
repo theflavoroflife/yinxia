@@ -18,9 +18,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart' as crypto;
-
 import '../../../core/models/sync.dart';
+import '../../../core/net/cert_pin.dart';
+export '../../../core/net/cert_pin.dart'
+    show formatFingerprint, normalizeFingerprint;
 
 /// 服务器拒绝 / 连不上。[code] 是 HTTP 状态码（0 = 网络层 / TLS 没通）。
 class SyncServerException implements Exception {
@@ -40,21 +41,6 @@ class PairingResult {
   /// 配对时看到的服务器证书指纹（明文 HTTP 时是空串）。
   final String fingerprint;
 }
-
-/// 把证书 DER 的 SHA-256 排成冒号分隔的大写十六进制。
-String formatFingerprint(List<int> der) {
-  final digest = crypto.sha256.convert(der).bytes;
-  final sb = StringBuffer();
-  for (var i = 0; i < digest.length; i++) {
-    if (i > 0) sb.write(':');
-    sb.write(digest[i].toRadixString(16).toUpperCase().padLeft(2, '0'));
-  }
-  return sb.toString();
-}
-
-/// 指纹比对用的归一化：大写、去掉冒号和空白。空串 = 没配。
-String normalizeFingerprint(String fp) =>
-    fp.toUpperCase().replaceAll(RegExp(r'[\s:]'), '');
 
 abstract class SyncServer {
   /// 连得上、是 yinxiad 就返回；否则抛 [SyncServerException]。

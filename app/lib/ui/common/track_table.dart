@@ -162,6 +162,10 @@ class TrackRow extends ConsumerWidget {
     final playing = ref.watch(
             nowPlayingProvider.select((v) => v.valueOrNull?.id == track.id)) ==
         true;
+    final source = trackSourceCaption(ref, track);
+    final caption = [source, if (subtitle != null) subtitle!]
+        .where((value) => value.isNotEmpty)
+        .join(' · ');
     final secondary =
         theme.textTheme.bodyMedium?.copyWith(color: colors.textSecondary);
     final tertiary =
@@ -219,9 +223,9 @@ class TrackRow extends ConsumerWidget {
                                     playing ? FontWeight.w500 : FontWeight.w400,
                               ),
                             ),
-                            if (subtitle != null && subtitle!.isNotEmpty)
+                            if (caption.isNotEmpty)
                               Text(
-                                subtitle!,
+                                caption,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall

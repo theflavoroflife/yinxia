@@ -1,4 +1,4 @@
-# 交接快照（2026-12-02，换模型前整理）
+# 交接快照（2026-12-03，换模型前整理）
 
 写给下一个接手的模型 / 开发者。工作约定见仓库根目录的 `AGENTS.md`；这里只记**现在到哪了、接下来做什么**。细节以 `docs/design.md` 的各节「落地注」为准，这份是索引。
 
@@ -7,7 +7,27 @@
 - 提交：`main` 上本快照所在的提交（`518dd8a` 之前是 2026-12-02 白天的工作，之后是当晚的五项重构和一个文档提交，见下一节的表）。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）；`v0.1.0` 之后的改动都还没发版。
 - 测试：C++ `ctest` 598 条（含 `server/tests` 12 条）、Dart `flutter test` 555 条全绿；`flutter analyze` 零 issue。
 - CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
-- 工作区干净，没有未提交的半成品。
+- 下列基线时间为 2026-12-02。之后的阶段 1–3 改动已提交到 `main`，见下面两节。
+
+## 多源音乐库阶段 1
+
+- 入口是「设置 → 音乐源」。可连接 WebDAV，选远程文件夹入库，手动重扫和取消。旧本地目录仍由原卡片管理。阶段 1 的实现、缺省与限制在 design.md §19.16 落地注。
+- **待人工验收**。Windows 与 Android 各挂一个 DSM WebDAV 文件夹，至少 500 首，覆盖中文路径、MP3、FLAC、M4A、自签 HTTPS。看标签、目录和内嵌封面，播放时拖到前中后并切换曲目。Android 另验 libmpv 的回环地址和切后台续播。
+- **待人工验收**。断开 WebDAV 后播放列表内的远程歌曲，确认提示并跳下一首。恢复连接后只改动少量文件，重扫核对增量计数。取消扫描和目录读取途中断开连接时，已入库曲目应保留。
+- 本机已编译 Windows runner 的凭证通道源文件，以及 Android 的 Kotlin 源文件。整包构建和设备验收还待完成。Dart 分析无问题，Flutter 测试 560 项通过。C++ 回归 600 项通过，另有本机 mDNS 组播应答用例失败。
+- 后续依 §19.16 推进缓存、选源与去重。Google Drive 及百度网盘的账号、作用域、端点和机型实测见 §19.18。
+- 用户目前可以配合 Windows 侧网盘测试，Android 暂不可验，NAS 当前不在局域网。WebDAV 真机验收保留待办。Windows 可先验证网盘接入前的 API 授权、列目录、分段读取和刷新令牌；这些结果记入 §19.18。
+- 用户明确要求 Windows 与 Android 都支持直接播放 Google Drive。两端共用选目录、远程扫描和区间播放，按各自平台授权。Windows 真实账号预验已由用户于 2026-12-03 完成：OAuth 授权、指定文件元数据读取、1024 字节分段读取（HTTP 206）和即时 refresh token 续期均成功；refresh token 的 7 天有效性仍待后续复测。
+- 项目 `yinxia` 的 OAuth Audience 为 External / Testing，已获授权的测试用户 已添加。用户控制台截图显示 1 名测试用户；本机 Desktop OAuth JSON 的 `project_id` 也核对为 `yinxia`。预验脚本与用法在 `tools/drive_probe.py`、`tools/README.md`。
+- 测试用的是用户提供的文件。脚本没有落盘 token。当前受限会话可解析 `google.com` 且 ping 成功，但公网 TCP 443 被 Windows 执行环境以 WinError 10013 拒绝；成功的 HTTPS / OAuth 结果来自用户在其正常 Windows PowerShell 中运行脚本。
+- 阶段 2 正在实现：group_key 规范化 / 回填、去重查询、同组候选选源、专辑 / 艺术家去重、分组收藏，以及 `cache.*` FFI（LRU、钉住、清理、限额）和 Dart 离线下载 / 播放优先 / 缓存 UI 已落代码。核心缓存、分组及聚合用例通过；`[repo_favorites]` 分组收藏用例通过（48 assertions / 8 cases）；离线缓存用例已新增，相关生产 / 测试 Dart 文件静态分析通过。最近一次全量核心测试为 604 项，CTest 记录 5 个本机环境失败（4 个 Windows 深路径 / 临时目录用例、1 个 mDNS 组播用例）；定向核心测试通过。在受限会话中，使用 `app/.dart_tool/refactor-flutter` 作为 FLUTTER_ROOT，APPDATA 和 LOCALAPPDATA 指向仓库 build 下的临时位置，PUB_CACHE 指向 `build/sources-pub-cache`。在 app 目录直接用 Dart 执行该 Flutter 副本的 `bin/cache/flutter_tools.snapshot --no-version-check test --no-pub`。先构建 `yinxia_core` 共享库目标并设置 YINXIA_CORE_LIB 和 MinGW PATH。全量 Flutter 测试 562 项通过，含音乐源 7 项。完整播放、断网及缓存淘汰仍需端到端 / 人工验收。
+
+## Google Drive 阶段 3
+
+- 阶段 3 已接 Windows Google Drive。测试版从「设置 → 音乐源 → 连接 Google Drive」导入原桌面 OAuth JSON，在系统浏览器授权后，点账号右侧「添加远程文件夹」，选择含音频的目录。Windows 实机已确认真实账号授权和通过链接挂载 Computers 下的 music 后扫描成功；直接播放、拖到中段和重开后续播仍待验收。Android 授权、代理设置、CI 内置客户端和 Testing 模式长效续期仍待验证或实现，见 design.md §19.16、§19.18。
+
+- 实机曲库中可查到通过链接挂载的 `music`，已入库 5 首。全量 Flutter 565 项通过，包含当时新增的 3 项 Drive 用例。核心远程扫描与缓存定向测试共 117 项断言通过。
+- 2026-12-03 提交前在正常开发机环境按 `AGENTS.md` 的命令复验：`ctest` 605 条全过（此前记的 5 个本机环境失败没有复现），`flutter analyze` 无 issue，`flutter test` 567 条全过。这一轮拆成四个提交：`chore(build)` 构建目录整理脚本、`feat(core)` 核心、`feat(sources)` App 接入、`style(test)` 一个测试文件的格式化。这次只跑了上面三项，Windows / Android 整包构建和各项人工验收照旧待办。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 
@@ -32,7 +52,7 @@
 | `ffda9a1` | 批量查曲目（`library.tracks.getMany`）：收藏 / 最近播放 / 歌单详情不再逐首查询；设置页拆成三张独立的卡 | §12.1 |
 | `12f1201` | 桌面悬浮歌词拖动修正：透明像素会被鼠标穿透的问题，以及拖动中换行把窗口拉回原处的问题 | §7.8 |
 
-**多源音乐库 + 无服务器同步的设计已定稿，尚未开始实现**：`docs/requirements.md`（D9–D12、4.7、4.8、重写第 8 章，修订 D2 / NFR-8 / NFR-10）与 `docs/design.md`（**§19.1–§19.18**）已补齐完整设计，包括数据迁移（005 / 006）、StorageProvider 接口、WebDAV / Google Drive / 百度网盘契约与授权、远程扫描（`SparseStream`）、本机媒体代理、多源去重与离线缓存、端到端加密投递箱同步协议、歌单「仅本机」语义（`detach` 保留副本）、FFI 变更表、分阶段验收与测试策略。接手实现的模型直接按 **design.md §19.16** 从阶段 1 开始做，缺省决策查 **§19.2**，动手前核 **§19.18**。
+**多源音乐库 + 无服务器同步的设计见 design.md §19**。需求编号和决议见 requirements.md D9–D12、4.7、4.8 与第 8 章。后续实现按 §19.16 分阶段推进，缺省决策查 §19.2，适配器动手前核 §19.18。
 
 **这几样都是用户在真机上试出来的问题，代码已改，但用户还没来得及确认修好了。** 接手后如果用户继续报问题，先看下面对应的落地注：
 

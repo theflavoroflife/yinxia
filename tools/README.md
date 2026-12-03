@@ -22,3 +22,13 @@ pwsh -File tools/organize-build.ps1
 CMake 的 Release 和降级构建、Flutter/Android 产物、Dart/Gradle/Windows 临时目录和本地工具缓存放到构建目录下的 `generated`。原路径保留为 Windows 目录联接，现有编译命令、IDE 配置、CI 和打包脚本可继续使用。脚本保留已有文件，遇到目录冲突会停下。源码、文档、签名配置、应用数据和全局 SDK 仍在各自的位置。
 
 Windows 便携版的交付目录固定为 `build\YinXia-PC`，入口为 `yinxia.exe`。每次构建成功后，将完整 Release 运行目录更新到这里。更新前确认该目录中的实例已退出。
+
+## Google Drive 桌面授权预验
+
+`drive_probe.py` 对应 design.md §19.18。用仓库外的桌面客户端 JSON 和一个测试文件或文件夹的链接。如果用文件夹，顶层放一首 MP3。单文件可以独立验证授权、区间读取及续期，文件夹方式还会验证列目录。
+
+```powershell
+python tools/drive_probe.py "D:\Temp\client_secret_示例.json" "https://drive.google.com/file/d/示例ID/view"
+```
+
+在浏览器授权后，终端报告列目录、HTTP 206 区间读取和即时续期的结果。脚本只读取测试目录与一小段音频，令牌只保留在内存中。测试应用的令牌是否能在七天后继续使用，需要另行复测。

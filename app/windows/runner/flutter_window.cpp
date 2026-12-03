@@ -1,8 +1,70 @@
 #include "flutter_window.h"
 
-#include <optional>
+#include <variant>
+#include <wincred.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+// design.md 19.4: store the opaque credential in Windows Credential Manager.
+void RegisterCredentials(flutter::BinaryMessenger* messenger) {
+  using flutter::EncodableMap;
+  using flutter::EncodableValue;
+  flutter::MethodChannel<EncodableValue> channel(
+      messenger, "yinxia/credentials", &flutter::StandardMethodCodec::GetInstance());
+  channel.SetMethodCallHandler([](const auto& call, auto result) {
+    const auto* args = std::get_if<EncodableMap>(call.arguments());
+    const auto get = [&](const char* name) -> const std::string* {
+      if (!args) return nullptr;
+      auto it = args->find(EncodableValue(name));
+      return it == args->end() ? nullptr : std::get_if<std::string>(&it->second);
+    };
+    const auto* id = get("id");
+    if (!id || id->size() != 36 || id->find_first_not_of("0123456789abcdefABCDEF-") != id->npos) {
+      result->Error("invalid_arg");
+      return;
+    }
+    std::wstring target = L"yinxia/account/";
+    target.append(id->begin(), id->end());
+    if (call.method_name() == "read") {
+      PCREDENTIALW credential = nullptr;
+      if (CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &credential)) {
+        std::string value(reinterpret_cast<const char*>(credential->CredentialBlob),
+                          credential->CredentialBlobSize);
+        CredFree(credential);
+        result->Success(EncodableValue(value));
+      } else if (GetLastError() == ERROR_NOT_FOUND) {
+        result->Success();
+      } else {
+        result->Error("credential_error");
+      }
+    } else if (call.method_name() == "write") {
+      const auto* value = get("value");
+      if (!value || value->size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {
+        result->Error("invalid_arg");
+        return;
+      }
+      CREDENTIALW credential{};
+      credential.Type = CRED_TYPE_GENERIC;
+      credential.TargetName = target.data();
+      credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+      credential.CredentialBlobSize = static_cast<DWORD>(value->size());
+      credential.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char*>(value->data()));
+      if (CredWriteW(&credential, 0)) result->Success();
+      else result->Error("credential_error");
+    } else if (call.method_name() == "delete") {
+      if (CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0) || GetLastError() == ERROR_NOT_FOUND)
+        result->Success();
+      else
+        result->Error("credential_error");
+    } else {
+      result->NotImplemented();
+    }
+  });
+}
+}
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -29,6 +91,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  RegisterCredentials(flutter_controller_->engine()->messenger());
   desktop_host_ = std::make_unique<DesktopHost>(
       flutter_controller_->engine()->messenger(), GetHandle(),
       window_frame_.get());

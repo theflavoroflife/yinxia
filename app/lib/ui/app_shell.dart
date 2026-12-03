@@ -1,7 +1,7 @@
 // §7.1 的布局骨架。桌面（≥900px，2026-12-02 按网易云的路数重排，见
 // shell/sidebar.dart、shell/top_bar.dart）：左边一条 200px 的分组文字导航
 // （歌单直接列在里面），右边自上而下是顶栏（搜索 / 主题 / 设置）、内容、
-// 播放栏。专辑 / 艺术家 / 文件夹收进了「本地音乐」的页内标签。
+// 播放栏。专辑 / 艺术家 / 文件夹收进了「音乐库」的页内标签。
 // 移动端（<900px）还是底部 4 Tab：发现 / 音乐库 / 播放列表 / 我的。「音乐库」
 // Tab 里用 chips 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；
 // 「我的」是落地列表，四项（我喜欢的/最近播放/下载/设置）Navigator.push 进带
@@ -70,14 +70,14 @@ class _AppShellState extends ConsumerState<AppShell> {
   YxSection _section = YxSection.songs;
 
   /// 窄屏底部 Tab（§7.1）：0 发现 / 1 音乐库 / 2 播放列表 / 3 我的。
-  /// 默认音乐库——本地曲库是主场景（和桌面落在歌曲页一致）。
+  /// 默认打开音乐库（和桌面落在歌曲页一致）。
   int _mobileTab = 1;
 
-  /// 「本地音乐」里的子分区（歌曲 / 专辑 / 艺术家 / 文件夹）：窄屏是「音乐库」
-  /// Tab 的 chips，宽屏是「本地音乐」页内的标签。宽窄共用一个状态。
+  /// 「音乐库」里的子分区（歌曲 / 专辑 / 艺术家 / 文件夹）：窄屏是「音乐库」
+  /// Tab 的 chips，宽屏是「音乐库」页内的标签。宽窄共用一个状态。
   YxSection _librarySub = YxSection.songs;
 
-  /// 宽屏顶栏的搜索框（搜本地曲库）。窄屏没有顶栏，搜索框在歌曲页里。
+  /// 宽屏顶栏的搜索框（搜音乐库）。窄屏没有顶栏，搜索框在歌曲页里。
   final _search = TextEditingController();
   Timer? _searchDebounce;
 
@@ -246,13 +246,13 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (!on) _caption.clear();
   }
 
-  /// 侧栏点了某一项。「本地音乐」记住上次的子标签，别的分区照切。
+  /// 侧栏点了某一项。「音乐库」记住上次的子标签，别的分区照切。
   void _select(YxSection s) => setState(() {
         _section = s;
         if (kLocalTabs.contains(s)) _librarySub = s;
       });
 
-  /// 顶栏搜索框的文字变了：人不在本地音乐就先切过去（搜索是搜本地曲库的，
+  /// 顶栏搜索框的文字变了：人不在音乐库就先切过去（搜索是搜音乐库的，
   /// 留在别的页面上看不到结果），查询本身防抖 300ms（和歌曲页窄屏同款）。
   void _onSearchChanged(String value) {
     if (_section != YxSection.songs || _librarySub != YxSection.songs) {
@@ -328,7 +328,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     ));
   }
 
-  /// 宽屏的内容区：「本地音乐」带页内标签；「我喜欢的」「最近播放」页面
+  /// 宽屏的内容区：「音乐库」带页内标签；「我喜欢的」「最近播放」页面
   /// 自带头部（track_table.dart 的 TrackListHeader，上面有「播放全部」）；
   /// 其余是标题 + 内容。
   Widget _desktopPage() {
@@ -339,7 +339,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     return _titled(_section);
   }
 
-  /// 宽屏的「本地音乐」：标题 + 曲目数 + 页内标签（歌曲 / 专辑 / 艺术家 /
+  /// 宽屏的「音乐库」：标题 + 曲目数 + 页内标签（歌曲 / 专辑 / 艺术家 /
   /// 文件夹），下面是当前标签那一页。网易云的本地音乐页就是这个结构。
   Widget _localPage() {
     final theme = Theme.of(context);
@@ -457,7 +457,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  /// 分区的大标题（内容区左上角）。宽屏左边多留一点，和「本地音乐」那行对齐。
+  /// 分区的大标题（内容区左上角）。宽屏左边多留一点，和「音乐库」那行对齐。
   Widget _heading(String title) {
     final wide = MediaQuery.of(context).size.width >= 900;
     return Align(
@@ -553,8 +553,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     await config.save();
   }
 
-  /// Ctrl+F（§7.5）：聚焦搜索框。宽屏的搜索框在顶栏、常驻，搜的是本地
-  /// 曲库——人不在本地音乐就先切过去。窄屏聚焦当前 Tab 的搜索框（歌曲 /
+  /// Ctrl+F（§7.5）：聚焦搜索框。宽屏的搜索框在顶栏、常驻，搜的是
+  /// 曲库——人不在音乐库就先切过去。窄屏聚焦当前 Tab 的搜索框（歌曲 /
   /// 发现）；当前没有搜索框时切到音乐库的歌曲再聚焦——Ctrl+F 的语义是
   /// 「开始搜」，不是「原地举手」。
   ///
@@ -647,7 +647,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-/// 「本地音乐」的页内标签（歌曲 / 专辑 / 艺术家 / 文件夹）：选中时字是
+/// 「音乐库」的页内标签（歌曲 / 专辑 / 艺术家 / 文件夹）：选中时字是
 /// 主色、加粗，底下压一条 3px 的圆角短线；平时是次级色。
 class _LocalTab extends StatelessWidget {
   const _LocalTab({

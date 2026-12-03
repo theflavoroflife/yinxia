@@ -12,10 +12,16 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../config/providers.dart' show appConfigProvider;
 import '../../core/models/download.dart';
 import '../../features/downloads/album_export.dart';
 import '../../features/downloads/album_groups.dart';
 import '../../features/downloads/providers.dart';
+import '../../features/sources/providers.dart'
+    show
+        cachedTrackIdsProvider,
+        offlineCacheProvider,
+        offlineCacheStatsProvider;
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -188,6 +194,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
               ],
             ),
           ),
+        const _OfflineCacheSummary(),
         Expanded(
           child: AsyncSectionView(
             async: tasks,
@@ -207,6 +214,44 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
         ),
       ],
     );
+  }
+}
+
+class _OfflineCacheSummary extends ConsumerWidget {
+  const _OfflineCacheSummary();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stats = ref.watch(offlineCacheStatsProvider).valueOrNull;
+    final maxBytes = ref.watch(appConfigProvider).cacheMaxBytes;
+    return ListTile(
+      dense: true,
+      leading:
+          Icon(Icons.offline_pin_outlined, color: YxColors.of(context).primary),
+      title: const Text('离线缓存'),
+      subtitle: Text(stats == null
+          ? '正在读取缓存占用…'
+          : '${stats.count} 首 · ${_cacheSize(stats.bytes)} / ${_cacheSize(maxBytes)}'),
+      trailing: TextButton(
+        onPressed: stats == null || stats.count == 0
+            ? null
+            : () async {
+                final cache = await ref.read(offlineCacheProvider.future);
+                await cache.clearUnpinned();
+                ref.invalidate(cachedTrackIdsProvider);
+                ref.invalidate(offlineCacheStatsProvider);
+              },
+        child: const Text('清除未钉住'),
+      ),
+    );
+  }
+
+  static String _cacheSize(int bytes) {
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 }
 

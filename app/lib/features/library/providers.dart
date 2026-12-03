@@ -114,7 +114,9 @@ final scanStatusProvider = StreamProvider.autoDispose<ScanStatus>((ref) {
 final albumsProvider = FutureProvider.autoDispose<Page<Album>>((ref) async {
   ref.watch(libraryChangedProvider);
   final repo = ref.watch(libraryRepositoryProvider);
-  return _fetchAll((offset) => repo.queryAlbums(offset: offset, limit: 500));
+  final dedupe = ref.watch(appConfigProvider).mergeDuplicateTracks;
+  return _fetchAll(
+      (offset) => repo.queryAlbums(offset: offset, limit: 500, dedupe: dedupe));
 });
 
 /// 把聚合查询翻到底。专辑/艺术家网格是一次性渲染（不做分页状态机），
@@ -176,6 +178,7 @@ final albumTracksProvider =
   return ref.watch(libraryRepositoryProvider).queryTracks(
         filter: TrackFilter(album: key.album, albumArtist: key.albumArtist),
         sort: const TrackSort(field: TrackSortField.title),
+        dedupe: ref.watch(appConfigProvider).mergeDuplicateTracks,
         limit: 500,
       );
 });
@@ -187,6 +190,7 @@ final artistTracksProvider =
   return ref.watch(libraryRepositoryProvider).queryTracks(
         filter: TrackFilter(artist: artist),
         sort: const TrackSort(field: TrackSortField.album),
+        dedupe: ref.watch(appConfigProvider).mergeDuplicateTracks,
         limit: 500,
       );
 });
@@ -195,7 +199,9 @@ final artistTracksProvider =
 final artistsProvider = FutureProvider.autoDispose<Page<Artist>>((ref) async {
   ref.watch(libraryChangedProvider);
   final repo = ref.watch(libraryRepositoryProvider);
-  return _fetchAll((offset) => repo.queryArtists(offset: offset, limit: 500));
+  final dedupe = ref.watch(appConfigProvider).mergeDuplicateTracks;
+  return _fetchAll((offset) =>
+      repo.queryArtists(offset: offset, limit: 500, dedupe: dedupe));
 });
 
 /// 某个 root 的目录树（§7.2 文件夹页，桌面端浏览）。family 参数是 rootId。
@@ -256,9 +262,12 @@ class TrackQueryState {
 /// 慢的旧响应回来那一刻请求号已经变了，直接丢弃，不然先发的旧结果
 /// 会把新结果盖掉（列表闪回旧内容）。
 class TrackQueryController extends StateNotifier<TrackQueryState> {
-  TrackQueryController(this._repo) : super(const TrackQueryState());
+  TrackQueryController(this._repo, {required bool dedupe})
+      : _dedupe = dedupe,
+        super(const TrackQueryState());
 
   final LibraryRepository _repo;
+  final bool _dedupe;
   int _request = 0;
 
   /// 搜索词。null/空串清掉过滤。防抖在页面做（Timer 是 UI 关心的事）。
@@ -304,6 +313,7 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
       final page = await _repo.queryTracks(
         filter: next.filter,
         sort: next.sort,
+        dedupe: _dedupe,
         offset: append ? state.items.length : 0,
         limit: 200,
       );
@@ -326,8 +336,10 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
 final trackQueryProvider =
     StateNotifierProvider.autoDispose<TrackQueryController, TrackQueryState>(
   (ref) {
-    final controller =
-        TrackQueryController(ref.watch(libraryRepositoryProvider));
+    final controller = TrackQueryController(
+      ref.watch(libraryRepositoryProvider),
+      dedupe: ref.watch(appConfigProvider).mergeDuplicateTracks,
+    );
     // library.changed → 曲库内容变了：整页重查。
     ref.listen(libraryChangedProvider, (_, __) => controller.refresh());
     controller.refresh();

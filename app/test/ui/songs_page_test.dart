@@ -18,8 +18,10 @@ import '../core_test_util.dart';
 import '../fake_player.dart';
 
 void main() {
-  group('AppShell / songs page', skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
-    Future<CoreFixture> scannedFixture(WidgetTester tester, {int tracks = 2}) async {
+  group('AppShell / songs page',
+      skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
+    Future<CoreFixture> scannedFixture(WidgetTester tester,
+        {int tracks = 2}) async {
       final f = await CoreFixture.open(registerTeardown: false);
       for (var i = 1; i <= tracks; i++) {
         writeWav(f.sub('music/One/${i.toString().padLeft(2, '0')}.wav'));
@@ -76,6 +78,9 @@ void main() {
       // 标签是空的：标题回退到文件名（§14.4）。
       expect(find.text('01'), findsOneWidget);
       expect(find.text('02'), findsOneWidget);
+      expect(find.text('音乐库'), findsWidgets);
+      expect(find.textContaining('本机'), findsNWidgets(2));
+      expect(find.text('本地音乐'), findsNothing);
       expect(find.text('曲库还是空的'), findsNothing);
 
       await f.finishInBody();

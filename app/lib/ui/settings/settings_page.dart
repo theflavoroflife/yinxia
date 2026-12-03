@@ -21,6 +21,11 @@ import '../../features/backup/providers.dart';
 import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
 import '../../../features/library/providers.dart';
+import '../../../features/sources/providers.dart'
+    show
+        cachedTrackIdsProvider,
+        offlineCacheProvider,
+        offlineCacheStatsProvider;
 import '../../../features/settings/providers.dart';
 import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
 import '../../../platform/desktop_host.dart';
@@ -30,7 +35,9 @@ import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart' show transcodeAvailable;
 import 'lyrics_settings_card.dart';
 import 'playback_settings_card.dart';
+import '../common/isolated_semantics.dart';
 import 'sync_settings_card.dart';
+import 'sources_page.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -83,11 +90,25 @@ class SettingsPage extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 24),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.cloud_outlined),
+            title: const Text('音乐源'),
+            subtitle: const Text('连接 WebDAV 和管理远程文件夹'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SourcesPage())),
+          ),
+        ),
+        const SizedBox(height: 24),
         const _SectionTitle('在线曲源'),
         const _SourceCard(),
         const SizedBox(height: 24),
         const _SectionTitle('音质档位'),
         const _QualityTierCard(),
+        const SizedBox(height: 24),
+        const _SectionTitle('离线缓存'),
+        const _OfflineCacheSettingsCard(),
         const SizedBox(height: 24),
         // 仅 Wi-Fi 下载（§18.9）只在手机上有意义：桌面没有计费网络这回事。
         if (Platform.isAndroid || Platform.isIOS) ...[
@@ -150,6 +171,82 @@ class SettingsPage extends ConsumerWidget {
         const _SectionTitle('关于'),
         const _AboutCard(),
       ],
+    );
+  }
+}
+
+class _OfflineCacheSettingsCard extends ConsumerStatefulWidget {
+  const _OfflineCacheSettingsCard();
+
+  @override
+  ConsumerState<_OfflineCacheSettingsCard> createState() =>
+      _OfflineCacheSettingsCardState();
+}
+
+class _OfflineCacheSettingsCardState
+    extends ConsumerState<_OfflineCacheSettingsCard> {
+  static const _gib = 1024 * 1024 * 1024;
+  double? _draftGb;
+
+  Future<void> _save({double? maxGb, bool? autoCache}) async {
+    final config = ref.read(appConfigProvider);
+    if (maxGb != null) config.cacheMaxBytes = (maxGb * _gib).round();
+    if (autoCache != null) config.cacheAutoOnPlay = autoCache;
+    await config.save();
+    ref.invalidate(offlineCacheProvider);
+    ref.invalidate(offlineCacheStatsProvider);
+    ref.invalidate(cachedTrackIdsProvider);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    final current = _draftGb ?? config.cacheMaxBytes / _gib;
+    return Card(
+      child: Column(
+        children: [
+          SwitchListTile(
+            title: const Text('播放时自动缓存远程歌曲'),
+            subtitle: const Text('播放期间在后台下载完整音频，之后可离线播放'),
+            value: config.cacheAutoOnPlay,
+            onChanged: (value) => _save(autoCache: value),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Row(
+              children: [
+                const Expanded(child: Text('缓存上限')),
+                Text('${current.toStringAsFixed(0)} GB'),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: IsolatedSemantics(
+              child: Slider(
+                min: 1,
+                max: 32,
+                divisions: 31,
+                value: current.clamp(1, 32).toDouble(),
+                onChanged: (value) => setState(() => _draftGb = value),
+                onChangeEnd: (value) async {
+                  await _save(maxGb: value);
+                  if (mounted) setState(() => _draftGb = null);
+                },
+              ),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text('超出上限时优先清理较久未使用且未钉住的缓存。'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -230,6 +327,7 @@ class _WifiOnlyTileState extends ConsumerState<_WifiOnlyTile> {
       onChanged: (v) async {
         config.downloadWifiOnly = v;
         await config.save();
+        ref.invalidate(offlineCacheProvider);
         if (mounted) setState(() {});
       },
       title: const Text('仅在 Wi-Fi 下下载'),

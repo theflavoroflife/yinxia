@@ -1,6 +1,7 @@
 #include "desktop_host.h"
 
 #include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 
 #include "resource.h"
 
@@ -304,7 +305,22 @@ void DesktopHost::HandleMethodCall(
   const flutter::EncodableMap& map = args != nullptr ? *args : kEmpty;
   const std::string& method = call.method_name();
 
-  if (method == "showTray") {
+  if (method == "openGoogleAuthorization") {
+    const std::wstring url = StringField(map, "url");
+    if (url.rfind(L"https://accounts.google.com/o/oauth2/v2/auth?", 0) != 0 ||
+        url.find_first_of(L"\r\n") != std::wstring::npos ||
+        url.find(L'\0') != std::wstring::npos) {
+      result->Error("invalid_url");
+      return;
+    }
+    const auto status = reinterpret_cast<INT_PTR>(
+        ::ShellExecuteW(window_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    if (status <= 32) {
+      result->Error("browser_open_failed", std::to_string(status));
+    } else {
+      result->Success();
+    }
+  } else if (method == "showTray") {
     tooltip_ = StringField(map, "tooltip");
     icon_wanted_ = true;
     result->Success(flutter::EncodableValue(AddIcon()));

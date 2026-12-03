@@ -22,7 +22,7 @@ enum YxSection {
 /// 各分区的名字。宽屏侧栏、「我的」落地列表、二级页的 AppBar 共用。
 const kSectionTitles = {
   YxSection.discover: '发现音乐',
-  YxSection.songs: '本地音乐',
+  YxSection.songs: '音乐库',
   YxSection.albums: '专辑',
   YxSection.artists: '艺术家',
   YxSection.folders: '文件夹',
@@ -33,7 +33,7 @@ const kSectionTitles = {
   YxSection.settings: '设置',
 };
 
-/// 「本地音乐」下面的四个子分区（宽屏是页内标签，窄屏是 chips）。
+/// 「音乐库」下面的四个子分区（宽屏是页内标签，窄屏是 chips）。
 const kLocalTabs = [
   YxSection.songs,
   YxSection.albums,

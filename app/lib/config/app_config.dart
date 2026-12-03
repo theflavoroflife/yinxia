@@ -383,6 +383,33 @@ class AppConfig {
     sources[id] = m;
   }
 
+  /// 多源中重复曲目合并显示（design.md §19.2 #6），缺省开启。
+  bool get mergeDuplicateTracks {
+    final v = _group('sources')['mergeDuplicates'];
+    return v is bool ? v : true;
+  }
+
+  set mergeDuplicateTracks(bool value) =>
+      _group('sources')['mergeDuplicates'] = value;
+
+  /// 离线音乐缓存上限；桌面缺省 8 GiB，Android 缺省 2 GiB。
+  int get cacheMaxBytes {
+    final v = _group('cache')['maxBytes'];
+    final fallback =
+        Platform.isAndroid ? 2 * 1024 * 1024 * 1024 : 8 * 1024 * 1024 * 1024;
+    return v is int && v >= 0 ? v : fallback;
+  }
+
+  set cacheMaxBytes(int value) =>
+      _group('cache')['maxBytes'] = value < 0 ? 0 : value;
+
+  bool get cacheAutoOnPlay {
+    final v = _group('cache')['autoCacheOnPlay'];
+    return v is bool ? v : false;
+  }
+
+  set cacheAutoOnPlay(bool value) => _group('cache')['autoCacheOnPlay'] = value;
+
   // —— 歌词（§8.2 lyrics，design.md §6.2「在线歌词」）——
 
   /// 本地没有带时间轴的歌词时，拿歌名 / 歌手去网上找。缺省开——放上就有

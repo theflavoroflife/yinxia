@@ -582,9 +582,9 @@ class _UnconfiguredView extends StatelessWidget {
     final hasEnvId =
         const String.fromEnvironment('YINXIA_JAMENDO_CLIENT_ID').isNotEmpty;
     final hint = hasEnvId
-        ? '本地音乐库不受影响。'
+        ? '音乐库不受影响。'
         : '到「设置 → 在线曲源」里打开 Internet Archive，或填一个免费的 '
-            'Jamendo clientId 就能用了。本地音乐库不受影响。';
+            'Jamendo clientId 就能用了。音乐库不受影响。';
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),

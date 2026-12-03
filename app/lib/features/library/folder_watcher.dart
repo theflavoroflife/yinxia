@@ -84,7 +84,10 @@ class FolderWatcher {
     } on Object {
       return; // 核心没起来
     }
-    final wanted = {for (final r in roots) r.id: r.path};
+    final wanted = {
+      for (final r in roots)
+        if (!r.isRemote) r.id: r.path
+    };
     for (final id in _subs.keys.toList()) {
       if (!wanted.containsKey(id)) {
         await _subs.remove(id)?.cancel();

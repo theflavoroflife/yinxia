@@ -62,6 +62,10 @@ void main() {
     expect(config.transcodeQuality, '320k');
     expect(config.transcodeJobs, 4);
     expect(config.jamendoClientId, '');
+    expect(config.mergeDuplicateTracks, isTrue);
+    expect(config.cacheAutoOnPlay, isFalse);
+    expect(config.cacheMaxBytes,
+        Platform.isAndroid ? 2 * 1024 * 1024 * 1024 : 8 * 1024 * 1024 * 1024);
   });
 
   test('坏 JSON：默认值照跑（配置坏了不挡启动）', () async {

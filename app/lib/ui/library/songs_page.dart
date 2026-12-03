@@ -1,4 +1,4 @@
-// §7.2 的「歌曲」页（宽屏是「本地音乐」的「歌曲」标签）：表格式（序号 / 标题
+// §7.2 的「歌曲」页（宽屏是「音乐库」的「歌曲」标签）：表格式（序号 / 标题
 // 带小封面 / 艺术家 / 专辑 / 时长 / 格式 / 红心 / ⋯），表头点击排序（同列再点
 // 切升降序），滚动到底自动补页。行和表头是共用的 track_table.dart（2026-12-02
 // 起各页的曲目列表同一个样子，design.md §7.3 落地注）。多选批量操作留后续。
@@ -314,9 +314,11 @@ class _TrackTile extends ConsumerWidget {
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         // 没标签的歌艺术家是空的：别留个孤零零的「 · 0:20」。
-        [track.displayArtist, formatDuration(track.durationMs)]
-            .where((s) => s.isNotEmpty)
-            .join(' · '),
+        [
+          trackSourceCaption(ref, track),
+          track.displayArtist,
+          formatDuration(track.durationMs)
+        ].where((s) => s.isNotEmpty).join(' · '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: theme.textTheme.bodySmall

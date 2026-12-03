@@ -111,6 +111,12 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       return _Message(widget.isPreview ? '在线试听没有歌词' : '暂无歌词');
     }
     final online = ref.watch(lyricsOnlineProvider);
+    final track = ref.watch(queueTrackProvider(id)).valueOrNull;
+    final isRemote = ref
+            .watch(libraryRootsProvider)
+            .valueOrNull
+            ?.any((root) => root.id == track?.rootId && root.isRemote) ??
+        false;
     return ref.watch(lyricsProvider(id)).when(
           // 读一个本地小文件，几毫秒的事；要是在线去找（几秒）才出「正在找」。
           loading: () => const _DelayedMessage('正在找歌词…'),
@@ -143,7 +149,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                     providerName: lyrics.providerName ?? lyrics.provider ?? '',
                     busy: _busy,
                     onRefresh: _refresh,
-                    onSave: _canSaveBeside ? () => _save(lyrics) : null,
+                    onSave: _canSaveBeside && !isRemote
+                        ? () => _save(lyrics)
+                        : null,
                   ),
                 ),
               ],
@@ -185,6 +193,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       final repo = ref.read(libraryRepositoryProvider);
       final track = await repo.getTrack(id);
       final roots = await repo.roots();
+      if (roots.any((root) => root.id == track.rootId && root.isRemote)) return;
       final target = sidecarPathFor(absoluteTrackPath(track, roots));
       var overwrite = false;
       if (await File(target).exists()) {

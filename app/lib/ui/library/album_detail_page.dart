@@ -28,6 +28,16 @@ class AlbumDetailPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final key = AlbumKey(album: album.album, albumArtist: album.albumArtist);
     final tracks = ref.watch(albumTracksProvider(key));
+    final remoteRoots = ref
+            .watch(libraryRootsProvider)
+            .valueOrNull
+            ?.where((root) => root.isRemote)
+            .map((root) => root.id)
+            .toSet() ??
+        const <String>{};
+    final remoteAlbum = tracks.valueOrNull?.items
+            .any((track) => remoteRoots.contains(track.rootId)) ??
+        false;
 
     // §7.2 专辑详情的操作排：转码入口（§6.6）。「下载/加入歌单」加进来
     // 时同一个 actions 里续。
@@ -47,18 +57,19 @@ class AlbumDetailPage extends ConsumerWidget {
         title: Text(album.album.isEmpty ? '未知专辑' : album.album),
         actions: [
           // FR-1.9：整张专辑的专辑级字段一起改（各首原本不同的值会保留）。
-          IconButton(
-            icon: const Icon(Icons.edit_outlined),
-            tooltip: '编辑专辑信息…',
-            onPressed: () async {
-              final items = tracks.valueOrNull?.items ?? const <Track>[];
-              if (items.isEmpty) return;
-              await showTagEditDialog(context, ref,
-                  tracks: items,
-                  title: album.album.isEmpty ? '未知专辑' : album.album);
-            },
-          ),
-          if (transcodeAvailable)
+          if (!remoteAlbum)
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: '编辑专辑信息…',
+              onPressed: () async {
+                final items = tracks.valueOrNull?.items ?? const <Track>[];
+                if (items.isEmpty) return;
+                await showTagEditDialog(context, ref,
+                    tracks: items,
+                    title: album.album.isEmpty ? '未知专辑' : album.album);
+              },
+            ),
+          if (transcodeAvailable && !remoteAlbum)
             IconButton(
               icon: const Icon(Icons.output),
               tooltip: '转换格式…',

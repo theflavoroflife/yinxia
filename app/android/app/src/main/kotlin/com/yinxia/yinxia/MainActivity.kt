@@ -7,12 +7,14 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private var storage: StorageBridge? = null
     private var media: MediaBridge? = null
+    private var credentials: CredentialBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         storage = StorageBridge(this, messenger)
         media = MediaBridge(this, messenger)
+        credentials = CredentialBridge(this, messenger)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -20,6 +22,8 @@ class MainActivity : FlutterActivity() {
         storage = null
         media?.dispose()
         media = null
+        credentials?.dispose()
+        credentials = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

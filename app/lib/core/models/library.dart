@@ -71,6 +71,14 @@ class LibraryRoot {
     required this.enabled,
     required this.addedAt,
     required this.trackCount,
+    this.kind = 'local',
+    this.accountId,
+    this.displayName,
+    this.locator,
+    this.priority = 10,
+    this.syncEnabled = false,
+    this.state = 'ready',
+    this.lastScanAt = 0,
   });
 
   factory LibraryRoot.fromJson(Map<String, dynamic> json) => LibraryRoot(
@@ -80,6 +88,14 @@ class LibraryRoot {
         addedAt: asInt(json['addedAt']),
         // §4.2 里这个字段就叫 count。
         trackCount: asInt(json['count']),
+        kind: asString(json['kind'], 'local'),
+        accountId: json['accountId'] as String?,
+        displayName: json['displayName'] as String?,
+        locator: json['locator'] as String?,
+        priority: asInt(json['priority'], 10),
+        syncEnabled: asBool(json['syncEnabled']),
+        state: asString(json['state'], 'ready'),
+        lastScanAt: asInt(json['lastScanAt']),
       );
 
   final String id;
@@ -93,6 +109,15 @@ class LibraryRoot {
 
   /// 当前挂在这个 root 下、未删除的曲目数。
   final int trackCount;
+  final String kind;
+  final String? accountId;
+  final String? displayName;
+  final String? locator;
+  final int priority;
+  final bool syncEnabled;
+  final String state;
+  final int lastScanAt;
+  bool get isRemote => kind != 'local';
 
   @override
   String toString() => 'LibraryRoot($id, $path)';

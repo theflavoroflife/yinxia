@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/core/models/download.dart';
 import 'package:yinxia/features/downloads/data/download_repository.dart';
 import 'package:yinxia/features/downloads/providers.dart';
@@ -29,6 +31,7 @@ void main() {
     Future<void> pumpPage(WidgetTester tester, CoreFixture f) async {
       await tester.pumpWidget(ProviderScope(
         overrides: [
+          appConfigProvider.overrideWithValue(AppConfig.forTesting()),
           coreClientProvider.overrideWithValue(f.core),
           downloadSettingsProvider
               .overrideWith((ref) async => DownloadSettings(dir: f.sub('Yinxia'))),

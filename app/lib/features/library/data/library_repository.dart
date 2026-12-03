@@ -103,12 +103,14 @@ class LibraryRepository {
   Future<Page<Track>> queryTracks({
     TrackFilter? filter,
     TrackSort? sort,
+    bool dedupe = false,
     int offset = 0,
     int limit = 200,
   }) async {
     final data = await _core.call(CoreMethods.libraryTracksQuery, {
       if (filter != null && !filter.isEmpty) 'filter': filter.toJson(),
       if (sort != null) 'sort': sort.toJson(),
+      'dedupe': dedupe,
       'offset': offset,
       'limit': limit,
     });
@@ -119,6 +121,15 @@ class LibraryRepository {
   Future<Track> getTrack(String id) async {
     final data = await _core.call(CoreMethods.libraryTracksGet, {'id': id});
     return Track.fromJson(data['track'] as Map<String, dynamic>);
+  }
+
+  Future<List<Track>> alternates(String id) async {
+    final data =
+        await _core.call(CoreMethods.libraryTracksAlternates, {'id': id});
+    return [
+      for (final item in data['items'] as List? ?? const [])
+        if (item is Map<String, dynamic>) Track.fromJson(item),
+    ];
   }
 
   /// 按 id 批量加载曲目，缺失的 id 不进结果。
@@ -170,11 +181,13 @@ class LibraryRepository {
 
   Future<Page<Album>> queryAlbums({
     String? search,
+    bool dedupe = false,
     int offset = 0,
     int limit = 200,
   }) async {
     final data = await _core.call(CoreMethods.libraryAlbumsQuery, {
       if (search != null) 'filter': {'search': search},
+      'dedupe': dedupe,
       'offset': offset,
       'limit': limit,
     });
@@ -183,11 +196,13 @@ class LibraryRepository {
 
   Future<Page<Artist>> queryArtists({
     String? search,
+    bool dedupe = false,
     int offset = 0,
     int limit = 200,
   }) async {
     final data = await _core.call(CoreMethods.libraryArtistsQuery, {
       if (search != null) 'filter': {'search': search},
+      'dedupe': dedupe,
       'offset': offset,
       'limit': limit,
     });
@@ -293,13 +308,14 @@ class LibraryRepository {
     required String text,
     String translation = '',
     String transliteration = '',
+    String source = 'online',
   }) async {
     final data = await _core.call(CoreMethods.lyricsParse, {
       'text': text,
       if (translation.isNotEmpty) 'translation': translation,
       if (transliteration.isNotEmpty) 'transliteration': transliteration,
     });
-    return Lyrics.fromJson({'source': 'online', ...data});
+    return Lyrics.fromJson({...data, 'source': source});
   }
 }
 

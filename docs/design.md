@@ -1893,7 +1893,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 > 换模型接手先看仓库根的 `AGENTS.md`（构建/测试命令、硬约束、提交习惯）和 `docs/handoff.md`（进度快照、待验收、剩余工作的建议顺序），再回到这里。
 
-> **2026-12-02 定下、还没动手的大块：§19 多源音乐库 + 无服务器同步**（requirements D9–D12）。要做的人从 §19.16 的阶段表开始；§19.2 是缺省值表，§19.18 是动手前要核实的事项。
+> **§19 多源音乐库 + 无服务器同步**（requirements D9–D12）。阶段 1 已接入 WebDAV，验收进度见 §19.16；§19.2 是缺省值表，§19.18 是适配器动手前要核实的事项。
 
 > 2026-12-02 新增、换模型后容易漏掉的三处，接手前过一遍：**§7.1 落地注末尾**（自绘
 > 标题栏——尤其是「Flutter 视图要让路」「上面盖着别的页面时，整条顶栏让出来」两条，
@@ -3231,7 +3231,7 @@ class StorageException implements Exception { final StorageErrorCode code; final
 | 存储 | 桌面（Windows） | Android |
 |---|---|---|
 | WebDAV | 表单：地址 + 用户名 + 密码；点「测试连接」做一次 `PROPFIND Depth:0` | 同左 |
-| Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | 首选 `google_sign_in`（需要 Google Play 服务，令牌由插件静默续）；**没有 GMS 的机型**退回与桌面相同的回环 + PKCE（同一个桌面客户端 id）。实现时两条都实测 |
+| Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | 注册 Android OAuth 客户端，通过 Google Play 服务的 `AuthorizationClient` 获取 Drive 访问令牌。访问令牌到期时再次请求授权。无 GMS 机型暂不提供 Drive 源，另行验证受支持的授权方式（§19.18）。 |
 | 百度网盘 | **设备码模式**：`GET https://openapi.baidu.com/oauth/2.0/device/code?response_type=device_code&client_id=<AppKey>&scope=basic,netdisk` → 显示 `user_code` 与 `verification_url`（可附二维码）→ 按 `interval` 轮询 `oauth/2.0/token?grant_type=device_token` | 同左 |
 
 - **令牌刷新**：`ensureAuthorized()` 在过期前 2 分钟刷新；刷新失败（refresh token 失效）→ 账号状态 `needs_auth`，该账号下的根显示「需要重新授权」，不删任何数据。
@@ -3566,10 +3566,39 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 |---|---|---|
 | **1 存储源 + WebDAV + 远程扫描 + 播放** | 迁移 005；`account.* / library.addRoot|updateRoot|roots / library.scan.extensions|remote.*`；`sparse_stream`、tag_reader / cover_extractor 的流入口；Dart `storage_provider`、`credential_store`、`http_factory`、`cert_pin`、`webdav_provider`、`remote_scanner`、`media_proxy`、最简 `track_resolver`（无去重、无缓存）；音乐源页（账号 + 远程文件夹） | Windows 与 Android 上各挂一个 DSM WebDAV 文件夹（≥ 500 首，含 MP3 / FLAC / M4A，含中文路径）：扫描完成、封面正常、能播能拖进度；断网后播放报错跳下一首不崩；重扫只处理变化的文件；半截取消不删曲目 |
 | **2 选源 / 去重 / 离线缓存** | `group_key` + 回填；`dedupe` 查询；`library.tracks.alternates`；`track_cache` + `cache.*`；`offline_cache`；随身携带钉住；曲目行标记；下载页缓存分区 | 同一张专辑放本地 + WebDAV 两处：列表只显示一份；拔网线后播放走本地；缓存超限按 LRU 淘汰；钉住的不被淘汰 |
-| **3 Google Drive** | `gdrive_provider`、`google_auth`（桌面回环 + PKCE；Android 插件 / 回环兜底）；代理设置；构建期密钥接入 CI | 两端授权、挂 Drive 文件夹、扫描、播放；令牌过期后自动续；代理关掉时给出明确错误 |
+| **3 Google Drive** | `gdrive_provider`、`google_auth`（桌面回环 + PKCE；Android 经 Google Play 服务授权）；代理设置；构建期密钥接入 CI | 两端授权、挂 Drive 文件夹、扫描、播放；令牌过期后自动续；代理关掉时给出明确错误 |
 | **4 投递箱同步 + 仅本机** | 迁移 006；`sync/crypto`、`sync/clock`、`sync.mailbox.*`、`sync.library.*`、`peerCursor`、`detach`、`roots` 实体、`root:` 身份；Mbed TLS 全平台编；Dart `mailbox_engine`、`sync_trigger`、同步向导与设置页改版；歌单仅本机 UI | 两台设备 + 两个同步位置（WebDAV + Drive）：A 收藏 / 建歌单 / 拖顺序 → B 一轮内出现；关掉一个位置仍能同步；A 设歌单仅本机 → B 保留副本且之后互不影响；仅本机 → 同步 后 B 出现新歌单；口令错误无法加入；A 挂的 Drive 文件夹在 B 上显示为待授权、授权后可播 |
 | **5 百度网盘** | `baidu_provider`、`baidu_auth`（设备码）；百度源播放卡顿提示 | 授权、扫描、缓存、作为同步位置读写；直接播放能用（慢可接受） |
 | **6 收尾** | 设置页把 yinxiad 收进「高级」；老用户升级路径（`sync.mode` 迁移）；文档与 handoff | 已配对 yinxiad 的老配置升级后行为不变 |
+
+#### 阶段 1 落地注
+
+- `core/src/db/migrations/005_storage_sources.sql` 新增账号表、根目录与曲目字段和阶段 2 预留的缓存表。旧根继续按本地根使用。`roots.last_scan_at` 记录远程扫描成功结束的毫秒时间，可执行启动扫描的六小时间隔。WebDAV 账号与根校验在 `core/src/ffi/handlers_sources.cpp`，根 URI 必须匹配账号地址与编码后的目录。移除账号会把所挂的根标为待授权，重新连接同一地址并选回同一目录会复用根 ID。
+- `core/src/scan/remote_scan.cpp` 复用本地增量比对和入库。Dart 的 `remote_scanner.dart` 按 500 条提交目录清单，按存储源并发上限取探针。核心用 `meta/sparse_stream.cpp` 把探针交给 TagLib，按扩展名识别格式。音频探针三轮、总量 8 MB，单目录封面上限 2 MB。扫描取消或目录读取失败时保留此前的曲目。远程文件保存毫秒时间戳供曲库比较。内容指纹、曲目组键计算和缓存由后续阶段实现。
+- `features/sources/webdav_provider.dart` 逐目录请求 `PROPFIND Depth: 1`，检查同源、根前缀和目录自身状态。支持 Basic、Digest、HTTP 429 退避，以及 `PUT → MOVE` 写入。HTTPS 首次连接固定证书 SHA-256，之后联网时逐连接校验；允许明文须在表单勾选。WebDAV 与 yinxiad 共享 `core/net/cert_pin.dart` 的指纹格式。本阶段的请求调度按账号间隔发放，WebDAV 默认每秒 8 次，坚果云预设 2 次。系统及手动代理设置留到阶段 3。
+
+#### 阶段 2 进行中（2026-12-03）
+
+- `db/track_identity.{h,cpp}` 增加 §19.9 的 group_key 算法（来源 / 内容 / 元数据指纹优先级；全角 ASCII、ASCII 大小写与空白归一化）及每批 500 行的 NULL 回填。`repo_tracks.cpp` 在扫描写入与标签编辑时维护 group_key；`CoreContext::openDatabase()` 迁移后执行幂等回填。
+- `library.tracks.query` 接受 `dedupe`，按有效缓存、根 priority、码率和 id 选代表曲目；`library.tracks.alternates` 返回同组候选。Dart 全库 / 专辑 / 艺术家列表默认从 config `sources.mergeDuplicates`（缺省 true）传入该参数；`TrackResolver` 依候选顺序检查本地存在性与远程账号状态。
+- 专辑 / 艺术家查询也支持 dedupe；新增 `library.tracks.alternates` Dart 仓库接口。`repo_favorites` 以 group_key 判断收藏状态，列表每组只呈现一个代表，取消时为组内活跃收藏行逐条写墓碑；`favorite.set` 对同组重复设置保持幂等。
+- 离线缓存已有 `cache.*` FFI 和 `features/sources/offline_cache.dart`：下载到 `.part` 后校验长度再改名，索引由核心维护，LRU 超限优先淘汰未钉住项；播放先查缓存，自动缓存可选；网络限制尊重 Wi-Fi-only。曲目行显示来源 / 缓存状态，右键可缓存或移除缓存，下载页展示用量与清理入口，随身携带开关会钉住远程曲目缓存，已配置 yinxiad 时也保留原来的随身携带入口。
+- `app/test/features/sources/offline_cache_test.dart` 使用真核心和内存存储源覆盖成功下载、命中缓存、移除缓存，以及长度校验失败时清理 `.part` 且不登记索引。阶段 2 尚未完成：重编核心 DLL 后，音乐源测试共 7 项通过，含这两条用例；播放、断网回退、缓存淘汰与歌单钉住仍需端到端 / 人工验收。Google Drive 的阶段 3 进度见下方落地注。
+- 凭证走 `yinxia/credentials` 通道。Windows 用 Credential Manager，Android 用 Keystore 的 AES-GCM 密钥和 `noBackupFilesDir` 的原子密文文件。两端共用 Dart `CredentialStore` 接口。此阶段用原生实现替代设计初稿里的 `flutter_secure_storage`，依赖新增 `xml`。SQLite 保存地址、身份与证书指纹，密码存于上述系统凭证存储。
+- `media_proxy.dart` 在第一次远程播放时绑定随机 IPv4 回环端口，使用随机令牌和曲目 ID。支持 GET、HEAD、单 Range 和上游建流错误的 502 响应。WebDAV 忽略 Range 时按流丢弃所需前缀再送请求的区间，远距离跳转取决于上游速度。远程同名 UTF-8 LRC 为只读，沿用现有歌词解析及 provider 生命周期。远程曲目隐藏文件改标签、转换格式与保存歌词入口。
+- 入口为设置页「音乐源」。远程页可连接账号、逐层浏览文件夹、挂载和扫描远程根；本地目录仍用原卡片。启动扫描先本地、后到期的远程根。重扫和取消可从音乐源页操作。优先级拖拽、代理开关和同步位置开关随对应阶段补齐。
+- 主要回归用例见 `core/tests/test_ffi_scan.cpp`、`core/tests/test_sparse_stream.cpp`、`app/test/features/sources/`。真实 DSM、Windows 和 Android 的 500 首验收仍按阶段表执行。进入 Drive 和百度适配器前仍须完成 §19.18 对应的账号与设备实测。
+
+#### 阶段 3 Windows 首版（2026-12-03）
+
+- 「设置 → 音乐源 → 连接 Google Drive」选择 Google Cloud 导出的桌面 OAuth JSON。 `google_auth.dart` 用 Windows 默认浏览器、IPv4 回环回调、随机 state 和 PKCE S256 换取令牌。SQLite 存账号邮箱与显示名，OAuth 客户端信息及 refresh token 保存在 Windows 凭证管理器。访问令牌只驻留内存，即将过期时刷新，HTTP 401 后刷新并重试一次。账号行提供重新授权入口。
+- `gdrive_provider.dart` 通过 Drive v3 分页浏览「我的云端硬盘」，用文件夹 ID 建根（缺省优先级 30），同一目录同名项生成独立路径并保留原显示名。扫描把文件 ID 存入 `tracks.locator`，播放和探针用 ID 走 `files.get?alt=media`。区间请求必须收到与曲库大小吻合的 HTTP 206，文件变更后可重扫。已接入原有本机媒体代理和离线缓存。
+- Windows 首版采用用户导入的客户端，网络使用 Dart 支持的代理环境变量。Android Google Play 服务授权、应用内代理设置、CI 内置客户端、共享云端硬盘、快捷方式和投递箱留后续。授权范围只请求 `drive.readonly`，不请求应用数据目录权限。
+- Windows 通过 `desktop_host.cpp` 的 `openGoogleAuthorization` 调用系统默认浏览器；系统返回打开失败时显示错误码。音乐源页保留授权失败提示，可区分回调端口、Google 网络或 TLS 请求和 Windows 凭证保存失败。提示不含 OAuth URL、令牌或客户端密钥。
+- OAuth 客户端单独启用 HTTP 响应解压，令牌 POST 携带准确的 Content-Length；换码测试从真实回环回调开始，由假令牌端点校验 PKCE 和表单参数，并返回 gzip JSON。音频 Range 请求继续按原字节处理。
+- 音乐源选目录窗口区分「添加整个 My Drive」和「添加当前文件夹」。扫描结果留在页面，显示扫描的根、找到的音频数，或在零匹配时显示访问到的子目录和文件数。Drive 回归用例覆盖 `musice/王菲/歌.mp3` 递归入库及文件 ID 保存。
+- 若 My Drive 根目录列表找不到目标，请在选目录窗口「粘贴 Drive 文件夹链接」。适配器从 `drive.google.com` 文件夹路径提取 ID，用同一个已授权账号读取目标元数据，若链接指向文件夹快捷方式则查询目标并以目标 ID 入库。Drive 列目录及读文件时附加共享云端硬盘支持参数。账号列表显示授权邮箱，方便核对网页账号。链接只传递文件夹 ID，因此仅凭资源密钥获得访问权限的文件夹需先给该账号授权。
+- 统一入口叫「音乐库」，顶栏提示为「搜索音乐库」。曲目表与窄屏歌曲行共用 `trackSourceCaption` 显示「本机」「Google Drive」「WebDAV」等来源。已缓存的远程曲目保留原来源，额外显示「已缓存」。
 
 ### 19.17 测试策略
 
@@ -3593,10 +3622,10 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 | # | 事项 | 怎么核 | 不成立时的退路 |
 |---|---|---|---|
-| 1 | Google：`drive.readonly`（受限作用域）的应用「正式版、未验证」时能否长期用、refresh token 是否不再 7 天过期 | 建一个测试项目实测 | 改用 `drive.file` + Google Picker 让用户逐个授权文件夹（体验差）；或只把 Drive 当同步位置（`drive.appdata`，非受限） |
-| 2 | Android 无 GMS 机型的 Google 授权 | 实测回环 + PKCE | 该机型上不提供 Drive 源 |
+| 1 | Google：`drive.readonly`（受限作用域）的应用「正式版、未验证」时能否长期用、refresh token 是否不再 7 天过期 | 2026-12-03：测试项目 `yinxia`、已获授权的测试用户 已完成 OAuth；读取用户给出的单文件元数据成功，Range 分段读取返回 HTTP 206 / 1024 字节，即时 token refresh 成功。项目仍处于 Testing；正式版未验证行为和 7 天后 refresh token 是否失效仍未验证 | 改用 `drive.file` + Google Picker 让用户逐个授权文件夹（体验差）；或只把 Drive 当同步位置（`drive.appdata`，非受限） |
+| 2 | Android Google 授权及无 GMS 机型 | [Android 官方授权指南](https://developer.android.com/identity/authorization)推荐 `AuthorizationClient`，须在注册 Android OAuth 客户端后实测授权及令牌续取。[Google 回环迁移指南](https://developers.google.com/identity/protocols/oauth2/resources/loopback-migration)确认 Android 客户端已停用回环重定向。 | 无 GMS 机型暂不提供 Drive 源，待有受支持的替代流程再实测。 |
 | 3 | 百度：设备码授权、`listall` / `filemetas` / dlink 的 UA 要求、上传路径限制、频控数值 | 对照开放平台文档 + 实测 | 百度只做「缓存下载」不做直接播放 |
-| 4 | vendored TagLib（v2.3.2，已确认 `fileref.h` 有 `FileRef(IOStream*)` / `createFileFromStream`）按 `name()` 扩展名还是内容探测格式 | 读源码 + 用例 | 按扩展名手动构造具体的 `TagLib::MPEG::File` / `FLAC::File` / `MP4::File`… |
+| 4 | vendored TagLib v2.3.2 的 `FileRef(IOStream*)` 读取稀疏探针 | 已查 `createFileFromStream` 的扩展名分派，并用 WAV 验证补齐探针缺口后能读到真实标签 | MP3 / FLAC / M4A 的真实库结果仍在阶段 1 验收 |
 | 5 | libmpv 在 Android 上访问 `http://127.0.0.1` | 模拟器实测 | 加 `network_security_config` 放行 127.0.0.1 |
 | 6 | DSM 6.2 的 WebDAV Server 套件与自签 HTTPS | DS712+ 上装一遍 | 用 HTTP + 「明文确认」，仅限局域网 / Tailscale |
 | 7 | 坚果云 WebDAV 的频控数值 | 文档 + 实测 | 把 `requestsPerSec` 调低；合并 list 请求 |

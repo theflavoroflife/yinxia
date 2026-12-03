@@ -57,6 +57,7 @@ dependencies:
   # 同步服务器的证书指纹（requirements §8.6）：对 X509Certificate.der 算 SHA-256，
   # dart:io 没有摘要算法，纯 Dart 的这个包最省事（features/sync/data/sync_server.dart）。
   crypto: ^3.0.3
+  xml: ^6.6.1
 
   # §7.4 的「添加音乐文件夹」：系统目录选择对话框。桌面端 getDirectoryPath
   # 各平台都有实现；Android 上走 SAF 也是这个包（M2 先只做桌面）。

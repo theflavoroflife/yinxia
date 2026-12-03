@@ -147,7 +147,7 @@ class _SearchFieldState extends State<_SearchField> {
             // 默认的前缀图标占 48 高，框会被撑成一方块；收到 36，整框 36。
             prefixIconConstraints:
                 const BoxConstraints.tightFor(width: 40, height: 36),
-            hintText: '搜索本地歌曲',
+            hintText: '搜索音乐库',
             // 药丸形（网易云的搜索框），比通用的 8 圆角更圆。
             border: const OutlineInputBorder(
               borderRadius: BorderRadius.all(Radius.circular(18)),

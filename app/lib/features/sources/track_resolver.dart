@@ -1,0 +1,81 @@
+// design.md §19.8：本地文件保留原路径，远程文件经本机媒体代理播放。
+import 'dart:async';
+import 'dart:io';
+
+import '../../core/models/library.dart';
+import '../../core/models/track.dart';
+import '../library/data/library_repository.dart';
+import 'account_repository.dart';
+import 'media_proxy.dart';
+import 'offline_cache.dart';
+import 'storage_provider.dart';
+
+class TrackResolver {
+  TrackResolver(this._library, this._accounts, this._cache,
+      {this.autoCacheOnPlay = false, this.onCacheChanged}) {
+    _proxy = MediaProxy(_lookup);
+  }
+
+  final LibraryRepository _library;
+  final AccountRepository _accounts;
+  final Future<OfflineCache> _cache;
+  final bool autoCacheOnPlay;
+  final void Function()? onCacheChanged;
+  late final MediaProxy _proxy;
+
+  Future<String?> resolve(String id) async {
+    try {
+      final track = await _library.getTrack(id);
+      final roots = await _library.roots();
+      final choices = await _library.alternates(id);
+      for (final candidate in choices.isEmpty ? [track] : choices) {
+        final cache = await _cache;
+        final cached = await cache.cachedFile(candidate);
+        if (cached != null) return cached.path;
+        final root = roots.where((r) => r.id == candidate.rootId).firstOrNull;
+        if (root == null || !root.enabled) continue;
+        if (!root.isRemote) {
+          final path = absoluteTrackPath(candidate, roots);
+          if (File(path).existsSync()) return path;
+          continue;
+        }
+        if (root.state != 'ready' || root.accountId == null) continue;
+        if (autoCacheOnPlay) {
+          unawaited(cache.download(candidate.id).then((stored) {
+            if (stored) onCacheChanged?.call();
+          }).catchError((_) {}));
+        }
+        return await _proxy.urlFor(candidate.id);
+      }
+      return null;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<RemoteMedia?> _lookup(String id) async {
+    final track = await _library.getTrack(id);
+    final root =
+        (await _library.roots()).where((r) => r.id == track.rootId).firstOrNull;
+    if (root == null || !root.enabled || root.state != 'ready') return null;
+    return remoteFile(track, root);
+  }
+
+  Future<RemoteMedia?> remoteFile(Track track, LibraryRoot root) async {
+    final account = root.accountId;
+    if (account == null || !root.isRemote) return null;
+    final provider = await _accounts.providerFor(account);
+    final base = root.locator ?? '';
+    final path = base.isEmpty ? track.path : '$base/${track.path}';
+    final file = track.size > 0
+        ? RemoteEntry(path,
+            size: track.size,
+            mtimeSec: track.mtime ~/ 1000,
+            locator: track.locator)
+        : await provider.stat(path);
+    if (file == null) return null;
+    return (provider: provider, file: file);
+  }
+
+  Future<void> close() => _proxy.close();
+}
