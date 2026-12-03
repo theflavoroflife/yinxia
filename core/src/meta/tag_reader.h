@@ -1,4 +1,5 @@
 #pragma once
+namespace TagLib { class FileRef; }
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -37,6 +38,7 @@ struct RawTags {
 // TagLib 是否已经编进来。没有时 readTags 永远返回 nullopt，调用方据此走兜底，
 // 而不是把整次扫描判定为失败。
 bool tagReadingAvailable();
+std::optional<RawTags> tagsFromFileRef(const TagLib::FileRef& ref);
 
 // 读一个文件的标签与音频属性。
 // 返回 nullopt 的情况：TagLib 不可用、文件打不开、或格式无法识别。

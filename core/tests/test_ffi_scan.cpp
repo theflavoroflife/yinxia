@@ -65,6 +65,66 @@ TEST_CASE("library.scan.status is idle before any scan", "[ffi][scan]") {
   CHECK(status["currentFile"] == "");
 }
 
+TEST_CASE("remote scan only parses changes and removes old tracks after a complete walk", "[ffi][remote]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto call = [&](const char* method, const json& args) {
+    return data(ctx.ptr, method, args.dump());
+  };
+  const auto account = call("account.upsert", {{"kind", "webdav"},
+    {"identity", "https://nas.test/dav/|listener"}, {"displayName", "NAS"},
+    {"config", {{"baseUrl", "https://nas.test/dav/"}, {"password", "exclude-me"}}}})["id"];
+  const auto rootArgs = json{{"kind", "webdav"}, {"accountId", account},
+    {"path", "webdav+https://nas.test/dav/music"}, {"locator", "music"}};
+  const auto root = call("library.addRoot", rootArgs)["rootId"];
+  CHECK(data(ctx.ptr, "account.list").dump().find("exclude-me") == std::string::npos);
+  auto session = call("library.scan.remote.begin", {{"rootId", root}})["sessionId"];
+  const auto fixture = dir.path / "fixture.wav";
+  yxtest::writeWav(fixture);
+  const std::string path = "\xE9\x9F\xB3\xE4\xB9\x90.wav";
+  const json entry{{"path", path}, {"size", fs::file_size(fixture)},
+    {"mtime", 123000}, {"locator", "provider-id"}};
+  CHECK(call("library.scan.remote.diff", {{"sessionId", session},
+    {"entries", json::array({entry})}})["changed"].size() == 1);
+  auto probe = dir.path / "cache" / "probe" / session.get<std::string>();
+  fs::create_directories(probe);
+  probe /= "track.bin";
+  fs::copy_file(fixture, probe);
+  auto parse = entry;
+  parse.update(json{{"sessionId", session}, {"round", 1},
+    {"chunks", json::array({{{"offset", 0}, {"file", probe.string()}}})}});
+  CHECK(call("library.scan.remote.parse", parse)["status"] != "need");
+  CHECK(call("library.scan.remote.finish", {{"sessionId", session}, {"complete", true}})["added"] == 1);
+  auto tracks = data(ctx.ptr, "library.tracks.query");
+  REQUIRE(tracks["total"] == 1);
+  CHECK(tracks["items"][0]["path"] == path);
+  CHECK(tracks["items"][0]["locator"] == "provider-id");
+
+  session = call("library.scan.remote.begin", {{"rootId", root}})["sessionId"];
+  CHECK(call("library.scan.remote.diff", {{"sessionId", session},
+    {"entries", json::array({entry})}})["changed"].empty());
+  call("library.scan.cancel", {{"scanId", session}});
+  CHECK(call("library.scan.remote.finish", {{"sessionId", session}, {"complete", true}})["removed"] == 0);
+  CHECK(data(ctx.ptr, "library.tracks.query")["total"] == 1);
+  session = call("library.scan.remote.begin", {{"rootId", root}})["sessionId"];
+  CHECK(call("library.scan.remote.finish", {{"sessionId", session}, {"complete", false}})["removed"] == 0);
+  CHECK(data(ctx.ptr, "library.tracks.query")["total"] == 1);
+  session = call("library.scan.remote.begin", {{"rootId", root}})["sessionId"];
+  CHECK(call("library.scan.remote.finish", {{"sessionId", session}, {"complete", true}})["removed"] == 1);
+  CHECK(data(ctx.ptr, "library.tracks.query")["total"] == 0);
+
+  call("account.remove", {{"id", account}});
+  CHECK(data(ctx.ptr, "library.roots")["items"][0]["state"] == "needs_auth");
+  const auto other = call("account.upsert", {{"kind", "webdav"},
+    {"identity", "https://nas.test/dav/|listener"}, {"displayName", "NAS"},
+    {"config", {{"baseUrl", "https://nas.test/dav/"}}}})["id"];
+  auto reattach = rootArgs;
+  reattach["accountId"] = other;
+  CHECK(call("library.addRoot", reattach)["rootId"] == root);
+  CHECK(data(ctx.ptr, "library.roots")["items"][0]["state"] == "ready");
+}
+
 TEST_CASE("library.scan.start imports audio files into the library", "[ffi][scan]") {
   TempDir dir;
   auto music = dir.path / "music";

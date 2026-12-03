@@ -102,38 +102,61 @@ void removeFavorite(Database& db,
                      std::string_view trackId,
                      int64_t now,
                      std::string_view deviceId) {
-  int64_t newRev = 0;
-  int64_t addedAt = 0;
-  std::optional<std::string> trackRef;
+  std::vector<std::string> ids;
   {
-    auto find = db.prepare("SELECT rev, added_at, track_ref FROM favorites WHERE track_id = ?");
-    find.bindText(1, trackId);
-    if (!find.step()) {
+    auto group = db.prepare("SELECT COALESCE(group_key,'id:' || id) FROM tracks WHERE id=?");
+    group.bindText(1, trackId);
+    if (!group.step()) {
       throw std::runtime_error("repo_favorites: favorite not found: " + std::string(trackId));
     }
-    newRev = find.columnInt64(0) + 1;
-    addedAt = find.columnInt64(1);
-    if (!find.columnIsNull(2)) trackRef = find.columnText(2);
+    const auto key = group.columnText(0);
+    auto find = db.prepare(
+        "SELECT f.track_id FROM favorites f JOIN tracks t ON t.id=f.track_id "
+        "WHERE f.deleted_at IS NULL AND COALESCE(t.group_key,'id:' || t.id)=?");
+    find.bindText(1, key);
+    while (find.step()) ids.push_back(find.columnText(0));
   }
-
-  auto upd = db.prepare(
-      "UPDATE favorites SET deleted_at = ?, rev = ?, updated_at = ?, device_id = ? "
-      "WHERE track_id = ?");
-  upd.bindInt64(1, now);
-  upd.bindInt64(2, newRev);
-  upd.bindInt64(3, now);
-  upd.bindText(4, deviceId);
-  upd.bindText(5, trackId);
-  upd.step();
-
-  append(db, "favorites", std::string(trackId), ChangeOp::kDelete, newRev, now, deviceId,
-         snapshot(db, trackId, trackRef, addedAt));
+  if (ids.empty()) {
+    throw std::runtime_error("repo_favorites: favorite not found: " + std::string(trackId));
+  }
+  for (const auto& id : ids) {
+    int64_t newRev = 0;
+    int64_t addedAt = 0;
+    std::optional<std::string> trackRef;
+    {
+      auto find = db.prepare("SELECT rev, added_at, track_ref FROM favorites WHERE track_id = ?");
+      find.bindText(1, id);
+      if (!find.step()) throw std::runtime_error("repo_favorites: favorite disappeared");
+      newRev = find.columnInt64(0) + 1;
+      addedAt = find.columnInt64(1);
+      if (!find.columnIsNull(2)) trackRef = find.columnText(2);
+    }
+    auto upd = db.prepare(
+        "UPDATE favorites SET deleted_at = ?, rev = ?, updated_at = ?, device_id = ? "
+        "WHERE track_id = ? AND deleted_at IS NULL");
+    upd.bindInt64(1, now);
+    upd.bindInt64(2, newRev);
+    upd.bindInt64(3, now);
+    upd.bindText(4, deviceId);
+    upd.bindText(5, id);
+    upd.step();
+    append(db, "favorites", id, ChangeOp::kDelete, newRev, now, deviceId,
+           snapshot(db, id, trackRef, addedAt));
+  }
 }
 
 bool isFavorite(Database& db, std::string_view trackId) {
+  std::string groupKey;
+  {
+    auto group = db.prepare("SELECT COALESCE(group_key,'id:' || id) FROM tracks WHERE id=?");
+    group.bindText(1, trackId);
+    if (!group.step()) return false;
+    groupKey = group.columnText(0);
+  }
   auto stmt = db.prepare(
-      "SELECT 1 FROM favorites WHERE track_id = ? AND deleted_at IS NULL");
-  stmt.bindText(1, trackId);
+      "SELECT 1 FROM favorites f JOIN tracks t ON t.id=f.track_id "
+      "WHERE f.deleted_at IS NULL AND COALESCE(t.group_key,'id:' || t.id)=? LIMIT 1");
+  stmt.bindText(1, groupKey);
   return stmt.step();
 }
 
@@ -146,9 +169,16 @@ std::optional<FavoriteRecord> getFavorite(Database& db, std::string_view trackId
 }
 
 std::vector<FavoriteRecord> listFavorites(Database& db) {
-  auto stmt = db.prepare(std::string("SELECT ") + kFavoriteColumns +
-                          " FROM favorites WHERE deleted_at IS NULL "
-                          "ORDER BY added_at DESC, track_id ASC");
+  auto stmt = db.prepare(
+      "SELECT f.track_id,f.track_ref,f.added_at,f.rev,f.updated_at,f.device_id,f.deleted_at "
+      "FROM favorites f JOIN tracks t ON t.id=f.track_id "
+      "WHERE f.deleted_at IS NULL AND t.deleted_at IS NULL AND f.track_id=("
+      "SELECT f2.track_id FROM favorites f2 JOIN tracks t2 ON t2.id=f2.track_id "
+      "LEFT JOIN roots r2 ON r2.id=t2.root_id WHERE f2.deleted_at IS NULL "
+      "AND COALESCE(t2.group_key,'id:' || t2.id)=COALESCE(t.group_key,'id:' || t.id) "
+      "ORDER BY EXISTS(SELECT 1 FROM track_cache c WHERE c.track_id=t2.id "
+      "AND c.src_mtime=t2.mtime) DESC,COALESCE(r2.priority,100) ASC,t2.bitrate DESC,t2.id ASC "
+      "LIMIT 1) ORDER BY f.added_at DESC, f.track_id ASC");
   std::vector<FavoriteRecord> out;
   while (stmt.step()) out.push_back(rowToFavorite(stmt));
   return out;

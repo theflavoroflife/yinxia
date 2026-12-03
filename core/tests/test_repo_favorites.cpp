@@ -192,3 +192,28 @@ TEST_CASE("repo_favorites: listFavorites is newest-first and skips cancelled row
   CHECK(list[0].trackId == "t2"); // added_at 3000
   CHECK(list[1].trackId == "t1"); // added_at 1000
 }
+
+TEST_CASE("repo_favorites: tracks in one group share a single favorite", "[repo_favorites]") {
+  Database db = freshDb();
+  seedTrack(db, "local", "a.mp3");
+  seedTrack(db, "remote", "b.mp3");
+  db.prepare("UPDATE tracks SET group_key='fp:same' WHERE id IN ('local','remote')").step();
+
+  {
+    auto txn = db.begin();
+    addFavorite(db, "remote", std::nullopt, 1000, "dev-a");
+    txn.commit();
+  }
+  CHECK(isFavorite(db, "local"));
+  CHECK(isFavorite(db, "remote"));
+  const auto list = listFavorites(db);
+  REQUIRE(list.size() == 1);
+
+  {
+    auto txn = db.begin();
+    removeFavorite(db, "local", 2000, "dev-a");
+    txn.commit();
+  }
+  CHECK_FALSE(isFavorite(db, "local"));
+  CHECK_FALSE(isFavorite(db, "remote"));
+}

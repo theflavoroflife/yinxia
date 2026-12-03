@@ -42,6 +42,7 @@ struct TrackRecord {
   int64_t updatedAt = 0;
   std::string deviceId;
   std::optional<int64_t> deletedAt;
+  std::optional<std::string> locator;
 };
 
 // scan/ 流水线的 commit 阶段（design.md §6.1）产出的一行，喂给 upsertFromScan。
@@ -161,6 +162,7 @@ std::unordered_map<std::string, ScanIndexEntry> loadScanIndex(Database& db,
 enum class TrackSortField { kAddedAt, kTitle, kArtist, kAlbum, kDurationMs };
 
 struct TrackFilter {
+  bool dedupe = false;
   std::optional<std::string> rootId;
   // v1 的朴素子串匹配：对 title/artist/album 做 LIKE '%search%'，不做大小写/
   // 全半角/拼音归一化，也不转义 search 里本身的 '%'/'_' 通配符——先满足"能搜到"，
@@ -196,5 +198,8 @@ TrackPage queryPage(Database& db,
                      const TrackSort& sort,
                      int64_t offset,
                      int64_t limit);
+
+// 返回本曲及同组来源，按有效缓存、根优先级、码率和 id 排序。
+std::vector<TrackRecord> alternates(Database& db, std::string_view trackId);
 
 } // namespace yinxia::db

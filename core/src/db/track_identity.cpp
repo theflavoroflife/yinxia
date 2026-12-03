@@ -1,5 +1,10 @@
 #include "db/track_identity.h"
 
+#include <algorithm>
+#include <array>
+#include <stdexcept>
+#include <vector>
+
 namespace yinxia::db {
 namespace {
 
@@ -68,6 +73,77 @@ std::optional<std::string> hintString(const Json& hint, const char* key) {
   return it->get<std::string>();
 }
 
+std::vector<uint32_t> decodeUtf8(std::string_view text) {
+  std::vector<uint32_t> out;
+  for (size_t i = 0; i < text.size();) {
+    const auto b = static_cast<unsigned char>(text[i]);
+    uint32_t cp = b;
+    size_t n = 1;
+    if ((b & 0xe0) == 0xc0) { cp = b & 0x1f; n = 2; }
+    else if ((b & 0xf0) == 0xe0) { cp = b & 0x0f; n = 3; }
+    else if ((b & 0xf8) == 0xf0) { cp = b & 0x07; n = 4; }
+    if (i + n > text.size()) { out.push_back(b); ++i; continue; }
+    bool valid = true;
+    for (size_t j = 1; j < n; ++j) {
+      const auto c = static_cast<unsigned char>(text[i + j]);
+      if ((c & 0xc0) != 0x80) { valid = false; break; }
+      cp = (cp << 6) | (c & 0x3f);
+    }
+    if (!valid || (n == 2 && cp < 0x80) || (n == 3 && cp < 0x800) ||
+        (n == 4 && cp < 0x10000) || cp > 0x10ffff ||
+        (cp >= 0xd800 && cp <= 0xdfff)) {
+      out.push_back(b);
+      ++i;
+      continue;
+    }
+    out.push_back(cp);
+    i += n;
+  }
+  return out;
+}
+
+void appendUtf8(std::string& out, uint32_t cp) {
+  if (cp <= 0x7f) out.push_back(static_cast<char>(cp));
+  else if (cp <= 0x7ff) {
+    out.push_back(static_cast<char>(0xc0 | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+  } else if (cp <= 0xffff) {
+    out.push_back(static_cast<char>(0xe0 | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+  } else {
+    out.push_back(static_cast<char>(0xf0 | (cp >> 18)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+  }
+}
+
+bool unicodeSpace(uint32_t cp) {
+  return (cp >= 0x09 && cp <= 0x0d) || cp == 0x20 || cp == 0x85 || cp == 0xa0 ||
+         cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200a) || cp == 0x2028 ||
+         cp == 0x2029 || cp == 0x202f || cp == 0x205f || cp == 0x3000;
+}
+
+std::string normalizeGroupPart(std::string_view text) {
+  auto cps = decodeUtf8(text);
+  std::string out;
+  bool pendingSpace = false;
+  for (auto cp : cps) {
+    if (cp >= 0xff01 && cp <= 0xff5e) cp -= 0xfee0; // 全角 ASCII → 半角
+    else if (cp == 0x3000) cp = 0x20;
+    if (unicodeSpace(cp)) {
+      if (!out.empty()) pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace) out.push_back(' ');
+    pendingSpace = false;
+    if (cp >= 'A' && cp <= 'Z') cp += 'a' - 'A';
+    appendUtf8(out, cp);
+  }
+  return out;
+}
+
 } // namespace
 
 std::optional<std::string> trackRefOf(Database& db, std::string_view trackId) {
@@ -121,6 +197,67 @@ std::optional<std::string> resolveTrack(Database& db, const Json& hint) {
     if (st.step()) return st.columnText(0);
   }
   return std::nullopt;
+}
+
+std::string groupKeyOf(std::optional<std::string_view> sourceId,
+                       std::optional<std::string_view> remoteId,
+                       std::optional<std::string_view> contentId,
+                       std::string_view albumArtist,
+                       std::string_view artist,
+                       std::string_view album,
+                       std::string_view title,
+                       int64_t durationMs) {
+  if (sourceId && remoteId && !sourceId->empty() && !remoteId->empty())
+    return "src:" + std::string(*sourceId) + ":" + std::string(*remoteId);
+  if (contentId && !contentId->empty()) return "cid:" + std::string(*contentId);
+  const auto by = normalizeGroupPart(albumArtist.empty() ? artist : albumArtist);
+  const auto albumKey = normalizeGroupPart(album);
+  const auto titleKey = normalizeGroupPart(title);
+  const auto bucket = durationMs >= 0 ? (durationMs + 1500) / 3000
+                                      : (durationMs - 1500) / 3000;
+  return "fp:" + by + "|" + albumKey + "|" + titleKey + "|" + std::to_string(bucket);
+}
+
+int64_t backfillGroupKeys(Database& db, int64_t batchSize) {
+  if (batchSize <= 0) throw std::invalid_argument("batchSize must be positive");
+  int64_t updated = 0;
+  for (;;) {
+    struct Row {
+      std::string id, albumArtist, artist, album, title;
+      std::optional<std::string> source, remote, content;
+      int64_t duration = 0;
+    };
+    std::vector<Row> rows;
+    {
+      auto st = db.prepare(
+          "SELECT id,source_id,remote_id,content_id,album_artist,artist,album,title,duration_ms "
+          "FROM tracks WHERE group_key IS NULL LIMIT ?");
+      st.bindInt64(1, batchSize);
+      while (st.step()) {
+        Row r;
+        r.id = st.columnText(0);
+        r.source = optText(st, 1); r.remote = optText(st, 2); r.content = optText(st, 3);
+        r.albumArtist = st.columnText(4); r.artist = st.columnText(5);
+        r.album = st.columnText(6); r.title = st.columnText(7);
+        r.duration = st.columnInt64(8);
+        rows.push_back(std::move(r));
+      }
+    }
+    if (rows.empty()) break;
+    auto tx = db.begin();
+    auto upd = db.prepare("UPDATE tracks SET group_key=? WHERE id=? AND group_key IS NULL");
+    for (const auto& r : rows) {
+      const auto key = groupKeyOf(
+          r.source ? std::optional<std::string_view>(*r.source) : std::nullopt,
+          r.remote ? std::optional<std::string_view>(*r.remote) : std::nullopt,
+          r.content ? std::optional<std::string_view>(*r.content) : std::nullopt,
+          r.albumArtist, r.artist, r.album, r.title, r.duration);
+      upd.bindText(1, key); upd.bindText(2, r.id); upd.step(); upd.reset();
+      ++updated;
+    }
+    tx.commit();
+  }
+  return updated;
 }
 
 } // namespace yinxia::db

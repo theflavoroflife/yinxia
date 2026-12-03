@@ -82,7 +82,15 @@ LibraryStats queryStats(Database& db, std::optional<std::string_view> rootId) {
 AlbumPage queryAlbums(Database& db,
                        std::optional<std::string_view> search,
                        int64_t offset,
-                       int64_t limit) {
+                       int64_t limit,
+                       bool dedupe) {
+  const std::string source = dedupe
+      ? "(SELECT * FROM (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY "
+        "COALESCE(t.group_key, 'id:' || t.id) ORDER BY "
+        "EXISTS(SELECT 1 FROM track_cache c WHERE c.track_id=t.id AND c.src_mtime=t.mtime) DESC, "
+        "COALESCE(r.priority,100) ASC,t.bitrate DESC,t.id ASC) AS __row FROM tracks t "
+        "LEFT JOIN roots r ON r.id=t.root_id WHERE t.deleted_at IS NULL) WHERE __row=1)"
+      : "tracks";
   const std::string where =
       std::string("WHERE deleted_at IS NULL") +
       (search ? " AND (album LIKE ? OR album_artist LIKE ?)" : "");
@@ -90,7 +98,7 @@ AlbumPage queryAlbums(Database& db,
   AlbumPage page;
   {
     // total 是"有多少个分组"，所以要把 GROUP BY 包一层再数，不能直接 COUNT(*)。
-    auto st = db.prepare("SELECT COUNT(*) FROM (SELECT 1 FROM tracks " + where +
+    auto st = db.prepare("SELECT COUNT(*) FROM (SELECT 1 FROM " + source + " " + where +
                          " GROUP BY album_artist, album)");
     if (search) {
       auto pat = likePattern(*search);
@@ -102,7 +110,7 @@ AlbumPage queryAlbums(Database& db,
 
   auto st = db.prepare(
       "SELECT album, album_artist, COUNT(*), COALESCE(SUM(duration_ms), 0), MIN(year), MAX(cover_id) "
-      "FROM tracks " + where +
+      "FROM " + source + " " + where +
       " GROUP BY album_artist, album ORDER BY album_artist ASC, album ASC LIMIT ? OFFSET ?");
   int idx = 1;
   if (search) {
@@ -129,13 +137,21 @@ AlbumPage queryAlbums(Database& db,
 ArtistPage queryArtists(Database& db,
                          std::optional<std::string_view> search,
                          int64_t offset,
-                         int64_t limit) {
+                         int64_t limit,
+                         bool dedupe) {
+  const std::string source = dedupe
+      ? "(SELECT * FROM (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY "
+        "COALESCE(t.group_key, 'id:' || t.id) ORDER BY "
+        "EXISTS(SELECT 1 FROM track_cache c WHERE c.track_id=t.id AND c.src_mtime=t.mtime) DESC, "
+        "COALESCE(r.priority,100) ASC,t.bitrate DESC,t.id ASC) AS __row FROM tracks t "
+        "LEFT JOIN roots r ON r.id=t.root_id WHERE t.deleted_at IS NULL) WHERE __row=1)"
+      : "tracks";
   const std::string where =
       std::string("WHERE deleted_at IS NULL") + (search ? " AND artist LIKE ?" : "");
 
   ArtistPage page;
   {
-    auto st = db.prepare("SELECT COUNT(DISTINCT artist) FROM tracks " + where);
+    auto st = db.prepare("SELECT COUNT(DISTINCT artist) FROM " + source + " " + where);
     if (search) st.bindText(1, likePattern(*search));
     if (st.step()) page.total = st.columnInt64(0);
   }
@@ -143,7 +159,7 @@ ArtistPage queryArtists(Database& db,
   auto st = db.prepare(
       "SELECT artist, COUNT(*), COUNT(DISTINCT album_artist || char(31) || album), "
       "       COALESCE(SUM(duration_ms), 0) "
-      "FROM tracks " + where + " GROUP BY artist ORDER BY artist ASC LIMIT ? OFFSET ?");
+      "FROM " + source + " " + where + " GROUP BY artist ORDER BY artist ASC LIMIT ? OFFSET ?");
   int idx = 1;
   if (search) st.bindText(idx++, likePattern(*search));
   st.bindInt64(idx++, limit);

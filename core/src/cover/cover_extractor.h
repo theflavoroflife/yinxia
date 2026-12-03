@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+namespace TagLib { class FileRef; }
 
 namespace yinxia::cover {
 
@@ -48,6 +49,7 @@ bool embeddedExtractionAvailable();
 
 // 从音频文件里取内嵌封面。多张图时优先 "Front Cover"，没有就取第一张。
 std::optional<CoverImage> extractEmbedded(const std::filesystem::path& audioFile);
+std::optional<CoverImage> coverFromFileRef(const TagLib::FileRef& ref);
 
 // 在音频文件所在目录找 cover.* / folder.* / album.*（大小写不敏感）。
 // 同名不同扩展时按 jpg > jpeg > png > webp 的顺序挑，基名之间 cover > folder > album。

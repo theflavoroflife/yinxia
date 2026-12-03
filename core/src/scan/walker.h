@@ -37,6 +37,7 @@ struct WalkResult {
 
 // 白名单：§6.1 列出的 13 种扩展名。ext 带不带前导 '.' 都认，大小写不敏感。
 bool isAudioExtension(std::string_view ext);
+std::vector<std::string_view> audioExtensions();
 
 // 加密容器：.mflac / .mgg / .qmc* / .ncm。命中只计数，不读取文件内容。
 bool isEncryptedExtension(std::string_view ext);

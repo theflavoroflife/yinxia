@@ -100,6 +100,10 @@ bool isAudioExtension(std::string_view ext) {
   return false;
 }
 
+std::vector<std::string_view> audioExtensions() {
+  return {kAudioExts.begin(), kAudioExts.end()};
+}
+
 bool isEncryptedExtension(std::string_view ext) {
   auto e = normalizeExt(ext);
   if (e == "ncm") return true;

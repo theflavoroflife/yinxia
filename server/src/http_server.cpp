@@ -99,6 +99,7 @@ std::optional<std::string> resolveTrackPath(core::CoreContext& ctx, const std::s
   auto roots = core::ffi::dispatch(ctx, "library.roots", Json::object());
   for (const auto& r : roots.value("items", Json::array())) {
     if (r.value("id", std::string()) == rootId) {
+      if (r.value("kind", std::string("local")) != "local") return std::nullopt;
       std::filesystem::path p(r.value("path", std::string()));
       p /= std::filesystem::path(rel);
       return p.string();

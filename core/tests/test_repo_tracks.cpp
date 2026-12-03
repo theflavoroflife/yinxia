@@ -13,6 +13,7 @@
 //
 // 注意：TEST_CASE 名字一律 ASCII（design.md §16.7 第 4 条踩坑记录）。
 #include "db/repo_tracks.h"
+#include "db/track_identity.h"
 
 #include "db/connection.h"
 #include "db/migrations.h"
@@ -25,6 +26,9 @@
 
 using yinxia::db::Database;
 using yinxia::db::getById;
+using yinxia::db::alternates;
+using yinxia::db::backfillGroupKeys;
+using yinxia::db::groupKeyOf;
 using yinxia::db::migrate;
 using yinxia::db::queryPage;
 using yinxia::db::ScanTrackInput;
@@ -351,6 +355,56 @@ TEST_CASE("repo_tracks: queryPage sorts and paginates", "[repo_tracks]") {
   auto page2 = queryPage(db, TrackFilter{}, byTitleAsc, 2, 2);
   REQUIRE(page2.items.size() == 1);
   CHECK(page2.items[0].title == "Charlie");
+}
+
+TEST_CASE("track groups normalize metadata and prefer a cached alternate", "[repo_tracks]") {
+  CHECK(groupKeyOf(std::nullopt, std::nullopt, std::nullopt,
+                   "Artist", "Other", "Album", "Song", 180000) ==
+        "fp:artist|album|song|60");
+  CHECK(groupKeyOf(std::nullopt, std::nullopt, std::nullopt,
+                   "", "Ａｒｔｉｓｔ", " Album  Name ", "Song", 180000) ==
+        "fp:artist|album name|song|60");
+  CHECK(groupKeyOf("jamendo", "123", std::nullopt,
+                   "A", "A", "B", "C", 1000) == "src:jamendo:123");
+
+  auto db = freshDb();
+  db.prepare("INSERT INTO roots(id,path,enabled,added_at,kind,priority) "
+             "VALUES('local','C:/music',1,0,'local',10),"
+             "('remote','webdav+https://host/music',1,0,'webdav',20)").step();
+  auto local = basicInput("local", "song.mp3", "Same Song");
+  auto remote = basicInput("remote", "song.mp3", "Same Song");
+  std::string localId, remoteId;
+  {
+    auto tx = db.begin();
+    localId = upsertFromScan(db, local, 1, "device");
+    remoteId = upsertFromScan(db, remote, 2, "device");
+    tx.commit();
+  }
+  auto page = queryPage(db, TrackFilter{.dedupe = true}, TrackSort{}, 0, 10);
+  REQUIRE(page.total == 1);
+  CHECK(page.items.front().id == localId);
+  auto choices = alternates(db, remoteId);
+  REQUIRE(choices.size() == 2);
+  CHECK(choices[0].id == localId);
+  CHECK(choices[1].id == remoteId);
+
+  auto cache = db.prepare(
+      "INSERT INTO track_cache(track_id,file,size,src_mtime,cached_at,last_used_at) "
+      "VALUES(?, 'song.mp3', 4096, 1000, 1, 1)");
+  cache.bindText(1, remoteId);
+  cache.step();
+  page = queryPage(db, TrackFilter{.dedupe = true}, TrackSort{}, 0, 10);
+  REQUIRE(page.total == 1);
+  CHECK(page.items.front().id == remoteId);
+  choices = alternates(db, remoteId);
+  REQUIRE(choices.size() == 2);
+  CHECK(choices[0].id == remoteId);
+
+  auto clearKey = db.prepare("UPDATE tracks SET group_key=NULL WHERE id=?");
+  clearKey.bindText(1, localId);
+  clearKey.step();
+  CHECK(backfillGroupKeys(db) == 1);
+  CHECK(getById(db, localId)->id == localId);
 }
 
 TEST_CASE("repo_tracks: loadScanIndex returns size mtime and tombstone state", "[repo_tracks]") {

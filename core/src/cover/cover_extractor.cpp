@@ -106,6 +106,10 @@ bool embeddedExtractionAvailable() { return true; }
 std::optional<CoverImage> extractEmbedded(const std::filesystem::path& audioFile) {
   // TagLib 2.x 的文件层走 CreateFileW（tfilestream.cpp），`\\?\` 前缀原样通过。
   TagLib::FileRef ref(util::win32Extended(audioFile).c_str());
+  return coverFromFileRef(ref);
+}
+
+std::optional<CoverImage> coverFromFileRef(const TagLib::FileRef& ref) {
   if (ref.isNull() || ref.file() == nullptr) return std::nullopt;
 
   // TagLib 2.x 的 complexProperties("PICTURE") 把 ID3v2 APIC、FLAC 的

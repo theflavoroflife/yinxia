@@ -136,6 +136,25 @@ TEST_CASE("repo_library: queryAlbums filters and paginates", "[repo_library]") {
   CHECK(paged.items[0].album == "Bravo");
 }
 
+TEST_CASE("repo_library: album and artist aggregates can dedupe alternate sources", "[repo_library]") {
+  Fixture f;
+  f.add(f.rootA, "song.mp3", "Ann", "One", "Ann", 180000, 10);
+  f.add(f.rootB, "song.mp3", "Ann", "One", "Ann", 180000, 20);
+
+  const auto albums = queryAlbums(f.db, std::nullopt, 0, 10, true);
+  REQUIRE(albums.total == 1);
+  REQUIRE(albums.items.size() == 1);
+  CHECK(albums.items[0].trackCount == 1);
+  CHECK(albums.items[0].durationMs == 180000);
+
+  const auto artists = queryArtists(f.db, std::nullopt, 0, 10, true);
+  REQUIRE(artists.total == 1);
+  REQUIRE(artists.items.size() == 1);
+  CHECK(artists.items[0].trackCount == 1);
+  CHECK(artists.items[0].albumCount == 1);
+  CHECK(artists.items[0].durationMs == 180000);
+}
+
 TEST_CASE("repo_library: queryArtists counts tracks and albums", "[repo_library]") {
   Fixture f;
   f.add(f.rootA, "1.mp3", "Ann", "One", "Ann", 1000, 10);

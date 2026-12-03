@@ -70,13 +70,15 @@ struct ArtistPage {
 AlbumPage queryAlbums(Database& db,
                        std::optional<std::string_view> search,
                        int64_t offset,
-                       int64_t limit);
+                       int64_t limit,
+                       bool dedupe = false);
 
 // 排序：artist 升序。
 ArtistPage queryArtists(Database& db,
                          std::optional<std::string_view> search,
                          int64_t offset,
-                         int64_t limit);
+                         int64_t limit,
+                         bool dedupe = false);
 
 // 把某个根下所有曲目的相对路径拼成一棵目录树。查不到任何曲目时返回一个
 // trackCount=0 的空根节点，而不是报错——空目录是合法状态。

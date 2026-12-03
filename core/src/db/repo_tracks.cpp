@@ -3,6 +3,7 @@
 #include <stdexcept>
 
 #include "db/repo_changelog.h"
+#include "db/track_identity.h"
 #include "util/json.h"
 #include "util/uuidv7.h"
 
@@ -32,7 +33,7 @@ void bindOpt(Statement& stmt, int idx, const std::optional<int64_t>& v) {
 constexpr const char* kTrackColumns =
     "id, root_id, path, content_id, title, artist, album, album_artist, "
     "track_no, disc_no, year, genre, duration_ms, bitrate, sample_rate, channels, format, "
-    "size, mtime, cover_id, source_id, remote_id, added_at, rev, updated_at, device_id, deleted_at";
+    "size, mtime, cover_id, source_id, remote_id, added_at, rev, updated_at, device_id, deleted_at, locator";
 
 TrackRecord rowToRecord(const Statement& stmt) {
   TrackRecord r;
@@ -63,6 +64,7 @@ TrackRecord rowToRecord(const Statement& stmt) {
   r.updatedAt = stmt.columnInt64(24);
   r.deviceId = stmt.columnText(25);
   r.deletedAt = optInt64(stmt, 26);
+  r.locator = optText(stmt, 27);
   return r;
 }
 
@@ -83,6 +85,14 @@ const char* sortColumn(TrackSortField field) {
 // 保证两边的过滤条件永远一致，不会出现"总数和列表对不上"的 bug。
 std::string buildWhere(const TrackFilter& filter) {
   std::string sql = "deleted_at IS NULL";
+  if (filter.dedupe) {
+    sql += " AND id IN (SELECT id FROM (SELECT t.id, ROW_NUMBER() OVER ("
+           "PARTITION BY COALESCE(t.group_key, 'id:' || t.id) "
+           "ORDER BY EXISTS(SELECT 1 FROM track_cache c WHERE c.track_id=t.id "
+           "AND c.src_mtime=t.mtime) DESC, COALESCE(r.priority,100) ASC, "
+           "t.bitrate DESC, t.id ASC) AS n FROM tracks t LEFT JOIN roots r ON r.id=t.root_id "
+           "WHERE t.deleted_at IS NULL) ranked WHERE n=1)";
+  }
   if (filter.rootId) sql += " AND root_id = ?";
   if (filter.search) sql += " AND (title LIKE ? OR artist LIKE ? OR album LIKE ?)";
   // 精确键走 = 匹配，且列序 (album_artist, album) 与 ix_tracks_album 一致，
@@ -124,6 +134,11 @@ std::string upsertFromScan(Database& db,
   std::string id;
   int64_t newRev = 0;
   bool isNew = true;
+  const auto groupKey = groupKeyOf(
+      in.sourceId ? std::optional<std::string_view>(*in.sourceId) : std::nullopt,
+      in.remoteId ? std::optional<std::string_view>(*in.remoteId) : std::nullopt,
+      in.contentId ? std::optional<std::string_view>(*in.contentId) : std::nullopt,
+      in.albumArtist, in.artist, in.album, in.title, in.durationMs);
   {
     auto findStmt = db.prepare("SELECT id, rev FROM tracks WHERE root_id = ? AND path = ?");
     findStmt.bindText(1, in.rootId);
@@ -143,8 +158,8 @@ std::string upsertFromScan(Database& db,
     auto ins = db.prepare(
         "INSERT INTO tracks (id, root_id, path, content_id, title, artist, album, album_artist, "
         "track_no, disc_no, year, genre, duration_ms, bitrate, sample_rate, channels, format, "
-        "size, mtime, cover_id, source_id, remote_id, added_at, rev, updated_at, device_id, deleted_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)");
+        "size, mtime, cover_id, source_id, remote_id, added_at, rev, updated_at, device_id, deleted_at, group_key) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)");
     ins.bindText(1, id);
     ins.bindText(2, in.rootId);
     ins.bindText(3, in.path);
@@ -171,6 +186,7 @@ std::string upsertFromScan(Database& db,
     ins.bindInt64(24, newRev);
     ins.bindInt64(25, now);
     ins.bindText(26, deviceId);
+    ins.bindText(27, groupKey);
     ins.step();
   } else {
     // source_id / remote_id 只有下载入库那一路知道，扫描器给的永远是空。
@@ -180,7 +196,7 @@ std::string upsertFromScan(Database& db,
         "UPDATE tracks SET content_id=?, title=?, artist=?, album=?, album_artist=?, track_no=?, "
         "disc_no=?, year=?, genre=?, duration_ms=?, bitrate=?, sample_rate=?, channels=?, format=?, "
         "size=?, mtime=?, cover_id=?, source_id=COALESCE(?, source_id), "
-        "remote_id=COALESCE(?, remote_id), rev=?, updated_at=?, device_id=?, "
+        "remote_id=COALESCE(?, remote_id), group_key=?, rev=?, updated_at=?, device_id=?, "
         "deleted_at=NULL WHERE id=?");
     bindOpt(upd, 1, in.contentId);
     upd.bindText(2, in.title);
@@ -201,10 +217,11 @@ std::string upsertFromScan(Database& db,
     bindOpt(upd, 17, in.coverId);
     bindOpt(upd, 18, in.sourceId);
     bindOpt(upd, 19, in.remoteId);
-    upd.bindInt64(20, newRev);
-    upd.bindInt64(21, now);
-    upd.bindText(22, deviceId);
-    upd.bindText(23, id);
+    upd.bindText(20, groupKey);
+    upd.bindInt64(21, newRev);
+    upd.bindInt64(22, now);
+    upd.bindText(23, deviceId);
+    upd.bindText(24, id);
     upd.step();
   }
 
@@ -249,11 +266,16 @@ int64_t updateTags(Database& db,
   pickInt(next.year, fields.year);
   if (newSize) next.size = *newSize;
   if (newMtime) next.mtime = *newMtime;
+  const auto groupKey = groupKeyOf(
+      next.sourceId ? std::optional<std::string_view>(*next.sourceId) : std::nullopt,
+      next.remoteId ? std::optional<std::string_view>(*next.remoteId) : std::nullopt,
+      next.contentId ? std::optional<std::string_view>(*next.contentId) : std::nullopt,
+      next.albumArtist, next.artist, next.album, next.title, next.durationMs);
   int64_t newRev = existing->rev + 1;
 
   auto upd = db.prepare(
       "UPDATE tracks SET title=?, artist=?, album=?, album_artist=?, genre=?, track_no=?, disc_no=?, "
-      "year=?, size=?, mtime=?, rev=?, updated_at=?, device_id=? WHERE id=?");
+      "year=?, size=?, mtime=?, group_key=?, rev=?, updated_at=?, device_id=? WHERE id=?");
   upd.bindText(1, next.title);
   upd.bindText(2, next.artist);
   upd.bindText(3, next.album);
@@ -264,10 +286,11 @@ int64_t updateTags(Database& db,
   bindOpt(upd, 8, next.year);
   upd.bindInt64(9, next.size);
   upd.bindInt64(10, next.mtime);
-  upd.bindInt64(11, newRev);
-  upd.bindInt64(12, now);
-  upd.bindText(13, deviceId);
-  upd.bindText(14, id);
+  upd.bindText(11, groupKey);
+  upd.bindInt64(12, newRev);
+  upd.bindInt64(13, now);
+  upd.bindText(14, deviceId);
+  upd.bindText(15, id);
   upd.step();
 
   auto optJson = [](const auto& o) -> Json { return o ? Json(*o) : Json(nullptr); };
@@ -417,6 +440,22 @@ TrackPage queryPage(Database& db,
     page.items.push_back(rowToRecord(pstmt));
   }
   return page;
+}
+
+std::vector<TrackRecord> alternates(Database& db, std::string_view trackId) {
+  auto keyStmt = db.prepare("SELECT group_key FROM tracks WHERE id=? AND deleted_at IS NULL");
+  keyStmt.bindText(1, trackId);
+  if (!keyStmt.step()) return {};
+  const auto key = keyStmt.columnText(0);
+  auto stmt = db.prepare(std::string("SELECT ") + kTrackColumns +
+      " FROM tracks t WHERE t.deleted_at IS NULL AND t.group_key=? "
+      "ORDER BY EXISTS(SELECT 1 FROM track_cache c WHERE c.track_id=t.id "
+      "AND c.src_mtime=t.mtime) DESC, (SELECT priority FROM roots r WHERE r.id=t.root_id) ASC, "
+      "t.bitrate DESC, t.id ASC");
+  stmt.bindText(1, key);
+  std::vector<TrackRecord> result;
+  while (stmt.step()) result.push_back(rowToRecord(stmt));
+  return result;
 }
 
 } // namespace yinxia::db

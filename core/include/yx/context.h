@@ -11,6 +11,7 @@ class Database;
 }
 
 namespace yinxia::scan {
+class RemoteScan;
 class Scanner;
 }
 
@@ -87,6 +88,7 @@ class CoreContext {
   // 扫描任务的宿主（§6.1）。全局唯一，一次只允许一个扫描在跑——并发扫同一个
   // 库只会让两个线程抢同一把写锁，没有收益。
   scan::Scanner& scanner() { return *scanner_; }
+  scan::RemoteScan& remoteScan() { return *remoteScan_; }
 
   // 转码任务队列（§6.6 / §9.1 的 transcode.*）。和 scanner 一样挂在 context 上，
   // 但它完全不碰数据库——转码只读写文件系统，所以它的后台线程从不去抢 dbMutex。
@@ -117,6 +119,7 @@ class CoreContext {
   std::unique_ptr<transcode::JobManager> transcodeJobs_;
   std::unique_ptr<download::DownloadManager> downloads_;
   std::unique_ptr<scan::Scanner> scanner_;
+  std::unique_ptr<scan::RemoteScan> remoteScan_;
 };
 
 } // namespace yinxia::core

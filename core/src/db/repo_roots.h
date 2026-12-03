@@ -21,6 +21,15 @@ struct RootRecord {
   bool enabled = true;
   int64_t addedAt = 0;
   int64_t trackCount = 0; // 该根下存活（未软删）的曲目数，由 listRoots 填充
+  std::string kind = "local";
+  std::optional<std::string> accountId;
+  std::optional<std::string> displayName;
+  std::optional<std::string> locator;
+  int64_t priority = 100;
+  bool syncEnabled = false;
+  std::string state = "ready";
+  int64_t updatedAt = 0;
+  int64_t lastScanAt = 0;
 };
 
 // 添加一个根目录，返回新 id（UUIDv7）。

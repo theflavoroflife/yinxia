@@ -16,10 +16,21 @@ RootRecord rowToRecord(const Statement& stmt) {
   r.path = stmt.columnText(1);
   r.enabled = stmt.columnInt64(2) != 0;
   r.addedAt = stmt.columnInt64(3);
+  r.kind = stmt.columnText(4);
+  if (!stmt.columnIsNull(5)) r.accountId = stmt.columnText(5);
+  if (!stmt.columnIsNull(6)) r.displayName = stmt.columnText(6);
+  if (!stmt.columnIsNull(7)) r.locator = stmt.columnText(7);
+  r.priority = stmt.columnInt64(8);
+  r.syncEnabled = stmt.columnInt64(9) != 0;
+  r.state = stmt.columnText(10);
+  r.updatedAt = stmt.columnInt64(11);
+  r.lastScanAt = stmt.columnInt64(12);
   return r;
 }
 
-constexpr const char* kRootColumns = "id, path, enabled, added_at";
+constexpr const char* kRootColumns =
+    "id, path, enabled, added_at, kind, account_id, display_name, locator, "
+    "priority, sync_enabled, state, updated_at, last_scan_at";
 
 } // namespace
 
@@ -32,7 +43,7 @@ std::string addRoot(Database& db, std::string_view path, int64_t now) {
   }
 
   std::string id = util::uuidv7();
-  auto st = db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES (?, ?, 1, ?)");
+  auto st = db.prepare("INSERT INTO roots (id, path, enabled, added_at, priority) VALUES (?, ?, 1, ?, 10)");
   st.bindText(1, id);
   st.bindText(2, path);
   st.bindInt64(3, now);
@@ -105,7 +116,8 @@ std::vector<RootRecord> listRoots(Database& db) {
   // 曲目数用 LEFT JOIN 一次查出来，而不是每个根再查一次——根的数量虽然少，
   // 但"列表里每行再发一条查询"是很容易扩散到别处的坏示范。
   auto st = db.prepare(
-      "SELECT r.id, r.path, r.enabled, r.added_at, "
+      "SELECT r.id, r.path, r.enabled, r.added_at, r.kind, r.account_id, r.display_name, "
+      "       r.locator, r.priority, r.sync_enabled, r.state, r.updated_at, r.last_scan_at, "
       "       COUNT(t.id) AS track_count "
       "FROM roots r "
       "LEFT JOIN tracks t ON t.root_id = r.id AND t.deleted_at IS NULL "
@@ -114,7 +126,7 @@ std::vector<RootRecord> listRoots(Database& db) {
   std::vector<RootRecord> out;
   while (st.step()) {
     auto r = rowToRecord(st);
-    r.trackCount = st.columnInt64(4);
+    r.trackCount = st.columnInt64(13);
     out.push_back(std::move(r));
   }
   return out;

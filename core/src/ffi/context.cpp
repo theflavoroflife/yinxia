@@ -9,10 +9,12 @@
 #include "db/connection.h"
 #include "db/migrations.h"
 #include "db/repo_meta.h"
+#include "db/track_identity.h"
 #include "cover/cover_cache.h"
 #include "download/download_manager.h"
 #include "event_bus.h"
 #include "scan/scanner.h"
+#include "scan/remote_scan.h"
 #include "transcode/job_manager.h"
 
 namespace yinxia::core {
@@ -20,7 +22,8 @@ namespace yinxia::core {
 CoreContext::CoreContext()
     : events_(std::make_unique<EventBus>()),
       transcodeJobs_(std::make_unique<transcode::JobManager>(*this)),
-      scanner_(std::make_unique<scan::Scanner>(*this)) {}
+      scanner_(std::make_unique<scan::Scanner>(*this)),
+      remoteScan_(std::make_unique<scan::RemoteScan>(*this)) {}
 
 CoreContext::~CoreContext() {
   // 显式写在最前面，不依赖成员析构顺序的记忆：三个后台线程组都必须先停，
@@ -60,6 +63,7 @@ void CoreContext::openDatabase() {
 
   db_ = std::make_unique<db::Database>(db::Database::open(paths.dbPath));
   db::migrate(*db_);
+  db::backfillGroupKeys(*db_);
 
   // device_id 首次打开时生成并落库，之后每次打开读回同一个值。包在事务里是因为
   // db/ 层的约定是事务由调用方开——这里的"调用方"就是 openDatabase。

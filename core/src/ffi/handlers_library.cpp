@@ -1,4 +1,6 @@
 #include "handlers_library.h"
+#include "handlers_sources.h"
+#include "scan/remote_scan.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -66,6 +68,7 @@ Json trackToJson(const db::TrackRecord& t) {
       {"id", t.id},
       {"rootId", t.rootId},
       {"path", t.path},
+      {"locator", optToJson(t.locator)},
       {"contentId", optToJson(t.contentId)},
       {"title", t.title},
       {"artist", t.artist},
@@ -118,8 +121,16 @@ Json handleTracksGetMany(CoreContext& ctx, const Json& args) {
   return Json{{"items", std::move(items)}};
 }
 
+Json handleTracksAlternates(CoreContext& ctx, const Json& args) {
+  const auto items = db::alternates(ctx.db(), requireString(args, "id"));
+  Json out = Json::array();
+  for (const auto& track : items) out.push_back(trackToJson(track));
+  return Json{{"items", std::move(out)}};
+}
+
 Json handleTracksQuery(CoreContext& ctx, const Json& args) {
   db::TrackFilter filter;
+  filter.dedupe = boolOr(args, "dedupe", false);
   if (args.is_object()) {
     auto it = args.find("filter");
     if (it != args.end() && !it->is_null()) {
@@ -167,6 +178,8 @@ Json handleTracksQuery(CoreContext& ctx, const Json& args) {
 }
 
 Json handleAddRoot(CoreContext& ctx, const Json& args) {
+  if (optString(args, "kind").value_or("local") != "local")
+    return addRemoteRoot(ctx, args);
   auto path = requireString(args, "path");
   auto& db = ctx.db();
 
@@ -200,6 +213,11 @@ Json handleRoots(CoreContext& ctx, const Json& /*args*/) {
         {"path", r.path},
         {"enabled", r.enabled},
         {"addedAt", r.addedAt},
+        {"kind", r.kind}, {"displayName", optToJson(r.displayName)},
+        {"accountId", optToJson(r.accountId)}, {"locator", optToJson(r.locator)},
+        {"priority", r.priority}, {"syncEnabled", r.syncEnabled}, {"state", r.state},
+        {"updatedAt", r.updatedAt},
+        {"lastScanAt", r.lastScanAt},
         {"count", r.trackCount}, // §4.2 里这个字段就叫 count
     });
   }
@@ -225,7 +243,8 @@ Json handleAlbumsQuery(CoreContext& ctx, const Json& args) {
   int64_t limit = 0;
   parsePaging(args, offset, limit);
 
-  auto page = db::queryAlbums(ctx.db(), toView(search), offset, limit);
+  auto page = db::queryAlbums(ctx.db(), toView(search), offset, limit,
+                              boolOr(args, "dedupe", false));
   Json items = Json::array();
   for (const auto& a : page.items) {
     items.push_back(Json{
@@ -246,7 +265,8 @@ Json handleArtistsQuery(CoreContext& ctx, const Json& args) {
   int64_t limit = 0;
   parsePaging(args, offset, limit);
 
-  auto page = db::queryArtists(ctx.db(), toView(search), offset, limit);
+  auto page = db::queryArtists(ctx.db(), toView(search), offset, limit,
+                               boolOr(args, "dedupe", false));
   Json items = Json::array();
   for (const auto& a : page.items) {
     items.push_back(Json{
@@ -269,6 +289,7 @@ Json handleFoldersQuery(CoreContext& ctx, const Json& args) {
 }
 
 Json handleScanStart(CoreContext& ctx, const Json& args) {
+  if (ctx.remoteScan().running()) throw std::runtime_error("busy: a remote scan is running");
   std::vector<std::string> rootIds;
   if (args.is_object()) {
     auto it = args.find("rootIds");
@@ -283,11 +304,13 @@ Json handleScanStart(CoreContext& ctx, const Json& args) {
 
 Json handleScanCancel(CoreContext& ctx, const Json& args) {
   auto scanId = optString(args, "scanId").value_or(std::string());
+  if (ctx.remoteScan().running()) return Json{{"ok", ctx.remoteScan().cancel(scanId)}};
   return Json{{"ok", ctx.scanner().cancel(scanId)}};
 }
 
 Json handleScanStatus(CoreContext& ctx, const Json& args) {
   (void)args;
+  if (ctx.remoteScan().running()) return ctx.remoteScan().status();
   auto s = ctx.scanner().status();
   return Json{
       {"running", s.state == scan::ScanState::kRunning},
@@ -424,7 +447,7 @@ Json handleLyricsGet(CoreContext& ctx, const Json& args) {
   // 文件不在了、两种来源都没有，统统回 source:null + 空行表。
   Json result{{"source", nullptr}, {"synced", false}, {"lines", Json::array()}};
   auto root = db::getRootById(db, track->rootId);
-  if (!root) return result;
+  if (!root || root->kind != "local") return result;
 
   auto loaded = meta::loadLyrics(scan::resolvePath(root->path, track->path));
   if (!loaded) return result;
@@ -510,6 +533,8 @@ Json handleTracksUpdateTags(CoreContext& ctx, const Json& args) {
     if (writeFile) {
       auto root = db::getRootById(db, track->rootId);
       if (!root) throw std::runtime_error("not_found: root " + track->rootId);
+      if (root->kind != "local")
+        throw std::runtime_error("invalid_arg: remote files are read-only");
       namespace fs = std::filesystem;
       // scan::resolvePath 已经带了长路径前缀和平台分隔符；TagLib 的文件层认 \?\。
       const fs::path file = scan::resolvePath(fs::path(root->path), track->path);

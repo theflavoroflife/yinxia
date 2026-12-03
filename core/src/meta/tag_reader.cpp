@@ -71,6 +71,10 @@ std::optional<RawTags> readTags(const std::filesystem::path& file) {
   // 所以中文路径不用再转一次 UTF-8。走长路径形式：TagLib 2.x 的文件层是
   // CreateFileW，`\\?\` 前缀原样通过，否则超 MAX_PATH 的库根下标签读不出来。
   TagLib::FileRef ref(util::win32Extended(file).c_str());
+  return tagsFromFileRef(ref);
+}
+
+std::optional<RawTags> tagsFromFileRef(const TagLib::FileRef& ref) {
   if (ref.isNull() || ref.file() == nullptr) return std::nullopt;
 
   RawTags tags;

@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -33,5 +34,19 @@ std::optional<Json> trackHintOf(Database& db, std::string_view trackId);
 // 接收方：按 [hint] 在本机库里找回自己的 track id。hint 不是对象、或三级都
 // 不中，返回 nullopt。
 std::optional<std::string> resolveTrack(Database& db, const Json& hint);
+
+// 曲库内的多源分组键（design.md §19.9）。和跨设备 track_ref 分开：group_key
+// 会在扫描/编辑标签时更新，用于选源与列表去重。
+std::string groupKeyOf(std::optional<std::string_view> sourceId,
+                       std::optional<std::string_view> remoteId,
+                       std::optional<std::string_view> contentId,
+                       std::string_view albumArtist,
+                       std::string_view artist,
+                       std::string_view album,
+                       std::string_view title,
+                       int64_t durationMs);
+
+// 打开旧库时分批补齐迁移 005 预留的 group_key。可重复调用，只改 NULL 行。
+int64_t backfillGroupKeys(Database& db, int64_t batchSize = 500);
 
 } // namespace yinxia::db

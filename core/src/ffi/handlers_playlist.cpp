@@ -253,8 +253,10 @@ Json handleFavoriteSet(CoreContext& ctx, const Json& args) {
   }
   const int64_t now = CoreContext::nowMs();
   if (value) {
-    db::addFavorite(db, trackId, db::trackRefOf(db, trackId), now, ctx.deviceId());
-  } else if (db::getFavorite(db, trackId)) {
+    if (!db::isFavorite(db, trackId)) {
+      db::addFavorite(db, trackId, db::trackRefOf(db, trackId), now, ctx.deviceId());
+    }
+  } else if (db::isFavorite(db, trackId)) {
     // 取消收藏是幂等的：从没收藏过就什么都不做（repo 层会抛，但对"把它设成
     // 未收藏"这个意图来说，结果已经满足了）。
     db::removeFavorite(db, trackId, now, ctx.deviceId());

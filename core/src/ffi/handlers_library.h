@@ -15,6 +15,7 @@ namespace yinxia::core::ffi {
 // {id} -> {track}
 Json handleTracksGet(CoreContext& ctx, const Json& args);
 Json handleTracksGetMany(CoreContext& ctx, const Json& args);
+Json handleTracksAlternates(CoreContext& ctx, const Json& args);
 
 // FR-1.9 手动编辑标签：{ids:[...], title?, artist?, album?, albumArtist?, genre?,
 // trackNo?, discNo?, year?, writeFile?} -> {ok, items:[{id, fileWritten}]}。

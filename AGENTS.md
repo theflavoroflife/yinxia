@@ -31,7 +31,7 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 Windows 构建目录整理见 [tools/README.md](tools/README.md)。`pwsh -File tools/organize-build.ps1` 优先使用已有的 `G:\YinXia`，没有时用仓库的 `build`；若会话只能写仓库，显式加 `-Local`。构建和测试仍用下方的项目相对路径。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（598 条，含 server/tests 的 12 条）
+# C++ 核心 + yinxiad：Debug + 单测（605 条，含 server/tests 的 12 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：

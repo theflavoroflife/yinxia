@@ -593,9 +593,24 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
   Database db = Database::open(":memory:");
   migrate(db, 2);
   db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
-  // addTrack 自带事务；歌单 / 收藏那两句共用一个。
-  addTrack(db, "Song", 1000);
-  auto other = addTrack(db, "Other", 2000);
+  // schema 2 没有 migration 005 的 group_key。这里直接造旧版曲目行，
+  // 避免调用当前 upsertFromScan 去写尚不存在的新列。
+  auto addLegacyTrack = [&](const std::string& id, const std::string& title,
+                            int64_t addedAt) {
+    auto st = db.prepare(
+        "INSERT INTO tracks(id,root_id,path,title,artist,album,album_artist,duration_ms,"
+        "size,mtime,added_at,rev,updated_at,device_id) "
+        "VALUES(?,'r1',?,?,'Artist','Album','Artist',180000,4096,1,?,0,?,'dev')");
+    st.bindText(1, id);
+    st.bindText(2, id + ".mp3");
+    st.bindText(3, title);
+    st.bindInt64(4, addedAt);
+    st.bindInt64(5, addedAt);
+    st.step();
+    return id;
+  };
+  addLegacyTrack("legacy-song", "Song", 1000);
+  auto other = addLegacyTrack("legacy-other", "Other", 2000);
   {
     auto txn = db.begin();
     createPlaylist(db, "Road", "A0", 100, "dev");
@@ -612,7 +627,7 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
 
   REQUIRE(currentSchemaVersion(db) == 2);
   migrate(db);
-  CHECK(currentSchemaVersion(db) == 4);
+  CHECK(currentSchemaVersion(db) == 5);
 
   auto pulled = pullChanges(db, 0, 500);
   bool sawPlaylist = false, sawFavorite = false;

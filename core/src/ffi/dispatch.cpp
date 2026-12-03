@@ -6,11 +6,14 @@
 #include <unordered_map>
 
 #include "handlers_backup.h"
+#include "handlers_cache.h"
 #include "handlers_download.h"
 #include "handlers_library.h"
 #include "handlers_playback.h"
 #include "handlers_playlist.h"
 #include "handlers_sync.h"
+#include "handlers_sources.h"
+#include "scan/remote_scan.h"
 #include "handlers_transcode.h"
 #include "yx/ffi.h"
 
@@ -37,18 +40,39 @@ using Handler = std::function<Json(CoreContext&, const Json&)>;
 const std::unordered_map<std::string, Handler>& methodTable() {
   static const std::unordered_map<std::string, Handler> table = {
       {"app.info", handleAppInfo},
+      {"account.list", handleAccounts},
+      {"account.upsert", handleAccountUpsert},
+      {"account.remove", handleAccountRemove},
+      {"library.updateRoot", handleRootUpdate},
       {"library.addRoot", handleAddRoot},
       {"library.removeRoot", handleRemoveRoot},
       {"library.roots", handleRoots},
       {"library.stats", handleStats},
       {"library.tracks.get", handleTracksGet},
       {"library.tracks.getMany", handleTracksGetMany},
+      {"library.tracks.alternates", handleTracksAlternates},
+      {"cache.put", handleCachePut},
+      {"cache.touch", handleCacheTouch},
+      {"cache.remove", handleCacheRemove},
+      {"cache.list", handleCacheList},
+      {"cache.stats", handleCacheStats},
+      {"cache.pin", handleCachePin},
+      {"cache.clearUnpinned", handleCacheClearUnpinned},
+      {"cache.trim", handleCacheTrim},
       {"library.tracks.updateTags", handleTracksUpdateTags},
       {"library.tracks.query", handleTracksQuery},
       {"library.albums.query", handleAlbumsQuery},
       {"library.artists.query", handleArtistsQuery},
       {"library.folders.query", handleFoldersQuery},
       {"library.scan.start", handleScanStart},
+      {"library.scan.extensions", [](CoreContext&, const Json&) {
+        return Json{{"extensions", scan::audioExtensions()}};
+      }},
+      {"library.scan.remote.begin", [](CoreContext& c, const Json& a) { return c.remoteScan().begin(a); }},
+      {"library.scan.remote.diff", [](CoreContext& c, const Json& a) { return c.remoteScan().diff(a); }},
+      {"library.scan.remote.parse", [](CoreContext& c, const Json& a) { return c.remoteScan().parse(a); }},
+      {"library.scan.remote.folderCover", [](CoreContext& c, const Json& a) { return c.remoteScan().folderCover(a); }},
+      {"library.scan.remote.finish", [](CoreContext& c, const Json& a) { return c.remoteScan().finish(a); }},
       {"library.scan.cancel", handleScanCancel},
       {"library.scan.status", handleScanStatus},
       {"cover.get", handleCoverGet},

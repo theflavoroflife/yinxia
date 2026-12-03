@@ -71,7 +71,7 @@ std::string Scanner::start(const std::vector<std::string>& rootIds) {
   std::vector<RootTarget> targets;
   if (rootIds.empty()) {
     for (const auto& r : roots) {
-      if (r.enabled) targets.push_back({r.id, r.path});
+      if (r.enabled && r.kind == "local") targets.push_back({r.id, r.path});
     }
   } else {
     for (const auto& id : rootIds) {
@@ -80,6 +80,8 @@ std::string Scanner::start(const std::vector<std::string>& rootIds) {
       if (it == roots.end()) {
         throw std::runtime_error("not_found: root not found: " + id);
       }
+      if (it->kind != "local")
+        throw std::runtime_error("invalid_arg: remote roots require a remote scan");
       // 显式点名的 root 即便被禁用也扫——用户的意图比那个开关更具体。
       targets.push_back({it->id, it->path});
     }
