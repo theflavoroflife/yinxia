@@ -178,7 +178,9 @@ Json RemoteScan::parse(const Json& args) {
       auto bytes = loadProbe(dir, requireString(chunk, "file"),
                              std::min(kMaxProbe - loaded, file.size - offset));
       loaded += static_cast<int64_t>(bytes.size());
-      available.push_back({offset, std::move(bytes)});
+      // offset_t 在非 Windows 平台是 off_t，armeabi-v7a 上只有 32 位，列表初始化里
+      // 的隐式收窄是编译错误；偏移上面已按 file.size 校验过，显式转一次。
+      available.push_back({static_cast<TagLib::offset_t>(offset), std::move(bytes)});
     }
     meta::SparseStream stream("probe" + fs::u8path(file.relativePath).extension().string(),
                               file.size, std::move(available));
