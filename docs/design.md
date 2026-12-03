@@ -333,6 +333,8 @@ C++ 线程：
 
 ### 5.2 SQLite Schema
 
+> 2026-12-02：多源音乐库与投递箱同步要加的表和列（迁移 005 / 006：`accounts`、`track_cache`、`sync_peers`，`roots` / `tracks` / `playlists` 的新列）见 **§19.3**；下面是 001 的初始 schema。
+
 ```sql
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -735,6 +737,8 @@ abstract class MusicSource {
 
 ### 6.7 同步 L1（P1，第一版已实现）
 
+> **2026-12-02 方向调整**：用户不想长期维护 NAS，多端同步改为**无服务器的加密投递箱**（跑在已配置的 WebDAV / Google Drive / 百度网盘上），见 **§19.10**。本节的核心合并逻辑（`sync::applyChanges`、LWW、挂起队列、三级身份、`change_log`、`requireComplete` 整页事务）全部复用；星型 HTTP 传输、`yinxiad` 与本节补遗里的 L2 降为可选的高级模式（`sync.mode=yinxiad`，§19.15）。
+
 已实现局域网配对与增量同步，以及歌单音频的 L2「随身携带」。双设备和 NAS 实机验收
 见 `docs/handoff.md`；NAS 网页前端仍待实现。
 
@@ -789,6 +793,8 @@ abstract class MusicSource {
 >   管理，旧连接的后续规划不再入队。同步 HTTP 层验证响应字段并为读取响应体设空闲超时。
 
 ### 6.8 服务模式 `yinxiad`（P1）
+
+> 2026-12-02 起为**可选**（requirements D10）：同步不再依赖它，NAS 只需开 WebDAV 当音乐源 / 同步位置（§19.5.1）。
 
 - 单二进制：HTTP + 静态 Web 资源 + 核心逻辑；`--music <dir> --data <dir> --port 8720`。
 - mDNS 广播 `_yinxia._tcp`，TXT 记录版本与库名。
@@ -1887,6 +1893,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 > 换模型接手先看仓库根的 `AGENTS.md`（构建/测试命令、硬约束、提交习惯）和 `docs/handoff.md`（进度快照、待验收、剩余工作的建议顺序），再回到这里。
 
+> **2026-12-02 定下、还没动手的大块：§19 多源音乐库 + 无服务器同步**（requirements D9–D12）。要做的人从 §19.16 的阶段表开始；§19.2 是缺省值表，§19.18 是动手前要核实的事项。
+
 > 2026-12-02 新增、换模型后容易漏掉的三处，接手前过一遍：**§7.1 落地注末尾**（自绘
 > 标题栏——尤其是「Flutter 视图要让路」「上面盖着别的页面时，整条顶栏让出来」两条，
 > 改顶栏或加整页路由前必读）、**§7.8**（桌面悬浮歌词）、**§15.8**（Windows 上改窗口
@@ -1904,6 +1912,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §12 未决 4 | 歌词 | 本地 `.lrc` + 内嵌（M7）；**在线歌词已做（2026-12-01）**：本地没有带时间轴的歌词时按固定顺序问 QQ 音乐 → LRCLIB（§6.2「在线歌词」、§13.6），译文 / 音译行、逐字上色一并落地；磁盘缓存 + 「重新搜索」。没做：桌面浮动歌词窗、网易云源 |
 | design.md §12 未决 5 | 监视文件夹自动更新 | ~~不做 v1~~ **已做（2026-12-01）**：`features/library/folder_watcher.dart`，见 §6.1 落地注「监视」段 |
 | design.md §12 未决 6 | 浅色主题 | 不做 v1；`theme.qss`/色彩 token 已按双主题预留，v1.1 再补浅色值 |
+| requirements D9–D12 / design.md §19 | 多源音乐库与无服务器同步的各项缺省（协议、缓存上限、同步频率、快照规则、仅本机语义……） | 全部见 **§19.2** 的表，那里就是这一块的「默认实现」；与本表冲突时以 §19.2 为准 |
+| requirements §7.3 / §11.8 | NAS 常驻下载 | 随 D10 失去意义：不维护 NAS 服务器；NAS 只当 WebDAV 存储 |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -2366,6 +2376,8 @@ Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt
 
 ### 14.9 `sync/`（P1，✅ 核心合并逻辑已落地 2026-12-01；不含网络）
 
+> 2026-12-02 设计、待实现的新文件：`sync/crypto.*`、`sync/clock.*`、`sync/mailbox.*`（打包 / 解析 `.yxs`、快照），以及 `meta/sparse_stream.*`、`db/root_uri.*`、`db/repo_accounts.*`、`db/repo_cache.*`，见 §19。
+
 | 文件 | 职责 |
 |---|---|
 | `change.h/.cpp` | `Change` 线格式（§6.7 落地注）、L1 实体清单、LWW 裁决 `compareVersions` |
@@ -2709,6 +2721,8 @@ ctest --test-dir build --output-on-failure
 
 ## 17. `yinxiad` HTTP 路由骨架（P1，服务模式）
 
+> 2026-12-02 起为可选的高级模式，见 §19.15。
+
 承接 §7.1 服务模式与 §8 多端同步，给出 `server/` 的路由表与 C++ 路由注册骨架，便于 P1 阶段直接按此搭建。
 
 ### 17.1 技术选型
@@ -2960,3 +2974,632 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 - **9 及以下（路径）**：`getExternalStoragePublicDirectory(MUSIC)/Yinxia/...`，同大小跳过，否则 `.part` + 改名，再 `MediaScannerConnection.scanFile` 让系统媒体库收录。
 - **sidecar 不跟**：MediaStore 的音频集合不收 `.json`；CC 许可信息标签里本来就写了（§6.5）。
 - **待真机验收**：导出后系统「文件」和别的播放器里能看到；重复导出不出 `(1)` 副本。
+
+---
+
+## 19. 多源音乐库与无服务器同步（P1，2026-12-02 定设计，**未实现**）
+
+> **本节是这块工作的权威设计**，写给接手实现的模型 / 开发者：照着它分阶段做（§19.16），每做完一阶段在对应小节末尾补「落地注」。需求侧见 requirements.md D9–D12、4.7、4.8、第 8 章。
+>
+> 与旧设计的关系：§6.7 的合并逻辑（`sync::applyChanges`、挂起队列、三级身份、change_log）**全部复用**；§6.7 的星型 HTTP 传输、§6.8 / §17 的 `yinxiad`、§6.7 补遗里的 L2「随身携带从服务器拉」**降为可选的高级模式**（§19.15），代码不删。
+
+### 19.1 总览
+
+**两个功能，共用一层「存储源」：**
+
+| 功能 | 一句话 | 主要在哪 |
+|---|---|---|
+| 多源音乐库 | 本地文件夹、WebDAV（NAS / 坚果云）、Google Drive、百度网盘都能当「库根」：扫描入库、边下边播、离线缓存；同一首歌在多个源里合并显示 | Dart（存储访问、授权、代理、缓存）+ 核心（标签解析、入库、去重查询） |
+| 无服务器同步 | 收藏 / 歌单 / 历史 / 进度 / 远程源清单，经各存储里的加密「投递箱」交换；每台设备只写自己的目录、读别人的目录，合并在本机做 | 核心（打包、加密、合并、游标）+ Dart（读写文件、调度） |
+
+```mermaid
+flowchart TB
+  subgraph UI["Flutter UI"]
+    SRCUI["设置 > 音乐源"]
+    SYNCUI["设置 > 同步"]
+    LIBUI["曲库 / 歌单 / 播放"]
+  end
+  subgraph DART["Dart 服务层 (app/lib/features/sources, features/sync)"]
+    ACC["AccountRepository + CredentialStore"]
+    SP["StorageProvider 接口<br/>WebDav / GDrive / Baidu"]
+    RS["RemoteScanner"]
+    PROXY["MediaProxy (127.0.0.1)"]
+    CACHE["OfflineCache"]
+    MB["MailboxEngine"]
+  end
+  subgraph CORE["C++ 核心"]
+    SCANR["library.scan.remote.* (SparseStream + TagLib)"]
+    DB[("SQLite: roots / tracks / accounts / track_cache / sync_peers")]
+    MBX["sync.mailbox.* (打包/加密/合并)"]
+  end
+  SRCUI --> ACC
+  LIBUI --> PROXY & CACHE
+  SYNCUI --> MB
+  RS --> SP & SCANR
+  PROXY --> SP
+  CACHE --> SP
+  MB --> SP & MBX
+  ACC --> SP
+  SCANR --> DB
+  MBX --> DB
+```
+
+**名词**
+
+| 词 | 含义 |
+|---|---|
+| 账号（account） | 一个已授权的存储：一台 WebDAV 服务器 + 用户名、一个 Google 账号、一个百度账号。表 `accounts`，只在本机 |
+| 存储源适配器（StorageProvider） | Dart 里每种存储一个类，把差异藏在 `list / stat / readRange / openRead / write / delete` 后面 |
+| 库根（root） | 原来的「音乐根目录」，现在多了类型：`local` / `webdav` / `gdrive` / `baidu`。远程根 = 某账号里的某个文件夹 |
+| 同步位置 | 勾了「用作同步位置」的账号；里面有投递箱目录 |
+| 投递箱 | `.yinxia-sync/v1/...`，每台设备一个子目录，放加密的分段 / 快照文件 |
+| 对端（peer） | 投递箱里出现过的其他设备 |
+| 曲目组（group） | 跨源的「同一首歌」，`tracks.group_key` 相同的行 |
+
+### 19.2 决策与缺省值（实现时不用再问）
+
+| # | 问题 | 定了 / 缺省 |
+|---|---|---|
+| 1 | NAS 用什么协议 | **WebDAV**（DSM 自带「WebDAV Server」套件，HTTPS 5006）。SMB 只在 Windows 上作为 `\\nas\share\...` **本地根**用（现有扫描器已支持 UNC，走 `util/paths`）；Android 不做 SMB |
+| 2 | 坚果云 | 作为 WebDAV 预设（地址 `https://dav.jianguoyun.com/dav/`，应用密码），不单独写适配器 |
+| 3 | 远程标签怎么读 | 只取文件头 512 KB + 尾 64 KB，核心用「稀疏流」喂 TagLib；缺的区间核心报回来，Dart 补取，最多 3 轮、单文件累计 ≤ 8 MB，超了按文件名兜底入库（§19.7） |
+| 4 | 远程文件怎么播 | App 内的**本机媒体代理**（`127.0.0.1` 随机端口 + 每次启动随机路径前缀），libmpv 播 `http://127.0.0.1:<port>/<secret>/t/<trackId>`；代理按 Range 去存储取数据、自动刷新令牌 |
+| 5 | 不播的时候要不要后台预取 | 不做（v1）。只有显式缓存 / 随身携带才下载整首 |
+| 6 | 同一首歌多源 | 缺省合并显示（`sources.mergeDuplicates=true`）；选播顺序：已缓存 > 根优先级（缺省 local 10 / webdav 20 / gdrive 30 / baidu 40，可拖拽调） > 码率高 |
+| 7 | 离线缓存上限 | 桌面 8 GB、Android 2 GB（`cache.maxBytes`）；LRU 淘汰未钉住的；随身携带的歌单 = 钉住 |
+| 8 | 播放时顺手缓存 | 缺省关（`cache.autoCacheOnPlay=false`） |
+| 9 | 同步写到哪 | 所有 `use_for_sync=1` 且已授权的账号；本地根不参与 |
+| 10 | 同步数据加密 | AES-256-GCM；密钥 = PBKDF2-HMAC-SHA256(口令, 随机盐, 600 000 次)；用 vendored Mbed TLS（改成所有平台都编，§19.10.4） |
+| 11 | 时钟 | 不换成 HLC 编码；`updated_at` 仍是毫秒，但本机写入时取 `max(系统时间, 见过的最大时间 + 1)`（§19.10.9） |
+| 12 | 自动同步频率 | 启动后 5 秒一轮、回到前台一轮、本机资料改动后 10 秒（防抖）一轮、此外每 `sync.autoSyncMinutes`（网盘模式缺省 **5**，夹 2–1440） |
+| 13 | 每个分段多大 | ≤ 500 条变更 |
+| 14 | 何时合快照 | 自己的分段 > 64 个或合计 > 2 MB；快照里历史只留最近 5000 条、删除记录只留 180 天内的 |
+| 15 | 何时删自己的旧分段 | 已被快照覆盖，且（所有 30 天内出现过的对端都读过它 **或** 它已超过 30 天） |
+| 16 | 别的设备的目录 | 永不自动删；设置页「隐藏设备」只是不在列表里显示 |
+| 17 | 同步歌单 → 仅本机 | 发 `detach`，各设备保留副本并改成仅本机（用户选定） |
+| 18 | 仅本机 → 同步 | 换新 UUID 整份发布（§19.11） |
+| 19 | 收藏能否仅本机 | 不能（用户未要求；保持全局） |
+| 20 | 播放历史 | 缺省同步；`sync.shareHistory=false` 时历史与进度都不发布 |
+| 21 | 远程根删除同步到别的设备 | 别的设备上：若那个根还没绑定账号（`needs_auth`）就删掉；已绑定、扫过的保留，标「其他设备已移除」 |
+| 22 | 远程曲目改标签 / 转码 / 存歌词到歌曲旁 | 改标签：不支持（按钮隐藏）；转码：只对已缓存的；歌词：读同目录 `.lrc`（只读），「保存到歌曲旁边」对远程曲目隐藏 |
+| 23 | 代理 | `network.proxy.mode`：`system`（缺省；Windows 读注册表 IE 代理，Android 不处理）/ `manual`（`network.proxy.url`）/ `none`；每个账号 `config.useProxy`（Drive 缺省 true，其余 false） |
+| 24 | `yinxiad` | 保留为「同步模式：yinxiad 服务器（高级）」，与网盘同步**二选一**（`sync.mode`） |
+| 25 | 构建期密钥（OAuth client id / 百度 AppKey） | `--dart-define-from-file=app/dart_defines.local.json`（gitignore），CI 用 secrets；缺了对应适配器在 UI 里显示「此构建未配置」并禁用 |
+
+### 19.3 数据模型（迁移 005、006）
+
+迁移文件放 `core/src/db/migrations/`，照 001–004 的方式在 `core/CMakeLists.txt` 里 `file(READ ...)` 进 `migrations_data.h`。**005 在阶段 1 加，006 在阶段 4 加**，不要提前合并。
+
+**005_storage_sources.sql**
+
+```sql
+-- design.md §19.3：多源音乐库。accounts 只在本机（凭证不在这里，在系统安全存储）。
+CREATE TABLE accounts (
+  id           TEXT PRIMARY KEY,               -- UUIDv7
+  kind         TEXT NOT NULL,                  -- webdav | gdrive | baidu
+  display_name TEXT NOT NULL,
+  identity     TEXT NOT NULL,                  -- webdav: 规范化 base URL + '|' + 用户名；gdrive: 邮箱；baidu: uk
+  config       TEXT NOT NULL DEFAULT '{}',     -- JSON，非机密：baseUrl / certFingerprint / useProxy / syncHome ...
+  use_for_sync INTEGER NOT NULL DEFAULT 1,
+  created_at   INTEGER NOT NULL,
+  UNIQUE (kind, identity)
+);
+
+ALTER TABLE roots ADD COLUMN kind         TEXT NOT NULL DEFAULT 'local';  -- local | webdav | gdrive | baidu
+ALTER TABLE roots ADD COLUMN account_id   TEXT REFERENCES accounts(id) ON DELETE SET NULL;
+ALTER TABLE roots ADD COLUMN display_name TEXT;
+ALTER TABLE roots ADD COLUMN locator      TEXT;          -- 根文件夹在存储里的定位：webdav 路径 / Drive folderId / 百度绝对路径
+ALTER TABLE roots ADD COLUMN priority     INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE roots ADD COLUMN sync_enabled INTEGER NOT NULL DEFAULT 0;   -- 根「定义」是否同步给其他设备；local 恒 0
+ALTER TABLE roots ADD COLUMN state        TEXT NOT NULL DEFAULT 'ready';-- ready | needs_auth | removed_elsewhere
+ALTER TABLE roots ADD COLUMN updated_at   INTEGER NOT NULL DEFAULT 0;   -- 根定义的 LWW
+ALTER TABLE roots ADD COLUMN device_id    TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE tracks ADD COLUMN locator   TEXT;   -- 存储里的文件定位：Drive fileId / 百度 fs_id；webdav、local 为 NULL（用 path）
+ALTER TABLE tracks ADD COLUMN group_key TEXT;   -- §19.9 曲目组；C++ 写，打开库时回填 NULL 的行
+CREATE INDEX ix_tracks_group ON tracks(group_key) WHERE deleted_at IS NULL;
+
+CREATE TABLE track_cache (                       -- §19.8.3 离线缓存
+  track_id     TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  file         TEXT NOT NULL,                    -- 相对 <dataDir>/cache/audio/
+  size         INTEGER NOT NULL,
+  src_mtime    INTEGER NOT NULL,                 -- 缓存时远端的 mtime；≠ tracks.mtime 即作废
+  cached_at    INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL,
+  pinned       INTEGER NOT NULL DEFAULT 0
+);
+```
+
+- `roots.path` 仍是 `UNIQUE NOT NULL`：本地根照旧存绝对路径；远程根存**规范 URI**（不含凭证）：`webdav+https://host:5006/home/music`、`gdrive://folder/<folderId>`、`baidu://<uk>/<绝对路径>`。规范化函数在 Dart `features/sources/root_uri.dart` 与核心 `db/root_uri.{h,cpp}` 各一份，用同一组用例（`test/features/sources/root_uri_test.dart` 与 `core/tests/test_root_uri.cpp` 共享一张输入→输出表）。
+- `tracks.path` 仍是**相对所属根**、`/` 分隔——远程根也一样，`absoluteTrackPath` 只对 `kind=local` 有意义（§19.13 改造点）。
+- `group_key` 回填：`db::backfillGroupKeys(db)` 在 `openDatabase` 迁移之后跑，`WHERE group_key IS NULL` 每批 500 行，幂等。
+- `track_cache` 行随曲目级联删，**文件不会跟着删**：Dart `OfflineCache.reconcile()` 启动时扫 `cache/audio/` 删掉没有行的文件。
+- `repo_roots.h` 头注里「这张表不写 change_log」**在阶段 4 改**：`sync_enabled=1` 的远程根写 `roots` 实体的 change_log（§19.10.6）；本地根永远不写。
+
+**006_sync_mailbox.sql**
+
+```sql
+-- design.md §19.10 / §19.11：投递箱同步 + 仅本机。
+ALTER TABLE playlists ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE sync_peers (                        -- 每个对端一行：读到它发布流的哪里
+  device_id    TEXT PRIMARY KEY,
+  name         TEXT NOT NULL DEFAULT '',
+  platform     TEXT NOT NULL DEFAULT '',
+  last_seq     INTEGER NOT NULL DEFAULT 0,       -- 已应用的、该设备发布流里的最大 seq
+  last_seen_at INTEGER NOT NULL DEFAULT 0,       -- 它 device 文件里的 lastSeenAt
+  hidden       INTEGER NOT NULL DEFAULT 0
+);
+```
+
+meta 表新键：`sync_library_id`、`sync_clock_floor`、`sync_pub_cursor:<accountId>`（每个同步位置一个发布进度）。旧的 `sync_pull_cursor` / `sync_push_cursor` 只给 yinxiad 模式用，不动。
+
+### 19.4 存储源层（Dart，`app/lib/features/sources/`）
+
+```dart
+/// 存储里的一个条目。path 相对该账号的「根」（webdav: baseUrl；gdrive: My Drive / appDataFolder；
+/// baidu: 网盘根），'/' 分隔、不以 '/' 结尾。
+class RemoteEntry {
+  final String path;
+  final String name;
+  final bool isDir;
+  final int size;          // 目录为 0
+  final int mtimeSec;      // unix 秒
+  final String? locator;   // Drive fileId / 百度 fs_id；webdav 为 null
+  final String? etag;
+}
+
+class StorageCaps {
+  final bool canWrite;          // 百度只在 /apps/<应用名>/ 下可写
+  final bool rangeRead;
+  final int maxConcurrent;      // 扫描探针并发：webdav 4 / gdrive 4 / baidu 1
+  final double requestsPerSec;  // 令牌桶：webdav 8 / gdrive 8 / baidu 2
+}
+
+abstract class StorageProvider {
+  String get kind;
+  StorageCaps get caps;
+  Future<void> ensureAuthorized();                       // 刷令牌；失败抛 StorageException(authRequired)
+  Future<List<RemoteEntry>> list(String dir, {String? dirLocator});
+  Stream<RemoteEntry> walk(String dir, {String? dirLocator});   // 默认实现：BFS 调 list；百度覆盖为 listall
+  Future<RemoteEntry?> stat(String path);
+  Future<Uint8List> readRange(RemoteEntry f, int offset, int length);
+  Future<RemoteBody> openRead(RemoteEntry f, {int? start, int? endInclusive}); // 给代理 / 缓存，流式
+  Future<void> writeFile(String path, Uint8List data);   // 原子覆盖写（各适配器自己保证，§19.5）
+  Future<void> delete(String path);
+  Future<void> mkdirs(String dir);
+}
+
+class RemoteBody { final Stream<List<int>> stream; final int? totalLength; final int? contentLength; final String? contentType; }
+
+enum StorageErrorCode { authRequired, notFound, rateLimited, offline, quota, conflict, unsupported, protocol }
+class StorageException implements Exception { final StorageErrorCode code; final String message; final Duration? retryAfter; }
+```
+
+公共部件（同目录）：
+
+| 文件 | 管什么 |
+|---|---|
+| `storage_provider.dart` | 上面的接口与类型 |
+| `rate_limiter.dart` | 每账号一个令牌桶；`rateLimited` 时按 `retryAfter`（缺省 2^n 秒，最多 5 次）退避 |
+| `http_factory.dart` | 造 `HttpClient`：超时（连 10s / 读 30s）、代理（§19.2 #23；`findProxy` 返回 `PROXY host:port`）、自签证书指纹固定（把 `features/sync/data/sync_server.dart` 的 `formatFingerprint` + `badCertificateCallback` 逻辑挪到 `core/net/cert_pin.dart` 共用） |
+| `credential_store.dart` | `CredentialStore` 接口 + `SecureCredentialStore`（`flutter_secure_storage`）+ `MemoryCredentialStore`（用例）。键 `yinxia/account/<accountId>` → JSON `{accessToken, refreshToken, expiresAt, username, password}`；`yinxia/sync/key` → 同步密钥 base64 |
+| `account_repository.dart` | `account.*` FFI 的包装 + 按账号造 provider（`providerFor(accountId)`，带缓存） |
+| `root_uri.dart` | 远程根 URI 规范化（§19.3） |
+| `provider_health.dart` | 每账号最近一次成功 / 失败时间；失败后 60 秒内选播跳过它（§19.8.2） |
+
+> 新增依赖（版本按 §13.4 原则选当时稳定版）：`flutter_secure_storage`、`url_launcher`（开浏览器授权）、`xml`（WebDAV PROPFIND）。Android 上 Google 授权可选 `google_sign_in`（§19.6）。HTTP 一律 `dart:io` `HttpClient`，和现有代码一致，不引 `http` / `dio`。
+
+### 19.5 各适配器契约
+
+> 各家接口细节按 2026-12 的认知写，**动手前对照官方文档核一遍**（§19.18 列了要核的点）；核出不一致时改代码也改这里。
+
+#### 19.5.1 WebDAV（`webdav_provider.dart`）——NAS、坚果云、Nextcloud
+
+- **配置**：`baseUrl`（如 `https://192.168.1.10:5006/` 或 `https://dav.jianguoyun.com/dav/`）、用户名、密码（进凭证存储）。`identity = 规范化 baseUrl + '|' + 用户名`。
+- **鉴权**：Basic（只在 HTTPS 下允许；明文 HTTP 要用户勾「我知道这是明文」才保存）；服务器回 `WWW-Authenticate: Digest` 时走 Digest。
+- **自签证书**：首次连接 TOFU 固定 SHA-256 指纹存 `accounts.config.certFingerprint`，之后不一致直接拒绝（复用 `cert_pin.dart`）。
+- **list**：`PROPFIND <dir>/`，`Depth: 1`，请求体只要 `resourcetype / getcontentlength / getlastmodified / getetag`；解析 `multistatus`（`xml` 包；注意 href 要 URL 解码、去掉 baseUrl 前缀、跳过自身那条）。**不用 `Depth: infinity`**（DSM / 坚果云常禁）。
+- **readRange / openRead**：`GET` + `Range: bytes=a-b`；回 200（不支持 Range）时 readRange 自己丢弃前缀字节，并把 `caps.rangeRead` 记成 false（代理会因此退化为整段转发）。
+- **writeFile**（原子）：`PUT <path>.tmp-<8位随机>` → `MOVE` 到目标（`Overwrite: T`）；MOVE 失败则 `DELETE` 临时文件再报错。`mkdirs` 逐级 `MKCOL`（405 = 已存在）。
+- **坚果云**：免费版有请求频率与流量限额，`requestsPerSec` 预设 2；只建议用作同步位置，不建议放大量音乐。
+
+#### 19.5.2 Google Drive（`gdrive_provider.dart`）
+
+- **作用域**：`https://www.googleapis.com/auth/drive.readonly`（读用户选的音乐文件夹）+ `https://www.googleapis.com/auth/drive.appdata`（投递箱放应用专用隐藏目录 `appDataFolder`）。
+- **路径 → id**：Drive 按 id 寻址、同名可重复。适配器内存里缓存 `path → fileId`（`dirLocator` / `RemoteEntry.locator` 优先用），扫描时由 walk 填充；曲目 id 落 `tracks.locator`，播放不再查路径。
+- **list**：`GET /drive/v3/files?q='<folderId>' in parents and trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum)&pageSize=1000`；文件夹 `mimeType = application/vnd.google-apps.folder`；Google 文档类（`application/vnd.google-apps.*`）跳过。
+- **openRead**：`GET /drive/v3/files/<id>?alt=media` + `Range`，`Authorization: Bearer`。
+- **投递箱**：`spaces=appDataFolder`，父目录 `appDataFolder`；按名字建子文件夹模拟路径。`writeFile` = 先按 (父 id, 名字) 查，有则 `PATCH upload/drive/v3/files/<id>?uploadType=media` 覆盖，无则 `POST ...?uploadType=multipart` 新建；list 时同名多份 → 保留 `modifiedTime` 最新的，其余删掉。
+- **增量**：v1 每次扫描都重新 walk（按 size+mtime 比对，代价是每个文件夹一次 list）；`changes.getStartPageToken` / `changes.list` 留作优化，不在 v1 范围。
+- **国内**：走代理（`useProxy` 缺省 true）。
+
+#### 19.5.3 百度网盘（`baidu_provider.dart`）
+
+- **开发者**：百度网盘开放平台（pan.baidu.com/union）建应用，拿 AppKey / SecretKey / 应用名；个人开发者需实名。写入路径限制在 `/apps/<应用名>/`。
+- **list**：`GET https://pan.baidu.com/rest/2.0/xpan/file?method=list&dir=<dir>&access_token=...`；**walk 覆盖为** `xpan/multimedia?method=listall&path=<dir>&recursion=1&start=&limit=1000`（分页；有频控，`requestsPerSec=2`）。
+- **openRead**：先 `xpan/multimedia?method=filemetas&fsids=[<fs_id>]&dlink=1` 拿 `dlink`（有效期约 8 小时，按 fs_id 缓存 7 小时），再 `GET <dlink>&access_token=...`，**请求头必须 `User-Agent: pan.baidu.com`**，跟随 302，支持 Range。非会员下载限速严重 → UI 在百度源的曲目上提示「播放可能卡顿，建议先缓存」。
+- **writeFile**（≤ 4 MB 的小文件，投递箱足够）：`precreate`（`autoinit=1`、`block_list=[md5]`、`rtype=3` 覆盖）→ `superfile2 upload`（单分片）→ `create`。`create` 成功即原子可见。
+- **delete**：`xpan/file?method=filemanager&opera=delete`。
+
+#### 19.5.4 本地（不走 StorageProvider）
+
+`kind=local` 的根继续用核心现有扫描器（`library.scan.start`）与文件路径播放，**这条路径一行不改**。Windows 上 `\\nas\music` 这类 UNC 路径就是本地根。
+
+### 19.6 授权
+
+| 存储 | 桌面（Windows） | Android |
+|---|---|---|
+| WebDAV | 表单：地址 + 用户名 + 密码；点「测试连接」做一次 `PROPFIND Depth:0` | 同左 |
+| Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | 首选 `google_sign_in`（需要 Google Play 服务，令牌由插件静默续）；**没有 GMS 的机型**退回与桌面相同的回环 + PKCE（同一个桌面客户端 id）。实现时两条都实测 |
+| 百度网盘 | **设备码模式**：`GET https://openapi.baidu.com/oauth/2.0/device/code?response_type=device_code&client_id=<AppKey>&scope=basic,netdisk` → 显示 `user_code` 与 `verification_url`（可附二维码）→ 按 `interval` 轮询 `oauth/2.0/token?grant_type=device_token` | 同左 |
+
+- **令牌刷新**：`ensureAuthorized()` 在过期前 2 分钟刷新；刷新失败（refresh token 失效）→ 账号状态 `needs_auth`，该账号下的根显示「需要重新授权」，不删任何数据。
+- **Google 应用状态**：OAuth 同意屏幕若停在「测试」，refresh token **7 天失效**。个人自用的做法是发布到「正式版」不做验证（会有「未经验证的应用」警告页、上限 100 个用户）；`drive.readonly` 属受限作用域，**实现前核实**这样做仍可用（§19.18）。
+- **构建期密钥**（§19.2 #25）：`YINXIA_GOOGLE_DESKTOP_CLIENT_ID`、`YINXIA_GOOGLE_DESKTOP_CLIENT_SECRET`（桌面客户端的 secret 并不保密，但仍不进仓库）、`YINXIA_BAIDU_APP_KEY`、`YINXIA_BAIDU_SECRET_KEY`、`YINXIA_BAIDU_APP_NAME`。读取：`const String.fromEnvironment(...)`，集中在 `features/sources/build_secrets.dart`。`app/dart_defines.local.json` 加进 `.gitignore`，仓库放一份 `dart_defines.example.json`（值留空）。CI：`windows.yml` / `android.yml` 从 secrets 生成该文件；没配 secrets 的构建里对应适配器禁用。
+
+### 19.7 远程扫描
+
+**分工**：Dart 负责「列目录、取字节」，核心负责「比对、解析、入库」。核心不碰网络。
+
+```mermaid
+sequenceDiagram
+  participant D as Dart RemoteScanner
+  participant P as StorageProvider
+  participant C as 核心 library.scan.remote.*
+  D->>C: begin {rootId}
+  C-->>D: {sessionId}
+  loop walk 每 500 个文件
+    D->>P: walk(root)
+    D->>C: diff {sessionId, entries}
+    C-->>D: {changed:[{path, kind, existingId}]}
+  end
+  loop 每个 changed（按 caps.maxConcurrent 并发）
+    D->>P: readRange 头 512KB / 尾 64KB
+    D->>C: parse {sessionId, path, size, mtime, locator, chunks}
+    alt 缺区间
+      C-->>D: {status:"need", ranges}
+      D->>P: readRange(ranges)
+      D->>C: parse（带上所有 chunks，第 2/3 轮）
+    end
+    C-->>D: {status:"ok"|"fallback"}
+  end
+  D->>C: finish {sessionId, complete}
+  C-->>D: 汇总；发 scan.done
+```
+
+- **只扫音频扩展名**（与 `scan/walker` 的白名单同一份：核心新增 FFI `library.scan.extensions` 返回列表，Dart 不另写）；同时记下每个目录里 `cover.jpg / folder.jpg / front.jpg / cover.png`（≤ 2 MB），`finish` 前把它们取回交给核心当目录封面（`chunks` 同格式，`library.scan.remote.folderCover {sessionId, dir, file}`）。
+- **diff**：核心复用 `scan::diffAgainstIndex`（按 path + size + mtime），会话内累积 `seenPaths`。
+- **parse**：
+  - chunks = `[{offset, file}]`，`file` 是 Dart 写在 `<dataDir>/cache/probe/<sessionId>/` 下的临时文件（核心用 `util/paths` 打开，路径可能含中文）。
+  - 核心新类 `meta/sparse_stream.{h,cpp}`：实现只读 `TagLib::IOStream`；`length()` = 文件真实大小；`readBlock` 命中 chunk 就给数据，没命中**填 0 并记下缺口**；`name()` 返回原文件名（TagLib 靠扩展名选格式）。
+  - `tag_reader` / `cover_extractor` 各加一个「从 IOStream 读」的内部入口，现有按路径读的函数改成包一层 `TagLib::FileStream` 调它，行为不变。
+  - 解析后若缺口非空且总缺字节 ≤ 8 MB 且轮数 < 3 → 回 `{status:"need", ranges:[[offset,length],...]}`（相邻缺口合并、按 64 KB 对齐）；否则用已得结果入库（标签全空就按文件名兜底，计 `needs_meta`），回 `ok` / `fallback`。
+  - 入库复用 `meta::buildTrack` + `db::upsertFromScan`，另写 `tracks.locator`、`group_key`；每 200 条一个事务（与本地扫描一致），`finish` 时把余下的提交。
+- **finish**：`complete=true`（walk 完整跑完、没被取消、没有目录读失败）才对 `seenPaths` 之外的行打墓碑（`db::softDeleteMissing`）——**半截扫描绝不删**（与 §6.1 同一原则）。发 `scan.progress` / `scan.done`（带 `rootId`），`main.dart` 现有的 `scan.done → sync.retryPending` 照常生效。
+- **何时扫**：添加根后立刻；手动「刷新」；启动时距上次成功扫描 > 6 小时；不做文件监视。
+- **不算 `content_id`**：远程文件不下载整首，`content_id` 保持 NULL；跨设备身份靠 `root:` 引用（§19.10.7）。
+
+### 19.8 播放、选源与离线缓存
+
+#### 19.8.1 本机媒体代理（`features/sources/media_proxy.dart`）
+
+- 启动时 `HttpServer.bind(InternetAddress.loopbackIPv4, 0)`；路径前缀是每次启动随机的 16 字节 hex（防同机其他进程乱用）。随 App 生命周期，**不是独立服务**。
+- `GET|HEAD /<secret>/t/<trackId>`：查曲目 → 找 provider → `openRead(start, end)` → 回 `206`（带 `Content-Range`、`Content-Length`、`Accept-Ranges: bytes`、按扩展名的 `Content-Type`）或 `200`；客户端断开即取消上游请求。mpv 拖进度会并发开新连接，代理要能同时服务多个请求。
+- 上游失败 → 回 `502`；PlayerService 现有的「播放失败 → 提示 + 下一首」接住。
+- Android：代理在主 isolate，后台播放时由 audio_service 的前台服务保活；libmpv 用自己的网络栈访问 `127.0.0.1`，按理不受 Android 明文流量策略限制——**实测确认**，不行就在 `network_security_config` 里只放行 `127.0.0.1`。
+
+#### 19.8.2 选源（`features/sources/track_resolver.dart`）
+
+`player_providers.dart` 的 `resolvePath` 改为调 `TrackResolver.resolve(trackId)`，返回本地路径或代理 URL：
+
+1. 本曲或同组任一曲目有**有效缓存**（`track_cache.src_mtime == tracks.mtime` 且文件在）→ 缓存文件路径，并 `cache.touch`。
+2. `library.tracks.alternates {trackId}`（核心按 §19.9 的顺序返回本曲 + 同组其他曲目）逐个试：`local` 根 → 文件存在就用 `absoluteTrackPath`；远程根 → 账号已授权且 `provider_health` 没在 60 秒内失败过 → 代理 URL。
+3. 都不行 → `null`（现有「不在库里」流程）。
+
+#### 19.8.3 离线缓存（`features/sources/offline_cache.dart`）
+
+- 文件：`<dataDir>/cache/audio/<trackId>.<ext>`，下载到 `.part` 再改名；一首一个任务，并发 2；Android 遵守 `download.wifiOnly`（计费网络下暂停排队）。
+- FFI `cache.put / touch / remove / list / stats`（读写 `track_cache`）；淘汰：总量超 `cache.maxBytes` 时按 `last_used_at` 删未钉住的。
+- **随身携带**：沿用 config `sync.carryPlaylists` 和歌单详情页的开关（`_CarryButton` 现在只在配对 yinxiad 时显示，改为「歌单里有远程曲目」就显示）；被携带歌单里的远程曲目自动缓存并 `pinned=1`；取消携带 → `pinned=0`（不立刻删，交给 LRU）。yinxiad 模式下仍走旧的 `L2Sync`。
+- 下载页新增「离线缓存」分区：占用 / 上限 / 清空未钉住的。
+
+### 19.9 多源去重（曲目组）
+
+- `db::groupKeyOf(track)`（`db/track_identity.{h,cpp}` 里加）：
+  1. 有 `source_id` + `remote_id` → `src:<source>:<remote>`；
+  2. 有 `content_id` → `cid:<hex>`；
+  3. 否则 `fp:<norm(album_artist 或 artist)>|<norm(album)>|<norm(title)>|<(duration_ms + 1500) / 3000>`（时长 3 秒一桶，边界上的会分开，接受）。
+  `norm` = 去首尾空白、连续空白压成一个、全角 ASCII 转半角、ASCII 转小写（不做繁简转换）。
+- `library.tracks.query` / 专辑 / 艺术家 / 搜索新增参数 `dedupe`（Dart 传 config `sources.mergeDuplicates`）：用窗口函数每组取一行，`ROW_NUMBER() OVER (PARTITION BY group_key ORDER BY 有缓存 DESC, roots.priority ASC, bitrate DESC, id)`；专辑 / 艺术家的计数也按组算。「文件夹」浏览不去重（它本来就是按根看的）。
+- `library.tracks.alternates {trackId}` → 本曲 + 同组其他存活曲目，按上面同一顺序。`library.tracks.getMany` 仍按入参 ID 原样返回（不做去重），播放时走 §19.8.2 自动切到可用的同组曲目。
+- **收藏**：组内任一曲目被收藏即显示为已收藏；取消收藏 = 删掉组内所有收藏行（否则会「取消不掉」）。收藏操作落在代表行上。
+- 歌单条目仍指向具体 `track_id`，播放时经 §19.8.2 自动换源。
+- 曲目行显示来源小标（云 / NAS 图标）与「已缓存」标；右键「下载到本机 / 移除缓存 / 查看所有来源」。
+
+### 19.10 资料同步：投递箱协议
+
+#### 19.10.1 目录布局（每个同步位置一份）
+
+```
+<syncHome>/v1/
+  library.json                          ← 明文：同步库描述（§19.10.3）
+  lib-<libraryId>/
+    devices/
+      <deviceId>/
+        device.yxs                      ← 设备名、平台、最后出现时间、App 版本
+        cursors.yxs                     ← 它读到了各对端的哪里（给 GC 和 UI 看）
+        seg-<from:012>-<to:012>.yxs     ← 分段：本机 change_log 里 seq ∈ [from, to] 的变更
+        snap-<upTo:012>.yxs             ← 快照：seq ≤ upTo 的最终状态
+```
+
+- `syncHome`：WebDAV = `<baseUrl>/.yinxia-sync`（可在账号设置里改，`accounts.config.syncHome`）；Drive = `appDataFolder` 下的 `yinxia-sync`；百度 = `/apps/<应用名>/yinxia-sync`。
+- 序号补零到 12 位，字典序 = 数值序。
+- 读的时候忽略 `*.tmp-*` 和不认识的文件名。
+- **只有 `<deviceId>` 本人写自己的目录**，别人只读——这是不会写冲突的根本。
+
+#### 19.10.2 文件格式 `.yxs`
+
+```
+偏移  长度  内容
+0     4     魔数 "YXS1"
+4     1     flags = 0（保留）
+5     12    nonce（随机）
+17    n     AES-256-GCM 密文
+17+n  16    GCM tag
+AAD = UTF-8( libraryId + "\n" + 作者 deviceId + "\n" + 文件名 )
+```
+
+明文是 UTF-8 NDJSON：第一行是头 `{"kind":"segment"|"snapshot"|"device"|"cursors","author":"<deviceId>","from":1,"to":500,"createdAt":<ms>,"app":"0.2.0","schema":1}`，之后每行一个 `Change`（`sync::changeToJson` 原样）；`device` / `cursors` 第二行是一个 JSON 对象：
+
+- device：`{"name":"书房台式机","platform":"windows","lastSeenAt":<ms>,"app":"0.2.0"}`
+- cursors：`{"peers":{"<deviceId>":<last_seq>,...},"updatedAt":<ms>}`
+
+AAD 里带文件名和作者，所以把文件挪到别人目录、改名、拿旧文件顶替，都会解密失败（报 `tampered`，跳过该文件并记日志）。
+
+#### 19.10.3 同步库与口令（`library.json`，明文）
+
+```json
+{
+  "format": "yinxia-sync", "version": 1,
+  "libraryId": "<UUIDv7>", "createdAt": 0, "createdBy": "<deviceId>",
+  "kdf": { "alg": "pbkdf2-sha256", "iterations": 600000, "salt": "<base64 16B>" },
+  "keyCheck": "<base64：用派生密钥按 .yxs 格式加密常量 \"yinxia-key-check\"，AAD = libraryId + \"\\nkeycheck\">"
+}
+```
+
+- **创建**（设置页「创建新的同步」）：核心 `sync.library.create {passphrase}` → `{libraryJson, key}`；Dart 写到所有勾选的同步位置（已有 library.json 的位置先问「覆盖 / 改为加入」），密钥进凭证存储，`sync_library_id` 进 meta。
+- **加入**：读任一位置的 library.json → `sync.library.unlock {libraryJson, passphrase}` → `{ok, key}`；口令错 `ok=false`。
+- **启动**：Dart 从凭证存储取密钥 → `sync.key.set {key, libraryId}`（核心只放内存）。
+- **新增同步位置**：如果那里没有 library.json，写入本机持有的那份；有但 `libraryId` 不同 → 设置页提示「这里是另一套同步数据」，用户选「加入它」（需要它的口令，本机会换到那个库）或「不用这个位置同步」。
+- **重新创建**（忘记口令）：新 libraryId + 新盐，覆盖各位置的 library.json；旧 `lib-<旧id>/` 目录留着，设置页给「清理旧同步数据」按钮。本机所有发布进度清零，从快照重新发布（§19.10.5）。
+
+#### 19.10.4 加密实现
+
+- `core/src/sync/crypto.{h,cpp}`：`deriveKey(passphrase, salt, iterations)`（`mbedtls_pkcs5_pbkdf2_hmac_ext`）、`seal(key, aad, plaintext)` / `open(key, aad, blob)`（`mbedtls_gcm_*`），随机数用 `mbedtls_ctr_drbg` + 平台熵源。
+- **CMake**：把 `core/CMakeLists.txt` 里 `elseif(ANDROID)` 分支的 `yx_mbedtls` 目标**提到所有平台都编**，`yinxia_core` 链它；Windows 上 curl 仍用 Schannel（`CURL_USE_MBEDTLS` 只在 Android 打开，别动）。`yx_mbedtls_config.h` 确认开了 `MBEDTLS_GCM_C`、`MBEDTLS_AES_C`、`MBEDTLS_PKCS5_C`、`MBEDTLS_MD_C`、`MBEDTLS_SHA256_C`、`MBEDTLS_CTR_DRBG_C`、`MBEDTLS_ENTROPY_C`。`server/` 若也要链核心，同样受益。
+- 600 000 次 PBKDF2 在低端手机上约 1–2 秒：只在创建 / 加入时做一次，UI 显示进度圈；核心在 dispatch 线程里做会卡住其他 FFI 调用 1–2 秒，可以接受（只发生在设置向导里）。
+
+#### 19.10.5 发布（本机 → 每个同步位置）
+
+核心 `sync.mailbox.build {afterSeq, limit}` → `{name, data(base64), from, to, count}` 或 `{count:0}`：
+
+- 取 `change_log` 里 `seq > afterSeq` 的行，实体 = `favorites / playlists / playlist_items / history / playstate / roots`；`config sync.shareHistory=false` 时 Dart 传 `excludeEntities:["history","playstate"]`。
+- **双保险**：`local_only=1` 的歌单及其条目即使在 change_log 里也剔除（正常情况下它们根本不写 change_log，§19.11）；`roots` 只出 `kind≠local AND sync_enabled=1` 的。
+- `from` / `to` 是这批里真实的首尾 seq（中间有被过滤掉的空洞没关系）。
+
+Dart `MailboxEngine.publish(account)`：
+
+```
+cur = meta["sync_pub_cursor:<accountId>"]
+if cur == 0 且 本机 change_log 超过 2000 行:          # 老用户第一次启用：先发快照，别把历史一条条推
+    snap = sync.mailbox.snapshot {upTo: latestSeq}; write(snap); cur = latestSeq; 存进度
+loop:
+    seg = sync.mailbox.build {afterSeq: cur, limit: 500}
+    if seg.count == 0: break
+    provider.writeFile(".../devices/<me>/" + seg.name, seg.data)   # 失败 → 这个位置本轮停，下轮从 cur 重来
+    cur = seg.to; meta[...] = cur
+写 device.yxs（每轮）、cursors.yxs（有变化时）
+```
+
+- **库被还原的检测**：第一次向某位置发布前列自己的目录，若已有分段的 `to` > 本机 `latestSeq`（说明本机库是从旧备份 / 旧拷贝还原的，seq 倒退了）→ 核心 `sync.rotateDeviceId`（meta 换新 device_id、清所有发布进度），再按「老用户第一次启用」发快照。旧 deviceId 的目录留着，别的设备照常能读。
+
+#### 19.10.6 拉取（各同步位置 → 本机）
+
+```
+peers = 所有可连接的同步位置里 lib-<id>/devices/ 下的目录名之并集 − 本机
+for peer in peers:
+    last = sync_peers[peer].last_seq
+    for account in 可连接且有 peer 目录的位置（按账号优先级）:
+        files = list(peer 目录)
+        segs  = files 里 to > last 的 seg，按 from 排序
+        if segs 为空 或 segs[0].from > last + 1:            # 有缺口（旧分段已被对方合进快照删掉）
+            snap = files 里 upTo ≥ (segs 为空 ? last+1 : segs[0].from − 1) 的最新快照
+            if snap 存在: ingest(snap)
+            elif segs 为空: continue                          # 这里什么新东西都没有，换下一个位置看
+            else: 记一条「对端 <peer> 在 <account> 上有缺口」，换下一个位置；都不行就照样 ingest 后面的分段（LWW 容忍）
+        for seg in segs: ingest(seg)
+        break（这个位置能读到的都读完了；最新的已到，其他位置只会更旧或一样）
+    读 device.yxs（名字 / 平台 / lastSeenAt）→ sync_peers
+retryPending()
+```
+
+核心 `sync.mailbox.ingest {author, name, data}`：解密（AAD 用 `author` + `name` 校验）→ 头里的 `author` 必须等于入参 → 取 `seq > sync_peers[author].last_seq` 的变更 → `sync::applyChanges(echoToLog=false, serverMode=false, requireComplete=true)` → 同一事务里 `sync_peers.last_seq = max(last_seq, 头.to 或 upTo)` → 返回 `ApplyReport` + `{from, to}`。任一条 `failed` 则整段与 `last_seq` 一起回滚并报错（沿用 §6.7 同步收尾重构的整页事务语义；`stale` / `duplicate` / 进挂起队列的 `unresolved` 均为正常结果）。解密失败或 AAD 校验失败报 `tampered`，跳过该文件并记日志，不推进 `last_seq`。
+
+- **不回声**：投递箱模式人人直接读每个作者的流，接收方不把别人的变更写进自己的 change_log（与 §6.7 的客户端模式相同）。
+- **作者 ≠ 变更里的 deviceId 没关系**：备份导入会把别人的变更回声进本机 change_log（§6.9），它们由本机发布、`deviceId` 保持原样；游标按「作者目录」记，去重按 `(entity, entityId, deviceId, rev)`，两不相干。
+- `ApplyOptions` 新增 `std::optional<PeerCursor> peerCursor {deviceId, seq}`，与现有 `pullCursor` 同样在事务内落地。
+
+#### 19.10.7 远程源清单同步与 `root:` 身份
+
+- 新实体 `kRoots = "roots"`，`entity_id = roots.id`（UUIDv7，跟着变更走，两边一样）。payload：`{kind, path(规范 URI), locator, displayName, priority, accountHint:{kind, identity}}`——**没有任何凭证**。
+- 接收方 apply：本机没有该 id 的根 → 先按 `(kind, identity)` 找本机账号，有则 `state='ready'` 直接可扫，无则 `state='needs_auth'`、`enabled=0`；已有 → LWW 更新显示名 / 优先级。delete → §19.2 #21。
+- 远程根的 `path` UNIQUE 冲突（本机已经手动挂过同一个文件夹，id 不同）→ **把本机那行的 id 改成远端的 id**（`tracks.root_id` 级联更新：建新行、迁曲目、删旧行，一个事务），保证 `root:` 引用两边一致。
+- **第零级身份**：`trackRefOf` 对远程根的曲目返回 `root:<rootId>:<path>`；hint 里加 `rootId`、`path` 两个字段；`resolveTrack` 先按 `(root_id, path)` 精确找，找不到再走原来的三级。本地根的曲目不出 `root:`（别的设备没有那个根）。
+
+#### 19.10.8 快照与清理
+
+- `sync.mailbox.snapshot {upTo}`：对本机 change_log 里 `seq ≤ upTo` 的同步实体，每个 `(entity, entity_id)` 只留 seq 最大的那条；history 只留最近 5000 条；`op=delete` 只留 180 天内的；结果打成 `snap-<upTo>.yxs`。
+- 触发：§19.2 #14；写成功后删自己目录里被覆盖的旧快照，旧分段按 §19.2 #15 删（对端读到哪看它们的 `cursors.yxs`）。
+- 已知局限（v1 接受）：离线超过 180 天的设备回来后，可能错过一些删除（它那边删掉的东西会留着）；设置页对 `last_seen_at` 超过 180 天的对端标「太久没同步，建议在那台设备上重新加入同步」。
+
+#### 19.10.9 时钟
+
+- `core/src/sync/clock.{h,cpp}`：`int64_t nowMs(Database&)` = `max(系统毫秒, meta.sync_clock_floor + 1)`，并把结果写回 floor；`observe(Database&, int64_t remoteUpdatedAt)` 在 apply 时调：`floor = max(floor, min(remote, 系统毫秒 + 24h))`（防止一台时钟快一年的设备把所有人带偏）。
+- 所有写用户资料的 handler（收藏、歌单、歌单项、进度、根定义）把现在的 `now` 换成 `sync::nowMs(db)`；`play_history.played_at` 仍用真实时间（要显示给人看）。
+
+#### 19.10.10 调度与状态（Dart）
+
+- `features/sync/mailbox_engine.dart`：`syncOnce()` = 检查密钥 → 对每个可用位置 `publish` → `pull` → `retryPending` → 需要时合快照 → 记 `sync.lastSyncAt` → 返回 `SyncReport`（沿用现有类，`pulled/pushed/applied/...` 语义不变，另加 `locations: [{accountId, ok, error}]`）。
+- 与现有 `SyncEngine` 一样**内部排成一条队**，不并发；`SyncScheduler` 复用，按 `sync.mode` 选引擎。
+- 触发：§19.2 #12。本机资料改动的信号：`favorite.* / playlist.*` 这些 FFI 不发事件（AGENTS.md），由 Dart 的 Repository 包装方法调 `SyncTrigger.bump()`（10 秒防抖）。
+- 连不上某个位置：只在设置页显示，不弹窗；**所有位置**都连不上连续 3 轮 → 设置页同步卡显示黄色状态。
+
+### 19.11 仅本机（D12）
+
+- **歌单 `local_only`**（迁移 006）：
+  - `repo_playlists` 的每个写函数在写 change_log 前查所属歌单 `local_only`，为 1 就**不写**（业务表照写）。
+  - `playlist.create {name, localOnly?}`；新 FFI `playlist.setLocalOnly {id, localOnly}`。
+- **同步 → 仅本机**：本机 `local_only=1`，写一条 change_log：`entity=playlists, op="detach", entity_id=<id>, payload={id}`（这是这个歌单最后一条会被发布的变更）。
+  - 接收方 apply `detach`：有这行 → 置 `local_only=1`（不删、不动条目）；没有 → 忽略。之后对 `local_only=1` 的歌单及其条目的**任何**入站变更一律判 `stale` 丢弃——「一旦解除，永不再合」，所以并发的加歌只留在加的那台设备上（符合用户选定的语义）。
+  - `sync::Change::op` 的合法值加 `"detach"`，`changeFromJson` 放行。
+- **仅本机 → 同步**：一个事务里：新建歌单（新 UUID，同名、同 `sort_key`）→ 逐条复制条目（新 UUID，保留 `sort_key` 与 `track_ref`）→ 物理删除旧的仅本机歌单（它从没进过 change_log，不需要墓碑）→ 新歌单与条目正常写 change_log。UI 上看起来就是「这个歌单开始同步了」；`sync.carryPlaylists` 里的旧 id 换成新 id。
+- **根**：`kind=local` 恒 `sync_enabled=0`，UI 不给开关；远程根缺省 1。
+- **历史**：`sync.shareHistory`（缺省 true）。
+- **备份**：`backup.export` 带上 `localOnly`（可选字段，format version 不变；老版本读到会忽略）。
+
+### 19.12 FFI 变更一览
+
+| 方法 | 入参 → 出参 | 阶段 |
+|---|---|---|
+| `account.list` | `{}` → `{accounts:[{id,kind,displayName,identity,config,useForSync,createdAt}]}` | 1 |
+| `account.upsert` | `{id?,kind,displayName,identity,config?,useForSync?}` → `{id}` | 1 |
+| `account.remove` | `{id}` → `{}`（其下的根 `account_id` 置 NULL、`state='needs_auth'`） | 1 |
+| `library.addRoot`（扩展） | 原参数 + `{kind?, displayName?, accountId?, locator?, priority?, syncEnabled?}`；`kind` 缺省 `local`，行为与现在一致 | 1 |
+| `library.updateRoot` | `{id, displayName?, priority?, syncEnabled?, accountId?, enabled?, state?}` | 1 |
+| `library.roots`（扩展） | 每行多 `kind/displayName/accountId/locator/priority/syncEnabled/state` | 1 |
+| `library.scan.extensions` | `{}` → `{extensions:[...]}` | 1 |
+| `library.scan.remote.begin` | `{rootId}` → `{sessionId}`（同一时刻全局只允许一个扫描会话，含本地扫描；冲突报 `busy`） | 1 |
+| `library.scan.remote.diff` | `{sessionId, entries:[{path,size,mtime,locator?}]}` → `{changed:[{path,kind,existingId?}]}` | 1 |
+| `library.scan.remote.parse` | `{sessionId,path,size,mtime,locator?,round,chunks:[{offset,file}]}` → `{status:"ok"\|"need"\|"fallback", ranges?}` | 1 |
+| `library.scan.remote.folderCover` | `{sessionId, dir, file}` → `{}` | 1 |
+| `library.scan.remote.finish` | `{sessionId, complete}` → 与 `library.scan.status` 同形；发 `scan.done` | 1 |
+| `library.tracks.alternates` | `{trackId}` → `{tracks:[...]}`（每项带 `rootKind`、`cached`） | 2 |
+| `library.tracks.query` 等 | 加 `dedupe?: bool`（`library.tracks.getMany` 不做去重，原样按 ID 返回） | 2 |
+| `cache.put / touch / remove / list / stats` | 读写 `track_cache` | 2 |
+| `sync.library.create` | `{passphrase}` → `{libraryJson, key}` | 4 |
+| `sync.library.unlock` | `{libraryJson, passphrase}` → `{ok, key?}` | 4 |
+| `sync.key.set` | `{key, libraryId}` → `{}` | 4 |
+| `sync.mailbox.build` | `{afterSeq, limit, excludeEntities?}` → `{name,data,from,to,count}` | 4 |
+| `sync.mailbox.snapshot` | `{upTo}` → `{name,data,count}` | 4 |
+| `sync.mailbox.ingest` | `{author,name,data}` → ApplyReport + `{from,to}` | 4 |
+| `sync.mailbox.sealMeta` / `openMeta` | device / cursors 文件的封装与解析 | 4 |
+| `sync.peers.list` / `sync.peers.hide` | `sync_peers` | 4 |
+| `sync.rotateDeviceId` | `{}` → `{deviceId}` | 4 |
+| `playlist.create`（扩展）/ `playlist.setLocalOnly` | §19.11 | 4 |
+
+方法名常量照 §15.4 进 `core_methods.dart`（**同步更新 `CoreMethods.kAllMethods`**，否则 `core_methods_test.dart` 会红）；模型照 §15.5 手写进 `core/models/`（新文件 `account.dart`、`storage.dart`、扩展 `library.dart` 的 `LibraryRoot`、`sync.dart`）。**这些 FFI 都不发事件**（`library.scan.remote.finish` 除外，它发 `scan.done`），Dart 改完自己 `ref.invalidate`。
+
+### 19.13 Dart 文件清单
+
+```
+app/lib/features/sources/
+  storage_provider.dart  rate_limiter.dart  http_factory.dart  credential_store.dart
+  account_repository.dart  root_uri.dart  provider_health.dart  build_secrets.dart
+  webdav_provider.dart  gdrive_provider.dart  baidu_provider.dart
+  auth/google_auth.dart  auth/baidu_auth.dart
+  remote_scanner.dart  media_proxy.dart  track_resolver.dart  offline_cache.dart
+  providers.dart                       ← Riverpod：accountRepositoryProvider、mediaProxyProvider（非 autoDispose，活到退出）…
+app/lib/core/net/cert_pin.dart         ← 从 sync_server.dart 挪出的指纹逻辑
+app/lib/features/sync/
+  mailbox_engine.dart  mailbox_layout.dart（路径与文件名的拼 / 解析）  sync_trigger.dart
+  （现有 sync_engine.dart / sync_server.dart / l2_sync.dart 保留给 yinxiad 模式）
+app/lib/ui/settings/sources_page.dart  ← 音乐源管理页
+app/lib/ui/settings/sync_wizard.dart   ← 创建 / 加入同步
+app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 ffda9a1 独立出来）
+```
+
+**现有代码的改造点**
+
+| 位置 | 改什么 |
+|---|---|
+| `features/library/data/library_repository.dart` `absoluteTrackPath` | 只对 `kind=local` 的根有意义；远程曲目调用它的地方（歌词 sidecar、转码、改标签、`track_cells.dart`、`album_detail_page.dart`）先判 `isRemote`，按 §19.2 #22 处理 |
+| `playback/player_providers.dart` `resolvePath` | 改调 `TrackResolver`（§19.8.2） |
+| `features/lyrics/lyrics_sidecar.dart` | 远程曲目：经 provider 读同目录同名 `.lrc`（只读，结果进现有歌词缓存） |
+| `config/app_config.dart` | 新键：`sync.mode`（`off`/`mailbox`/`yinxiad`，已配对过 yinxiad 的老用户升级后取 `yinxiad`，其余 `off`）、`sync.shareHistory`、`sources.mergeDuplicates`、`cache.maxBytes`、`cache.autoCacheOnPlay`、`network.proxy.{mode,url}`；`sync.autoSyncMinutes` 网盘模式缺省 5 |
+| `main.dart` | 启动 `MediaProxy`；`SyncScheduler` 按 `sync.mode` 选引擎；App 回前台触发同步 |
+| `ui/library/folders_page.dart` | 根名显示 `displayName`；远程根带图标 |
+| 歌单详情 `_CarryButton` | §19.8.3 |
+
+### 19.14 界面（照 §7.3 网易云风格，令牌走 `YxColors`，列表用 `track_table.dart`）
+
+- **设置 → 音乐源**（新页，取代设置页里现有的「音乐文件夹」卡，卡上只留一个入口）：
+  - 「存储账号」：列表（图标 / 名称 / 状态：正常·需要重新授权·连不上）；「添加」→ 选类型（NAS / WebDAV、坚果云、Google Drive、百度网盘）→ 各自的授权流程（§19.6）；每个账号：「用作同步位置」开关、「走代理」开关、重新授权、移除。
+  - 「音乐文件夹」：本地 + 远程混排，拖拽调优先级；「添加本地文件夹」（现有）/「添加远程文件夹」（选账号 → 目录浏览器，用 `provider.list` 一层层点进去）；每项：显示名、曲目数、上次扫描、启用开关、「同步到其他设备」开关（远程才有）、刷新、移除。`needs_auth` 的项（从别的设备同步来的）显示「在本机授权后可用」+ 授权按钮。
+- **设置 → 同步**（改版现有 `ui/settings/sync_settings_card.dart`）：
+  - 模式：关闭 / 网盘同步 / yinxiad 服务器（折叠在「高级」里，展开后是现有的配对 UI）。
+  - 网盘同步未启用：「启用同步」→ 向导：勾选同步位置 → 检测到已有同步库 → 「加入」（输入口令）/ 没有 → 「创建」（口令输两次 + 提示「忘了只能重新创建」）。
+  - 已启用：本机名称、上次同步、立即同步、各同步位置状态、设备列表（名称 / 平台 / 最后出现 / 隐藏）、「本机播放记录不上传」、自动同步间隔、「重新创建同步」「清理旧同步数据」。
+  - 所有设备没有共同同步位置的风险：设备列表里某对端只出现在部分位置时，提示「<设备> 只用了 <位置>，本机没授权那里」。
+- **歌单**：新建对话框加「仅本机」复选框；侧栏与详情头部对仅本机歌单显示一个小图标（`Icons.phonelink_lock` 一类，tooltip「仅本机，不同步」）；右键菜单「设为仅本机」（确认文案：「其他设备上的这个歌单会保留，但从此不再同步」）/「开始同步」。
+- **曲目行**：来源小标、已缓存标、源不可用时整行降低不透明度（沿用「不可用条目」样式）；右键「下载到本机 / 移除缓存 / 查看所有来源」。
+- **下载页**：新增「离线缓存」分区（§19.8.3）。
+
+### 19.15 与现有代码的关系
+
+| 现有 | 处理 |
+|---|---|
+| `sync::applyChanges` / 挂起队列 / `track_identity` / change_log / 分数索引 | 复用；只加 `peerCursor`、`detach`、`roots` 实体、`root:` 身份 |
+| `sync::pullChanges` | `sync.mailbox.build` 内部复用 |
+| meta `sync_pull_cursor` / `sync_push_cursor` | 只给 yinxiad 模式 |
+| `features/sync/sync_engine.dart` / `sync_server.dart` / `mdns_discovery.dart` / `l2_sync.dart` | 保留，`sync.mode=yinxiad` 时用 |
+| `SyncScheduler`、`SyncReport` | 复用 |
+| `server/`（yinxiad） | 不动；文档里降为可选 |
+| 备份 / 恢复（§6.9） | 复用；加 `localOnly` 字段 |
+| 本地扫描器、文件夹监视 | 不动，只服务 `kind=local` |
+
+### 19.16 分阶段实施与验收
+
+每个阶段一个或几个提交（`feat(sources): ...（FR-7.x）` / `feat(sync): ...（FR-8.x）`），阶段内先核心 + 用例，再 Dart + 用例，最后 UI。**每阶段结束在本节对应条目后补「落地注」**，并更新 handoff.md。
+
+| 阶段 | 范围 | 完成标准 |
+|---|---|---|
+| **1 存储源 + WebDAV + 远程扫描 + 播放** | 迁移 005；`account.* / library.addRoot|updateRoot|roots / library.scan.extensions|remote.*`；`sparse_stream`、tag_reader / cover_extractor 的流入口；Dart `storage_provider`、`credential_store`、`http_factory`、`cert_pin`、`webdav_provider`、`remote_scanner`、`media_proxy`、最简 `track_resolver`（无去重、无缓存）；音乐源页（账号 + 远程文件夹） | Windows 与 Android 上各挂一个 DSM WebDAV 文件夹（≥ 500 首，含 MP3 / FLAC / M4A，含中文路径）：扫描完成、封面正常、能播能拖进度；断网后播放报错跳下一首不崩；重扫只处理变化的文件；半截取消不删曲目 |
+| **2 选源 / 去重 / 离线缓存** | `group_key` + 回填；`dedupe` 查询；`library.tracks.alternates`；`track_cache` + `cache.*`；`offline_cache`；随身携带钉住；曲目行标记；下载页缓存分区 | 同一张专辑放本地 + WebDAV 两处：列表只显示一份；拔网线后播放走本地；缓存超限按 LRU 淘汰；钉住的不被淘汰 |
+| **3 Google Drive** | `gdrive_provider`、`google_auth`（桌面回环 + PKCE；Android 插件 / 回环兜底）；代理设置；构建期密钥接入 CI | 两端授权、挂 Drive 文件夹、扫描、播放；令牌过期后自动续；代理关掉时给出明确错误 |
+| **4 投递箱同步 + 仅本机** | 迁移 006；`sync/crypto`、`sync/clock`、`sync.mailbox.*`、`sync.library.*`、`peerCursor`、`detach`、`roots` 实体、`root:` 身份；Mbed TLS 全平台编；Dart `mailbox_engine`、`sync_trigger`、同步向导与设置页改版；歌单仅本机 UI | 两台设备 + 两个同步位置（WebDAV + Drive）：A 收藏 / 建歌单 / 拖顺序 → B 一轮内出现；关掉一个位置仍能同步；A 设歌单仅本机 → B 保留副本且之后互不影响；仅本机 → 同步 后 B 出现新歌单；口令错误无法加入；A 挂的 Drive 文件夹在 B 上显示为待授权、授权后可播 |
+| **5 百度网盘** | `baidu_provider`、`baidu_auth`（设备码）；百度源播放卡顿提示 | 授权、扫描、缓存、作为同步位置读写；直接播放能用（慢可接受） |
+| **6 收尾** | 设置页把 yinxiad 收进「高级」；老用户升级路径（`sync.mode` 迁移）；文档与 handoff | 已配对 yinxiad 的老配置升级后行为不变 |
+
+### 19.17 测试策略
+
+- **C++（core/tests）**：
+  - `test_sparse_stream.cpp`：用 `core/tests` 现有音频夹具，只给头尾 chunk → 标签与真实读取一致；故意少给 → 返回 need 区间；超上限 → fallback。
+  - `test_scan_remote.cpp`：begin / diff / parse / finish 全流程；`complete=false` 不打墓碑；`locator`、`group_key` 落库。
+  - `test_root_uri.cpp`、`test_group_key.cpp`（含全角、空白、时长分桶边界）、`test_dedupe_query.cpp`。
+  - `test_sync_crypto.cpp`：往返；错密钥 / 改 AAD / 改一个字节都失败；PBKDF2-HMAC-SHA256 已知向量（RFC 7914 §11）。
+  - `test_sync_mailbox.cpp`：build → ingest 往返；`peerCursor` 事务性；重复 ingest 幂等；快照 + 后续分段等价于全量分段；`local_only` 不出现在 build；`detach` 后入站变更全 stale；`roots` 实体 apply 的三种情况与 id 迁移；`root:` 身份解析。
+  - `test_sync_clock.cpp`：floor 单调；远端超前 > 24h 被夹住。
+- **Dart（app/test，镜像 lib/）**：
+  - `test/features/sources/fake_storage_provider.dart`：内存实现 + 故障注入（离线、限流、写一半失败、同名重复）。所有引擎用例基于它。
+  - WebDAV / Drive / 百度适配器：各起一个 `HttpServer` 假服务端（回环端口）按 §19.5 的报文对打，覆盖分页、Range、401 刷新、429 退避、原子写。
+  - `media_proxy_test.dart`：Range / HEAD / 断开取消 / 上游 502。
+  - `remote_scanner_test.dart`：真核心 + 假 provider（`tester.runAsync` 或纯 `test()`，见 AGENTS.md 的坑）。
+  - `mailbox_engine_test.dart`：**两到三个真核心实例** + 共享的假 provider（参照 `backup_repository_test.dart` 两个真核心走文件的写法）：交叉收藏、并发改同一歌单、一个位置离线、对端快照后缺口补齐、库还原换 deviceId、仅本机 / detach。
+  - UI：音乐源页、同步向导、歌单仅本机切换的 widget 用例（`fakePlayerOverrides()`）。
+- **人工验收**：每阶段的「完成标准」列进 handoff.md「待人工验收」。
+
+### 19.18 风险与实现前必须核实的事项
+
+| # | 事项 | 怎么核 | 不成立时的退路 |
+|---|---|---|---|
+| 1 | Google：`drive.readonly`（受限作用域）的应用「正式版、未验证」时能否长期用、refresh token 是否不再 7 天过期 | 建一个测试项目实测 | 改用 `drive.file` + Google Picker 让用户逐个授权文件夹（体验差）；或只把 Drive 当同步位置（`drive.appdata`，非受限） |
+| 2 | Android 无 GMS 机型的 Google 授权 | 实测回环 + PKCE | 该机型上不提供 Drive 源 |
+| 3 | 百度：设备码授权、`listall` / `filemetas` / dlink 的 UA 要求、上传路径限制、频控数值 | 对照开放平台文档 + 实测 | 百度只做「缓存下载」不做直接播放 |
+| 4 | vendored TagLib（v2.3.2，已确认 `fileref.h` 有 `FileRef(IOStream*)` / `createFileFromStream`）按 `name()` 扩展名还是内容探测格式 | 读源码 + 用例 | 按扩展名手动构造具体的 `TagLib::MPEG::File` / `FLAC::File` / `MP4::File`… |
+| 5 | libmpv 在 Android 上访问 `http://127.0.0.1` | 模拟器实测 | 加 `network_security_config` 放行 127.0.0.1 |
+| 6 | DSM 6.2 的 WebDAV Server 套件与自签 HTTPS | DS712+ 上装一遍 | 用 HTTP + 「明文确认」，仅限局域网 / Tailscale |
+| 7 | 坚果云 WebDAV 的频控数值 | 文档 + 实测 | 把 `requestsPerSec` 调低；合并 list 请求 |
+| 8 | ~~vendored SQLite 支持窗口函数~~ 已确认：3.50.4（≥ 3.25） | — | — |
+| 9 | 低端手机 PBKDF2 600k 的耗时 | 实测 | 降到 310 000（OWASP 2023 对 SHA-256 的下限），写进 `library.json` 的 `iterations`，向后兼容 |
+| 10 | Mbed TLS 在 MinGW 与 MSVC 下全平台编 | CI | 只在核心里编 crypto 子集（aes / gcm / md / sha256 / pkcs5 / ctr_drbg / entropy） |

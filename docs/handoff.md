@@ -32,7 +32,7 @@
 | `ffda9a1` | 批量查曲目（`library.tracks.getMany`）：收藏 / 最近播放 / 歌单详情不再逐首查询；设置页拆成三张独立的卡 | §12.1 |
 | `12f1201` | 桌面悬浮歌词拖动修正：透明像素会被鼠标穿透的问题，以及拖动中换行把窗口拉回原处的问题 | §7.8 |
 
-**只记了决策、还没写设计也没实现**：requirements.md 的决策表新增 D9–D12（音乐可以放在本地 / NAS / 网盘等多个「音乐源」；资料同步不依赖自建服务器，改为通过网盘上的「投递箱」交换；同步数据端到端加密；歌单等可以标成「仅本机」）。这几条里引用的「4.7」「8.8」和 design.md §19 目前还不存在，是接下来要写的内容。
+**多源音乐库 + 无服务器同步的设计已定稿，尚未开始实现**：`docs/requirements.md`（D9–D12、4.7、4.8、重写第 8 章，修订 D2 / NFR-8 / NFR-10）与 `docs/design.md`（**§19.1–§19.18**）已补齐完整设计，包括数据迁移（005 / 006）、StorageProvider 接口、WebDAV / Google Drive / 百度网盘契约与授权、远程扫描（`SparseStream`）、本机媒体代理、多源去重与离线缓存、端到端加密投递箱同步协议、歌单「仅本机」语义（`detach` 保留副本）、FFI 变更表、分阶段验收与测试策略。接手实现的模型直接按 **design.md §19.16** 从阶段 1 开始做，缺省决策查 **§19.2**，动手前核 **§19.18**。
 
 **这几样都是用户在真机上试出来的问题，代码已改，但用户还没来得及确认修好了。** 接手后如果用户继续报问题，先看下面对应的落地注：
 
@@ -44,9 +44,10 @@
 
 **建议的下一步**（等用户确认上面三样没问题之后再挑）：
 
-1. 界面还差几项才像网易云：缺省主题改浅色（一行，等用户点头）、歌单真实封面、单击选中 / 双击播放 / 右键菜单、手机布局按网易云手机端重排——见下面「3c」。
-2. 发新版本：这轮有一个闪退修复和两个新功能，攒够之后升 `app/lib/app_version.dart`、打 `v*` 标签。
-3. 其余待办（同步实机、NAS Web 前端、均衡器要换 libmpv 等）在下面「剩余工作」里，顺序没变。
+1. **多源音乐库与无服务器同步（design.md §19）**：按 §19.16 分 6 个阶段落地（阶段 1：存储源层 + WebDAV + 远程扫描 + 本机媒体代理；阶段 2：多源去重 + 离线缓存；阶段 3：Google Drive；阶段 4：加密投递箱同步 + 仅本机；阶段 5：百度网盘；阶段 6：收尾）。
+2. 界面还差几项才像网易云：缺省主题改浅色（一行，等用户点头）、歌单真实封面、单击选中 / 双击播放 / 右键菜单、手机布局按网易云手机端重排——见下面「3c」。
+3. 发新版本：这轮有一个闪退修复和两个新功能，攒够之后升 `app/lib/app_version.dart`、打 `v*` 标签。
+4. 其余待办（均衡器要换 libmpv、可选的 `yinxiad` / NAS Web 前端等）在下面「剩余工作」里。
 
 ## 已完成
 
@@ -79,22 +80,24 @@
 
 ## 剩余工作（按建议顺序）
 
-### 1. 同步的收尾（接着 2026-12-01 的第一版往下）
+### 1. 多源音乐库与无服务器同步（design.md §19，主线）
 
-第一版做了什么、刻意没做什么，全在 design.md §6.7 / §17.5 两条落地注里。按价值排：
+> **2026-12-02 方向调整（D9–D12）**：用户不想长期维护 NAS，多端同步不再依赖自建 `yinxiad`，改为在已配置的网盘 / NAS 上用加密「投递箱」交换资料，同时把 NAS（WebDAV）、Google Drive、百度网盘和本地文件夹统一成平等的「音乐源」。完整设计在 **design.md §19**，按 **§19.16** 的 6 个阶段推进，动手前核 **§19.18**。
+
+旧版 `yinxiad`（2026-12-01 第一版，§6.7 / §17.5）保留为可选的高级模式（`sync.mode=yinxiad`），代码不删；原收尾清单存档如下：
 
 1. ~~**TLS + 证书指纹固定**~~ **已做（2026-12-01）**：`yinxiad --tls`（OpenSSL，自签证书，指纹打终端）、客户端配对时 TOFU 固定 `sync.fingerprint`、之后每次握手比对。**开发机编不了 OpenSSL 那支**（MinGW 没带），TLS 握手用例只在 CI（`windows.yml` 装了 ucrt64 openssl，`server.yml` 在 Ubuntu 上）跑——改 `server/src/tls.*` 或 `main.cpp` 的 `#ifdef YINXIA_HAVE_OPENSSL` 段之后一定看 CI。
 2. ~~**自动同步**~~ **已做（2026-12-01）**：`SyncScheduler` 启动立刻一轮 + 每 N 分钟（设置页「自动同步」开关 / 间隔，config `sync.autoSync` / `autoSyncMinutes`）；`scan.done` → `retryPending` 在 `main.dart`。
-3. **DS712+ 实机**：在老 glibc 容器（Debian 10）里 `-DYINXIA_BUILD_SERVER=ON -DYINXIA_SERVER_STATIC=ON` 编一份，或 musl 全静态；装成 DSM 的任务计划 / 套件。本机只验过 MinGW。
+3. **DS712+ 实机（已降为可选）**：若仍要跑 `yinxiad`，在老 glibc 容器（Debian 10）里 `-DYINXIA_BUILD_SERVER=ON -DYINXIA_SERVER_STATIC=ON` 编一份，或 musl 全静态；装成 DSM 的任务计划 / 套件。新方案下 DS712+ 只需开 DSM 自带的 WebDAV Server 套件。
 4. ~~**mDNS 发现**（§6.8）~~ **已做（2026-12-01）**：`server/src/mdns.*` 自写应答器（单播回给发问者，客户端不用加入组 / 不用 MulticastLock），Dart `features/sync/mdns_discovery.dart`，设置页没配对时自动找 + 点一条填地址。规则和 Windows 坑见 design.md §17.5。本机用 `app/tool/mdns_probe.dart` 对着真 yinxiad 验过。
 5. ~~播放历史 / 播放进度同步~~ **已做（2026-12-01 晚）**：handler 在 `history.record` / `playstate.set` 时顺手写一条同步日志行（进度 30s 节流），apply 端 history 去重追加、playstate LWW；详见 design.md §6.7 落地注「补」段。
-6. 已知简化：`content_id` 还没真的算（`cid:` 只是预留，匹配实际靠 `src:` 和指纹）；`change_log` 不裁剪、墓碑不清理（v1 有意）。
+6. 已知简化：`content_id` 还没真的算（`cid:` 只是预留，匹配实际靠 `src:` 和指纹；新方案里远程源曲目靠第零级 `root:<rootId>:<path>` 精确匹配，见 §19.10.7）；`change_log` 不裁剪、墓碑不清理（新方案里投递箱快照只留 180 天内墓碑和最近 5000 条历史，见 §19.10.8）。
 
 ### 2. 其他 P1
 
-- **NAS 服务模式**（Flutter Web 前端访问 `http://nas:port`）：`yinxiad` 已有 `--web <dir>` 挂静态目录和 `GET /api/v1/tracks`，缺 Web 前端本身和 `/api/v1/library/...` 浏览路由。
-- ~~**L2 音频文件同步**（requirements §8.4）~~ **已做（2026-12-01）**：歌单详情页「随身携带」开关 → `features/sync/l2_sync.dart` 按三级身份把歌单里的占位项对到服务器曲库 → 缺的入下载队列（`kind=l2`，带 Authorization）→ 落盘入库 → 挂起项自动解析。每轮 L1 同步后跟着规划；`download.wifiOnly` 开着时计费网络不入队。**没做**：本地配额淘汰、让服务器转码后再传（§8.4 说默认关）、按 content_id 的去重传输（身份三级里 `cid:` 仍是预留，实际靠 source+remote 和指纹）。规则见 design.md §6.7「L2 落地注」。
-- **共享模式**（音乐放 NAS，客户端走 SMB/WebDAV 读）：Windows 上 SMB 直接是 UNC 路径，核心已支持（§14.8）；缺的是 Android 端（§18.8）和 WebDAV。
+- **NAS 服务模式**（可选，Flutter Web 前端访问 `http://nas:port`）：`yinxiad` 已有 `--web <dir>` 挂静态目录和 `GET /api/v1/tracks`，缺 Web 前端本身和 `/api/v1/library/...` 浏览路由。
+- ~~**L2 音频文件同步**（requirements §8.4）~~ **已做（2026-12-01）**：歌单详情页「随身携带」开关 → `features/sync/l2_sync.dart`（`yinxiad` 模式用）。新方案下由「远程音乐源 + 离线缓存 + 随身携带钉住」取代（design.md §19.8.3）。
+- ~~**共享模式**~~ → **并入「多源音乐库」（design.md §19 阶段 1–3、5）**：NAS 走 WebDAV（Windows 上 SMB 仍作为 UNC 本地根），连同 Google Drive / 百度网盘统一接入。
 - **iOS**：requirements.md §9.1 的签名决策（免费证书每周重签 vs 付费）要用户先拍板，开工前问。
 - **更多曲源**（Musopen / Pixabay）：没有公开 API，接之前先找到可用接口（§13.1）。
 
