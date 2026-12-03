@@ -924,6 +924,11 @@ abstract class MusicSource {
 >
 > **自绘标题栏（2026-12-02，Windows，缺省开）**
 >
+> **最小化恢复加固（2026-12-03）**：`window_frame.cpp` 将自绘按钮的最小化投递为标准 `WM_SYSCOMMAND/SC_MINIMIZE`，等平台通道返回后再处理窗口转换。`win32_window.cpp` 收到最小化或空客户区时保留 Flutter 子窗口的最后有效尺寸，恢复时继续按客户区布局。窗口验收脚本新增恢复后的消息响应超时检查。
+>
+> 用户实机确认关掉再打开「自绘标题栏」后界面恢复正常。自绘窗口收到从最小化恢复的 `WM_SIZE` 时，投递一次 `WM_APP + 5`，在系统恢复消息结束后执行和切换标题栏设置相同的 `SWP_FRAMECHANGED`。恢复检查使用 `SC_RESTORE`，并检查外层及 Flutter 子窗响应、客户区是否覆盖整个自绘窗口。
+> 自绘及系统标题栏的窗口脚本均通过。用户已用新版实机复测，确认最小化再恢复可以正常操作。
+>
 > 开关 `desktop.customTitleBar`（§8.2，缺省 true）：设置页「桌面」卡的「自绘标题栏」
 > 可以关，关掉回到系统标题栏。只在 Windows 上有原生端；别的平台上
 > `setWindowFrame` 回 false，界面照常。

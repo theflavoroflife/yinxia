@@ -202,8 +202,15 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      // Keep the last drawable size while minimized. Resizing the Flutter
+      // child to an empty surface here can trigger a second resize during
+      // the same window transition.
+      if (wparam == SIZE_MINIMIZED) {
+        return 0;
+      }
       RECT rect = GetClientArea();
-      if (child_content_ != nullptr) {
+      if (child_content_ != nullptr &&
+          rect.right > rect.left && rect.bottom > rect.top) {
         // Size and position the child window.
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);

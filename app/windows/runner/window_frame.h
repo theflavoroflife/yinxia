@@ -99,6 +99,7 @@ class WindowFrame {
   HWND view_ = nullptr;
   bool enabled_ = false;
   bool maximized_ = false;
+  bool minimized_ = false;
   double caption_height_ = 56;
   std::vector<RECT> exclusions_;
 };

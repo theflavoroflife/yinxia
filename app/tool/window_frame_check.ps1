@@ -51,6 +51,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -211,12 +212,35 @@ if (Alive) {
   [W]::ShowWindow($h, 9) | Out-Null      # SW_RESTORE
   Start-Sleep -Milliseconds 800
   Check "restored from maximized" ((Alive) -and -not [W]::IsZoomed($h)) ""
-  [W]::ShowWindow($h, 6) | Out-Null      # SW_MINIMIZE
+  [W]::PostMessage($h, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null # WM_SYSCOMMAND / SC_MINIMIZE
   Start-Sleep -Milliseconds 600
   Check "minimized" ((Alive) -and [W]::IsIconic($h)) ""
-  [W]::ShowWindow($h, 9) | Out-Null
+  [W]::PostMessage($h, 0x0112, [IntPtr]0xF120, [IntPtr]::Zero) | Out-Null # WM_SYSCOMMAND / SC_RESTORE
   Start-Sleep -Milliseconds 600
   Check "restored from minimized" ((Alive) -and -not [W]::IsIconic($h)) ""
+  $ignored = [UIntPtr]::Zero
+  $responded = [W]::SendMessageTimeout($h, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$ignored)
+  Check "processes window messages after restore" ($responded -ne [IntPtr]::Zero) ""
+  if ($responded -ne [IntPtr]::Zero) {
+    $restoredClient = New-Object W+RECT
+    $restoredWindow = New-Object W+RECT
+    [W]::GetClientRect($h, [ref]$restoredClient) | Out-Null
+    [W]::GetWindowRect($h, [ref]$restoredWindow) | Out-Null
+    if ($TitleBar -eq 'on') {
+      Check "no extra system title bar after restore" (
+        $restoredClient.Bottom -eq ($restoredWindow.Bottom - $restoredWindow.Top) -and
+        $restoredClient.Right -eq ($restoredWindow.Right - $restoredWindow.Left)
+      ) ""
+    }
+    $center = New-Object W+POINT
+    $center.X = [int]($restoredClient.Right / 2)
+    $center.Y = [int]($restoredClient.Bottom / 2)
+    $restoredView = [W]::ChildWindowFromPointEx($h, $center, 0x0001)
+    $viewResponded = if ($restoredView -ne [IntPtr]::Zero -and $restoredView -ne $h) {
+      [W]::SendMessageTimeout($restoredView, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$ignored)
+    } else { [IntPtr]::Zero }
+    Check "Flutter view processes window messages after restore" ($viewResponded -ne [IntPtr]::Zero) ""
+  }
 }
 if (Alive) {
   # Floating desktop lyrics (design.md 7.8). Nothing is playing in the scratch

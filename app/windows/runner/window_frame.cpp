@@ -7,6 +7,8 @@ namespace {
 
 // Subclass id of the Flutter view (AttachView).
 constexpr UINT_PTR kViewSubclassId = 1;
+// DesktopHost, MediaSession and AudioDevices use WM_APP + 1 through + 4.
+constexpr UINT kRefreshAfterRestore = WM_APP + 5;
 
 // Thickness of the resize zones, in logical pixels. Left / right / bottom
 // sit in the invisible frame a WS_THICKFRAME window has outside its visible
@@ -91,7 +93,9 @@ void WindowFrame::SetCaption(double height, std::vector<RECT> exclusions) {
 }
 
 void WindowFrame::Minimize() {
-  ::ShowWindow(window_, SW_MINIMIZE);
+  // Let the window procedure handle the transition after the Flutter method
+  // call returns, like a press of the native minimize button.
+  ::PostMessageW(window_, WM_SYSCOMMAND, SC_MINIMIZE, 0);
 }
 
 void WindowFrame::ToggleMaximized() {
@@ -108,9 +112,26 @@ std::optional<LRESULT> WindowFrame::HandleMessage(UINT message,
                                                   WPARAM wparam,
                                                   LPARAM lparam) {
   if (message == WM_SIZE) {
+    if (wparam == SIZE_MINIMIZED) {
+      minimized_ = true;
+    } else if (minimized_ &&
+               (wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED)) {
+      minimized_ = false;
+      if (enabled_) {
+        // Refresh after the system finishes restoring the window. This is
+        // the same frame recalculation as changing the title bar setting.
+        ::PostMessageW(window_, kRefreshAfterRestore, 0, 0);
+      }
+    }
     // SIZE_MINIMIZED (1), SIZE_RESTORED (0): not maximized.
     maximized_ = wparam == SIZE_MAXIMIZED;
     return std::nullopt;
+  }
+  if (message == kRefreshAfterRestore) {
+    if (enabled_ && !::IsIconic(window_)) {
+      Refresh();
+    }
+    return 0;
   }
   if (!enabled_) {
     return std::nullopt;
