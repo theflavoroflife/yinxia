@@ -33,8 +33,8 @@ void main() {
         overrides: [
           appConfigProvider.overrideWithValue(AppConfig.forTesting()),
           coreClientProvider.overrideWithValue(f.core),
-          downloadSettingsProvider
-              .overrideWith((ref) async => DownloadSettings(dir: f.sub('Yinxia'))),
+          downloadSettingsProvider.overrideWith(
+              (ref) async => DownloadSettings(dir: f.sub('Yinxia'))),
         ],
         // 页面在 AppShell 里由外层 Scaffold 提供 Material，直接挂测试自己包。
         child: const MaterialApp(home: Scaffold(body: DownloadsPage())),
@@ -74,12 +74,20 @@ void main() {
       final f = await fixture();
       final repo = DownloadRepository(f.core);
       await repo.enqueue(const DownloadRequest(
-        sourceId: 'fake', remoteId: 'r1', url: deadUrl, format: 'mp3',
-        title: '排队之歌', artist: '艺术家甲',
+        sourceId: 'fake',
+        remoteId: 'r1',
+        url: deadUrl,
+        format: 'mp3',
+        title: '排队之歌',
+        artist: '艺术家甲',
       ));
       await repo.enqueue(const DownloadRequest(
-        sourceId: 'fake', remoteId: 'r2', url: deadUrl, format: 'mp3',
-        title: '第二首', artist: '艺术家乙',
+        sourceId: 'fake',
+        remoteId: 'r2',
+        url: deadUrl,
+        format: 'mp3',
+        title: '第二首',
+        artist: '艺术家乙',
       ));
       await pumpPage(tester, f);
 
@@ -88,8 +96,8 @@ void main() {
       expect(find.textContaining('排队中'), findsNWidgets(2));
 
       // 找「某一行里」的按钮：list 是最近入队在前，别赌顺序。
-      Finder rowOf(String title) => find.ancestor(
-          of: find.text(title), matching: find.byType(ListTile));
+      Finder rowOf(String title) =>
+          find.ancestor(of: find.text(title), matching: find.byType(ListTile));
       Finder inRow(String title, Finder icon) =>
           find.descendant(of: rowOf(title), matching: icon);
 
@@ -121,13 +129,23 @@ void main() {
       final repo = DownloadRepository(f.core);
       for (final (remote, title) in [('r1', '歌一'), ('r2', '歌二')]) {
         await repo.enqueue(DownloadRequest(
-          sourceId: 'fake', remoteId: remote, url: deadUrl, format: 'mp3',
-          title: title, artist: '艺术家甲', album: '甲专辑',
+          sourceId: 'fake',
+          remoteId: remote,
+          url: deadUrl,
+          format: 'mp3',
+          title: title,
+          artist: '艺术家甲',
+          album: '甲专辑',
         ));
       }
       await repo.enqueue(const DownloadRequest(
-        sourceId: 'fake', remoteId: 'r3', url: deadUrl, format: 'mp3',
-        title: '别组的歌', artist: '艺术家乙', album: '乙专辑',
+        sourceId: 'fake',
+        remoteId: 'r3',
+        url: deadUrl,
+        format: 'mp3',
+        title: '别组的歌',
+        artist: '艺术家乙',
+        album: '乙专辑',
       ));
       await pumpPage(tester, f);
 
@@ -150,9 +168,8 @@ void main() {
 
       // 甲专辑那一行头上的「扫帚」：先从专辑名定位到头（最近的 Row 祖先），
       // 再在头里找按钮——别组也有同款按钮，不能瞎点。
-      final headerRow = find
-          .ancestor(of: find.text('甲专辑'), matching: find.byType(Row))
-          .first;
+      final headerRow =
+          find.ancestor(of: find.text('甲专辑'), matching: find.byType(Row)).first;
       final sweep = find.descendant(
           of: headerRow, matching: find.byTooltip('删除整个专辑（连文件）'));
       expect(sweep, findsOneWidget);
@@ -192,8 +209,12 @@ void main() {
       final repo = DownloadRepository(f.core);
       await repo.configure(DownloadSettings(dir: f.sub('Yinxia')));
       await repo.enqueue(const DownloadRequest(
-        sourceId: 'fake', remoteId: 'dead', url: deadUrl, format: 'mp3',
-        title: '连不上的歌', artist: '艺术家',
+        sourceId: 'fake',
+        remoteId: 'dead',
+        url: deadUrl,
+        format: 'mp3',
+        title: '连不上的歌',
+        artist: '艺术家',
       ));
       await pumpPage(tester, f);
 
