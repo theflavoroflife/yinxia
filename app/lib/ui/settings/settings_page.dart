@@ -43,6 +43,50 @@ import '../common/isolated_semantics.dart';
 import 'sync_settings_card.dart';
 import 'sources_page.dart';
 
+/// 下载与缓存设置共用系统目录选择器，设置页用例可替换为固定路径。
+final settingsDirectoryPickerProvider =
+    Provider<Future<String?> Function(String?)>(
+  (ref) => (initial) =>
+      getDirectoryPath(initialDirectory: initial, confirmButtonText: '使用此文件夹'),
+);
+
+const _directoryConflict = '下载目录和离线缓存目录不能相同，请选择其他文件夹。';
+
+bool _showDirectoryConflict(BuildContext context, String download,
+    String cacheParent, String? dataDir) {
+  if (download.isEmpty) return false;
+
+  String directoryKey(String path) {
+    final directory = Directory(path).absolute;
+    String resolved;
+    try {
+      resolved = directory.resolveSymbolicLinksSync();
+    } on FileSystemException {
+      // 还没创建的默认缓存目录也要比较。
+      resolved = directory.path;
+    }
+    final normalized = Directory(resolved)
+        .uri
+        .normalizePath()
+        .toFilePath()
+        .replaceFirst(RegExp(r'[/\\]+$'), '');
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  }
+
+  final downloadKey = directoryKey(download);
+  final conflicts = cacheParent.isEmpty
+      ? dataDir != null &&
+          downloadKey == directoryKey(OfflineCache.legacyDirectory(dataDir))
+      : downloadKey == directoryKey(cacheParent) ||
+          downloadKey ==
+              directoryKey(OfflineCache.customDirectory(cacheParent));
+  if (conflicts) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text(_directoryConflict)));
+  }
+  return conflicts;
+}
+
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key, this.showHeading = false});
 
@@ -232,12 +276,18 @@ class _DownloadDirectoryTileState
     final config = ref.read(appConfigProvider);
     setState(() => _busy = true);
     try {
-      final chosen = await getDirectoryPath(
-          initialDirectory: current, confirmButtonText: '使用此文件夹');
+      final chosen = await ref.read(settingsDirectoryPickerProvider)(current);
       if (chosen == null || !mounted) return;
+      bool conflicts() => _showDirectoryConflict(
+          context,
+          chosen,
+          config.offlineCacheDir,
+          ref.read(appInfoProvider).valueOrNull?['dataDir'] as String?);
+      if (conflicts()) return;
       final check = await Directory(chosen).createTemp('.yinxia-write-');
       await check.delete();
       if (!mounted) return;
+      if (conflicts()) return;
       final previous = config.downloadDir;
       config.downloadDir = chosen;
       try {
@@ -294,13 +344,19 @@ class _OfflineCacheSettingsCardState
     final config = ref.read(appConfigProvider);
     setState(() => _changingDirectory = true);
     try {
-      final chosen = reset
-          ? ''
-          : await getDirectoryPath(
-              initialDirectory: initial, confirmButtonText: '使用此文件夹');
+      final chosen =
+          reset ? '' : await ref.read(settingsDirectoryPickerProvider)(initial);
       if (chosen == null || !mounted || chosen == config.offlineCacheDir) {
         return;
       }
+      bool conflicts() => _showDirectoryConflict(
+          context,
+          config.downloadDir.isNotEmpty
+              ? config.downloadDir
+              : ref.read(downloadSettingsProvider).valueOrNull?.dir ?? '',
+          chosen,
+          ref.read(appInfoProvider).valueOrNull?['dataDir'] as String?);
+      if (conflicts()) return;
       if (chosen.isNotEmpty) {
         final cacheDir = await Directory(OfflineCache.customDirectory(chosen))
             .create(recursive: true);
@@ -308,6 +364,7 @@ class _OfflineCacheSettingsCardState
         await probe.delete();
       }
       if (!mounted) return;
+      if (conflicts()) return;
       final previous = config.offlineCacheDir;
       config.offlineCacheDir = chosen;
       try {

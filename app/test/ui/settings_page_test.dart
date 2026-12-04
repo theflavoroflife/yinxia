@@ -114,6 +114,50 @@ void main() {
     expect(reloaded.downloadDir, config.downloadDir);
   }, skip: !Platform.isWindows);
 
+  for (final downloadFirst in [true, false]) {
+    testWidgets(downloadFirst ? '先设置下载目录，缓存拒绝同一目录' : '先设置缓存目录，下载拒绝同一目录',
+        (tester) async {
+      final shared = '${dir.path}/Shared';
+      Directory(shared).createSync();
+      if (downloadFirst) {
+        config.downloadDir = shared;
+      } else {
+        config.offlineCacheDir = shared;
+      }
+      await config.save();
+      await pumpPage(tester, overrides: [
+        settingsDirectoryPickerProvider.overrideWithValue(
+          (_) async => '${dir.path}/SHARED/./',
+        ),
+      ]);
+      final tile =
+          find.widgetWithText(ListTile, downloadFirst ? '离线缓存目录' : '普通下载的存放位置');
+      await tester.tap(find.descendant(
+          of: tile, matching: find.widgetWithText(TextButton, '更改目录')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('下载目录和离线缓存目录不能相同，请选择其他文件夹。'), findsOneWidget);
+      final reloaded = await AppConfig.load(dir.path);
+      expect(reloaded.downloadDir, downloadFirst ? shared : '');
+      expect(reloaded.offlineCacheDir, downloadFirst ? '' : shared);
+    }, skip: !Platform.isWindows);
+  }
+
+  testWidgets('默认缓存目录已被下载占用时不能恢复默认', (tester) async {
+    final parent = '${dir.path}/自选缓存';
+    config.offlineCacheDir = parent;
+    config.downloadDir = OfflineCache.legacyDirectory(dir.path);
+    await config.save();
+    await pumpPage(tester, overrides: [
+      appInfoProvider.overrideWith((ref) async => {'dataDir': dir.path}),
+    ]);
+
+    await tester.tap(find.widgetWithText(TextButton, '恢复默认'));
+    await tester.pumpAndSettle();
+    expect(find.text('下载目录和离线缓存目录不能相同，请选择其他文件夹。'), findsOneWidget);
+    expect((await AppConfig.load(dir.path)).offlineCacheDir, parent);
+  }, skip: !Platform.isWindows);
+
   testWidgets('在线曲源：填 clientId 保存进 config.json', (tester) async {
     await pumpPage(tester);
 
