@@ -103,7 +103,7 @@ void main() {
         backend: backend,
         recordPlay: (_) async {},
         savePosition: (_, __) async {},
-        persistSession: (_, __) async {},
+        persistSession: (_) async {},
         resolvePath: (id) async => '/music/$id.flac',
       );
     });

@@ -21,6 +21,7 @@ void main() {
   late List<String> recordPlays;
   late List<(String, int)> saved;
   late List<(String, int)> sessions;
+  late List<PlaybackSession> sessionSnapshots;
   late List<String> notices;
 
   /// 解析不到的 id（模拟「曲目刚被移出库」）。
@@ -33,6 +34,7 @@ void main() {
     recordPlays = [];
     saved = [];
     sessions = [];
+    sessionSnapshots = [];
     notices = [];
     missing.clear();
     resolveOverride = null;
@@ -45,7 +47,10 @@ void main() {
         if (hook != null) await hook(id, ms);
         saved.add((id, ms));
       },
-      persistSession: (id, ms) async => sessions.add((id, ms)),
+      persistSession: (session) async {
+        sessions.add((session.trackId, session.positionMs));
+        sessionSnapshots.add(session);
+      },
       resolvePath: (id) async {
         final hook = resolveOverride;
         if (hook != null) return hook(id);
@@ -467,6 +472,40 @@ void main() {
     expect(sessions, isNot(contains(('a', 0))));
   });
 
+  test('恢复列表循环后从原队列位置前进，播到末尾回到第一首', () async {
+    service.setMode(PlayMode.repeatAll);
+    await service.restoreSession('a', 42000,
+        queueIds: ['a', 'b', 'a', 'c'], queueIndex: 2);
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.paused);
+    expect(sessionSnapshots.last.queueIds, ['a', 'b', 'a', 'c']);
+    expect(sessionSnapshots.last.queueIndex, 2);
+
+    await service.toggle();
+    await pumpEventQueue();
+    backend.complete();
+    await pumpEventQueue();
+    expect(service.currentId, 'c');
+    expect(sessionSnapshots.last.queueIndex, 3);
+
+    backend.complete();
+    await pumpEventQueue();
+    expect(service.currentId, 'a');
+    expect(sessionSnapshots.last.queueIndex, 0);
+  });
+
+  test('恢复队列时跳过已移出的曲目并保持暂停', () async {
+    service.setMode(PlayMode.repeatAll);
+    missing.add('a');
+    await service.restoreSession('a', 42000,
+        queueIds: ['a', 'b'], queueIndex: 0);
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.paused);
+    expect(service.currentId, 'b');
+    expect(backend.seeks, isEmpty);
+    expect(recordPlays, isEmpty);
+  });
+
   test('音量：中低档直接传给后端，越界钳到静音和满音量', () async {
     for (final (input, expected) in [
       (-1.0, 0.0),
@@ -614,7 +653,7 @@ void main() {
         backend: short,
         recordPlay: (_) async {},
         savePosition: (_, __) async {},
-        persistSession: (_, __) async {},
+        persistSession: (_) async {},
         resolvePath: (id) async => '/music/$id.mp3',
       );
       await s.setFade(true);

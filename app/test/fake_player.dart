@@ -26,7 +26,7 @@ class FakePlayer {
       backend: backend,
       recordPlay: (_) async {},
       savePosition: (_, __) async {},
-      persistSession: (_, __) async {},
+      persistSession: (_) async {},
       resolvePath: (id) async => paths?.call(id),
     );
   }

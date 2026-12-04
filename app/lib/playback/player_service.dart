@@ -46,13 +46,19 @@ enum PlayerStatus {
   error,
 }
 
+typedef PlaybackSession = ({
+  String trackId,
+  int positionMs,
+  List<String> queueIds,
+  int queueIndex,
+});
+
 class PlayerService extends ChangeNotifier {
   PlayerService({
     required AudioBackend backend,
     required Future<void> Function(String trackId) recordPlay,
     required Future<void> Function(String trackId, int positionMs) savePosition,
-    required Future<void> Function(String trackId, int positionMs)
-        persistSession,
+    required Future<void> Function(PlaybackSession session) persistSession,
     required Future<String?> Function(String trackId) resolvePath,
   })  : _backend = backend,
         _recordPlay = recordPlay,
@@ -71,7 +77,7 @@ class PlayerService extends ChangeNotifier {
   final AudioBackend _backend;
   final Future<void> Function(String trackId) _recordPlay;
   final Future<void> Function(String trackId, int positionMs) _savePosition;
-  final Future<void> Function(String trackId, int positionMs) _persistSession;
+  final Future<void> Function(PlaybackSession session) _persistSession;
   final Future<String?> Function(String trackId) _resolvePath;
 
   final _notices = StreamController<String>.broadcast();
@@ -408,11 +414,17 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 启动恢复（§8.2 lastSession）：单独把上次那首装进来、停在断点，
-  /// 不自动播——恢复是「还在原地」，不是「突然出声」。
-  Future<void> restoreSession(String trackId, int positionMs) async {
+  /// 启动恢复（§8.2 lastSession）：恢复原队列和断点，等待用户继续播放。
+  Future<void> restoreSession(String trackId, int positionMs,
+      {List<String> queueIds = const [], int queueIndex = -1}) async {
     if (_stopped || trackId.isEmpty) return;
-    _queue.playQueue([trackId]);
+    final index = queueIndex >= 0 &&
+            queueIndex < queueIds.length &&
+            queueIds[queueIndex] == trackId
+        ? queueIndex
+        : queueIds.indexOf(trackId);
+    _queue.playQueue(index < 0 ? [trackId] : queueIds,
+        startIndex: index < 0 ? 0 : index);
     _userAction();
     await _openCurrent(seekToMs: positionMs, autoPlay: false);
   }
@@ -464,7 +476,7 @@ class PlayerService extends ChangeNotifier {
     try {
       uri = await _resolvePath(id);
     } on Object catch (e) {
-      if (_isCurrent(token)) await _reportFailure(id, '$e');
+      if (_isCurrent(token)) await _reportFailure(id, '$e', autoPlay: autoPlay);
       return;
     }
     if (!_isCurrent(token)) return;
@@ -527,7 +539,7 @@ class PlayerService extends ChangeNotifier {
     required bool fadePrevious,
   }) async {
     if (uri == null || uri.isEmpty) {
-      await _reportFailure(id, '曲目不在库里（可能刚被移出）');
+      await _reportFailure(id, '曲目不在库里（可能刚被移出）', autoPlay: autoPlay);
       return;
     }
     try {
@@ -549,7 +561,7 @@ class PlayerService extends ChangeNotifier {
         }
       });
     } on Object catch (e) {
-      if (_isCurrent(token)) await _reportFailure(id, '$e');
+      if (_isCurrent(token)) await _reportFailure(id, '$e', autoPlay: autoPlay);
       return;
     }
     if (!_isCurrent(token)) return;
@@ -558,7 +570,7 @@ class PlayerService extends ChangeNotifier {
     final openError = _pendingOpenError;
     if (openError != null) {
       _pendingOpenError = null;
-      await _reportFailure(id, openError);
+      await _reportFailure(id, openError, autoPlay: autoPlay);
       return;
     }
     if (!autoPlay) {
@@ -571,7 +583,8 @@ class PlayerService extends ChangeNotifier {
   /// _openCurrent 回到这里——await 链上的「递归」每一层都让出过事件
   /// 循环，不长原生栈；深度由 [_failStreak] 封顶：连败够一整队就停在
   /// error，否则循环模式下一队坏文件会无限跳下去。
-  Future<void> _reportFailure(String? id, String reason) async {
+  Future<void> _reportFailure(String? id, String reason,
+      {required bool autoPlay}) async {
     final token = ++_openToken;
     _waitingForRestoreSeek = false;
     _stopRamp();
@@ -584,7 +597,7 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
     if (!_isCurrent(token)) return;
     if (_failStreak < _queue.length && _queue.next(auto: false)) {
-      await _openCurrent();
+      await _openCurrent(autoPlay: autoPlay);
       return;
     }
     // 队列跳空了（或本来就剩这一首、或整队都坏）：停在 error。
@@ -706,7 +719,13 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> _writePosition(String id, int ms, {bool saveToLibrary = true}) {
-    // 调用时固定曲目和位置。慢写入结束后也只会提交自己的快照。
+    // 调用时固定曲目、位置和队列；慢写入期间用户可能已经切换队列。
+    final session = (
+      trackId: id,
+      positionMs: ms,
+      queueIds: _queue.ids,
+      queueIndex: _queue.currentIndex ?? -1,
+    );
     _positionWrites = _positionWrites.then((_) async {
       try {
         if (saveToLibrary) await _savePosition(id, ms);
@@ -714,7 +733,7 @@ class PlayerService extends ChangeNotifier {
         debugPrint('保存曲目进度失败：$e');
       }
       try {
-        await _persistSession(id, ms);
+        await _persistSession(session);
       } on Object catch (e) {
         debugPrint('保存播放会话失败：$e');
       }

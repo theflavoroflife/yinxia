@@ -53,9 +53,15 @@ class PlaybackQueue {
 
   PlayMode get mode => _mode;
 
+  /// 当前条目在入队顺序中的下标；同一首歌出现多次时也能区分。
+  int? get currentIndex =>
+      _cursor >= 0 && _cursor < _order.length ? _order[_cursor] : null;
+
   /// 当前曲目 id；空队列/没开始时为 null。
-  String? get currentId =>
-      _cursor >= 0 && _cursor < _order.length ? _ids[_order[_cursor]] : null;
+  String? get currentId => switch (currentIndex) {
+        final index? => _ids[index],
+        null => null,
+      };
 
   /// 入队时已复制并冻结。读取列表可复用同一快照。
   List<String> get ids => _ids;

@@ -199,12 +199,29 @@ class AppConfig {
     return 0;
   }
 
-  /// lastSession 两个字一起写（Dart 的 setter 只准一个参数，成对语义的
-  /// 就用方法）。
-  void setLastSession(String trackId, int positionMs) {
+  List<String> get lastQueueIds {
+    final v = _json['lastSession'];
+    final ids = v is Map<String, dynamic> ? v['queueIds'] : null;
+    if (ids is List && ids.every((id) => id is String && id.isNotEmpty)) {
+      return List.unmodifiable(ids.cast<String>());
+    }
+    return const [];
+  }
+
+  int get lastQueueIndex {
+    final v = _json['lastSession'];
+    final index = v is Map<String, dynamic> ? v['queueIndex'] : null;
+    return index is int ? index : -1;
+  }
+
+  /// 当前曲、断点和队列一起保存，避免恢复列表循环时队列只剩当前曲。
+  void setLastSession(String trackId, int positionMs,
+      {List<String> queueIds = const [], int queueIndex = -1}) {
     _json['lastSession'] = {
       'trackId': trackId,
       'positionMs': positionMs < 0 ? 0 : positionMs,
+      'queueIds': List.unmodifiable(queueIds),
+      'queueIndex': queueIndex,
     };
   }
 

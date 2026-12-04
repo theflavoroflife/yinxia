@@ -116,7 +116,8 @@ void main() {
     config.playbackGapless = false;
     config.eqEnabled = true;
     config.eqGains = [3, -1, 0, 0, 0, 2, -12];
-    config.setLastSession('track-42', 65000);
+    config.setLastSession('track-42', 65000,
+        queueIds: ['track-41', 'track-42'], queueIndex: 1);
     config.scanOnStart = false;
     config.downloadDir = 'D:\\Music';
     config.downloadConcurrency = 5;
@@ -146,6 +147,8 @@ void main() {
     expect(reloaded.eqEnabled, isTrue);
     expect(reloaded.eqGains, [3.0, -1.0, 0.0, 0.0, 0.0, 2.0, -12.0]);
     expect(reloaded.lastTrackId, 'track-42');
+    expect(reloaded.lastQueueIds, ['track-41', 'track-42']);
+    expect(reloaded.lastQueueIndex, 1);
     expect(reloaded.lastPositionMs, 65000);
     expect(reloaded.scanOnStart, isFalse);
     expect(reloaded.downloadDir, 'D:\\Music');

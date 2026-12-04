@@ -4,8 +4,7 @@
 //
 // 事件联动都在回调里做：
 //  · recordPlay 之后 invalidate 最近播放（history.* 不发事件，§15.6）；
-//  · persistSession 顺手把 config.json 落盘——切歌频率写一次 100 字节
-//    的文件，无所谓。
+//  · persistSession 把队列、当前曲和断点一起写入 config.json。
 //
 // 用例不碰这个文件（media_kit 的 Player 在测试里起不来）：状态机用例
 // 拿假后端直构 PlayerService（player_service_test），播放栏用例用
@@ -40,8 +39,9 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
       ref.invalidate(recentPlaysProvider);
     },
     savePosition: (id, ms) => playback.setPlayState(id, ms),
-    persistSession: (id, ms) async {
-      config.setLastSession(id, ms);
+    persistSession: (session) async {
+      config.setLastSession(session.trackId, session.positionMs,
+          queueIds: session.queueIds, queueIndex: session.queueIndex);
       await config.save();
     },
     resolvePath: resolver.resolve,
@@ -62,8 +62,8 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   service.setMode(config.playMode);
   // 上次会话恢复（§8.2 lastSession）：停在断点，不自动播。
   if (config.lastTrackId.isNotEmpty) {
-    unawaited(
-        service.restoreSession(config.lastTrackId, config.lastPositionMs));
+    unawaited(service.restoreSession(config.lastTrackId, config.lastPositionMs,
+        queueIds: config.lastQueueIds, queueIndex: config.lastQueueIndex));
   }
   return service;
 });

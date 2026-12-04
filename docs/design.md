@@ -618,7 +618,7 @@ Idle ──play(track)──> Loading ──ready──> Playing ──pause─�
 >   的超时仍由 `MediaKitAudioBackend` 控制（5 秒）。等待路径或前一个命令时，
 >   旧后端的进度、结束和错误事件不会进入新曲。切换到新源后继续消费 media_kit
 >   的事件流，事件流没有曲目 ID。连续失败并停在错误状态后，再点播放会重新解析并打开当前曲。
-> - 进度写入在提交时固定曲目 ID 和毫秒数，先进先出地写曲库和 lastSession。
+> - 进度写入在提交时固定曲目 ID、毫秒数、队列及当前条目下标，先进先出地写曲库和 lastSession。启动时 `PlayerService.restoreSession` 按原入队顺序恢复完整队列，停在断点等待继续。`PlaybackQueue.currentIndex` 用入队下标区分重复曲目；旧配置没有队列时仍恢复原断点，从列表播放一次后会保存完整队列。若恢复的曲目已移出库，跳到可用曲目并保持暂停。列表循环恢复与缺失曲目行为由 `test/playback/player_service_test.dart` 验证。
 >   慢写入不拖住换曲，失败写日志。恢复断点期间保留目标位置，顺序播完后保留已写入
 >   的最后一个断点。退出取消订阅、等当前后端命令和已提交的保存结束，再关闭后端。
 >   `shutdown()` 与 `dispose()` 共用同一次退出。
@@ -1492,7 +1492,7 @@ Android:
   "lyrics": { "online": true, "qq": { "enabled": true }, "lrclib": { "enabled": true }, "floating": false },
   "sync": { "enabled": false, "server": "", "cursor": 0 },
   "desktop": { "closeToTray": true, "trayHintShown": false, "customTitleBar": true },
-  "lastSession": { "trackId": "", "positionMs": 0 }
+  "lastSession": { "trackId": "", "positionMs": 0, "queueIds": [], "queueIndex": -1 }
 }
 ```
 
