@@ -1,6 +1,6 @@
 # Android 出包（design.md §18.10）。
 #  · push 到 main / 提 PR：flutter build apk --release --split-per-abi，三个 ABI 的 APK 进 Artifacts；
-#  · 推 v* 标签：另外挂到 GitHub Release（和 Windows 那份同一个 Release）。
+#  · 推 v* 标签：另外挂到 GitHub Release；v0.2.0 只发 Windows。
 # 签名：仓库 secrets 里配了 YINXIA_KEYSTORE_BASE64（keystore 文件 base64）+ 三个密码/别名就用
 # 正式签名；没配（fork / PR）就退回 debug 签名，照样出包，只是不能覆盖装正式版。
 # Dart / C++ 用例在 Windows 那份 workflow 里跑，这里只管 Android 能不能编、能不能出包。
@@ -9,7 +9,7 @@ name: Android
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', '!v0.2.0']
   pull_request:
   workflow_dispatch:
 
