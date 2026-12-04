@@ -19,6 +19,7 @@ struct PlaylistRecord {
   int64_t updatedAt = 0;
   std::string deviceId;
   std::optional<int64_t> deletedAt;
+  bool localOnly = false; // §19.11 / D12：不写 change_log，不进任何分段 / 快照
 };
 
 // design.md §5.2 playlist_items 表的一行。track_id 指向本地 tracks 表，曲目被
@@ -41,14 +42,16 @@ struct PlaylistItemRecord {
 // 新建一个歌单。sortKey 由调用方传入（通常用 fractional_index::keyAfter(当前
 // 列表最后一个 sort_key) 算出）——repo_playlists 不负责决定歌单在列表里的排序
 // 位置，和 repo_tracks 对 rev/updated_at 的处理原则一致（由调用方提供，内部不猜）。
+// localOnly=true 的歌单不写 change_log（§19.11）。
 std::string createPlaylist(Database& db,
                             std::string_view name,
                             std::string_view sortKey,
                             int64_t now,
-                            std::string_view deviceId);
+                            std::string_view deviceId,
+                            bool localOnly = false);
 
 // 改名；不动 sort_key。playlistId 若查不到，视为调用方的逻辑错误，抛
-// std::runtime_error，而不是静默地什么都不做。
+// std::runtime_error，而不是静默地什么都不做。仅本机歌单只改业务表。
 void renamePlaylist(Database& db,
                      std::string_view playlistId,
                      std::string_view newName,
@@ -102,5 +105,18 @@ void moveItem(Database& db,
 // 按 sort_key 升序列出某歌单下所有存活的曲目项，对应 design.md §4.2 的歌单
 // 详情接口。
 std::vector<PlaylistItemRecord> listItems(Database& db, std::string_view playlistId);
+
+// §19.11「仅本机」开关。返回歌单 id：
+//   · localOnly=true：标 local_only=1，写一条 op=detach 的 change_log（这是它最后
+//     一条会被发布的变更），别的设备收到后把同 id 的歌单也标成仅本机；
+//   · localOnly=false：按 §19.11「仅本机 → 同步」——新建一个 id 的歌单（同名、
+//     同 sort_key、同 created_at），把存活的条目逐个复制过去（新 id，track_ref /
+//     sort_key 照抄），再物理删掉旧行，最后按「新建歌单」的规矩写 change_log。
+//     返回的是**新 id**，调用方要用它替换手里旧 id。
+std::string setPlaylistLocalOnly(Database& db,
+                                 std::string_view playlistId,
+                                 bool localOnly,
+                                 int64_t now,
+                                 std::string_view deviceId);
 
 } // namespace yinxia::db

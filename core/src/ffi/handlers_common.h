@@ -78,6 +78,20 @@ inline bool boolOr(const Json& obj, const char* key, bool fallback) {
   return it->get<bool>();
 }
 
+// 必填布尔：缺失或为 null 都算参数错误（「设为 X」这类方法不给缺省值，免得漏传
+// 一个参数就悄悄改成别的状态）。
+inline bool requireBool(const Json& obj, const char* key) {
+  if (!obj.is_object()) throw std::runtime_error(std::string("invalid_arg: ") + key + " is required");
+  auto it = obj.find(key);
+  if (it == obj.end() || it->is_null()) {
+    throw std::runtime_error(std::string("invalid_arg: ") + key + " is required");
+  }
+  if (!it->is_boolean()) {
+    throw std::runtime_error(std::string("invalid_arg: ") + key + " must be a boolean");
+  }
+  return it->get<bool>();
+}
+
 // 必填的非空字符串数组。
 inline std::vector<std::string> requireStringArray(const Json& obj, const char* key) {
   if (!obj.is_object()) {

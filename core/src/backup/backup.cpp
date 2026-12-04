@@ -1,6 +1,7 @@
 #include "backup/backup.h"
 
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -55,6 +56,12 @@ std::string entityKey(const Json& entry, const char* fallbackPrefix) {
   return fallbackPrefix + std::to_string(entry.size());
 }
 
+// 备份里的歌单条目标了 localOnly=true（§19.11；老版本导出的没有这个键）。
+bool localOnlyEntry(const Json& entry) {
+  return entry.is_object() && entry.contains("localOnly") && entry.at("localOnly").is_boolean() &&
+         entry.at("localOnly").get<bool>();
+}
+
 } // namespace
 
 Json exportBackup(Database& db) {
@@ -74,7 +81,8 @@ Json exportBackup(Database& db) {
                              {"sortKey", p.sortKey},
                              {"createdAt", p.createdAt},
                              {"updatedAt", p.updatedAt},
-                             {"deviceId", p.deviceId}});
+                             {"deviceId", p.deviceId},
+                             {"localOnly", p.localOnly}});
   }
 
   Json items = Json::array();
@@ -159,6 +167,73 @@ ImportReport importBackup(Database& db,
   std::vector<sync::Change> changes;
   changes.reserve(64);
 
+  // §19.11：仅本机歌单不走 sync::applyChanges。apply 对「仅本机歌单下的条目」一律
+  // 判 stale（防的是别的设备发来的变更），导进来会是个空壳；它们的 upsert 也不能
+  // 回声进 change_log。所以本机没有这个 id 的，连同条目原样建一个仅本机的；本机
+  // 已有同 id 歌单的（比如从更早的备份导过）不动，下面的主循环把两类都跳过。
+  std::set<std::string> localOnlyIds;      // 备份里标了 localOnly 的歌单 id
+  std::set<std::string> restoredPlaylists; // 这次原样建出来的
+  {
+    auto txn = db.begin();
+    for (const auto& e : section("playlists")) {
+      if (!localOnlyEntry(e)) continue;
+      auto id = optString(e, "id");
+      if (id) localOnlyIds.insert(*id);
+      auto name = optString(e, "name");
+      auto sortKey = optString(e, "sortKey");
+      // 形状不对的这里不管，主循环会记 failed。
+      if (!id || !name || !sortKey || db::getPlaylistById(db, *id)) continue;
+      const auto createdAt = intOr(e, "createdAt", now);
+      auto ins = db.prepare(
+          "INSERT INTO playlists (id, name, sort_key, created_at, rev, updated_at, device_id, deleted_at, "
+          "local_only) VALUES (?, ?, ?, ?, 0, ?, ?, NULL, 1)");
+      ins.bindText(1, *id);
+      ins.bindText(2, *name);
+      ins.bindText(3, *sortKey);
+      ins.bindInt64(4, createdAt);
+      ins.bindInt64(5, intOr(e, "updatedAt", createdAt));
+      ins.bindText(6, optString(e, "deviceId").value_or(std::string(deviceId)));
+      ins.step();
+      restoredPlaylists.insert(*id);
+      report.applied++;
+    }
+    for (const auto& e : section("playlistItems")) {
+      if (!e.is_object()) continue;
+      auto playlistId = optString(e, "playlistId");
+      if (!playlistId || localOnlyIds.count(*playlistId) == 0) continue;
+      auto id = optString(e, "id");
+      auto sortKey = optString(e, "sortKey");
+      if (!id || !sortKey) {
+        report.failed++;
+        report.firstError = "playlist item entry missing id/playlistId/sortKey";
+        continue;
+      }
+      if (restoredPlaylists.count(*playlistId) == 0) {
+        report.duplicate++; // 歌单本机已有，条目也不动
+        continue;
+      }
+      // 曲目和 apply 一样先按 hint 找本机的行；找不到就留空，靠 track_ref 兜底
+      // （仅本机歌单不进 sync_pending，没有「以后再补」的机会）。
+      std::optional<std::string> trackId;
+      if (e.contains("track") && e.at("track").is_object()) trackId = db::resolveTrack(db, e.at("track"));
+      const auto updatedAt = intOr(e, "updatedAt", intOr(e, "addedAt", now));
+      auto ins = db.prepare(
+          "INSERT INTO playlist_items (id, playlist_id, track_id, track_ref, sort_key, added_at, rev, "
+          "updated_at, device_id, deleted_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, NULL)");
+      ins.bindText(1, *id);
+      ins.bindText(2, *playlistId);
+      if (trackId) ins.bindText(3, *trackId); else ins.bindNull(3);
+      if (auto ref = optString(e, "trackRef")) ins.bindText(4, *ref); else ins.bindNull(4);
+      ins.bindText(5, *sortKey);
+      ins.bindInt64(6, intOr(e, "addedAt", updatedAt));
+      ins.bindInt64(7, updatedAt);
+      ins.bindText(8, optString(e, "deviceId").value_or(std::string(deviceId)));
+      ins.step();
+      report.applied++;
+    }
+    txn.commit();
+  }
+
   for (const auto& e : section("favorites")) {
     if (!e.is_object()) continue;
     report.favorites++;
@@ -189,6 +264,7 @@ ImportReport importBackup(Database& db,
       continue;
     }
     report.playlists++;
+    if (localOnlyEntry(e)) continue; // 上面已经原样建过了
     sync::Change c;
     c.entity = std::string(sync::kEntityPlaylists);
     c.entityId = *id;
@@ -216,6 +292,7 @@ ImportReport importBackup(Database& db,
       continue;
     }
     report.items++;
+    if (localOnlyIds.count(*playlistId) != 0) continue; // 仅本机歌单的条目，上面处理过了
     sync::Change c;
     c.entity = std::string(sync::kEntityPlaylistItems);
     c.entityId = *id;

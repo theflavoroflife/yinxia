@@ -26,6 +26,7 @@ Json playlistToJson(const db::PlaylistRecord& p) {
       {"updatedAt", p.updatedAt},
       {"deviceId", p.deviceId},
       {"deletedAt", optToJson(p.deletedAt)},
+      {"localOnly", p.localOnly},
   };
 }
 
@@ -90,9 +91,23 @@ Json handlePlaylistCreate(CoreContext& ctx, const Json& args) {
   auto existing = db::listPlaylists(db);
   std::string sortKey =
       db::keyAfter(existing.empty() ? std::string_view{} : std::string_view(existing.back().sortKey));
-  auto id = db::createPlaylist(db, name, sortKey, sync::nowMs(db), ctx.deviceId());
+  auto id = db::createPlaylist(db, name, sortKey, sync::nowMs(db), ctx.deviceId(),
+                               boolOr(args, "localOnly", false));
   txn.commit();
   return Json{{"id", id}, {"sortKey", sortKey}};
+}
+
+Json handlePlaylistSetLocalOnly(CoreContext& ctx, const Json& args) {
+  auto id = requireString(args, "id");
+  auto localOnly = requireBool(args, "localOnly");
+  auto& db = ctx.db();
+
+  auto txn = db.begin();
+  requirePlaylist(db, id);
+  // 关掉「仅本机」时返回的是**新 id**的歌单（§19.11），调用方要拿它替换旧 id。
+  auto resultId = db::setPlaylistLocalOnly(db, id, localOnly, sync::nowMs(db), ctx.deviceId());
+  txn.commit();
+  return Json{{"id", resultId}};
 }
 
 Json handlePlaylistRename(CoreContext& ctx, const Json& args) {

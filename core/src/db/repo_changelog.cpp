@@ -9,8 +9,9 @@ const char* opToString(ChangeOp op) {
   switch (op) {
     case ChangeOp::kUpsert: return "upsert";
     case ChangeOp::kDelete: return "delete";
+    case ChangeOp::kDetach: return "detach";
   }
-  // 不可达：ChangeOp 只有这两个取值。写成异常而不是默认返回空字符串/"upsert"，
+  // 不可达：ChangeOp 只有上面这几个取值。写成异常而不是默认返回空字符串/"upsert"，
   // 是为了将来万一加新枚举值却忘记在这里补分支时，能在测试里立刻炸出来，
   // 而不是悄悄把一行坏数据写进 change_log。
   throw std::invalid_argument("repo_changelog: unknown ChangeOp");

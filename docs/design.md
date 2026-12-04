@@ -3201,7 +3201,7 @@ CREATE TABLE track_cache (                       -- §19.8.3 离线缓存
 - `track_cache` 行随曲目级联删，**文件不会跟着删**：Dart `OfflineCache.reconcile()` 启动时扫描当前缓存目录，清理没有索引行的缓存文件。
 - `repo_roots.h` 头注里「这张表不写 change_log」**在阶段 4 改**：`sync_enabled=1` 的远程根写 `roots` 实体的 change_log（§19.10.6）；本地根永远不写。
 
-**006_sync_mailbox.sql**
+**006_mailbox_sync.sql**
 
 ```sql
 -- design.md §19.10 / §19.11：投递箱同步 + 仅本机。
@@ -3212,12 +3212,18 @@ CREATE TABLE sync_peers (                        -- 每个对端一行：读到�
   name         TEXT NOT NULL DEFAULT '',
   platform     TEXT NOT NULL DEFAULT '',
   last_seq     INTEGER NOT NULL DEFAULT 0,       -- 已应用的、该设备发布流里的最大 seq
+  acked_seq    INTEGER NOT NULL DEFAULT 0,       -- 它读到了本机发布流的哪里（来自它的 cursors.yxs，清理旧分段用）
   last_seen_at INTEGER NOT NULL DEFAULT 0,       -- 它 device 文件里的 lastSeenAt
   hidden       INTEGER NOT NULL DEFAULT 0
 );
 ```
 
 meta 表新键：`sync_library_id`、`sync_clock_floor`、`sync_pub_cursor:<accountId>`（每个同步位置一个发布进度）。旧的 `sync_pull_cursor` / `sync_push_cursor` 只给 yinxiad 模式用，不动。
+
+**落地注（2026-12-04，迁移 006）**
+
+- 文件 `core/src/db/migrations/006_mailbox_sync.sql`，`kLatestVersion = 6`；`sync_peers` 比最初的草案多一列 `acked_seq`（§19.2 #15：删自己的旧分段前要知道对端读到了哪里，这个数从对端的 `cursors.yxs` 来）。
+- 新旧库混用时注意：0.1.0 及更早的版本打不开 schema 6 的库（它只认到 5）。
 
 ### 19.4 存储源层（Dart，`app/lib/features/sources/`）
 
@@ -3568,7 +3574,19 @@ retryPending()
 - **历史**：`sync.shareHistory`（缺省 true）。
 - **备份**：`backup.export` 带上 `localOnly`（可选字段，format version 不变；老版本读到会忽略）。
 
-### 19.12 FFI 变更一览
+**落地注（2026-12-04，核心部分；UI 在阶段 4 的第 4 步）**
+
+- `db::PlaylistRecord::localOnly`；`db::createPlaylist(db, name, sortKey, now, deviceId, localOnly = false)`。`renamePlaylist / movePlaylist / deletePlaylist` 在 `rec.localOnly` 时不 `append`；`addItem / removeItem / moveItem` 看条目所属的歌单。`playlistSnapshot` 也带 `localOnly`（只是让 change_log 行自己说清楚，接收方不读它）。`playlist.list` 的每一项带 `localOnly`。
+- `playlist.setLocalOnly {id, localOnly} → {id}`（`db::setPlaylistLocalOnly`）：
+  - 打开：id 不变，`local_only = 1`，写一条 `op = "detach"`（payload `{"id": …}`）之后这个歌单再无变更可写。已经是仅本机时再打开不重复写 detach。
+  - 关掉：按上面「仅本机 → 同步」重建，**返回的是新 id**，旧 id 的行已物理删除。调用方手里凡是存着旧 id 的（当前打开的歌单详情页、`sync.carryPlaylists`）都要换成返回值。
+- apply（`core/src/sync/apply.cpp`）：
+  - `detach` 不走 LWW（它的意思是「从此别再合并」，永远赢）：本机有这行 → `local_only = 1`、rev 取合并值、`updated_at / device_id` 用变更里的；本机没有这行或已经是仅本机 → `duplicate`（即「忽略」）。
+  - 歌单行 `local_only = 1` 时，它的任何 upsert / delete → `stale`。歌单项：已有条目看它**现在所属**的歌单，新条目看 payload 里的 `playlistId`，是仅本机就 `stale`。
+  - 服务器模式（yinxiad）回声 `detach` 和回声别的变更一样，所以走 yinxiad 的设备之间也能把「仅本机」传开。
+- 备份导入**不走 `applyChanges`** 处理仅本机歌单：apply 会把仅本机歌单下的条目判 stale（导进来是空壳），回声又会替用户把它发布出去。`backup/backup.cpp` 的做法：本机没有同 id 的歌单 → 连同条目原样建一个仅本机的（条目的曲目按 hint 找本机的行，找不到就留空、靠 `track_ref` 兜底，**不进挂起队列**），计入 `applied`；本机已有同 id 的歌单（不论是否仅本机）→ 歌单和条目都不动，条目计入 `duplicate`。
+- 已知局限：仅本机歌单里「曲目在本机还没有」的条目没有补全的机会（没有别的设备会替它发布）；重新扫描到那首歌后也不会自动接上。
+- 用例：`core/tests/test_local_only.cpp`（不进 change_log、detach 之后不再写、对端收到 detach 之后一律 stale、换新 id 重建、备份、`changeFromJson` 放行 detach），`core/tests/test_ffi_playlist.cpp` 里 `playlist.setLocalOnly` 一条。
 
 | 方法 | 入参 → 出参 | 阶段 |
 |---|---|---|
@@ -3723,7 +3741,8 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - `test_scan_remote.cpp`：begin / diff / parse / finish 全流程；`complete=false` 不打墓碑；`locator`、`group_key` 落库。
   - `test_root_uri.cpp`、`test_group_key.cpp`（含全角、空白、时长分桶边界）、`test_dedupe_query.cpp`。
   - `test_sync_crypto.cpp`：往返；错密钥 / 改 AAD / 改一个字节都失败；PBKDF2-HMAC-SHA256 已知向量（RFC 7914 §11）。
-  - `test_sync_mailbox.cpp`：build → ingest 往返；`peerCursor` 事务性；重复 ingest 幂等；快照 + 后续分段等价于全量分段；`local_only` 不出现在 build；`detach` 后入站变更全 stale；`roots` 实体 apply 的三种情况与 id 迁移；`root:` 身份解析。
+  - `test_local_only.cpp`：仅本机歌单的写入不进 change_log；`detach` 后入站变更全 stale；仅本机 → 同步换新 id；备份带着走但不回声；`peerCursor` 只往前走、整批回滚时不动。
+  - `test_sync_mailbox.cpp`：build → ingest 往返；重复 ingest 幂等；快照 + 后续分段等价于全量分段；`local_only` 不出现在 build；`roots` 实体 apply 的三种情况与 id 迁移；`root:` 身份解析。
   - `test_sync_clock.cpp`：floor 单调；远端超前 > 24h 被夹住。
 - **Dart（app/test，镜像 lib/）**：
   - `test/features/sources/fake_storage_provider.dart`：内存实现 + 故障注入（离线、限流、写一半失败、同名重复）。所有引擎用例基于它。

@@ -54,6 +54,14 @@ struct ApplyOptions {
   bool serverMode = false;
   // 网络客户端拉取整页时，出错则回滚这一页，保留原游标供重试。
   bool requireComplete = false;
+  // 投递箱拉取（§19.10.6）：这批变更来自哪个设备目录、读到它的第几条。非空时
+  // 在同一个事务里把 sync_peers[deviceId].last_seq 往前推到 seq（只增不减）——
+  // 变更落库和游标推进要么都成要么都不成，requireComplete 回滚时它也不动。
+  struct PeerCursor {
+    std::string deviceId;
+    int64_t seq = 0;
+  };
+  std::optional<PeerCursor> peerCursor;
 };
 
 struct ApplyReport {

@@ -73,6 +73,62 @@ TEST_CASE("playlist handlers reject unknown ids with not_found", "[ffi][playlist
   CHECK(errorCode(ctx.ptr, "playlist.delete", R"({"id":"nope"})") == "not_found");
   CHECK(errorCode(ctx.ptr, "playlist.create", "{}") == "invalid_arg");
   CHECK(errorCode(ctx.ptr, "playlist.rename", R"({"id":"nope"})") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "playlist.setLocalOnly", R"({"id":"nope"})") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "playlist.setLocalOnly", json{{"id", "nope"}, {"localOnly", true}}.dump()) ==
+        "not_found");
+}
+
+namespace {
+
+// 从 playlist.list 里按 id 找一条；没有返回 null。
+json findPlaylist(yx_ctx* ctx, const std::string& id) {
+  json items = data(ctx, "playlist.list")["items"]; // 先落成具名变量，别对临时对象里的子引用做 range-for
+  for (const auto& p : items) {
+    if (p["id"] == id) return p;
+  }
+  return json();
+}
+
+} // namespace
+
+TEST_CASE("playlist.setLocalOnly detaches a playlist and re-syncs it under a new id",
+          "[ffi][playlist]") {
+  TempDir dir;
+  auto tracks = seedTracks(dir, {"A", "B"});
+  Ctx ctx;
+  openCtx(ctx, dir);
+  auto [id, itemIds] = makePlaylist(ctx.ptr, tracks);
+  const int64_t logged = data(ctx.ptr, "sync.changes")["latestSeq"].get<int64_t>();
+
+  // 新建时就标仅本机：不进 change_log。
+  auto secret = data(ctx.ptr, "playlist.create", R"({"name":"Secret","localOnly":true})")["id"]
+                    .get<std::string>();
+  CHECK(findPlaylist(ctx.ptr, secret)["localOnly"] == true);
+  CHECK(data(ctx.ptr, "sync.changes")["latestSeq"].get<int64_t>() == logged);
+
+  // 同步 → 仅本机：id 不变，最后一条变更是 detach。
+  auto res = data(ctx.ptr, "playlist.setLocalOnly", json{{"id", id}, {"localOnly", true}}.dump());
+  CHECK(res["id"] == id);
+  CHECK(findPlaylist(ctx.ptr, id)["localOnly"] == true);
+  data(ctx.ptr, "playlist.rename", json{{"id", id}, {"name", "Renamed while detached"}}.dump());
+  auto changes = data(ctx.ptr, "sync.changes", json{{"afterSeq", 0}}.dump())["changes"];
+  REQUIRE_FALSE(changes.empty());
+  CHECK(changes.back()["entity"] == "playlists");
+  CHECK(changes.back()["entityId"] == id);
+  CHECK(changes.back()["op"] == "detach");
+  // detach 之后改名不再产生新行
+  CHECK(data(ctx.ptr, "sync.changes")["latestSeq"].get<int64_t>() == logged + 1);
+
+  // 仅本机 → 同步：返回新 id，旧 id 不在了，歌和顺序都在。
+  auto back = data(ctx.ptr, "playlist.setLocalOnly", json{{"id", id}, {"localOnly", false}}.dump());
+  const std::string newId = back["id"].get<std::string>();
+  CHECK(newId != id);
+  CHECK(findPlaylist(ctx.ptr, id).is_null());
+  CHECK(findPlaylist(ctx.ptr, newId)["localOnly"] == false);
+  CHECK(findPlaylist(ctx.ptr, newId)["name"] == "Renamed while detached");
+  CHECK(itemTrackIds(ctx.ptr, newId) == tracks);
+  // 新歌单 + 两条条目都发布了
+  CHECK(data(ctx.ptr, "sync.changes")["latestSeq"].get<int64_t>() == logged + 4);
 }
 
 TEST_CASE("playlist.addItems appends in argument order", "[ffi][playlist]") {

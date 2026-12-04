@@ -124,8 +124,20 @@ bool alreadyLogged(Database& db, const Change& c) {
 
 void echo(Database& db, const Change& c) {
   db::append(db, c.entity, c.entityId,
-             c.op == "upsert" ? db::ChangeOp::kUpsert : db::ChangeOp::kDelete, c.rev,
-             c.updatedAt, c.deviceId, c.payload);
+             c.op == "upsert"    ? db::ChangeOp::kUpsert
+             : c.op == kOpDetach ? db::ChangeOp::kDetach
+                                 : db::ChangeOp::kDelete,
+             c.rev, c.updatedAt, c.deviceId, c.payload);
+}
+
+// 投递箱的作者游标（§19.10.6）：只往前走。
+void advancePeer(Database& db, const ApplyOptions::PeerCursor& peer) {
+  auto st = db.prepare(
+      "INSERT INTO sync_peers (device_id, last_seq) VALUES (?, ?) "
+      "ON CONFLICT(device_id) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)");
+  st.bindText(1, peer.deviceId);
+  st.bindInt64(2, peer.seq);
+  st.step();
 }
 
 // ---- favorites ----
@@ -214,6 +226,22 @@ ApplyStatus applyFavorite(Database& db, const Change& c, bool serverMode, std::s
 
 ApplyStatus applyPlaylist(Database& db, const Change& c, std::string& error) {
   auto existing = db::getPlaylistById(db, c.entityId);
+
+  // §19.11 detach：对端把这个歌单改成了仅本机。本机有这一行就照做，没有就没什么
+  // 可做。不走 LWW——detach 的意思是「从现在起别再合并」，它永远赢。
+  if (c.op == kOpDetach) {
+    if (!existing || existing->localOnly) return ApplyStatus::kDuplicate;
+    auto upd = db.prepare(
+        "UPDATE playlists SET local_only = 1, rev = ?, updated_at = ?, device_id = ? WHERE id = ?");
+    upd.bindInt64(1, mergedRev(existing->rev, c.rev));
+    upd.bindInt64(2, c.updatedAt);
+    upd.bindText(3, c.deviceId);
+    upd.bindText(4, c.entityId);
+    upd.step();
+    return ApplyStatus::kApplied;
+  }
+  // 仅本机歌单：别的设备发来的任何改名 / 排序 / 删除都不理会（它那边早已解除同步）。
+  if (existing && existing->localOnly) return ApplyStatus::kStale;
   if (existing) {
     switch (compareVersions(c.updatedAt, c.deviceId, existing->updatedAt, existing->deviceId)) {
       case Verdict::kSame: return ApplyStatus::kDuplicate;
@@ -314,6 +342,16 @@ ApplyStatus applyPlaylistItem(Database& db,
                               bool serverMode,
                               std::string& error) {
   auto existing = findItem(db, c.entityId);
+  // 仅本机歌单下的条目：入站变更一概不理（§19.11）。看条目现在所属的歌单，
+  // 或者（本机还没有这条）payload 指向的歌单。
+  {
+    auto playlistId = existing ? std::optional<std::string>(existing->playlistId)
+                               : payloadString(c, "playlistId");
+    if (playlistId) {
+      auto playlist = db::getPlaylistById(db, *playlistId);
+      if (playlist && playlist->localOnly) return ApplyStatus::kStale;
+    }
+  }
   std::optional<std::string> localTrack;
   if (const Json* hint = trackHint(c)) localTrack = db::resolveTrack(db, *hint);
   if (existing) {
@@ -553,6 +591,7 @@ ApplyReport applyChanges(Database& db,
   }
   if (opts.requireComplete && report.failed != 0) return report;
   if (opts.pullCursor) setCursor(db, kMetaPullCursor, *opts.pullCursor);
+  if (opts.peerCursor) advancePeer(db, *opts.peerCursor);
   txn.commit();
   return report;
 }

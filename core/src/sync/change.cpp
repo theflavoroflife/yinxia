@@ -59,8 +59,8 @@ Change changeFromJson(const Json& j) {
   c.entity = requireString(j, "entity");
   c.entityId = requireString(j, "entityId");
   c.op = requireString(j, "op");
-  if (c.op != "upsert" && c.op != "delete") {
-    throw std::runtime_error("invalid_arg: change.op must be upsert or delete");
+  if (c.op != "upsert" && c.op != "delete" && c.op != kOpDetach) {
+    throw std::runtime_error("invalid_arg: change.op must be upsert, delete or detach");
   }
   c.rev = requireInt(j, "rev");
   c.updatedAt = requireInt(j, "updatedAt");

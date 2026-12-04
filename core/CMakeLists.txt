@@ -69,6 +69,7 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/002_sync_pending.sql YIN
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/003_backfill_changelog.sql YINXIA_MIGRATION_003_SQL)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/004_downloads_kind.sql YINXIA_MIGRATION_004_SQL)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/005_storage_sources.sql YINXIA_MIGRATION_005_SQL)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/006_mailbox_sync.sql YINXIA_MIGRATION_006_SQL)
 configure_file(src/db/migrations/migrations_data.h.in generated/db/migrations_data.h @ONLY)
 
 # ---- 可选依赖 ----

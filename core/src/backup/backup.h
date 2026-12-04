@@ -19,6 +19,10 @@ using db::Database;
 // 条目当成一批远端变更（updated_at / device_id 用备份里记的）走 sync::applyChanges
 // 的 LWW，回声进本机 change_log——导入的东西会继续同步到别的设备。
 //
+// 例外是仅本机歌单（design.md §19.11）：它和它的条目不进 change_log，也不能走
+// apply（apply 对仅本机歌单下的条目一律判 stale）。本机没有同 id 歌单时原样建一个
+// 仅本机的（连同条目）；已有同 id 歌单的不动。
+//
 // 历史和进度不走 change_log（repo_history.h 头注）：历史按 (trackRef, playedAt,
 // deviceId) 去重后追加，进度按 updated_at LWW。
 

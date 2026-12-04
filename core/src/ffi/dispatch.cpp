@@ -82,6 +82,7 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"playlist.create", handlePlaylistCreate},
       {"playlist.rename", handlePlaylistRename},
       {"playlist.delete", handlePlaylistDelete},
+      {"playlist.setLocalOnly", handlePlaylistSetLocalOnly},
       {"playlist.items", handlePlaylistItems},
       {"playlist.addItems", handlePlaylistAddItems},
       {"playlist.removeItems", handlePlaylistRemoveItems},

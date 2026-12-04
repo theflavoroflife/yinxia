@@ -19,7 +19,7 @@ struct Change {
   int64_t seq = 0; // 来源那个库的 change_log 序号；接收方拿它只做幂等去重
   std::string entity;
   std::string entityId;
-  std::string op; // "upsert" | "delete"
+  std::string op; // "upsert" | "delete" | "detach"（仅本机歌单，§19.11）
   int64_t rev = 0;
   int64_t updatedAt = 0; // unix 毫秒
   std::string deviceId;
@@ -42,6 +42,10 @@ inline constexpr std::string_view kEntityPlayState = "playstate";
 // pull / push 默认搬运的实体。
 const std::vector<std::string>& syncEntities();
 bool isSyncEntity(std::string_view entity);
+
+// §19.11：playlists 实体专有的第三个 op。同步中的歌单改成「仅本机」时写这一条，
+// 接收方把本地同 id 的歌单也标成仅本机；此后双方各改各的，永不再合并。
+inline constexpr std::string_view kOpDetach = "detach";
 
 Json changeToJson(const Change& c);
 // 形状不对抛 std::runtime_error("invalid_arg: ...")——FFI 层会翻成 invalid_arg 码。

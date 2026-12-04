@@ -8,10 +8,10 @@
 
 namespace yinxia::db {
 
-// design.md §5.2 change_log.op 的两个合法取值。用 enum class 而不是裸字符串，
+// design.md §5.2 change_log.op 的合法取值。用 enum class 而不是裸字符串，
 // 避免调用方手滑传成不合法的值——到 TEXT 的映射只在 repo_changelog.cpp 内部
 // 一处维护。
-enum class ChangeOp { kUpsert, kDelete };
+enum class ChangeOp { kUpsert, kDelete, kDetach }; // kDetach：仅本机歌单（§19.11）
 
 // design.md §14.2：统一追加一条 change_log 记录。P1 的同步实现会直接读这张表，
 // v1 阶段只负责正确写入。

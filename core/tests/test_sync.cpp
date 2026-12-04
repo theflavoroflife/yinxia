@@ -613,7 +613,15 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
   auto other = addLegacyTrack("legacy-other", "Other", 2000);
   {
     auto txn = db.begin();
-    createPlaylist(db, "Road", "A0", 100, "dev");
+    // 歌单也直接造：现在的 createPlaylist 会写 migration 006 的 local_only 列。
+    db.prepare("INSERT INTO playlists (id, name, sort_key, created_at, rev, updated_at, device_id, "
+               "deleted_at) VALUES ('legacy-playlist', 'Road', 'A0', 100, 0, 100, 'dev', NULL)")
+        .step();
+    append(db, "playlists", "legacy-playlist", ChangeOp::kUpsert, 0, 100, "dev",
+           Json{{"id", "legacy-playlist"},
+                {"name", "Road"},
+                {"sortKey", "A0"},
+                {"createdAt", 100}});
     addFavorite(db, other, std::nullopt, 300, "dev");
     txn.commit();
   }
@@ -627,7 +635,7 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
 
   REQUIRE(currentSchemaVersion(db) == 2);
   migrate(db);
-  CHECK(currentSchemaVersion(db) == 5);
+  CHECK(currentSchemaVersion(db) == 6);
 
   auto pulled = pullChanges(db, 0, 500);
   bool sawPlaylist = false, sawFavorite = false;
