@@ -25,10 +25,22 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
 namespace yinxia::util {
+
+/// 曲库、配置及 FFI 中的路径使用 UTF-8，Windows 文件 API 使用原生宽字符。
+inline std::filesystem::path pathFromUtf8(std::string_view text) {
+  return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+inline std::string pathToUtf8(const std::filesystem::path& path) {
+  const auto text = path.u8string();
+  return std::string(text.begin(), text.end());
+}
 
 /// 超过这个长度（Windows 上按 UTF-16 码元计，正是 MAX_PATH 的口径）就把
 /// 绝对路径升级成 `\\?\` 扩展形式。260 里留出 20 的余量，是因为调用方往往

@@ -266,6 +266,13 @@ TEST_CASE("download.configure echoes what was applied", "[ffi][download]") {
     CHECK(again["maxBytesPerSecond"] == 1024);
   }
 
+  SECTION("a custom Unicode folder is returned as UTF-8") {
+    const std::string unicodeTarget = target + "/\xe9\x9f\xb3\xe4\xb9\x90";
+    auto result = data(ctx.ptr, "download.configure",
+                       json{{"dir", unicodeTarget}}.dump());
+    CHECK(result["dir"] == unicodeTarget);
+  }
+
   SECTION("a negative rate limit is a parameter error") {
     CHECK(errorCode(ctx.ptr, "download.configure",
                     json{{"maxBytesPerSecond", -1}}.dump()) == "invalid_arg");

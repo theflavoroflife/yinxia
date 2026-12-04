@@ -44,6 +44,15 @@ constexpr int64_t kMaxFetchedCoverBytes = 2 * 1024 * 1024;
 
 int64_t nowMs() { return core::CoreContext::nowMs(); }
 
+fs::path savedPath(std::string_view path) {
+  try {
+    return util::pathFromUtf8(path);
+  } catch (const fs::filesystem_error&) {
+    // 旧 Windows 版本曾用系统代码页保存下载路径。
+    return fs::path(path);
+  }
+}
+
 fs::path partPath(const fs::path& destination, const std::string& id) {
   return destination.parent_path() / ".yinxia-tmp" / (id + ".part");
 }
@@ -190,7 +199,7 @@ std::string DownloadManager::enqueue(const db::DownloadRequest& request) {
       fs::remove(util::win32Extended(tempPathFor(*before)), ec);
       if (before->filePath) {
         AlbumRemoval discarded;
-        deletePublishedFile(fs::path(*before->filePath), discarded);
+        deletePublishedFile(savedPath(*before->filePath), discarded);
         db::setFilePath(ctx_.db(), id, std::nullopt, nowMs());
       }
     }
@@ -254,7 +263,7 @@ bool DownloadManager::cancel(std::string_view id) {
   fs::remove(util::win32Extended(tempPathFor(*row)), ec);
   if (row->filePath) {
     AlbumRemoval discarded;
-    deletePublishedFile(fs::path(*row->filePath), discarded);
+    deletePublishedFile(savedPath(*row->filePath), discarded);
     db::setFilePath(ctx_.db(), id, std::nullopt, nowMs());
   }
   db::updateProgress(ctx_.db(), id, 0, std::nullopt, nowMs());
@@ -328,7 +337,7 @@ AlbumRemoval DownloadManager::removeAlbum(std::string_view artist, std::string_v
     }
     // file_path 在改名完成后登记。按规则重算可能指到用户的同名文件。
     if (row.filePath) {
-      const fs::path file(*row.filePath);
+      const auto file = savedPath(*row.filePath);
       deletePublishedFile(file, out);
       dirs.push_back(file.parent_path());
     }
@@ -487,7 +496,7 @@ void DownloadManager::failUnexpectedly(const db::DownloadRecord& record,
         const auto row = db::getDownloadById(ctx_.db(), record.id);
         TaskResult stopped;
         if (row) stopped.bytesDone = row->bytesDone;
-        const auto file = row && row->filePath ? fs::path(*row->filePath) : fs::path();
+        const auto file = row && row->filePath ? savedPath(*row->filePath) : fs::path();
         if (finishStopped(record, *control, tempPathFor(record), file, stopped)) return;
       } catch (...) {
         if (control->finalized) return;
@@ -515,7 +524,7 @@ void DownloadManager::failUnexpectedly(const db::DownloadRecord& record,
 fs::path DownloadManager::rootDir() const {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!settings_.dir.empty()) return settings_.dir;
-  return fs::path(ctx_.paths.dataDir) / "downloads";
+  return util::pathFromUtf8(ctx_.paths.dataDir) / "downloads";
 }
 
 fs::path DownloadManager::destinationFor(const db::DownloadRecord& record) const {
@@ -530,7 +539,8 @@ fs::path DownloadManager::destinationFor(const db::DownloadRecord& record) const
                                                                   : record.title);
   // 不合规的 format（FFI 入口已经拒了，这里防的是库里的旧行）宁可不要扩展名。
   if (isSafeFormat(record.format)) name += "." + record.format;
-  return rootDir() / artist / album / name;
+  return rootDir() / util::pathFromUtf8(artist) / util::pathFromUtf8(album) /
+      util::pathFromUtf8(name);
 }
 
 fs::path DownloadManager::tempPathFor(const db::DownloadRecord& record) const {
@@ -561,7 +571,7 @@ void DownloadManager::writeLicenseSidecar(const db::DownloadRecord& record,
   } else {
     // 和标签写回一样不算下载失败：许可信息同时也在 `downloads` 表里，
     // sidecar 只是为了让文件离开本软件之后还带着出处。
-    util::logWarn("download: 许可 sidecar 写不出来 " + path.string());
+    util::logWarn("download: 许可 sidecar 写不出来 " + util::pathToUtf8(path));
   }
 }
 
@@ -635,7 +645,7 @@ void DownloadManager::applyTags(const db::DownloadRecord& record, const fs::path
   // 用户只会重下一遍再失败一次。所以这里只记一条 warn 就过去了。
   const auto written = meta::writeTags(file, edit);
   if (!written.ok() && written.outcome != meta::WriteOutcome::Unsupported) {
-    util::logWarn("download: 标签写回失败 " + file.string() + ": " + written.errorMessage);
+    util::logWarn("download: 标签写回失败 " + util::pathToUtf8(file) + ": " + written.errorMessage);
   }
 }
 
@@ -705,7 +715,7 @@ void DownloadManager::runOne(const db::DownloadRecord& record,
 
   // 已落盘但尚未入库的任务直接从实际路径收尾，例如上次写库失败。
   if (record.filePath) {
-    const fs::path file(*record.filePath);
+    const auto file = savedPath(*record.filePath);
     std::error_code ec;
     if (fs::is_regular_file(util::win32Extended(file), ec)) {
       TaskResult landed;
@@ -873,7 +883,7 @@ void DownloadManager::finishAttempt(const db::DownloadRecord& record,
   }
 
   const auto& file = result.path;
-  const auto path = file.string();
+  const auto path = util::pathToUtf8(file);
   {
     std::lock_guard<std::mutex> lock(ctx_.dbMutex());
     if (control->stop.load() &&

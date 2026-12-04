@@ -5,6 +5,7 @@
 
 #include "download/download_manager.h"
 #include "handlers_common.h"
+#include "util/paths.h"
 
 namespace yinxia::core::ffi {
 namespace {
@@ -163,7 +164,7 @@ Json handleDownloadList(CoreContext& ctx, const Json& args) {
 
 Json handleDownloadConfigure(CoreContext& ctx, const Json& args) {
   download::Settings settings = ctx.downloads().settings();
-  if (auto dir = optString(args, "dir")) settings.dir = std::filesystem::path(*dir);
+  if (auto dir = optString(args, "dir")) settings.dir = util::pathFromUtf8(*dir);
   if (args.is_object() && args.contains("concurrency") && !args["concurrency"].is_null()) {
     // 超出 1–6 由 configure 自己夹断（§6.5）。这里不报错：设置页滑块的范围
     // 变了、或者旧配置文件里存着别的值时，把它纠正成合法值比让启动失败好。
@@ -184,7 +185,7 @@ Json handleDownloadConfigure(CoreContext& ctx, const Json& args) {
 
   const auto applied = ctx.downloads().settings();
   return Json{
-      {"dir", applied.dir.string()},
+      {"dir", util::pathToUtf8(applied.dir)},
       {"concurrency", applied.concurrency},
       {"maxBytesPerSecond", applied.maxBytesPerSecond},
       {"userAgent", applied.userAgent},
