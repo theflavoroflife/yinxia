@@ -30,6 +30,7 @@ import '../features/library/providers.dart'
         libraryRepositoryProvider,
         libraryStatsProvider,
         trackQueryProvider;
+import '../features/playlist/providers.dart' show playlistsProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/providers.dart' show syncSchedulerProvider;
@@ -48,6 +49,7 @@ import 'library/folders_page.dart';
 import 'library/songs_page.dart';
 import 'playback/player_bar.dart';
 import 'playlist/favorites_page.dart';
+import 'playlist/playlist_detail_page.dart';
 import 'playlist/playlists_page.dart';
 import 'playlist/recent_page.dart';
 import 'settings/settings_page.dart';
@@ -254,7 +256,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         if (kLocalTabs.contains(s)) _librarySub = s;
       });
 
-  void _selectPlaylist(String? id) => setState(() {
+  void _selectPlaylist(String id) => setState(() {
         _section = YxSection.playlists;
         _desktopPlaylistId = id;
       });
@@ -343,12 +345,23 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _desktopPage() {
     if (kLocalTabs.contains(_section)) return _localPage();
     if (_section == YxSection.playlists) {
+      if (_desktopPlaylistId != null) {
+        final playlist = ref
+            .watch(playlistsProvider)
+            .valueOrNull
+            ?.where((playlist) => playlist.id == _desktopPlaylistId)
+            .firstOrNull;
+        if (playlist != null) {
+          return PlaylistDetailPage(
+            key: ValueKey(playlist.id),
+            playlist: playlist,
+            onBack: () => _select(YxSection.playlists),
+          );
+        }
+      }
       return _titled(
         _section,
-        page: PlaylistsPage(
-          selectedPlaylistId: _desktopPlaylistId,
-          onSelectPlaylist: _selectPlaylist,
-        ),
+        page: PlaylistsPage(onOpenPlaylist: _selectPlaylist),
       );
     }
     if (_section == YxSection.settings) {

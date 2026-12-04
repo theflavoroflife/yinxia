@@ -133,16 +133,13 @@ void main() {
       await tester.tap(find.text('夜跑').last);
       await settle(tester);
 
-      // 详情出现在「新建歌单」下方，仍在壳的顶栏与播放栏之间。
+      // 详情铺满壳的顶栏与播放栏之间，隐藏总览标题和新建按钮。
       expect(navigator.canPop(), isFalse);
-      expect(
-          tester.getTopLeft(detail).dy,
-          greaterThanOrEqualTo(
-              tester.getBottomLeft(find.text('新建歌单').last).dy));
+      expect(find.text('播放列表'), findsOneWidget); // 侧栏入口
+      expect(find.text('新建歌单'), findsNothing);
       expect(tester.getRect(detail).left,
           greaterThanOrEqualTo(tester.getRect(sidebar).right));
-      expect(tester.getTopLeft(detail).dy,
-          greaterThan(tester.getBottomLeft(topBar).dy));
+      expect(tester.getTopLeft(detail).dy, tester.getBottomLeft(topBar).dy);
       expect(tester.getBottomLeft(detail).dy, tester.getTopLeft(playerBar).dy);
       expect(tester.widget<YxSidebar>(sidebar).selectedPlaylistId, isNotNull);
       // 刚加进去的那首在（标题回退到文件名）。
@@ -162,6 +159,8 @@ void main() {
       await settle(tester);
       expect(detail, findsNothing);
       expect(tester.widget<YxSidebar>(sidebar).selectedPlaylistId, isNull);
+      expect(find.text('播放列表'), findsNWidgets(2));
+      expect(find.text('新建歌单'), findsOneWidget);
 
       // 从侧栏进入同一个歌单也留在壳内。
       await tester.tap(find.descendant(of: sidebar, matching: find.text('夜跑')));

@@ -10,11 +10,9 @@ import '../theme/theme.dart';
 import 'playlist_detail_page.dart';
 
 class PlaylistsPage extends ConsumerWidget {
-  const PlaylistsPage(
-      {super.key, this.selectedPlaylistId, this.onSelectPlaylist});
+  const PlaylistsPage({super.key, this.onOpenPlaylist});
 
-  final String? selectedPlaylistId;
-  final ValueChanged<String?>? onSelectPlaylist;
+  final ValueChanged<String>? onOpenPlaylist;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -24,10 +22,7 @@ class PlaylistsPage extends ConsumerWidget {
       onRetry: () => ref.invalidate(playlistsProvider),
       data: (context) {
         final items = playlists.requireValue;
-        final select = onSelectPlaylist;
-        final selected = items
-            .where((playlist) => playlist.id == selectedPlaylistId)
-            .firstOrNull;
+        final open = onOpenPlaylist;
         return Column(
           children: [
             Padding(
@@ -42,23 +37,17 @@ class PlaylistsPage extends ConsumerWidget {
               ),
             ),
             Expanded(
-              child: switch (selected) {
-                final playlist? when select != null => PlaylistDetailPage(
-                    key: ValueKey(playlist.id),
-                    playlist: playlist,
-                    onBack: () => select(null),
-                  ),
-                _ when items.isEmpty => const _NoPlaylistsView(),
-                _ => ListView.builder(
-                    itemExtent: 56,
-                    padding: const EdgeInsets.only(bottom: 24),
-                    itemCount: items.length,
-                    itemBuilder: (context, i) => _PlaylistTile(
-                      playlist: items[i],
-                      onOpen: select == null ? null : () => select(items[i].id),
+              child: items.isEmpty
+                  ? const _NoPlaylistsView()
+                  : ListView.builder(
+                      itemExtent: 56,
+                      padding: const EdgeInsets.only(bottom: 24),
+                      itemCount: items.length,
+                      itemBuilder: (context, i) => _PlaylistTile(
+                        playlist: items[i],
+                        onOpen: open == null ? null : () => open(items[i].id),
+                      ),
                     ),
-                  ),
-              },
             ),
           ],
         );
