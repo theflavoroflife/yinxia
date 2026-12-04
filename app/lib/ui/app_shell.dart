@@ -362,6 +362,8 @@ class _AppShellState extends ConsumerState<AppShell> {
             key: ValueKey(playlist.id),
             playlist: playlist,
             onBack: () => _select(YxSection.playlists),
+            // 仅本机改回同步会换歌单 id（§19.11）：壳里跟着换。
+            onReplaced: (newId) => setState(() => _desktopPlaylistId = newId),
           );
         }
       }

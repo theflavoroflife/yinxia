@@ -13,7 +13,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/providers.dart' show appConfigProvider;
 import 'package:yinxia/features/library/data/library_repository.dart';
+import 'package:yinxia/features/sync/providers.dart' show syncSchedulerProvider;
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/features/playlist/data/playlist_repository.dart';
@@ -225,6 +228,118 @@ void main() {
       expect(
           find.byType(ReorderableDelayedDragStartListener), findsNWidgets(2));
       expect(find.byTooltip('从歌单移除'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('同步关着：新建对话框没有「仅本机」，详情页没有歌单菜单', (tester) async {
+      final f = await scannedFixture(tester);
+      // 先建好歌单再起壳：playlist.* 不发事件，壳起来之后再建，侧栏 / 列表不知道。
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      final playlists = PlaylistRepository(f.core);
+      final id = await playlists.create('夜跑');
+      await playlists.addItems(id, [items.first.id]);
+      await pumpWideShell(tester, f);
+
+      await tester.tap(find.byTooltip('新建歌单'));
+      await settle(tester);
+      expect(find.text('仅本机（不同步到其他设备）'), findsNothing);
+      await tester.tap(find.text('取消'));
+      await settle(tester);
+
+      await tester.tap(find.text('播放列表'));
+      await settle(tester);
+      // 列表行尾的 ⋯（PopupMenuButton 缺省图标按平台变：用例缺省是 android）。
+      await tester.tap(find.descendant(
+          of: find.widgetWithText(ListTile, '夜跑'),
+          matching: find.byType(PopupMenuButton<String>)));
+      await settle(tester);
+      expect(find.text('重命名'), findsOneWidget);
+      expect(find.text('设为仅本机'), findsNothing);
+      expect(find.text('开始同步'), findsNothing);
+      // 点空白处关掉菜单。
+      await tester.tapAt(const Offset(5, 5));
+      await settle(tester);
+
+      // 详情页顶栏也没有那个菜单。
+      await tester.tap(find.text('夜跑').last);
+      await settle(tester);
+      expect(find.byType(PlaylistDetailPage), findsOneWidget);
+      expect(find.byTooltip('歌单操作'), findsNothing);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('同步开着：新建可勾「仅本机」→ 侧栏 / 详情小锁；「开始同步」换 id 后还停在这个歌单',
+        (tester) async {
+      final f = await scannedFixture(tester);
+      final config = AppConfig.forTesting()..syncMode = SyncMode.mailbox;
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      // 同步开着只是为了让「仅本机」的入口露出来；调度器不建（没有密钥，也没必要跑）。
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          coreClientProvider.overrideWithValue(f.core),
+          ...fakePlayerOverrides(),
+          appConfigProvider.overrideWithValue(config),
+          syncSchedulerProvider.overrideWithValue(null),
+        ],
+        child: const MaterialApp(home: AppShell()),
+      ));
+      await settle(tester);
+
+      // 侧栏「歌单」组的 + → 对话框里有「仅本机」复选框。
+      await tester.tap(find.byTooltip('新建歌单'));
+      await settle(tester);
+      expect(find.text('仅本机（不同步到其他设备）'), findsOneWidget);
+      await tester.enterText(
+        find.descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+        '秘密',
+      );
+      await tester.tap(find.text('仅本机（不同步到其他设备）'));
+      await tester.pump();
+      await tester.tap(find.text('确定'));
+      await settle(tester);
+
+      final playlists = PlaylistRepository(f.core);
+      final created =
+          (await playlists.list()).singleWhere((p) => p.name == '秘密');
+      expect(created.localOnly, isTrue);
+      // 侧栏那条带小锁（悬停提示说明它不同步）。
+      final sidebar = find.byType(YxSidebar);
+      final row = find.descendant(of: sidebar, matching: find.text('秘密'));
+      expect(
+          find.descendant(
+              of: sidebar,
+              matching: find.byIcon(Icons.phonelink_lock_outlined)),
+          findsOneWidget);
+      expect(find.byTooltip('仅本机，不同步'), findsOneWidget);
+
+      // 放一首进去（空歌单的详情页只有空状态、没有头部），再点进去。
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      await playlists.addItems(created.id, [items.first.id]);
+      await tester.tap(row);
+      await settle(tester);
+      expect(find.textContaining('仅本机 · 1 首'), findsOneWidget);
+      expect(find.byIcon(Icons.phonelink_lock_outlined), findsNWidgets(2));
+
+      // 菜单「开始同步」→ 核心换 id → 壳跟着换，还停在这个歌单，小锁没了。
+      await tester.tap(find.byTooltip('歌单操作'));
+      await settle(tester);
+      await tester.tap(find.text('开始同步'));
+      await settle(tester);
+      final synced =
+          (await playlists.list()).singleWhere((p) => p.name == '秘密');
+      expect(synced.localOnly, isFalse);
+      expect(synced.id, isNot(created.id));
+      expect(find.byType(PlaylistDetailPage), findsOneWidget);
+      expect(find.textContaining('仅本机 · '), findsNothing);
+      expect(find.byIcon(Icons.phonelink_lock_outlined), findsNothing);
+      expect(tester.widget<YxSidebar>(sidebar).selectedPlaylistId, synced.id);
       expect(tester.takeException(), isNull);
 
       await f.finishInBody();

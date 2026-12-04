@@ -27,7 +27,7 @@
 ### 接线和发布边界
 
 - Windows 侧栏内嵌详情、自绘标题栏、托盘、悬浮桌面歌词、选普通下载目录和缓存目录的设置均有桌面入口。手机继续使用 SAF 选音乐源、应用私有的缓存／下载目录、MediaStore 导出和系统媒体通知。共用的音量、缓存、歌词、队列与扫描修复从 `main` 直接验证即可。
-- 阶段 4 的核心部分（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份）和 Dart 引擎（创建 / 加入、发布 / 拉取 / 整理、触发与调度）已落地，界面（向导、设置卡、歌单「仅本机」入口）还没写，接手从「多源音乐库阶段 4」那一节的「接下来做界面」开始；阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
+- 阶段 4（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份、Dart 引擎、同步向导 / 设置卡 / 歌单「仅本机」界面）代码已全部落地，**真机验收还没做**——步骤见「待人工验收」第 10 条，状态见「多源音乐库阶段 4」那一节；阶段 5 的百度网盘按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
 - 开发机环境看 `AGENTS.md`，Android 配套 SDK、Gradle、JDK 和 Pub 缓存在 D 盘。`pwsh -File tools/build-android.ps1` 成功后将三种 APK 放到 `G:\YinXia\Android`；调试只装当前设备架构，发布前再用正式签名覆盖升级。签名材料沿用 §18.10，避免在仓库、日志或交接文档写入密钥。
 - 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。别复用 `v0.2.0` 标签发布手机版，届时按实际发布范围选择新版本并递增构建号。
 
@@ -57,18 +57,16 @@
 - 2026-12-04（午后）提交前复验：`ctest` 605 条全过，`flutter analyze` 无 issue，`flutter test` 582 条全过（另有 1 条原生 mpv 回归缺省跳过）。这一轮两个提交：`feat(core)` 扫描白名单补 MP1 / MP2 / DSF、`feat(playback)` 淡入淡出改为开播和继续前先静音再渐强，暂停 / 切歌 / 退出前先渐弱，Windows 缺省开（design.md §6.3）。淡入淡出的实际听感和 DSF 能否出声没有人工验过，整包构建照旧待办。
 - 2026-12-04（傍晚）Android Google Drive 授权落地（design.md §19.16「阶段 3 Android 授权」）：`flutter analyze` 无 issue，`flutter test` 623 条全过（新增 `google_play_auth_test.dart` 7 条、`account_repository_google_play_test.dart` 7 条，另有 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 在开发机编过。**没验证的**：Android OAuth 客户端还没在 Google Cloud 注册（要用户做），授权、过期续取、撤销、换账号、无 GMS 机型都还没上真机；APK 整包靠 CI。只验 Kotlin 能不能编：在 `app/android` 下跑 `./gradlew.bat :app:compileDebugKotlin`，首次要下依赖，之后约 10 秒。
 
-## 多源音乐库阶段 4：投递箱同步（2026-12-04，核心 + Dart 引擎已齐，界面未动）
+## 多源音乐库阶段 4：投递箱同步（2026-12-04，代码全部落地，待真机验收）
 
-- **现在到哪了**：阶段 4 的六步里前五步已提交——加密与逻辑时钟（`170fddc`）、迁移 006 + 仅本机歌单（`729979e`）、投递箱核心（分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法）、`roots` 实体与 `root:` 身份（迁移 007）、Dart 常量 / 模型 / 配置 / 布局（`bf82f59`）和 Dart 引擎 + 触发 + 创建 / 加入（最新提交）。每一步的规则和取舍在 design.md §19.10.3 / §19.10.5 / §19.10.6 / §19.10.8 / §19.10.10 / §19.11 的落地注，总览在 §19.16「阶段 4 进行中」。
+- **现在到哪了**：阶段 4 的六步全部提交——加密与逻辑时钟（`170fddc`）、迁移 006 + 仅本机歌单（`729979e`）、投递箱核心（分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法）、`roots` 实体与 `root:` 身份（迁移 007）、Dart 常量 / 模型 / 配置 / 布局（`bf82f59`）、Dart 引擎 + 触发 + 创建 / 加入（`1b5dfaa`）、界面（同步向导 + 设置卡改版 + 歌单「仅本机」，最新提交）。每一步的规则和取舍在 design.md §19.10.3 / §19.10.5 / §19.10.6 / §19.10.8 / §19.10.10 / §19.11 / §19.14 的落地注，总览在 §19.16「阶段 4 代码完成」。
 - **远程根现在会跟着同步**：别的设备能看到这台设备挂了哪些远程文件夹（WebDAV / Google Drive 的路径 + 是哪个账号，**不带密码和令牌**），本机有同一个账号就直接可用（`ready`），没有就标 `needs_auth`。接收方没挂那个根时，收藏先按 `root:<rootId>:<path>` 找，找不到退回原来的三级身份。同一个文件夹在两台设备上各挂了一次（两个 id）时，id 小的那个赢，另一边会改过来。
-- **Dart 引擎能做什么了**（`features/sync/mailbox_engine.dart`，细节见 design.md §19.10.10 落地注）：勾了「用于同步」的 WebDAV 账号各算一个同步位置，每个位置独立记发布进度，一个连不上不影响别的；库被还原过（位置上的分段比本机新）自动换设备 id 重发；自己目录里分段超过 64 个或 2 MB 自动合快照、删被覆盖且对端都读过的旧分段；本机改了收藏 / 歌单 / 播放记录 10 秒后自动同步，App 回前台也同步；全部位置连不上连续 3 轮 → `engine.unreachable`（设置卡该显示黄色）。密钥存在系统凭证存储（id `sync-mailbox-key`，连同 `library.json`），启动时取出来交给核心。
-- **Google Drive 现在不能当同步位置**：只申请了 `drive.readonly`，引擎对它报 `unsupported`「这个网盘还不能写入」。要放开需要给 `GoogleDriveProvider` 加 appDataFolder 写（新 scope `drive.appdata`，目录固定 `yinxia-sync`）；向导里先把 Drive 账号灰掉并说明原因。
-- **接下来做界面**（design.md §19.14、§19.16 第 6 步，一个或两个提交）：
-  1. `ui/settings/sync_wizard.dart`：勾同步位置（`AccountSyncLocations.locations(includeUnused: true)`，没有账号先引导去音乐源页）→ 每个位置先用 `MailboxSetup.readLibraryJson` 探一下：有且 `libraryId` 和本机一样 → 直接用；有但不同 → 问「加入它」（输口令 `setup.join`）/ 「覆盖」（警告后 `setup.create`）/ 不用这个位置；都没有 → 「创建」（口令输两遍 + 「忘了只能重新创建」）。做完 `ref.invalidate(syncSchedulerProvider)` 和 `mailboxEngineProvider`。
-  2. 设置页同步卡（`ui/settings/sync_settings_card.dart`）：模式三选一（关闭 / 网盘同步 / yinxiad 收进「高级」）；网盘模式下显示本机名称、上次同步、立即同步（`ref.read(syncSchedulerProvider)?.tick()` 或直接 `mailboxEngineProvider` 的 `syncOnce()`）、每个位置的状态（`SyncReport.locations`）、`engine.unreachable` 时整卡黄色、设备列表（`MailboxRepository.peers()`：名称 / 平台 / 最后出现 / 隐藏）、「本机播放记录不上传」（`syncShareHistory`）、自动同步间隔、「退出同步」（`setup.leave`）。
-  3. 歌单「仅本机」：新建对话框复选框（`PlaylistRepository.create(name, localOnly:)`）、侧栏 / 详情头小图标、右键菜单「设为仅本机」/「开始同步」（`setLocalOnly` **关掉时返回新 id**，打开着的详情页要换 id）。
-- **界面做完之前用户用不上投递箱同步**：引擎和创建 / 加入都有了，但没有入口。做完后把 §19.16 阶段 4 的验收项列进「待人工验收」。
-- 2026-12-04（夜）提交前复验：`ctest` 638 条全过，`flutter analyze` 无 issue，`flutter test` 642 条全过（新增 `mailbox_engine_test.dart` 5 条、`sync_trigger_test.dart` 3 条、`sync_providers_test.dart` 1 条、`sync_scheduler_test.dart` 多 1 条；另 1 条原生 mpv 回归缺省跳过）。**没验证的**：引擎只对着内存网盘和真核心跑过，没有对真实 WebDAV 跑过；整理（合快照删旧文件）的分支没有用例（要凑 64 段或拨 30 天时钟）；Windows / Android 整包没编。
+- **Dart 引擎能做什么**（`features/sync/mailbox_engine.dart`，细节见 design.md §19.10.10 落地注）：勾了「用于同步」的 WebDAV 账号各算一个同步位置，每个位置独立记发布进度，一个连不上不影响别的；库被还原过（位置上的分段比本机新）自动换设备 id 重发；自己目录里分段超过 64 个或 2 MB 自动合快照、删被覆盖且对端都读过的旧分段；本机改了收藏 / 歌单 / 播放记录 10 秒后自动同步，App 回前台也同步；全部位置连不上连续 3 轮 → `engine.unreachable`（设置卡变黄）。密钥存在系统凭证存储（id `sync-mailbox-key`，连同 `library.json`），启动时取出来交给核心。
+- **界面怎么用**（design.md §19.14 落地注）：设置 → 「同步」卡顶上三选一「关闭 / 网盘同步 / 自建服务器」；选「网盘同步」→「启用同步」开向导：勾同步位置（能写的缺省勾上；Google Drive 灰着）→ 位置上没有同步库就「创建」（口令 ≥ 8 位输两遍），有一套就「加入」（输那个口令）→ 完成后 5 秒跑第一轮。之后卡上显示本机名称、上次同步、每个位置 ✓ / ✕、设备列表（可隐藏）、「本机播放记录不上传」、自动同步、「同步位置…」（改勾选）、「重新创建同步库」（忘了口令）、「退出同步」。音乐源页账号行的 ⋯ 也能直接勾「用作同步位置」。歌单新建对话框有「仅本机（不同步到其他设备）」，歌单菜单有「设为仅本机 / 开始同步」，仅本机的歌单在侧栏和详情头部带小锁。老用户已配对 yinxiad 的升级后模式按「自建服务器」算，配对 UI 在卡里「高级」那一栏，行为不变。
+- **Google Drive 现在不能当同步位置**：只申请了 `drive.readonly`，引擎对它报 `unsupported`「这个网盘还不能写入」，向导里灰着并说明原因。要放开需要给 `GoogleDriveProvider` 加 appDataFolder 写（新 scope `drive.appdata`，目录固定 `yinxia-sync`）；Android 那边 Google Play 服务授权的 scope 也要跟着改。这是阶段 4 之后第一个可做的代码项。
+- **刻意没做**（design.md §19.14 落地注末尾）：「清理旧同步数据」按钮；「<设备> 只用了 <位置>」的提示；「加入歌单…」里就地新建的入口没有「仅本机」复选框。
+- 2026-12-04（夜）提交前复验：`ctest` 638 条全过，`flutter analyze` 无 issue，`flutter test` 642 条全过（新增 `mailbox_engine_test.dart` 5 条、`sync_trigger_test.dart` 3 条、`sync_providers_test.dart` 1 条、`sync_scheduler_test.dart` 多 1 条；另 1 条原生 mpv 回归缺省跳过）。
+- 2026-12-04（界面提交前）复验：`flutter analyze` 无 issue，`flutter test` 654 条全过（新增 `sync_wizard_test.dart` 8 条、设置卡 2 条、歌单「仅本机」2 条；另 1 条原生 mpv 回归缺省跳过）；核心没改，`ctest` 没重跑。顺手修了两处用例抓出来的问题：`ExpansionTile` 的页存储和设置页 ListView 的 key 链撞上（展开「高级」后卡里的输入框会崩）、`SyncScheduler` 启动时那 5 秒的一次性定时器 `stop()` 不取消。**没验证的**：界面只在 widget 用例里跑过，没有在真窗口里看过；引擎只对着内存网盘和真核心跑过，没有对真实 WebDAV 跑过；整理（合快照删旧文件）的分支没有用例（要凑 64 段或拨 30 天时钟）；Windows / Android 整包没编。验收步骤见下面「待人工验收」第 10 条。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 
@@ -138,12 +136,23 @@
 8. **自绘标题栏（2026-12-02）**：拖顶栏空白处能挪窗口、双击最大化 / 还原、右键出系统菜单、拖到屏幕边缘能贴边分屏、`Alt+Space` 照常；右上角三个按钮的悬停效果、「关闭」是红底白叉；最大化后铺满屏幕（不盖任务栏），中间的按钮变成「还原」；窗口四角和四边能拉伸。设置页「桌面」卡把「自绘标题栏」关掉，回到系统标题栏，再打开。缩放过窗口之后 App **没有闪退**（这是修掉的那个老毛病）。用过高分屏的话顺手看一眼清不清楚。
    再进到播放页、专辑详情这类整页上：返回按钮和右上角的按钮都要点得动（这些页面上拖不动窗口是已知的）。播放栏中间的「词」按钮要能直接开关桌面悬浮歌词（不再跳到播放页；播放页改为点封面 / 歌名进入）。
 9. **桌面悬浮歌词（2026-12-02）**：点播放栏中间的「词」（也可以用设置页「歌词」卡的「桌面悬浮歌词」开关，或播放页右上角的「桌面歌词」按钮），放一首带歌词的歌——屏幕下方居中处出现正在唱的一句，唱过的字变红；拖得动；双击它锁定，之后在别的程序上点得穿过去，用播放页的锁按钮或设置页的「锁定桌面歌词」解开；右键菜单能弹出、选了之后能收起（点菜单外面也要能收起）；双行显示、字号三档、关闭都管用；换歌、暂停、间奏时的表现（间奏时什么都不显示）。没在播的时候点「词」，底部会提示要有带歌词的歌才显示。
+10. **投递箱同步（2026-12-04，design.md §19.16 阶段 4 的完成标准）**：先在两台设备（Windows 电脑各一也行，Windows + Android 更好）的「设置 → 音乐源」里连同一个 WebDAV（DSM 自带的 WebDAV Server 就行），最好再连第二个位置（另一台 NAS / 另一个账号）。然后：
+    - A：设置 → 「同步」→ 选「网盘同步」→「启用同步」→ 勾位置 →「创建」：口令两遍 → 5 秒后「上次同步」有时间、位置一行 ✓。B：同样选「网盘同步」→「启用同步」→ 勾同一个位置 → 应该直接进「加入」→ 输同一个口令。
+    - A 收藏一首 / 新建歌单 / 拖歌单顺序 → B 点「立即同步」→ 一轮内出现；B 取消收藏 → A 同步后消失。**口令故意输错**：B 停在「加入」并提示「口令不对」，位置上不留下任何东西。
+    - 关掉一个位置（NAS 关机或账号离线）：另一边仍能同步，卡上那一行显示「连不上：…」；两个都关、点三次「立即同步」→ 整张卡变黄并有一行提示；恢复后下一次同步黄色退掉。
+    - A 把一个歌单「设为仅本机」→ 确认框 → B 上的副本还在，之后 A 再往里加歌 B 不变；A 的侧栏 / 歌单详情头部有小锁。A 再「开始同步」→ B 出现一个**新的**同名歌单（A 上打开着的详情页还停在这个歌单、小锁消失）。
+    - 设备列表：B 的名字 / 平台 / 「上次出现」在 A 的卡上；点「不再显示这台设备」它收进「显示已隐藏的设备（N）」，「取消隐藏」能放回来。A 改「本机名称」→ B 上下一轮显示新名字。
+    - 「退出同步」→ 确认 → 模式回「关闭」，B 不受影响；A 再「启用同步」勾同一位置 → 走「加入」。
+    - 顺手看一眼：向导对话框在 1280×720 和手机竖屏下不挤；「高级」那一栏展开 / 收起后，卡里其他输入框还能正常打字（这是这次修掉的一个崩）；开着自动同步时两台机器放半小时，各改一点，看有没有重复 / 丢改动。
+    - **没验过的**：Google Drive 当同步位置（现在灰着，等 appDataFolder 写支持）；对真实 WebDAV 的整理（合快照删旧文件，要 64 段以上或放 30 天）。
 
 ## 剩余工作（按建议顺序）
 
 ### 1. 多源音乐库与无服务器同步（design.md §19，主线）
 
 > **2026-12-02 方向调整（D9–D12）**：用户不想长期维护 NAS，多端同步不再依赖自建 `yinxiad`，改为在已配置的网盘 / NAS 上用加密「投递箱」交换资料，同时把 NAS（WebDAV）、Google Drive、百度网盘和本地文件夹统一成平等的「音乐源」。完整设计在 **design.md §19**，按 **§19.16** 的 6 个阶段推进，动手前核 **§19.18**。
+
+> **进度（2026-12-04）**：阶段 1–3 的 Windows 部分和阶段 4 的代码都已落地；Android 真机验收、阶段 4 的真机验收（「待人工验收」第 10 条）还没做。接下来能写的代码按这个顺序：① Google Drive 的 appDataFolder 写（让 Drive 能当同步位置，`gdrive_provider.dart` + 新 scope `drive.appdata`，桌面 OAuth JSON 和 Android 的 `AuthorizationRequest` 都要加）；② 阶段 5 百度网盘（§19.6 / §19.18 先实测设备码授权和 Range 支持）；③ 应用内代理设置（FR-7.7，用户说过先放一放）；④ 「清理旧同步数据」「<设备> 只用了 <位置>」两个小项（design.md §19.14 落地注末尾）。
 
 旧版 `yinxiad`（2026-12-01 第一版，§6.7 / §17.5）保留为可选的高级模式（`sync.mode=yinxiad`），代码不删；原收尾清单存档如下：
 
@@ -201,6 +210,7 @@
 - MinGW `std::filesystem` 的长路径 / UNC 问题 → design.md §14.8。
 - vendored curl 的 CMP0126 把 zlib 等开关吃掉、dll 多导入 `libz-1.dll` → §9.2 落地注、`core/CMakeLists.txt` 注释；CI 有导入白名单守卫。
 - Dart 测试里 FakeAsync 的四个陷阱 → §15.7。
+- **设置页里放 `ExpansionTile` 要隔开页存储**：ListView 的 `PageStorageKey` 让 Expansible 的「展没展开」和输入框的滚动位置撞在同一个 key 链上，展开一次后卡里的输入框就崩（2026-12-04 同步卡抓到的）→ 折叠块自己的 `PageStorageKey` + 内容包一层 `PageStorage`，样板在 `sync_settings_card.dart` 的 `_advancedSection`，原因在 design.md §19.14 落地注。
 - **Slider 外面要套 `IsolatedSemantics`**：两个滑块落进同一个语义节点会造出孤儿节点，Windows 引擎据此把无障碍树建坏，之后改窗口大小就闪退（v0.1.0 就有）→ §15.8。真窗口上的回归检查：`app/tool/window_frame_check.ps1`。
 - `CallbackShortcuts` 只从焦点节点往上冒：壳层快捷键要包整个 Scaffold，push 出来的页面要垫 `Focus(autofocus: true)` → §7.5 落地注。
 - `ReorderableListView` 在 material_ui 3.50 用 `onReorderItem`，newIndex 已调好，别再减 1。

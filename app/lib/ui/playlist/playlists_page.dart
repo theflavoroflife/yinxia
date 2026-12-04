@@ -1,8 +1,12 @@
 // §7.2 的「播放列表」页：歌单列表（新建 / 改名 / 删除），点进详情。
 // 拖拽排序（§7.2 的「自建列表、拖拽排序、批量移除」）在详情页做。
+// 歌单「仅本机」（design.md §19.11 / §19.14）：新建对话框里的复选框、行尾菜单的
+// 「设为仅本机 / 开始同步」、仅本机歌单的小锁图标。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../config/app_config.dart';
+import '../../../config/providers.dart' show appConfigProvider;
 import '../../../core/models/playlist.dart';
 import '../../../features/playlist/providers.dart';
 import '../common/views.dart';
@@ -56,14 +60,15 @@ class PlaylistsPage extends ConsumerWidget {
   }
 }
 
-/// 新建歌单：问名字 → 建 → 刷新列表。这一页的按钮和桌面侧栏「歌单」
-/// 标题行的「+」共用。
+/// 新建歌单：问名字（同步开着时顺带问「仅本机」）→ 建 → 刷新列表。这一页的
+/// 按钮和桌面侧栏「歌单」标题行的「+」共用。
 Future<void> createPlaylistFromUi(BuildContext context, WidgetRef ref) async {
-  final name = await promptPlaylistName(context, title: '新建歌单', initial: '');
-  if (name == null || name.trim().isEmpty) return; // 取消或空名。
+  final syncOn = ref.read(appConfigProvider).syncMode != SyncMode.off;
+  final answer = await promptNewPlaylist(context, offerLocalOnly: syncOn);
+  if (answer == null || answer.name.trim().isEmpty) return; // 取消或空名。
   final repo = ref.read(playlistRepositoryProvider);
   try {
-    await repo.create(name.trim());
+    await repo.create(answer.name.trim(), localOnly: answer.localOnly);
     ref.invalidate(playlistsProvider);
   } on Object catch (e) {
     if (context.mounted) {
@@ -72,6 +77,61 @@ Future<void> createPlaylistFromUi(BuildContext context, WidgetRef ref) async {
     }
   }
 }
+
+/// 「设为仅本机」/「开始同步」（design.md §19.11 / §19.14）。设为仅本机前确认
+/// 一句；改回同步时核心会换歌单 id，返回新 id（打开着的详情页要换过去）。
+/// 没改成 / 用户取消返回 null。
+Future<String?> setPlaylistLocalOnlyFromUi(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+  bool value,
+) async {
+  if (value) {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('设为仅本机？'),
+        content: Text('其他设备上的「${playlist.name}」会保留，但从此不再同步。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('设为仅本机')),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+  }
+  try {
+    final newId = await ref
+        .read(playlistRepositoryProvider)
+        .setLocalOnly(playlist.id, value);
+    // 随身携带（L2）按歌单 id 记着，换了 id 要跟着换。
+    final config = ref.read(appConfigProvider);
+    if (newId != playlist.id &&
+        config.syncCarryPlaylists.contains(playlist.id)) {
+      config.syncCarryPlaylists = [
+        for (final c in config.syncCarryPlaylists)
+          if (c == playlist.id) newId else c,
+      ];
+      await config.save();
+    }
+    ref.invalidate(playlistsProvider);
+    return newId;
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('改不了：$e')));
+    }
+    return null;
+  }
+}
+
+/// 新建歌单对话框的答案。
+typedef NewPlaylistAnswer = ({String name, bool localOnly});
 
 class _PlaylistTile extends ConsumerWidget {
   const _PlaylistTile({required this.playlist, this.onOpen});
@@ -128,23 +188,35 @@ class _PlaylistTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 同步关着时「仅本机」没有意义，菜单里不列。
+    final syncOn = ref.watch(appConfigProvider).syncMode != SyncMode.off;
     return ListTile(
-      leading: const Icon(Icons.queue_music),
+      leading: playlist.localOnly
+          ? const Tooltip(
+              message: '仅本机，不同步', child: Icon(Icons.phonelink_lock_outlined))
+          : const Icon(Icons.queue_music),
       title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       onTap: onOpen ??
           () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => PlaylistDetailPage(playlist: playlist),
               )),
       trailing: PopupMenuButton<String>(
-        itemBuilder: (context) => const [
-          PopupMenuItem(value: 'rename', child: Text('重命名')),
-          PopupMenuItem(value: 'delete', child: Text('删除')),
+        itemBuilder: (context) => [
+          const PopupMenuItem(value: 'rename', child: Text('重命名')),
+          if (syncOn)
+            PopupMenuItem(
+                value: 'localOnly',
+                child: Text(playlist.localOnly ? '开始同步' : '设为仅本机')),
+          const PopupMenuItem(value: 'delete', child: Text('删除')),
         ],
         onSelected: (action) {
           if (action == 'rename') {
             _rename(context, ref);
           } else if (action == 'delete') {
             _delete(context, ref);
+          } else if (action == 'localOnly') {
+            setPlaylistLocalOnlyFromUi(
+                context, ref, playlist, !playlist.localOnly);
           }
         },
       ),
@@ -177,7 +249,73 @@ class _NoPlaylistsView extends StatelessWidget {
   }
 }
 
-/// 新建/重命名共用的名字输入框。返回 null 表示取消。
+/// 新建歌单的对话框：名字 + 同步开着时的「仅本机」复选框（design.md §19.14）。
+/// 返回 null 表示取消。
+Future<NewPlaylistAnswer?> promptNewPlaylist(BuildContext context,
+    {required bool offerLocalOnly}) {
+  return showDialog<NewPlaylistAnswer>(
+    context: context,
+    builder: (_) => _NewPlaylistDialog(offerLocalOnly: offerLocalOnly),
+  );
+}
+
+class _NewPlaylistDialog extends StatefulWidget {
+  const _NewPlaylistDialog({required this.offerLocalOnly});
+
+  final bool offerLocalOnly;
+
+  @override
+  State<_NewPlaylistDialog> createState() => _NewPlaylistDialogState();
+}
+
+class _NewPlaylistDialogState extends State<_NewPlaylistDialog> {
+  late final TextEditingController _controller = TextEditingController();
+  bool _localOnly = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() =>
+      Navigator.pop(context, (name: _controller.text, localOnly: _localOnly));
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('新建歌单'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '歌单名称'),
+            onSubmitted: (_) => _submit(),
+          ),
+          if (widget.offerLocalOnly)
+            CheckboxListTile(
+              value: _localOnly,
+              onChanged: (v) => setState(() => _localOnly = v == true),
+              controlAffinity: ListTileControlAffinity.leading,
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('仅本机（不同步到其他设备）'),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(onPressed: _submit, child: const Text('确定')),
+      ],
+    );
+  }
+}
+
+/// 重命名用的名字输入框。返回 null 表示取消。
 Future<String?> promptPlaylistName(
   BuildContext context, {
   required String title,

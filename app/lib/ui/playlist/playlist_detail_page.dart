@@ -14,6 +14,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../config/app_config.dart';
 import '../../../config/providers.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
@@ -27,12 +28,22 @@ import '../../../playback/player_providers.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import 'playlists_page.dart' show setPlaylistLocalOnlyFromUi;
 
 class PlaylistDetailPage extends ConsumerWidget {
-  const PlaylistDetailPage({super.key, required this.playlist, this.onBack});
+  const PlaylistDetailPage({
+    super.key,
+    required this.playlist,
+    this.onBack,
+    this.onReplaced,
+  });
 
   final Playlist playlist;
   final VoidCallback? onBack;
+
+  /// 歌单从仅本机改回同步时核心会换 id（§19.11）；壳拿着旧 id 找不到歌单，
+  /// 要用它换过去。手机上推出来的路由自己换一页，不用它。
+  final ValueChanged<String>? onReplaced;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -44,6 +55,7 @@ class PlaylistDetailPage extends ConsumerWidget {
             roots.any(
                 (root) => root.id == row.track!.rootId && root.isRemote)) ??
         false;
+    final syncOn = ref.watch(appConfigProvider).syncMode != SyncMode.off;
     final back = onBack;
     final toolbar = AppBar(
       primary: back == null,
@@ -57,6 +69,18 @@ class PlaylistDetailPage extends ConsumerWidget {
               playlistId: playlist.id,
               l2: l2,
               rows: trackRows.valueOrNull ?? const []),
+        // 「仅本机」开关（§19.14）：同步关着时不显示。
+        if (syncOn)
+          PopupMenuButton<String>(
+            tooltip: '歌单操作',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (_) => _toggleLocalOnly(context, ref),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                  value: 'localOnly',
+                  child: Text(playlist.localOnly ? '开始同步' : '设为仅本机')),
+            ],
+          ),
       ],
     );
     final body = AsyncSectionView(
@@ -82,8 +106,12 @@ class PlaylistDetailPage extends ConsumerWidget {
           children: [
             TrackListHeader(
               title: playlist.name,
-              icon: Icons.queue_music,
-              meta: '${rows.length} 首 · 共 ${formatDuration(totalMs)}',
+              // 仅本机歌单的头部换一把小锁（§19.14）。
+              icon: playlist.localOnly
+                  ? Icons.phonelink_lock_outlined
+                  : Icons.queue_music,
+              meta: '${playlist.localOnly ? '仅本机 · ' : ''}'
+                  '${rows.length} 首 · 共 ${formatDuration(totalMs)}',
               actions: [
                 PlayAllButton(
                   onPressed: playable.isEmpty
@@ -110,6 +138,26 @@ class PlaylistDetailPage extends ConsumerWidget {
     );
     if (back == null) return Scaffold(appBar: toolbar, body: body);
     return Column(children: [toolbar, Expanded(child: body)]);
+  }
+
+  /// 菜单里的「设为仅本机 / 开始同步」（逻辑在 playlists_page.dart）。改回同步
+  /// 换了 id：壳里的那一页交给 [onReplaced]；推出来的路由换一页新的。
+  Future<void> _toggleLocalOnly(BuildContext context, WidgetRef ref) async {
+    final newId = await setPlaylistLocalOnlyFromUi(
+        context, ref, playlist, !playlist.localOnly);
+    if (newId == null || newId == playlist.id) return;
+    final replaced = onReplaced;
+    if (replaced != null) {
+      replaced(newId);
+      return;
+    }
+    if (!context.mounted) return;
+    final updated = (await ref.read(playlistsProvider.future))
+        .where((p) => p.id == newId)
+        .firstOrNull;
+    if (updated == null || !context.mounted) return;
+    await Navigator.of(context).pushReplacement(MaterialPageRoute(
+        builder: (_) => PlaylistDetailPage(playlist: updated)));
   }
 
   Future<void> _onReorder(

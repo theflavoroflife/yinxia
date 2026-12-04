@@ -12,6 +12,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/models/playlist.dart';
 import '../../features/playlist/providers.dart';
 import '../common/views.dart';
 import '../playlist/playlists_page.dart';
@@ -31,6 +32,14 @@ class YxSidebar extends ConsumerWidget {
   final ValueChanged<YxSection> onSelect;
   final String? selectedPlaylistId;
   final ValueChanged<String> onSelectPlaylist;
+
+  Widget _playlistNavItem(Playlist playlist, IconData icon) => _NavItem(
+        icon: icon,
+        label: playlist.name,
+        smallerLabel: true,
+        selected: selectedPlaylistId == playlist.id,
+        onTap: () => onSelectPlaylist(playlist.id),
+      );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -126,13 +135,14 @@ class YxSidebar extends ConsumerWidget {
                   onTap: () => onSelect(YxSection.playlists),
                 ),
                 for (final p in playlists)
-                  _NavItem(
-                    icon: Icons.queue_music_outlined,
-                    label: p.name,
-                    smallerLabel: true,
-                    selected: selectedPlaylistId == p.id,
-                    onTap: () => onSelectPlaylist(p.id),
-                  ),
+                  // 仅本机歌单换一把小锁（design.md §19.14），tooltip 说明是什么。
+                  if (p.localOnly)
+                    Tooltip(
+                      message: '仅本机，不同步',
+                      child: _playlistNavItem(p, Icons.phonelink_lock_outlined),
+                    )
+                  else
+                    _playlistNavItem(p, Icons.queue_music_outlined),
               ],
             ),
           ),

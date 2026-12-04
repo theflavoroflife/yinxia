@@ -3491,7 +3491,7 @@ AAD 里带文件名和作者，所以把文件挪到别人目录、改名、拿�
 - **新增同步位置**：如果那里没有 library.json，写入本机持有的那份；有但 `libraryId` 不同 → 设置页提示「这里是另一套同步数据」，用户选「加入它」（需要它的口令，本机会换到那个库）或「不用这个位置同步」。
 - **重新创建**（忘记口令）：新 libraryId + 新盐，覆盖各位置的 library.json；旧 `lib-<旧id>/` 目录留着，设置页给「清理旧同步数据」按钮。本机所有发布进度清零，从快照重新发布（§19.10.5）。
 
-**落地注（2026-12-04，核心部分 + Dart 的 `MailboxSetup`；设置向导界面在阶段 4 的第 6 步）**
+**落地注（2026-12-04，核心部分 + Dart 的 `MailboxSetup`；设置向导界面已落地，见 §19.14 落地注）**
 
 - `sync.library.create {passphrase}` → `{libraryJson, libraryId, key}`；`sync.library.unlock {libraryJson, passphrase}` → `{ok, key, libraryId}`。口令错是 `ok:false` + `key:null`（不抛）；`libraryJson` 不是合法的 library.json 才抛 `invalid_arg`；空口令抛 `invalid_arg`。`key` 是 32 字节密钥的 base64，之后原样传给 `sync.key.set`。
 - `sync.key.set {key, libraryId, appVersion?}` → `{ok, libraryId}`。密钥只放 `CoreContext` 的内存（`hasSyncKey / syncKey / syncLibraryId / appVersion`，`core/include/yx/context.h`），**核心不把它落盘**；`libraryId` 另外写进 meta `sync_library_id`（`sync.status` 报出来，设置页据此知道本机属于哪个库）；`appVersion` 只进文件头的 `app` 字段。本机 meta 里已经有**另一个** `libraryId` 时视为换库：同一个事务里清掉全部发布进度（`sync_pub_cursor:*`）和 `sync_peers`。`key` 不是 32 字节的 base64、`libraryId` 为空 → `invalid_arg`。
@@ -3710,7 +3710,7 @@ retryPending()
 - **历史**：`sync.shareHistory`（缺省 true）。
 - **备份**：`backup.export` 带上 `localOnly`（可选字段，format version 不变；老版本读到会忽略）。
 
-**落地注（2026-12-04，核心部分；UI 在阶段 4 的第 6 步）**
+**落地注（2026-12-04，核心部分；歌单「仅本机」的 UI 已落地，见 §19.14 落地注）**
 
 - `db::PlaylistRecord::localOnly`；`db::createPlaylist(db, name, sortKey, now, deviceId, localOnly = false)`。`renamePlaylist / movePlaylist / deletePlaylist` 在 `rec.localOnly` 时不 `append`；`addItem / removeItem / moveItem` 看条目所属的歌单。`playlistSnapshot` 也带 `localOnly`（只是让 change_log 行自己说清楚，接收方不读它）。`playlist.list` 的每一项带 `localOnly`。
 - `playlist.setLocalOnly {id, localOnly} → {id}`（`db::setPlaylistLocalOnly`）：
@@ -3816,6 +3816,23 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - **曲目行**：来源小标、已缓存标、源不可用时整行降低不透明度（沿用「不可用条目」样式）；右键「下载到本机 / 移除缓存 / 查看所有来源」。
 - **下载页**：新增「离线缓存」分区（§19.8.3）。
 
+**落地注（2026-12-04，同步设置卡 / 向导 / 歌单「仅本机」；音乐源页和下载页那两条在阶段 2 / 3 已落）**
+
+- **同步卡**（`ui/settings/sync_settings_card.dart` 整个重写，`settings_page.dart` 的 `SyncSettingsCard(onOpenSources: …)`）：
+  - 顶部是 `SegmentedButton<SyncMode>`：「关闭」/「网盘同步」/「自建服务器」。点哪个就把 `sync.mode` 写进去并让同步相关的 provider 重建（`syncServerProvider` / `syncEngineProvider` / `mailboxEngineProvider` / `mailboxPeersProvider` / `mailboxSetUpProvider` / `syncSchedulerProvider`——AppConfig 是可变对象，不重建界面不会变）。老配置没有 `sync.mode` 但有 `syncToken` 的，`syncMode` getter 按 yinxiad 算，所以已配对老用户升级后看到的还是「自建服务器」。
+  - 「网盘同步」那一半看 `mailboxSetUpProvider`（系统安全存储里有没有密钥）：没有 → 一段说明 + 「启用同步」开向导；有 → 「本机名称」（改了出现「保存」）、「上次同步：…」、「立即同步」、每个同步位置一行（`MailboxEngine.lastReport.locations`：✓ 正常 / ✕ 连不上：原因）、设备列表、「本机播放记录不上传」开关（写 `sync.shareHistory` 取反）、自动同步行、「同步位置…」（再开一遍向导：改勾选后本机已在库里、位置上没有别的库 → 走「铺过去」，新勾的位置顺手补上 library.json）、「重新创建同步库」「退出同步」。**引擎每跑完一轮会 `rounds.tick()`**，卡在 build 里 `_trackEngine(ref.watch(mailboxEngineProvider))` 盯着它，收到就 setState + invalidate 设备列表——定时跑的那几轮 widget 本来不会重建。
+  - 黄色状态：`engine.unreachable`（所有位置连续 3 轮连不上，§19.10.10）→ `Card` 底色 `YxColors.of(context).warning` 14% 透明 + 一行「所有同步位置都连不上好几轮了…」。`warning` 是这次加进 `YxPalette` 的令牌（亮 `#FFC53D` / 暗 `#E09A1B`）。
+  - 设备列表（`mailboxPeersProvider`）：名字 / 「平台 · 上次出现 …」；隐藏的（`hidden`）默认不显示，「显示已隐藏的设备（N）」展开；每行尾部有「不再显示这台设备」/「取消隐藏」（`sync.peers.hide`）。平台名 windows / android / linux / macos / ios 映射成中文。
+  - 「高级（自建 yinxiad 服务器）」是一个 `ExpansionTile`，里面就是原来的配对 UI（§6.7 落地注那一套，文案没动）；已配对或在 yinxiad 模式时缺省展开，副标题显示「已配对 · 上次同步 … 证书指纹 …」。**注意**：`ExpansionTile` 要带自己的 `PageStorageKey`，并且它的内容包在一层独立的 `PageStorage` 里——Expansible 会把「展没展开」按 key 链写进页存储，而设置页的 ListView 本身带 `PageStorageKey('settings-overview')`，不隔开的话展开一次之后卡里每个输入框都会把这个 bool 当滚动位置读出来直接崩（settings_page_test 的配对用例抓到的，`type 'bool' is not a subtype of type 'double?'`）。
+- **向导**（`ui/settings/sync_wizard.dart`，`showDialog<SyncWizardResult>`）：第一步列出**全部**存储账号（`mailboxLocationsProvider.locations(includeUnused: true)`），没勾「用作同步位置」的也列；能写的缺省勾上（先按账号上已有的标记，一个都没有就全勾）；只读的（Google Drive）和没在本机授权的灰着不能选，副标题说明原因。一个账号都没有 → 文案 + 「去连接存储账号」，`SyncWizardResult.openSources` 让设置页切到音乐源页。
+  - 「下一步」先逐个探所选位置上的 `library.json`（`MailboxSetupApi.libraryJsonAt`，连不上的这一次挡住不让往下走，下次点「下一步」会重试）：没有一处有、本机也没加入过 → **创建**（口令 ≥ 8 位、输两遍；位置上已有别人的库 / 「重新创建」时要勾「我知道会覆盖…」）；只有一套别人的库 → **加入**（输它的口令，`join` 返回 false 显示「口令不对」；本机已在另一个库里时给一行警告，可以点「改为创建新的同步库」）；不止一套 → 挡住提示只留一套；位置上都没有但本机已加入 → **直接铺过去**（`propagateLibraryJson`，不问口令）。`recreate: true`（设置卡「重新创建同步库」）跳过探测直接走创建 + 覆盖确认。
+  - 做成之后把勾选写回账号（`syncLocationToggleProvider` → `AccountRepository.setUseForSync`，只动和现在不一样的），弹出 `SyncWizardResult(done: true, note: 没铺上的位置…)`；设置卡收到后重建 provider、提示「同步已启用，5 秒后做第一轮同步」。
+  - `MailboxSetup` 为此抽了接口 `MailboxSetupApi`，多了 `libraryJsonAt` 和 `propagateLibraryJson`（位置上已是另一个库的、连不上的，原样返回不碰）。`SyncLocation` 多了 `useForSync`（缺省 true）和 `writable`；`SyncLocationSource.locations({includeUnused})`。
+- **音乐源页**：账号行的 ⋯ 菜单多一项「用作同步位置」/「不再用作同步位置」（`sources_page.dart`，Google 账号灰着并说明「这个网盘还不能写入」）。改完同样重建引擎 / 设备列表 / 调度器，勾上时 `bump` 一下触发器。
+- **歌单「仅本机」**：`syncMode != off` 时才有入口——新建对话框多一个「仅本机（不同步到其他设备）」复选框（`promptNewPlaylist(offerLocalOnly: syncOn)`）；列表行 ⋯ 菜单和详情页顶栏 ⋯ 多「设为仅本机」（确认：「其他设备上的「X」会保留，但从此不再同步」）/「开始同步」。`setPlaylistLocalOnlyFromUi` 封装了 `playlist.setLocalOnly`：**从仅本机改回同步时核心会换一个新 id**，它顺手把 `syncCarryPlaylists` 里的旧 id 换成新的；`PlaylistDetailPage.onReplaced` 把新 id 交回 `AppShell`（桌面端详情内嵌时靠它继续停在这个歌单），push 路由的分支自己 `pushReplacement`。侧栏「歌单」组和列表行对仅本机歌单显示 `Icons.phonelink_lock_outlined`（tooltip「仅本机，不同步」），详情头部的 meta 是「仅本机 · N 首 · …」。
+- **调度器顺手修的一处**：`SyncScheduler.start(initialDelay)` 那 5 秒的一次性定时器以前 `stop()` 不取消（到期后看 `isRunning` 再决定，功能上没事），现在记成 `_initial` 一起取消。
+- **刻意没做**：「清理旧同步数据」按钮（`leave()` 之后本机在各位置上的目录还在，等真机验收时再看要不要）；「<设备> 只用了 <位置>」的提示（`sync.peers.list` 不带「它出现在哪些位置」，要加字段）；Google Drive 当同步位置（只有 `drive.readonly`，向导里灰着）；从「加入歌单…」对话框里就地新建的那个入口没加「仅本机」复选框（按同步歌单建，要仅本机去歌单页菜单改）。
+
 ### 19.15 与现有代码的关系
 
 | 现有 | 处理 |
@@ -3887,7 +3904,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - 刻意没做：账号预选（`AuthorizationRequest.setAccount`）——多账号设备上重新授权靠邮箱校验拦住换账号；应用内代理设置仍留后续；`build_secrets.dart` 那套构建期密钥仍只给桌面客户端。
 - **待真机验收**（有 GMS 的设备，先按上面注册客户端）：首次授权弹账号选择与同意页；挂文件夹、扫描、播放；放一小时后再播（令牌过期自动续取，不弹窗）；「移除账号」后重新连接要再走一次同意页；重新授权时选另一个账号被拒；在系统设置的账号里撤销本应用访问后播放报待授权、「重新授权」能恢复；没有 GMS 的机型 / 模拟器不显示入口。
 
-#### 阶段 4 进行中（2026-12-04，核心与 Dart 引擎已齐，界面未动）
+#### 阶段 4 代码完成（2026-12-04，六步全部落地，剩真机验收）
 
 阶段 4 拆成几个提交，每一步先核心 + 用例：
 
@@ -3896,9 +3913,9 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 3. **投递箱核心** ✅：`sync/mailbox.{h,cpp}` 的分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法和 `sync.status` 的扩展（§19.10.5 / §19.10.6 / §19.10.8 / §19.12）。
 4. **`roots` 实体与 `root:` 身份** ✅：§19.10.7（迁移 007、根的墓碑、id 冲突收敛）。别的设备能看到这台设备挂了哪些远程文件夹。
 5. **Dart 常量 / 模型 / 配置 / 引擎与触发** ✅（两个提交）：`core_methods.dart` 常量、`core/models/sync.dart` 模型、配置键 `sync.mode` / `sync.shareHistory`（§19.12 落地注）；`mailbox_layout.dart`、`mailbox_engine.dart`、`mailbox_locations.dart`、`mailbox_files.dart`、`mailbox_setup.dart`、`sync_trigger.dart`，调度器按模式选引擎（§19.10.10 落地注）。用例 `mailbox_engine_test.dart` 等。
-6. **界面**：同步向导、设置页同步卡改版、歌单「仅本机」的入口和标识（§19.14）。
+6. **界面** ✅：同步向导（`ui/settings/sync_wizard.dart`）、设置页同步卡改版（模式三选一、位置状态、设备列表、黄色状态）、音乐源页「用作同步位置」、歌单「仅本机」的入口和标识（§19.14 落地注）。
 
-到这里为止做的是核心和 Dart 的单测（`ctest` 638 条、`flutter test` 642 条全过）；第 6 步做完之前用户还用不上投递箱同步（没有创建 / 加入的入口），验收项（两张设备 + 两个同步位置那一串）留到那时再列进 handoff。**Google Drive 目前不能当同步位置**（只申请了 `drive.readonly`，引擎对它报 `unsupported`），等 appDataFolder 写支持落地后再放开。
+代码侧到此全部落地：`ctest` 638 条、`flutter test` 654 条全过。**下面表里阶段 4 的完成标准（两台设备 + 两个同步位置那一串）还没有真机验过**，已列进 handoff.md「待人工验收」；在验过之前不要把阶段 4 标成「已验收」。**Google Drive 目前不能当同步位置**（只申请了 `drive.readonly`，引擎对它报 `unsupported`，向导里灰着），等 appDataFolder 写支持落地后再放开——所以验收先用两个 WebDAV 位置。
 
 ### 19.17 测试策略
 
@@ -3917,7 +3934,11 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - `media_proxy_test.dart`：Range / HEAD / 断开取消 / 上游 502。
   - `remote_scanner_test.dart`：真核心 + 假 provider（`tester.runAsync` 或纯 `test()`，见 AGENTS.md 的坑）。
   - `mailbox_engine_test.dart` ✅（5 条）：**两个真核心** + 共享的假 provider（`_Device.open()` 开一个 `CoreFixture`、放一首歌、扫完）：双机经同一个位置同步收藏 / 歌单、仅本机不出现、对端台账与 `cursors.yxs`；一个位置离线只记它头上、全部离线三轮 → 黄色、恢复后清掉；对端整理后的缺口用快照补齐；库还原 → 换设备 id（两条规则各验一次）；没加入抛 `MailboxNotSetUp`。**没盖的**：并发改同一歌单的合并（核心 `test_sync_mailbox.cpp` 盖了合并规则）、整理（`_compact`）的删旧文件——要凑 64 段或拨 30 天时钟，留给真机验收。
-  - UI：音乐源页、同步向导、歌单仅本机切换的 widget 用例（`fakePlayerOverrides()`）。
+  - UI ✅（`fakePlayerOverrides()`，同步相关的 provider 全换假的不碰网 / 安全存储）：
+    - `test/ui/sync_wizard_test.dart`（8 条）：`MailboxSetupApi` / `SyncLocationSource` / `syncLocationToggleProvider` 换成记一笔的假货——创建（口令两遍、至少 8 位、连不上的位置挡住、勾选写回账号）、加入（口令不对留在原地；回上一步看得到「已有同步库」）、本机已有库直接铺过去、两套别人的库挡住、别人的库 + 本机已有库 → 警告并可改为创建（要确认覆盖）、只读网盘不能选、一个账号都没有 → 「去连接存储账号」、重新创建不探测直接创建但要确认覆盖。
+    - `test/ui/settings_page_test.dart` 同步卡那组：模式切换落盘、「网盘同步」未加入给「启用同步」/ 向导交回打开音乐源页、已加入的状态（上次同步、位置 ✓/✕、设备列表与隐藏、全部连不上变黄、「退出同步」回关闭）——假引擎 `_FakeMailboxEngine` 继承 `MailboxEngine`，`syncOnce` 回一份两个位置的账并 `rounds.tick()`；mDNS 的两条用例先展开「高级」；配对 / 解除配对两条各多断一句 `syncMode`。
+    - `test/ui/playlist_pages_test.dart`：同步关着时新建对话框没有「仅本机」、行菜单 / 详情页没有歌单菜单；同步开着时勾「仅本机」→ 侧栏与详情的小锁、「开始同步」换 id 后壳还停在这个歌单（`syncSchedulerProvider.overrideWithValue(null)`，不建调度器）。
+    - **没盖的**：设置卡在真窗口里的样子（长列表滚动、向导对话框的尺寸）、SnackBar 的文案时序——都靠人工看。
 - **人工验收**：每阶段的「完成标准」列进 handoff.md「待人工验收」。
 
 ### 19.18 风险与实现前必须核实的事项
