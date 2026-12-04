@@ -39,6 +39,9 @@ inline constexpr std::string_view kEntityPlaylistItems = "playlist_items";
 inline constexpr std::string_view kEntityHistory = "history";
 inline constexpr std::string_view kEntityPlayState = "playstate";
 
+// 远程根的定义（§19.10.7）。只同步 kind≠local 且 sync_enabled=1 的根，payload 不含凭证。
+inline constexpr std::string_view kEntityRoots = "roots";
+
 // pull / push 默认搬运的实体。
 const std::vector<std::string>& syncEntities();
 bool isSyncEntity(std::string_view entity);

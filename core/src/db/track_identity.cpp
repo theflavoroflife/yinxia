@@ -17,6 +17,11 @@ struct Identity {
   std::string album;
   std::string albumArtist;
   int64_t durationMs = 0;
+  // 所在的根（design.md §19.10.7 的第零级身份）。远程根的文件不下载整首、不算
+  // content_id，跨设备靠 root:<rootId>:<path> 认同一首歌——根的 id 两边一样。
+  std::string rootId;
+  std::string path;
+  std::string rootKind = "local";
 };
 
 std::optional<std::string> optText(const Statement& stmt, int col) {
@@ -30,8 +35,9 @@ std::optional<std::string> optText(const Statement& stmt, int col) {
 // 点不动的条目。
 std::optional<Identity> loadIdentity(Database& db, std::string_view trackId) {
   auto st = db.prepare(
-      "SELECT content_id, source_id, remote_id, title, artist, album, album_artist, duration_ms "
-      "FROM tracks WHERE id = ? AND deleted_at IS NULL");
+      "SELECT t.content_id, t.source_id, t.remote_id, t.title, t.artist, t.album, t.album_artist, "
+      "t.duration_ms, t.root_id, t.path, r.kind "
+      "FROM tracks t JOIN roots r ON r.id = t.root_id WHERE t.id = ? AND t.deleted_at IS NULL");
   st.bindText(1, trackId);
   if (!st.step()) return std::nullopt;
   Identity in;
@@ -43,6 +49,9 @@ std::optional<Identity> loadIdentity(Database& db, std::string_view trackId) {
   in.album = st.columnText(5);
   in.albumArtist = st.columnText(6);
   in.durationMs = st.columnInt64(7);
+  in.rootId = st.columnText(8);
+  in.path = st.columnText(9);
+  in.rootKind = st.columnText(10);
   return in;
 }
 
@@ -54,7 +63,7 @@ int64_t roundSeconds(int64_t durationMs) {
 }
 
 Json hintJson(const Identity& in) {
-  return Json{
+  Json h{
       {"contentId", in.contentId ? Json(*in.contentId) : Json(nullptr)},
       {"sourceId", in.sourceId ? Json(*in.sourceId) : Json(nullptr)},
       {"remoteId", in.remoteId ? Json(*in.remoteId) : Json(nullptr)},
@@ -64,6 +73,12 @@ Json hintJson(const Identity& in) {
       {"albumArtist", in.albumArtist},
       {"durationMs", in.durationMs},
   };
+  // 只给远程根的曲目加这两个键：本地根的 hint 和以前一字不差，老库里的快照照常能比。
+  if (in.rootKind != "local") {
+    h["rootId"] = in.rootId;
+    h["path"] = in.path;
+  }
+  return h;
 }
 
 std::optional<std::string> hintString(const Json& hint, const char* key) {
@@ -149,6 +164,7 @@ std::string normalizeGroupPart(std::string_view text) {
 std::optional<std::string> trackRefOf(Database& db, std::string_view trackId) {
   auto in = loadIdentity(db, trackId);
   if (!in) return std::nullopt;
+  if (in->rootKind != "local") return "root:" + in->rootId + ":" + in->path;
   if (in->contentId) return "cid:" + *in->contentId;
   if (in->sourceId && in->remoteId) return "src:" + *in->sourceId + ":" + *in->remoteId;
   return "fp:" + in->albumArtist + "|" + in->album + "|" + in->title + "|" +
@@ -163,6 +179,18 @@ std::optional<Json> trackHintOf(Database& db, std::string_view trackId) {
 
 std::optional<std::string> resolveTrack(Database& db, const Json& hint) {
   if (!hint.is_object()) return std::nullopt;
+
+  // 第零级（§19.10.7）：远程根的曲目按 (root_id, path) 精确找。根的 id 两边一样，
+  // 找不到（这台设备还没扫描、或者没挂那个根）再走下面三级。
+  if (auto rootId = hintString(hint, "rootId")) {
+    if (auto path = hintString(hint, "path")) {
+      auto st = db.prepare(
+          "SELECT id FROM tracks WHERE root_id = ? AND path = ? AND deleted_at IS NULL LIMIT 1");
+      st.bindText(1, *rootId);
+      st.bindText(2, *path);
+      if (st.step()) return st.columnText(0);
+    }
+  }
 
   if (auto cid = hintString(hint, "contentId")) {
     auto st = db.prepare(

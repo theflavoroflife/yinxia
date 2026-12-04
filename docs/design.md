@@ -770,7 +770,7 @@ abstract class MusicSource {
 >
 > - **范围**：L1 只同步 `favorites` / `playlists` / `playlist_items`。`change_log` 里 `tracks` 的行不出拉取结果（那是本机文件系统镜像，另一台设备上 root / path 对不上）；`play_history` / `play_state` 本来就不写 change_log（`db/repo_history.h` 头注），暂不同步。
 > - **线格式 `Change`**（`core/src/sync/change.h`）：`{seq, entity, entityId, op, rev, updatedAt(ms), deviceId, payload}`。upsert 的 payload 是整行业务快照，delete 也带（收藏 / 歌单项的 delete 靠它定位本机的行）。为此 `repo_favorites` / `repo_playlists` 的每次 `append()` 都带快照（以前只有 tracks 带）。
-> - **跨设备身份**（`db/track_identity.h`，§5.1 三级）：`track_ref` 列格式 `cid:<hex>` / `src:<source>:<remote>` / `fp:<album_artist>|<album>|<title>|<round(sec)>`；快照里另带拆开字段的 `track` hint，接收方 `resolveTrack` 按 content_id → source+remote → 指纹（时长 ±2s）在本机库里找回自己的 track id。收藏 / 加歌单时 handler 现在会把 `trackRefOf()` 落进 `track_ref` 列（以前一直是 NULL）。
+> - **跨设备身份**（`db/track_identity.h`，§5.1 三级）：`track_ref` 列格式 `cid:<hex>` / `src:<source>:<remote>` / `fp:<album_artist>|<album>|<title>|<round(sec)>`；快照里另带拆开字段的 `track` hint，接收方 `resolveTrack` 按 content_id → source+remote → 指纹（时长 ±2s）在本机库里找回自己的 track id。收藏 / 加歌单时 handler 现在会把 `trackRefOf()` 落进 `track_ref` 列（以前一直是 NULL）。（阶段 4 起远程根的曲目多一个排在最前面的 `root:<rootId>:<path>`，§19.10.7。）
 > - **合并 `sync::applyChanges`**（`sync/apply.h`）：整批一个事务，逐条 LWW（`updated_at` 大者胜，相同比 `device_id` 字典序，都相同 = duplicate），单条失败（歌单不存在、坏 payload）只记 `failed` 不拖累其余。状态五种：applied / stale / duplicate / unresolved / failed。
 >   - `playlists` / `playlist_items` 按 id（UUIDv7 随变更走）合并；delete 时本机没有行就落墓碑（歌单）或跳过（歌单项：id 每次新建，旧 upsert 复活不了）。
 >   - `favorites` 的 entity_id 是来源设备的 track id，本机对不上——每条都先按 hint 解析到本机 track 再合并；解析出来的收藏 delete 也落墓碑，挡住第三台设备离线期间更早的 upsert。
@@ -2241,7 +2241,7 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 `db/` 层至此全部完成，并在设计表之外补了三个文件：
 
 - `repo_meta.h/.cpp`：`meta` 表的 key-value 读写与 `ensureDeviceId()`。`device_id` 必须跨进程稳定，否则 `change_log` 里会出现一堆"幽灵设备"；放在 `meta` 表里同时满足"跨进程稳定"和"跟库走而不是跟机器走"——用户把 `dataDir` 整个拷到另一台机器，那是同一个设备的延续。`core/tests/test_repo_meta.cpp` 4 条用例。
-- `repo_roots.h/.cpp`：`roots` 表（同样不写 `change_log`——`D:\Music` 在另一台机器上根本不存在，要同步的是扫出来的 `tracks` 而不是路径配置）。`addRoot` 对已存在的路径返回原 id 而不是报 UNIQUE 冲突（重复添加同一个目录是常见误操作，等价于什么都没发生）；`removeRoot` 的 `deleteTracks` 语义见 §6.1 的补充说明；`listRoots` 用一次 LEFT JOIN 带出各根的存活曲目数，不做"列表里每行再查一次"。`core/tests/test_repo_roots.cpp` 7 条用例。
+- `repo_roots.h/.cpp`：`roots` 表（本地根不写 `change_log`——`D:\Music` 在另一台机器上根本不存在，要同步的是扫出来的 `tracks` 而不是路径配置；**远程根在阶段 4 起写 `roots` 实体**，由 handler 写、不在 repo 里，见 §19.10.7；`rev` 列随迁移 007 补上）。`addRoot` 对已存在的路径返回原 id 而不是报 UNIQUE 冲突（重复添加同一个目录是常见误操作，等价于什么都没发生）；`removeRoot` 的 `deleteTracks` 语义见 §6.1 的补充说明；`listRoots` 用一次 LEFT JOIN 带出各根的存活曲目数，不做"列表里每行再查一次"。`rootSyncPayload(db, root)` 拼远程根进 change_log 的 payload（§19.10.7）。`core/tests/test_repo_roots.cpp` 7 条用例。
 - `repo_library.h/.cpp`：`library.stats` / `albums.query` / `artists.query` / `folders.query` 背后的跨行聚合。和 `repo_tracks` 分开是因为两类查询的演进节奏不同（聚合将来可能要加物化缓存，行级 CRUD 不会）。专辑的唯一键是 `(album_artist, album)`，SQL 里用 `album_artist || char(31) || album` 拼出来去重；目录树在内存里建而不是在 SQL 里拼前缀（SQLite 没有现成的路径函数，`rtrim` 那套写法难读），一个根下的 path 量级就是曲目数，1 万首几百 KB 可接受。`FolderNode::trackCount` 只算**直接**挂在该层的曲目——要总数可以把子树加起来，反过来从累计值拆不回"这一层有多少"。另有 `findAlbumCoverId()`，为 §6.2 封面优先级的第三级（自己没封面就借同专辑其他曲目的）服务：`(album_artist, album)` **都为空时直接返回 nullopt**——那不是一张专辑，而是"所有没标签的歌"这一大堆，随便挑一张挂上去会让几百首不相干的曲目共用同一张图；结果按 `path` 取第一条，保证同一张专辑每次问到的都是同一张，否则 UI 上封面会随查询顺序抖动。`core/tests/test_repo_library.cpp` 12 条用例。
 
 ### 14.3 `scan/`
@@ -2469,9 +2469,9 @@ Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt
 | `mailbox.h/.cpp` | 投递箱：分段 / 快照的打包（`buildSegment` / `buildSnapshot`）与合并（`ingest`）、`device.yxs` / `cursors.yxs` 的封装（`sealMeta` / `openMeta`）、每个同步位置的发布进度、对端台账 `sync_peers`、换设备 id（§19.10.5 / §19.10.6 / §19.10.8 落地注，2026-12-04） |
 | `ffi/handlers_sync.cpp` | `sync.changes / apply / markPushed / status / retryPending / reset` 的 FFI 入口（yinxiad 模式那一半 + `sync.status`） |
 | `ffi/handlers_mailbox.cpp` | `sync.library.* / sync.key.* / sync.mailbox.* / sync.pubCursor* / sync.peers.* / sync.rotateDeviceId` 共 16 个方法的 FFI 入口（§19.12） |
-| `db/track_identity.{h,cpp}` | 跨设备身份：`trackRefOf` / `trackHintOf` / `resolveTrack`（§5.1 三级） |
+| `db/track_identity.{h,cpp}` | 跨设备身份：`trackRefOf` / `trackHintOf` / `resolveTrack`（§5.1 三级 + 远程根曲目的第零级 `root:<rootId>:<path>`，§19.10.7） |
 
-配对码 / token / TLS 指纹那一半在 `server/`（§17），不在核心里。用例：`tests/test_sync.cpp`（合并逻辑 15 条）、`tests/test_ffi_sync.cpp`（FFI 3 条）、`tests/test_sync_crypto.cpp`、`tests/test_sync_clock.cpp`、`tests/test_local_only.cpp`、`tests/test_sync_mailbox.cpp`（投递箱核心 7 条 + FFI 1 条）。
+配对码 / token / TLS 指纹那一半在 `server/`（§17），不在核心里。用例：`tests/test_sync.cpp`（合并逻辑 15 条）、`tests/test_ffi_sync.cpp`（FFI 3 条）、`tests/test_sync_crypto.cpp`、`tests/test_sync_clock.cpp`、`tests/test_local_only.cpp`、`tests/test_sync_mailbox.cpp`（投递箱核心 7 条 + FFI 1 条）、`tests/test_sync_roots.cpp`（`roots` 实体 4 条，`apply.cpp` 里的 `applyRoot` 和根的墓碑）。
 
 ---
 
@@ -3153,7 +3153,7 @@ flowchart TB
 | 24 | `yinxiad` | 保留为「同步模式：yinxiad 服务器（高级）」，与网盘同步**二选一**（`sync.mode`） |
 | 25 | 构建期密钥（OAuth client id / 百度 AppKey） | `--dart-define-from-file=app/dart_defines.local.json`（gitignore），CI 用 secrets；缺了对应适配器在 UI 里显示「此构建未配置」并禁用 |
 
-### 19.3 数据模型（迁移 005、006）
+### 19.3 数据模型（迁移 005、006、007）
 
 迁移文件放 `core/src/db/migrations/`，照 001–004 的方式在 `core/CMakeLists.txt` 里 `file(READ ...)` 进 `migrations_data.h`。**005 在阶段 1 加，006 在阶段 4 加**，不要提前合并。
 
@@ -3201,7 +3201,7 @@ CREATE TABLE track_cache (                       -- §19.8.3 离线缓存
 - `tracks.path` 仍是**相对所属根**、`/` 分隔——远程根也一样，`absoluteTrackPath` 只对 `kind=local` 有意义（§19.13 改造点）。
 - `group_key` 回填：`db::backfillGroupKeys(db)` 在 `openDatabase` 迁移之后跑，`WHERE group_key IS NULL` 每批 500 行，幂等。
 - `track_cache` 行随曲目级联删，**文件不会跟着删**：Dart `OfflineCache.reconcile()` 启动时扫描当前缓存目录，清理没有索引行的缓存文件。
-- `repo_roots.h` 头注里「这张表不写 change_log」**在阶段 4 改**：`sync_enabled=1` 的远程根写 `roots` 实体的 change_log（§19.10.6）；本地根永远不写。
+- `repo_roots.h` 头注里「这张表不写 change_log」**在阶段 4 已改**（迁移 007）：`sync_enabled=1` 的远程根写 `roots` 实体的 change_log（§19.10.7）；本地根永远不写。
 
 **006_mailbox_sync.sql**
 
@@ -3224,8 +3224,29 @@ meta 表新键：`sync_library_id`、`sync_clock_floor`、`sync_pub_cursor:<acco
 
 **落地注（2026-12-04，迁移 006）**
 
-- 文件 `core/src/db/migrations/006_mailbox_sync.sql`，`kLatestVersion = 6`；`sync_peers` 比最初的草案多一列 `acked_seq`（§19.2 #15：删自己的旧分段前要知道对端读到了哪里，这个数从对端的 `cursors.yxs` 来）。
+- 文件 `core/src/db/migrations/006_mailbox_sync.sql`；`sync_peers` 比最初的草案多一列 `acked_seq`（§19.2 #15：删自己的旧分段前要知道对端读到了哪里，这个数从对端的 `cursors.yxs` 来）。
 - 新旧库混用时注意：0.1.0 及更早的版本打不开 schema 6 的库（它只认到 5）。
+
+**007_roots_rev.sql**
+
+```sql
+-- design.md §19.10.7：远程根的定义进 change_log。
+ALTER TABLE roots ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+
+-- roots 行是物理删除的（path 带 UNIQUE），「这个根已经删了」另外记一笔。
+CREATE TABLE sync_root_tombstones (
+  root_id     TEXT PRIMARY KEY,
+  updated_at  INTEGER NOT NULL,
+  device_id   TEXT NOT NULL,
+  rev         INTEGER NOT NULL
+);
+```
+
+**落地注（2026-12-04，迁移 007）**
+
+- 文件 `core/src/db/migrations/007_roots_rev.sql`，`kLatestVersion = 7`。`roots.rev` 的含义是「这个根发布出去过几个版本」：本地根恒为 0；远程根只在真的写了一行 `roots` 变更时 +1（启用 / 停用、同步开关不动它）。
+- `sync_root_tombstones` 是根的墓碑：`playlists` / `favorites` 靠行上的 `deleted_at` 挡住更早的改名，`roots` 行却是物理删的（path 带 UNIQUE，留着删掉的行同一个文件夹就挂不回来），所以另记一张。根很少，**不清理**。谁写它：`library.removeRoot` 删一个正在同步的远程根；`applyRoot` 处理 delete（不论本机是删了行还是标 `removed_elsewhere`，以及本机根本没有这个根的时候）。谁读它：`applyRoot` 的 LWW——变更比墓碑旧就 `stale`，一样就 `duplicate`；比墓碑新的 upsert（没见过这次删除的第三台设备改的名）照常落地并删掉墓碑，和歌单 delete 之后再收到改名同一个语义。
+- `db::RootRecord` 多了 `rev`、`deviceId` 两个字段（`kRootColumns` 末尾追加，`listRoots` 的 `track_count` 列序相应后移）。
 
 ### 19.4 存储源层（Dart，`app/lib/features/sources/`）
 
@@ -3521,7 +3542,7 @@ loop:
   - **可发布** = 同步实体 − 调用方排除的 − 下面两类行（SQL 里直接过滤）：
     1. 仅本机歌单（`playlists.local_only = 1`）的 `upsert / delete` 和它名下条目的任何变更；`detach` 行照发。正常情况下这些行根本不会写进 change_log（§19.11），这里挡的是老库、备份导入回声（§19.10.6）这类来路。
     2. **任何接收方都应用不了的残行**（对应 `apply.cpp` 里报 `failed` 的几个分支）：收藏 / 进度没有 `track` hint；历史既没有 `trackRef` 也没有 `track`；歌单 / 条目的 `upsert` 缺 `name + sortKey` / `playlistId + sortKey`。这些行只在老库里有。留着的后果不是「接收方少一条」，而是整份文件回滚、那个作者的游标在这台设备上永远卡住（§19.10.6）。
-  - `from / to` 是这批里第一条和最后一条**真正发出去的行**的 seq。被过滤掉的行不占 `limit` 的名额（SQL 不加 LIMIT，攒够 `limit` 条就停止扫描），所以 `to` 之后不会再出现 seq 更小的可发行。`roots` 只出 `kind≠local AND sync_enabled=1` 的那条规则随 §19.10.7 落地。
+  - `from / to` 是这批里第一条和最后一条**真正发出去的行**的 seq。被过滤掉的行不占 `limit` 的名额（SQL 不加 LIMIT，攒够 `limit` 条就停止扫描），所以 `to` 之后不会再出现 seq 更小的可发行。`roots` 只出 `kind≠local AND sync_enabled=1` 的那条规则已落地（§19.10.7 落地注：按 roots 行**当前**的状态过滤，`delete` 行放行）。
   - 文件名 `seg-<from:012>-<to:012>.yxs`（`segmentName`）。`buildSegment` 只负责打包：不写文件、不推进进度。
 - **发布进度**（每个同步位置一份，meta 键 `sync_pub_cursor:<accountId>`）：
   - `sync.pubCursor {accountId}` → `{seq, latestSeq, logRows}`。`logRows` 是 change_log 里同步实体的行数——上面伪代码里的「超过 2000 行」（`kFirstPublishSnapshotRows`）拿它比；`latestSeq` 含 `tracks` 这类不同步的行，不能直接拿来比。
@@ -3573,6 +3594,26 @@ retryPending()
 - 远程根的 `path` UNIQUE 冲突（本机已经手动挂过同一个文件夹，id 不同）→ **把本机那行的 id 改成远端的 id**（`tracks.root_id` 级联更新：建新行、迁曲目、删旧行，一个事务），保证 `root:` 引用两边一致。
 - **第零级身份**：`trackRefOf` 对远程根的曲目返回 `root:<rootId>:<path>`；hint 里加 `rootId`、`path` 两个字段；`resolveTrack` 先按 `(root_id, path)` 精确找，找不到再走原来的三级。本地根的曲目不出 `root:`（别的设备没有那个根）。
 
+**落地注（2026-12-04）**
+
+- 实体常量 `sync::kEntityRoots`（进了 `syncEntities()`，所以 yinxiad 模式的 pull / push 也带着它）；`RootRecord` 多了 `rev` / `deviceId`；迁移 007（§19.3）。payload 由 `db::rootSyncPayload(db, root)` 拼：`{kind, path, locator, displayName, priority, accountHint}`，`accountHint` 是 `accounts` 行的 `(kind, identity)`，没绑账号为 `null`；**`accounts.config` 不碰**，用例里断言密码和 `baseUrl` 都不出现在 change_log。
+- **谁写 `roots` 行**（`ffi/handlers_sources.cpp` 的 `logRootChange`，和 roots 行的写入同一个事务）：
+  - `library.addRoot`（远程）：缺省 `syncEnabled = true`（§19.11），写一条 upsert，`rev = 1`。显式传 `syncEnabled: false` 的根不写，`rev` 留 0。
+  - `library.updateRoot`：只在该根**发布得了**（远程且同步开着）、并且「之前没在发布，或者 payload 和写入前不一样」时写一行。启用 / 停用、同步开关本身不算定义：不写行，**`updated_at / device_id / rev` 也不动**——否则本机点一下开关的时间戳会在接收方的 LWW 里压过别的设备真正的改名。同步关着时改的名不发布；之后重新打开同步会补一条完整定义（所以之前的改名行也会重新出现在新的发布里，按 roots 行当前的状态过滤）。
+  - `library.removeRoot`：删一个正在同步的远程根时，先取整份 payload，再写一条 delete（`rev + 1`）和一条墓碑。同步关着的根、本地根被移除不通知别的设备——已发布过的不撤回，别的设备上那个根留着（它们各有各的账号，照样能用）。
+  - `account.remove` 不写行：账号是本机的事，别的设备各有自己的。
+- **接收方 `applyRoot`**（`core/src/sync/apply.cpp`）：
+  - 先和本机的行、和墓碑各比一次 LWW，哪个说本机更新都不应用。
+  - upsert 缺 `kind` / `path`、或者 `kind = local` → `failed`（这种行在来源那边就被 `certainlyFails` 滤掉了）。
+  - 本机已有同 id 的行：`kind` / `path` 对不上（同一个 id 指了两个文件夹）→ `stale`，不算失败。否则显示名 / 优先级按远端的来，本机的账号、启用、同步开关、状态不动；**本机还没绑账号而提示所指的账号本机有 → 顺手绑上、`needs_auth → ready`、启用**（用户先加了账号、还没点授权的那种情况）。
+  - 本机没有同 id 的行、但 **同一路径已经挂着一个同 kind 的根**（id 不同）：谁改 id 必须和到达顺序无关，否则两台设备各自挂了同一个文件夹时会各改各的、永远对不上。规则：**id 小的（UUIDv7 更早的）赢**。远端的小 → 把本机那行的 id 换成远端的（外键没有 `ON UPDATE CASCADE`、`path` 又 UNIQUE：先把旧行的 path 挪开，建新行、迁 `tracks.root_id`、删旧行；账号 / 启用 / 同步开关 / 扫描进度这些本机的东西都带过去，显示名本机起过就留着，`updated_at / device_id / rev` 用变更里的）。本机的小 → 留着本机的（`stale`），并把本机的定义**再发一行**，挂了远端那个 id 的设备收到后照同一条规则改过来。例外：本机那行已经是 `removed_elsewhere` → 死掉的 id 不再赢，照远端的改。
+  - 新根：按 `(kind, identity)` 找本机账号，有 → `state='ready'`、`enabled=1`；没有 → `needs_auth`、`enabled=0`。两种都 `sync_enabled=1`，`added_at` 用变更的 `updated_at`。
+  - 同一路径本机挂着的是别的东西（比如碰巧同名的本地根）：`stale`（`path` UNIQUE 插不进去，也不该插）。
+  - delete（§19.2 #21）：本机没有这个根 → 记墓碑，`duplicate`；没绑账号、也没扫出过曲目 → 物理删行；否则 `state='removed_elsewhere'`（启用状态不动，这台设备上它还能用，删不删由用户决定）。三种都写墓碑。之后比墓碑新的改名照常改显示名，但状态仍是 `removed_elsewhere`。
+- **第零级身份**（`db/track_identity.cpp`）：`loadIdentity` 联 `roots` 取 `kind`；`trackRefOf` 对 `kind≠local` 的曲目返回 `root:<rootId>:<path>`（排在 `cid:` 前面——远程文件不下载整首，`content_id` 本来就是 NULL）；`trackHintOf` 只给远程根的曲目加 `rootId` / `path` 两个键，本地根的 hint 和以前一字不差（老库里的快照照常能比）；`resolveTrack` 先按 `(root_id, path)` 找，找不到再走三级。接收方没挂那个根时按三级走，标题不同就对不上，收藏进挂起队列，等扫描完 `retryPending`。
+- **发布过滤**（`sync/mailbox.cpp` 的 `kPublishable`）：`entity='roots' AND op<>'delete'` 的行要求 roots 行**现在**存在且 `kind<>'local' AND sync_enabled=1`；delete 行放行（行已经删了，而且只有发布过的根才会记 delete）。`certainlyFails` 把缺 `kind` / `path` 或 `kind=local` 的 upsert 滤掉。
+- 用例：`core/tests/test_sync_roots.cpp` 4 条（handler 发布规则与不带凭证 / apply 的 ready·needs_auth·LWW·墓碑·删除 / id 冲突收敛 / `root:` 身份与收藏往返）。
+
 #### 19.10.8 快照与清理
 
 - `sync.mailbox.snapshot {upTo}`：对本机 change_log 里 `seq ≤ upTo` 的同步实体，每个 `(entity, entity_id)` 只留 seq 最大的那条；history 只留最近 5000 条；`op=delete` 只留 180 天内的；结果打成 `snap-<upTo>.yxs`。
@@ -3589,7 +3630,7 @@ retryPending()
 - 顺序：**歌单（含 detach / delete）→ 条目 → 其余**，同一类里按 seq。只按 seq 排是错的：歌单「最后一次出现」的行（比如一次改名）可能比它条目的行更晚，接收方会先碰到 `playlist not found`。
 - 一行都不剩时也产出一份合法的空快照（`count = 0`，文件头照常），接收方 ingest 之后游标对齐到 `upTo`。
 - **卡住的对端怎么解**（§19.10.6 的已知局限）：在作者那台设备上整理一次——发一份快照、删掉被它覆盖的旧分段（§19.2 #14 / #15）。接收方下一轮发现缺口改读快照，游标跳到 `upTo`，那份坏文件因为 `to ≤ 游标` 不再被读。快照里没有会失败的行（见第 2 条），所以这一步一定解得开。
-- `roots` 的过滤（`kind≠local AND sync_enabled=1`）随 §19.10.7 落地。
+- `roots` 的过滤（`kind≠local AND sync_enabled=1`）已落地，见 §19.10.7 落地注。
 
 #### 19.10.9 时钟
 
@@ -3599,7 +3640,7 @@ retryPending()
 **落地注（2026-12-04）**
 
 - `core/src/sync/clock.{h,cpp}`：`nowMs(db)` / `observe(db, remote)`；meta 键 `sync_clock_floor`，坏文本当 0，负数当 0。`applyChanges` 对每条入站变更先调 `observe` 再 apply（同一个事务里）；`retryPending` 不调（那些变更进来时已经观察过）。
-- 已换成 `sync::nowMs(db)` 的 handler：`playlist.create / rename / delete / addItems / removeItems / moveItem`、`favorite.set`、`playstate.set`（`history.record` 的 `playedAt` 不动）。远程根的 `library.addRoot` / `library.updateRoot` 在 roots 实体落地时一起换（§19.10.7）。备份导入的 `now` 兜底值也还是系统时间——导入的东西用的是备份里自己的 `updatedAt`。
+- 已换成 `sync::nowMs(db)` 的 handler：`playlist.create / rename / delete / addItems / removeItems / moveItem`、`favorite.set`、`playstate.set`、远程根的 `library.addRoot` / `library.updateRoot` / `library.removeRoot`（§19.10.7；`removeRoot` 对本地根也用逻辑时钟——它只影响曲目墓碑的 `updated_at`，那些行不同步）（`history.record` 的 `playedAt` 不动）。备份导入的 `now` 兜底值也还是系统时间——导入的东西用的是备份里自己的 `updatedAt`。
 - 用例：`tests/test_sync_clock.cpp`（单调性、`observe` 的三种区间、坏 floor、apply 之后的本机写入排在后面）。
 
 #### 19.10.10 调度与状态（Dart）
@@ -3618,7 +3659,7 @@ retryPending()
   - 接收方 apply `detach`：有这行 → 置 `local_only=1`（不删、不动条目）；没有 → 忽略。之后对 `local_only=1` 的歌单及其条目的**任何**入站变更一律判 `stale` 丢弃——「一旦解除，永不再合」，所以并发的加歌只留在加的那台设备上（符合用户选定的语义）。
   - `sync::Change::op` 的合法值加 `"detach"`，`changeFromJson` 放行。
 - **仅本机 → 同步**：一个事务里：新建歌单（新 UUID，同名、同 `sort_key`）→ 逐条复制条目（新 UUID，保留 `sort_key` 与 `track_ref`）→ 物理删除旧的仅本机歌单（它从没进过 change_log，不需要墓碑）→ 新歌单与条目正常写 change_log。UI 上看起来就是「这个歌单开始同步了」；`sync.carryPlaylists` 里的旧 id 换成新 id。
-- **根**：`kind=local` 恒 `sync_enabled=0`，UI 不给开关；远程根缺省 1。
+- **根**：`kind=local` 恒 `sync_enabled=0`，UI 不给开关；远程根缺省 1（已落地：`library.addRoot` 的 `syncEnabled` 缺省 `true`，§19.10.7）。
 - **历史**：`sync.shareHistory`（缺省 true）。
 - **备份**：`backup.export` 带上 `localOnly`（可选字段，format version 不变；老版本读到会忽略）。
 
@@ -3645,8 +3686,9 @@ retryPending()
 | `account.list` | `{}` → `{accounts:[{id,kind,displayName,identity,config,useForSync,createdAt}]}` | 1 |
 | `account.upsert` | `{id?,kind,displayName,identity,config?,useForSync?}` → `{id}` | 1 |
 | `account.remove` | `{id}` → `{}`（其下的根 `account_id` 置 NULL、`state='needs_auth'`） | 1 |
-| `library.addRoot`（扩展） | 原参数 + `{kind?, displayName?, accountId?, locator?, priority?, syncEnabled?}`；`kind` 缺省 `local`，行为与现在一致 | 1 |
-| `library.updateRoot` | `{id, displayName?, priority?, syncEnabled?, accountId?, enabled?, state?}` | 1 |
+| `library.addRoot`（扩展） | 原参数 + `{kind?, displayName?, accountId?, locator?, priority?, syncEnabled?}`；`kind` 缺省 `local`，行为与现在一致。远程根的 `syncEnabled` 缺省 `true`（§19.10.7 落地注） | 1 ✅ |
+| `library.updateRoot` | `{id, displayName?, priority?, syncEnabled?, accountId?, enabled?, state?}`。绑账号（`accountId`）会把 `enabled` 置真；只有定义变了才写 `roots` 的变更行（§19.10.7） | 1 ✅ |
+| `library.removeRoot`（扩展） | 行为不变；删一个正在同步的远程根时另写一条 `roots` 的 delete 和一条墓碑（§19.10.7） | 4 ✅ |
 | `library.roots`（扩展） | 每行多 `kind/displayName/accountId/locator/priority/syncEnabled/state` | 1 |
 | `library.scan.extensions` | `{}` → `{extensions:[...]}` | 1 |
 | `library.scan.remote.begin` | `{rootId}` → `{sessionId}`（同一时刻全局只允许一个扫描会话，含本地扫描；冲突报 `busy`） | 1 |
@@ -3795,11 +3837,11 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 1. **加密与逻辑时钟** ✅：`sync/crypto`、`sync/library`、`util/base64`、Mbed TLS 全平台编（§19.10.3 / §19.10.4），`sync/clock`（§19.10.9）。
 2. **迁移 006 + 仅本机歌单** ✅：`local_only`、`detach`、`playlist.setLocalOnly`、`sync_peers` 与 `peerCursor`（§19.3 / §19.11）。
 3. **投递箱核心** ✅：`sync/mailbox.{h,cpp}` 的分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法和 `sync.status` 的扩展（§19.10.5 / §19.10.6 / §19.10.8 / §19.12）。
-4. **`roots` 实体与 `root:` 身份**：§19.10.7。让别的设备看到这台设备挂了哪些远程文件夹。
+4. **`roots` 实体与 `root:` 身份** ✅：§19.10.7（迁移 007、根的墓碑、id 冲突收敛）。别的设备能看到这台设备挂了哪些远程文件夹。
 5. **Dart 引擎**：`features/sync/mailbox_layout.dart`、`mailbox_engine.dart`、`sync_trigger.dart`，配置键 `sync.mode` / `sync.shareHistory`，`core_methods.dart` 常量和 `core/models/sync.dart` 模型，用例 `mailbox_engine_test.dart`（§19.10.10 / §19.13 / §19.17）。
 6. **界面**：同步向导、设置页同步卡改版、歌单「仅本机」的入口和标识（§19.14）。
 
-到这里为止只做了核心的单测（`ctest` 634 条全过）；第 5、6 步做完之前用户还用不上投递箱同步，验收项（两张设备 + 两个同步位置那一串）留到那时再列进 handoff。
+到这里为止只做了核心的单测（`ctest` 638 条全过）；第 5、6 步做完之前用户还用不上投递箱同步，验收项（两张设备 + 两个同步位置那一串）留到那时再列进 handoff。
 
 ### 19.17 测试策略
 
@@ -3809,7 +3851,8 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - `test_root_uri.cpp`、`test_group_key.cpp`（含全角、空白、时长分桶边界）、`test_dedupe_query.cpp`。
   - `test_sync_crypto.cpp`：往返；错密钥 / 改 AAD / 改一个字节都失败；PBKDF2-HMAC-SHA256 已知向量（RFC 7914 §11）。
   - `test_local_only.cpp`：仅本机歌单的写入不进 change_log；`detach` 后入站变更全 stale；仅本机 → 同步换新 id；备份带着走但不回声；`peerCursor` 只往前走、整批回滚时不动。
-  - `test_sync_mailbox.cpp`：build → ingest 往返；重复 ingest 幂等；快照 + 后续分段等价于全量分段；`local_only` 不出现在 build；`roots` 实体 apply 的三种情况与 id 迁移；`root:` 身份解析。（2026-12-04：前四项和 FFI 已落地，共 8 条——分段往返 / 快照等价 / 仅本机与残行 / 整份回滚 / 密钥与头校验 / 元信息文件 / 发布进度与换设备 id / FFI base64 往返；`roots` 相关的用例随 §19.10.7 补。）
+  - `test_sync_mailbox.cpp`：build → ingest 往返；重复 ingest 幂等；快照 + 后续分段等价于全量分段；`local_only` 不出现在 build；整份回滚；密钥与头校验；元信息文件；发布进度与换设备 id；FFI base64 往返（共 8 条，2026-12-04）。
+  - `test_sync_roots.cpp`：handler 只在定义变了时发布远程根、不带凭证、本地根不发布、移除写 delete + 墓碑；apply 的 ready / needs_auth / LWW / 墓碑 / 三种删除；同一个文件夹两个 id 收敛到一个；`root:` 身份与收藏往返（4 条，2026-12-04，§19.10.7）。
   - `test_sync_clock.cpp`：floor 单调；远端超前 > 24h 被夹住。
 - **Dart（app/test，镜像 lib/）**：
   - `test/features/sources/fake_storage_provider.dart`：内存实现 + 故障注入（离线、限流、写一半失败、同名重复）。所有引擎用例基于它。

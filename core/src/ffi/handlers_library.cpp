@@ -9,6 +9,7 @@
 
 #include "cover/cover_cache.h"
 #include "ffi/event_bus.h"
+#include "db/repo_changelog.h"
 #include "db/repo_library.h"
 #include "db/repo_roots.h"
 #include "db/repo_tracks.h"
@@ -17,6 +18,9 @@
 #include "meta/tag_writer.h"
 #include "scan/scanner.h"
 #include "scan/walker.h"
+#include "sync/apply.h"
+#include "sync/change.h"
+#include "sync/clock.h"
 #include "util/paths.h"
 
 namespace yinxia::core::ffi {
@@ -197,10 +201,22 @@ Json handleRemoveRoot(CoreContext& ctx, const Json& args) {
   auto& db = ctx.db();
 
   auto txn = db.begin();
-  if (!db::getRootById(db, rootId)) {
+  auto root = db::getRootById(db, rootId);
+  if (!root) {
     throw std::runtime_error("not_found: root " + rootId);
   }
-  db::removeRoot(db, rootId, deleteTracks, CoreContext::nowMs(), ctx.deviceId());
+  // §19.2 #21 / §19.10.7：正在同步的远程根被移除，要告诉别的设备（它们按自己有没有
+  // 账号、扫没扫过决定是删掉还是只标「其他设备已移除」）。payload 是整份定义，
+  // 必须在 removeRoot 之前取——那之后账号提示就无从查起了。
+  const bool publishDelete = root->kind != "local" && root->syncEnabled;
+  const auto payload = publishDelete ? db::rootSyncPayload(db, *root) : Json();
+  const auto now = sync::nowMs(db);
+  db::removeRoot(db, rootId, deleteTracks, now, ctx.deviceId());
+  if (publishDelete) {
+    db::append(db, std::string(sync::kEntityRoots), rootId, db::ChangeOp::kDelete, root->rev + 1, now,
+               ctx.deviceId(), payload);
+    sync::buryRoot(db, rootId, now, ctx.deviceId(), root->rev + 1);
+  }
   txn.commit();
   return Json{{"ok", true}};
 }

@@ -10,7 +10,7 @@ const std::vector<std::string>& entityList() {
   static const std::vector<std::string> kList = {
       std::string(kEntityFavorites),      std::string(kEntityPlaylists),
       std::string(kEntityPlaylistItems), std::string(kEntityHistory),
-      std::string(kEntityPlayState)};
+      std::string(kEntityPlayState),      std::string(kEntityRoots)}; // roots：§19.10.7
   return kList;
 }
 

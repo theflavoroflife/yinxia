@@ -25,12 +25,14 @@ RootRecord rowToRecord(const Statement& stmt) {
   r.state = stmt.columnText(10);
   r.updatedAt = stmt.columnInt64(11);
   r.lastScanAt = stmt.columnInt64(12);
+  r.rev = stmt.columnInt64(13);
+  r.deviceId = stmt.columnText(14);
   return r;
 }
 
 constexpr const char* kRootColumns =
     "id, path, enabled, added_at, kind, account_id, display_name, locator, "
-    "priority, sync_enabled, state, updated_at, last_scan_at";
+    "priority, sync_enabled, state, updated_at, last_scan_at, rev, device_id";
 
 } // namespace
 
@@ -117,19 +119,35 @@ std::vector<RootRecord> listRoots(Database& db) {
   // 但"列表里每行再发一条查询"是很容易扩散到别处的坏示范。
   auto st = db.prepare(
       "SELECT r.id, r.path, r.enabled, r.added_at, r.kind, r.account_id, r.display_name, "
-      "       r.locator, r.priority, r.sync_enabled, r.state, r.updated_at, r.last_scan_at, "
+      "       r.locator, r.priority, r.sync_enabled, r.state, r.updated_at, r.last_scan_at, r.rev, r.device_id, "
       "       COUNT(t.id) AS track_count "
       "FROM roots r "
       "LEFT JOIN tracks t ON t.root_id = r.id AND t.deleted_at IS NULL "
-      "GROUP BY r.id, r.path, r.enabled, r.added_at "
+      "GROUP BY r.id "
       "ORDER BY r.added_at ASC, r.id ASC");
   std::vector<RootRecord> out;
   while (st.step()) {
     auto r = rowToRecord(st);
-    r.trackCount = st.columnInt64(13);
+    r.trackCount = st.columnInt64(15);
     out.push_back(std::move(r));
   }
   return out;
+}
+
+Json rootSyncPayload(Database& db, const RootRecord& root) {
+  Json hint = nullptr;
+  if (root.accountId) {
+    auto st = db.prepare("SELECT kind, identity FROM accounts WHERE id = ?");
+    st.bindText(1, *root.accountId);
+    if (st.step()) hint = Json{{"kind", st.columnText(0)}, {"identity", st.columnText(1)}};
+  }
+  Json p{{"kind", root.kind},
+         {"path", root.path},
+         {"locator", root.locator ? Json(*root.locator) : Json(nullptr)},
+         {"displayName", root.displayName ? Json(*root.displayName) : Json(nullptr)},
+         {"priority", root.priority},
+         {"accountHint", std::move(hint)}};
+  return p;
 }
 
 } // namespace yinxia::db

@@ -85,6 +85,23 @@ ApplyReport applyChanges(Database& db,
 int64_t retryPending(Database& db);
 int64_t pendingCount(Database& db);
 
+// 根的墓碑（design.md §19.10.7，迁移 007 的 sync_root_tombstones）。roots 行是物理
+// 删除的，所以「这个根已经删了」另记一笔：applyRoot 用它挡住别的设备更早的改名，
+// library.removeRoot 删一个正在同步的远程根时写。调用方必须在写事务里。
+struct RootTombstone {
+  int64_t updatedAt = 0;
+  std::string deviceId;
+  int64_t rev = 0;
+};
+std::optional<RootTombstone> rootTombstone(Database& db, std::string_view rootId);
+// 已有墓碑且它比 [updatedAt, deviceId] 新时不覆盖。返回是否写了。
+bool buryRoot(Database& db,
+              std::string_view rootId,
+              int64_t updatedAt,
+              std::string_view deviceId,
+              int64_t rev);
+void digUpRoot(Database& db, std::string_view rootId); // 根又回来了（比墓碑新的 upsert）
+
 // 游标（meta 表）。v1 只配对一台服务器，所以不按服务器分键：
 //   pull_cursor  已经应用的、服务器 change_log 的最大 seq
 //   push_cursor  已经推给服务器的、本机 change_log 的最大 seq

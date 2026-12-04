@@ -2,9 +2,13 @@
 #include "handlers_sources.h"
 
 #include <array>
+#include <optional>
 
+#include "db/repo_changelog.h"
 #include "db/repo_roots.h"
 #include "handlers_common.h"
+#include "sync/change.h"
+#include "sync/clock.h"
 #include "util/uuidv7.h"
 
 namespace yinxia::core::ffi {
@@ -138,6 +142,28 @@ Json handleAccountRemove(CoreContext& ctx, const Json& args) {
   return Json::object();
 }
 
+// design.md §19.10.7：远程根的定义进 change_log。调用方已经把 roots 行写好（和这次
+// append 在同一个事务里），[before] 是写入前的行（新添加的根传 nullopt）。
+//   - 只有 kind≠local 且 sync_enabled=1 的根才发布（§19.10.5）；
+//   - 发布的字段（账号提示 / 显示名 / 优先级）和写入前一样、而且之前就在发布的，
+//     不写行——启用开关、同步开关本身不是「定义」，不该每点一下就推给别的设备；
+//   - 调用方负责在这种「没发布」的写入里保持 updated_at / device_id / rev 不动：
+//     否则本机点一下开关的时间戳会在接收方的 LWW 里压过别的设备真正的改名。
+// 返回是否写了行。
+bool logRootChange(CoreContext& ctx,
+                   const std::optional<db::RootRecord>& before,
+                   const db::RootRecord& after,
+                   db::ChangeOp op) {
+  if (after.kind == "local" || !after.syncEnabled) return false;
+  if (op == db::ChangeOp::kUpsert && before && before->kind != "local" && before->syncEnabled &&
+      db::rootSyncPayload(ctx.db(), *before) == db::rootSyncPayload(ctx.db(), after)) {
+    return false;
+  }
+  db::append(ctx.db(), std::string(sync::kEntityRoots), after.id, op, after.rev, after.updatedAt,
+             ctx.deviceId(), db::rootSyncPayload(ctx.db(), after));
+  return true;
+}
+
 Json addRemoteRoot(CoreContext& ctx, const Json& args) {
   const auto kind = requireString(args, "kind");
   const auto account = requireString(args, "accountId");
@@ -157,10 +183,14 @@ Json addRemoteRoot(CoreContext& ctx, const Json& args) {
     return Json{{"rootId", existing->id}};
   }
   const auto id = util::uuidv7();
-  auto st = ctx.db().prepare(
+  auto& db = ctx.db();
+  auto txn = db.begin();
+  auto st = db.prepare(
       "INSERT INTO roots(id,path,enabled,added_at,kind,account_id,display_name,locator,priority,"
-      "sync_enabled,updated_at,device_id) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)");
-  const auto now = CoreContext::nowMs();
+      "sync_enabled,state,updated_at,device_id,rev) VALUES(?,?,1,?,?,?,?,?,?,?,'ready',?,?,?)");
+  const auto now = sync::nowMs(db);
+  // §19.11：远程根缺省参与同步（别的设备看得到这个文件夹，授权后就能播）。
+  const bool syncEnabled = boolOr(args, "syncEnabled", true);
   st.bindText(1, id);
   st.bindText(2, path);
   st.bindInt64(3, now);
@@ -169,16 +199,20 @@ Json addRemoteRoot(CoreContext& ctx, const Json& args) {
   bindOpt(st, 6, optString(args, "displayName"));
   st.bindText(7, locator);
   st.bindInt64(8, optInt(args, "priority").value_or(kind == "gdrive" ? 30 : 20));
-  st.bindInt64(9, boolOr(args, "syncEnabled", false));
+  st.bindInt64(9, syncEnabled ? 1 : 0);
   st.bindInt64(10, now);
   st.bindText(11, ctx.deviceId());
+  st.bindInt64(12, syncEnabled ? 1 : 0); // rev：发布出去的才算一个版本
   st.step();
+  logRootChange(ctx, std::nullopt, *db::getRootById(db, id), db::ChangeOp::kUpsert);
+  txn.commit();
   return Json{{"rootId", id}};
 }
 
 Json handleRootUpdate(CoreContext& ctx, const Json& args) {
   auto root = db::getRootById(ctx.db(), requireString(args, "id"));
   if (!root) throw std::runtime_error("not_found: root");
+  const db::RootRecord before = *root;
   if (auto name = optString(args, "displayName")) root->displayName = *name;
   if (auto id = optString(args, "accountId")) {
     const auto base = requireAccount(ctx, *id, root->kind);
@@ -187,27 +221,47 @@ Json handleRootUpdate(CoreContext& ctx, const Json& args) {
         root->kind == "webdav" && root->path == "webdav+" + base + encodeLocator(root->locator.value_or(""));
     if (!valid)
       throw std::runtime_error("invalid_arg: remote root is outside its account");
+    const bool newlyBound = !root->accountId || root->accountId != *id;
     root->accountId = *id;
     root->state = "ready";
+    // 绑上账号就能扫：别的设备同步过来的根是「待授权、停用」的，授权完不用再手动
+    // 启用一次（§19.10.7 的「授权后可播」）。
+    if (newlyBound) root->enabled = true;
   }
   auto state = optString(args, "state").value_or(root->state);
   if (state != "ready" && state != "needs_auth" && state != "removed_elsewhere")
     throw std::runtime_error("invalid_arg: invalid root state");
   if (root->kind != "local" && state == "ready" && !root->accountId)
     throw std::runtime_error("invalid_arg: root needs an account");
-  auto st = ctx.db().prepare(
+
+  // 先在内存里算出写完之后的那一行，再决定这次写入算不算「定义变了」。
+  root->priority = optInt(args, "priority").value_or(root->priority);
+  root->syncEnabled = root->kind != "local" && boolOr(args, "syncEnabled", root->syncEnabled);
+  const bool publish = (root->kind != "local" && root->syncEnabled) &&
+                       (!(before.kind != "local" && before.syncEnabled) ||
+                        db::rootSyncPayload(ctx.db(), before) != db::rootSyncPayload(ctx.db(), *root));
+  auto& db = ctx.db();
+  auto txn = db.begin();
+  const auto now = sync::nowMs(db);
+  root->rev = publish ? before.rev + 1 : before.rev;
+  root->updatedAt = publish ? now : before.updatedAt;
+  auto st = db.prepare(
       "UPDATE roots SET display_name=?,priority=?,enabled=?,sync_enabled=?,account_id=?,"
-      "state=?,updated_at=?,device_id=? WHERE id=?");
+      "state=?,updated_at=?,device_id=?,rev=? WHERE id=?");
   bindOpt(st, 1, root->displayName);
-  st.bindInt64(2, optInt(args, "priority").value_or(root->priority));
+  st.bindInt64(2, root->priority);
   st.bindInt64(3, boolOr(args, "enabled", root->enabled));
-  st.bindInt64(4, root->kind != "local" && boolOr(args, "syncEnabled", root->syncEnabled));
+  st.bindInt64(4, root->syncEnabled ? 1 : 0);
   bindOpt(st, 5, root->accountId);
   st.bindText(6, state);
-  st.bindInt64(7, CoreContext::nowMs());
-  st.bindText(8, ctx.deviceId());
-  st.bindText(9, root->id);
+  st.bindInt64(7, root->updatedAt);
+  st.bindText(8, publish ? ctx.deviceId() : before.deviceId);
+  st.bindInt64(9, root->rev);
+  st.bindText(10, root->id);
   st.step();
+  root->state = state;
+  logRootChange(ctx, before, *root, db::ChangeOp::kUpsert);
+  txn.commit();
   return Json::object();
 }
 }

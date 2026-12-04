@@ -69,7 +69,13 @@ constexpr const char* kPublishable =
     "SELECT 1 FROM playlists p WHERE p.id = change_log.entity_id AND p.local_only = 1))"
     " AND NOT (entity = 'playlist_items' AND EXISTS ("
     "SELECT 1 FROM playlist_items i JOIN playlists p ON p.id = i.playlist_id "
-    "WHERE i.id = change_log.entity_id AND p.local_only = 1))";
+    "WHERE i.id = change_log.entity_id AND p.local_only = 1))"
+    // 根只发布 kind≠local AND sync_enabled=1 的（§19.10.5 / §19.10.7）。按 roots 行
+    // 当前的状态过滤，所以关掉同步之后，这个根以前的改名也不再出现在新的发布里。
+    // delete 行放行：行已经删了，查不到；而且只有发布过的根才会记 delete。
+    " AND NOT (entity = 'roots' AND op <> 'delete' AND NOT EXISTS ("
+    "SELECT 1 FROM roots r WHERE r.id = change_log.entity_id AND r.kind <> 'local' "
+    "AND r.sync_enabled = 1))";
 
 std::string selectSql(const std::vector<std::string>& entities, const char* range) {
   std::string sql = std::string("SELECT ") + kChangeColumns + " FROM change_log WHERE " + range +
@@ -118,6 +124,10 @@ bool certainlyFails(const Change& c) {
   if (c.op != "upsert") return false;
   if (c.entity == kEntityPlaylists) return !hasString(p, "name") || !hasString(p, "sortKey");
   if (c.entity == kEntityPlaylistItems) return !hasString(p, "playlistId") || !hasString(p, "sortKey");
+  // 本地根的路径到了别的设备上没有意义，applyRoot 把它当形状不对。
+  if (c.entity == kEntityRoots) {
+    return !hasString(p, "kind") || !hasString(p, "path") || (*p)["kind"] == "local";
+  }
   return false;
 }
 

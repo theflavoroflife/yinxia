@@ -622,7 +622,16 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
                 {"name", "Road"},
                 {"sortKey", "A0"},
                 {"createdAt", 100}});
-    addFavorite(db, other, std::nullopt, 300, "dev");
+    // 收藏行同样直接造：现在的 addFavorite 生成 hint 时要查 roots.kind（迁移 005
+    // 才有的列），在 schema 2 的库上跑不了；旧版本写出来的行本来就没有 payload。
+    auto fav = db.prepare("INSERT INTO favorites (track_id, track_ref, added_at, rev, updated_at, "
+                          "device_id, deleted_at) VALUES (?, NULL, 300, 0, 300, 'dev', NULL)");
+    fav.bindText(1, other);
+    fav.step();
+    auto log = db.prepare("INSERT INTO change_log (entity, entity_id, op, rev, updated_at, device_id, "
+                          "payload) VALUES ('favorites', ?, 'upsert', 0, 300, 'dev', NULL)");
+    log.bindText(1, other);
+    log.step();
     txn.commit();
   }
   // 抹掉 upsert 的快照，模拟旧版本写出来的行。
@@ -635,7 +644,7 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
 
   REQUIRE(currentSchemaVersion(db) == 2);
   migrate(db);
-  CHECK(currentSchemaVersion(db) == 6);
+  CHECK(currentSchemaVersion(db) == 7);
 
   auto pulled = pullChanges(db, 0, 500);
   bool sawPlaylist = false, sawFavorite = false;

@@ -9,6 +9,7 @@
 #include "db/repo_history.h"
 #include "db/repo_meta.h"
 #include "db/repo_playlists.h"
+#include "db/repo_roots.h"
 #include "db/track_identity.h"
 #include "sync/clock.h"
 
@@ -509,6 +510,204 @@ ApplyStatus applyPlayState(Database& db, const Change& c, bool serverMode, std::
   return ApplyStatus::kApplied;
 }
 
+// ---- roots（§19.10.7）----
+//
+// 远程根的定义。和别的实体有三处不同：
+//   · 根没有墓碑列——roots 行是物理删除的（path 带 UNIQUE），所以「这个根已经删了」
+//     记在 sync_root_tombstones（迁移 007）。没有它，别的设备更早的一次改名会在
+//     删过这个根的设备上把它复活。
+//   · 接收方对 delete 的处置看自己（§19.2 #21）：没绑账号、也没扫出过曲目的根
+//     直接删行；否则留着，只标 removed_elsewhere——这台设备上它还能用。
+//   · 本机可能先手动挂了同一个文件夹（id 不同）。path 是两边都认的键，撞上了
+//     谁改 id 必须和到达顺序无关，否则两台设备互相挂了同一个文件夹时会各改各的、
+//     永远对不上：id 小的（UUIDv7，更早建的那个）赢。本机那行已经是「其他设备
+//     已移除」的除外——死掉的 id 不该再赢。
+
+std::string jsonString(const Json& o, const char* key) {
+  auto it = o.find(key);
+  if (it == o.end() || !it->is_string()) return {};
+  return it->get<std::string>();
+}
+
+// 本机有没有账号提示所指的账号。提示缺 kind / identity 就当找不到。
+std::optional<std::string> accountByHint(Database& db, const Json& payload) {
+  auto it = payload.find("accountHint");
+  if (it == payload.end() || !it->is_object()) return std::nullopt;
+  const auto kind = jsonString(*it, "kind");
+  const auto identity = jsonString(*it, "identity");
+  if (kind.empty() || identity.empty()) return std::nullopt;
+  auto st = db.prepare("SELECT id FROM accounts WHERE kind = ? AND identity = ?");
+  st.bindText(1, kind);
+  st.bindText(2, identity);
+  if (!st.step()) return std::nullopt;
+  return st.columnText(0);
+}
+
+bool rootHasLiveTracks(Database& db, std::string_view rootId) {
+  auto st = db.prepare("SELECT 1 FROM tracks WHERE root_id = ? AND deleted_at IS NULL LIMIT 1");
+  st.bindText(1, rootId);
+  return st.step();
+}
+
+ApplyStatus applyRoot(Database& db, const Change& c, std::string& error) {
+  auto existing = db::getRootById(db, c.entityId);
+  // 和本机的行、和墓碑各比一次，哪个说「本机更新」都不应用。删过的根不许被更早的
+  // upsert 复活；比墓碑新的变更（没见过这次删除的第三台设备改的名）照常落地——
+  // 和歌单 delete 之后再收到改名一样。
+  if (existing) {
+    switch (compareVersions(c.updatedAt, c.deviceId, existing->updatedAt, existing->deviceId)) {
+      case Verdict::kSame: return ApplyStatus::kDuplicate;
+      case Verdict::kLocalWins: return ApplyStatus::kStale;
+      case Verdict::kRemoteWins: break;
+    }
+  }
+  if (auto tomb = rootTombstone(db, c.entityId)) {
+    switch (compareVersions(c.updatedAt, c.deviceId, tomb->updatedAt, tomb->deviceId)) {
+      case Verdict::kSame: return ApplyStatus::kDuplicate;
+      case Verdict::kLocalWins: return ApplyStatus::kStale;
+      case Verdict::kRemoteWins: break;
+    }
+  }
+
+  if (c.op == "upsert") {
+    const Json* p = payloadOf(c);
+    const auto kind = payloadString(c, "kind");
+    const auto path = payloadString(c, "path");
+    if (!p || !kind || !path || *kind == "local") {
+      error = "root upsert without kind/path payload";
+      return ApplyStatus::kFailed;
+    }
+    const auto displayName = payloadString(c, "displayName");
+    const auto locator = payloadString(c, "locator");
+    const int64_t priority = payloadInt(c, "priority").value_or(100);
+    if (existing) {
+      // 同一个 id 在两边指的不是同一个文件夹：不动本机的行。这种情况只能是有人
+      // 改了文件，按 stale 丢掉，别让它卡住整个文件。
+      if (existing->kind != *kind || existing->path != *path) return ApplyStatus::kStale;
+      digUpRoot(db, c.entityId);
+      // 显示名 / 优先级按远端的来；本机的账号、启用、同步开关不动。本机还没绑
+      // 账号、而提示所指的账号本机有，就顺手绑上（「授权后可播」的落点）。
+      std::optional<std::string> account = existing->accountId;
+      if (!account) account = accountByHint(db, *p);
+      const bool bindAccount = !existing->accountId && account.has_value();
+      std::string state = existing->state;
+      if (bindAccount && state == "needs_auth") state = "ready";
+      auto upd = db.prepare(
+          "UPDATE roots SET display_name = ?, priority = ?, rev = ?, updated_at = ?, device_id = ?, "
+          "account_id = ?, state = ?, enabled = CASE WHEN ? THEN 1 ELSE enabled END WHERE id = ?");
+      bindOpt(upd, 1, displayName);
+      upd.bindInt64(2, priority);
+      upd.bindInt64(3, mergedRev(existing->rev, c.rev));
+      upd.bindInt64(4, c.updatedAt);
+      upd.bindText(5, c.deviceId);
+      bindOpt(upd, 6, account);
+      upd.bindText(7, state);
+      upd.bindInt64(8, bindAccount ? 1 : 0);
+      upd.bindText(9, c.entityId);
+      upd.step();
+      return ApplyStatus::kApplied;
+    }
+    if (auto local = db::getRootByPath(db, *path); local && local->id != c.entityId) {
+      // path 全表唯一。同一个路径本机挂着的是别的东西（比如一个碰巧同名的本地根），
+      // 插不进去也不该插：按 stale 丢掉，别让它卡住整个文件。
+      if (local->kind != *kind) return ApplyStatus::kStale;
+      const auto ownId = db::getMeta(db, db::kMetaDeviceId).value_or("");
+      if (local->state != "removed_elsewhere" && c.entityId > local->id) {
+        // 本机的 id 更早，留着它；把本机的定义再发一遍，挂了远端那个 id 的设备
+        // 收到后会照同一条规则改过来。
+        if (local->kind != "local" && local->syncEnabled) {
+          local->rev += 1;
+          local->updatedAt = nowMs(db);
+          auto upd = db.prepare("UPDATE roots SET rev = ?, updated_at = ?, device_id = ? WHERE id = ?");
+          upd.bindInt64(1, local->rev);
+          upd.bindInt64(2, local->updatedAt);
+          upd.bindText(3, ownId);
+          upd.bindText(4, local->id);
+          upd.step();
+          db::append(db, std::string(kEntityRoots), local->id, db::ChangeOp::kUpsert, local->rev,
+                     local->updatedAt, ownId, db::rootSyncPayload(db, *local));
+        }
+        return ApplyStatus::kStale;
+      }
+      digUpRoot(db, c.entityId);
+      // 把本机那行的 id 换成远端的。外键没有 ON UPDATE CASCADE、path 又带 UNIQUE：
+      // 先把旧行的 path 挪开，建新行、迁曲目，再删旧行。账号 / 启用 / 扫描进度这些
+      // 本机自己的东西都带过去，显示名本机起过就留着。
+      auto park = db.prepare("UPDATE roots SET path = '#' || id WHERE id = ?");
+      park.bindText(1, local->id);
+      park.step();
+      auto ins = db.prepare(
+          "INSERT INTO roots (id, path, enabled, added_at, kind, account_id, display_name, locator, "
+          "priority, sync_enabled, state, updated_at, device_id, last_scan_at, rev) "
+          "SELECT ?, ?, enabled, added_at, kind, account_id, display_name, locator, priority, "
+          "sync_enabled, state, ?, ?, last_scan_at, ? FROM roots WHERE id = ?");
+      ins.bindText(1, c.entityId);
+      ins.bindText(2, *path);
+      ins.bindInt64(3, c.updatedAt);
+      ins.bindText(4, c.deviceId);
+      ins.bindInt64(5, c.rev);
+      ins.bindText(6, local->id);
+      ins.step();
+      auto move = db.prepare("UPDATE tracks SET root_id = ? WHERE root_id = ?");
+      move.bindText(1, c.entityId);
+      move.bindText(2, local->id);
+      move.step();
+      auto del = db.prepare("DELETE FROM roots WHERE id = ?");
+      del.bindText(1, local->id);
+      del.step();
+      auto upd = db.prepare("UPDATE roots SET display_name = COALESCE(display_name, ?) WHERE id = ?");
+      bindOpt(upd, 1, displayName);
+      upd.bindText(2, c.entityId);
+      upd.step();
+      return ApplyStatus::kApplied;
+    }
+    // 新根：本机有提示所指的账号就能扫，没有就等授权。
+    digUpRoot(db, c.entityId);
+    const auto account = accountByHint(db, *p);
+    auto ins = db.prepare(
+        "INSERT INTO roots (id, path, enabled, added_at, kind, account_id, display_name, locator, "
+        "priority, sync_enabled, state, updated_at, device_id, last_scan_at, rev) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 0, ?)");
+    ins.bindText(1, c.entityId);
+    ins.bindText(2, *path);
+    ins.bindInt64(3, account ? 1 : 0);
+    ins.bindInt64(4, c.updatedAt);
+    ins.bindText(5, *kind);
+    bindOpt(ins, 6, account);
+    bindOpt(ins, 7, displayName);
+    bindOpt(ins, 8, locator);
+    ins.bindInt64(9, priority);
+    ins.bindText(10, account ? "ready" : "needs_auth");
+    ins.bindInt64(11, c.updatedAt);
+    ins.bindText(12, c.deviceId);
+    ins.bindInt64(13, c.rev);
+    ins.step();
+    return ApplyStatus::kApplied;
+  }
+
+  // delete（§19.2 #21）
+  if (!existing) {
+    buryRoot(db, c.entityId, c.updatedAt, c.deviceId, c.rev);
+    return ApplyStatus::kDuplicate;
+  }
+  if (!existing->accountId && !rootHasLiveTracks(db, c.entityId)) {
+    auto del = db.prepare("DELETE FROM roots WHERE id = ?");
+    del.bindText(1, c.entityId);
+    del.step();
+  } else {
+    auto upd = db.prepare(
+        "UPDATE roots SET state = 'removed_elsewhere', rev = ?, updated_at = ?, device_id = ? "
+        "WHERE id = ?");
+    upd.bindInt64(1, mergedRev(existing->rev, c.rev));
+    upd.bindInt64(2, c.updatedAt);
+    upd.bindText(3, c.deviceId);
+    upd.bindText(4, c.entityId);
+    upd.step();
+  }
+  buryRoot(db, c.entityId, c.updatedAt, c.deviceId, c.rev);
+  return ApplyStatus::kApplied;
+}
+
 ApplyStatus applyOne(Database& db, const Change& c, const ApplyOptions& opts, std::string& error) {
   ApplyStatus st;
   if (c.entity == kEntityFavorites) {
@@ -521,6 +720,8 @@ ApplyStatus applyOne(Database& db, const Change& c, const ApplyOptions& opts, st
     st = applyHistory(db, c, error);
   } else if (c.entity == kEntityPlayState) {
     st = applyPlayState(db, c, opts.serverMode, error);
+  } else if (c.entity == kEntityRoots) {
+    st = applyRoot(db, c, error);
   } else {
     error = "unsupported entity: " + c.entity;
     return ApplyStatus::kFailed;
@@ -544,6 +745,47 @@ void setCursor(Database& db, std::string_view key, int64_t seq) {
 }
 
 } // namespace
+
+// ---- 根的墓碑（迁移 007 的 sync_root_tombstones，§19.10.7）----
+//
+// 调用方（handler / applyChanges）必须已经在写事务里；这几个函数自己不开事务。
+
+std::optional<RootTombstone> rootTombstone(Database& db, std::string_view rootId) {
+  auto st = db.prepare("SELECT updated_at, device_id, rev FROM sync_root_tombstones WHERE root_id = ?");
+  st.bindText(1, rootId);
+  if (!st.step()) return std::nullopt;
+  RootTombstone t;
+  t.updatedAt = st.columnInt64(0);
+  t.deviceId = st.columnText(1);
+  t.rev = st.columnInt64(2);
+  return t;
+}
+
+bool buryRoot(Database& db, std::string_view rootId, int64_t updatedAt, std::string_view deviceId,
+              int64_t rev) {
+  // 已有墓碑且它更新时不动：本机刚删过这个根，别的设备更早的一次删除不该把
+  // 时间戳倒回去——那会让一个本来已经输给墓碑的改名反过来赢。
+  if (auto t = rootTombstone(db, rootId);
+      t && compareVersions(updatedAt, deviceId, t->updatedAt, t->deviceId) != Verdict::kRemoteWins) {
+    return false;
+  }
+  auto st = db.prepare(
+      "INSERT INTO sync_root_tombstones (root_id, updated_at, device_id, rev) VALUES (?, ?, ?, ?) "
+      "ON CONFLICT(root_id) DO UPDATE SET updated_at = excluded.updated_at, "
+      "device_id = excluded.device_id, rev = excluded.rev");
+  st.bindText(1, rootId);
+  st.bindInt64(2, updatedAt);
+  st.bindText(3, deviceId);
+  st.bindInt64(4, rev);
+  st.step();
+  return true;
+}
+
+void digUpRoot(Database& db, std::string_view rootId) {
+  auto st = db.prepare("DELETE FROM sync_root_tombstones WHERE root_id = ?");
+  st.bindText(1, rootId);
+  st.step();
+}
 
 const char* toString(ApplyStatus s) {
   switch (s) {

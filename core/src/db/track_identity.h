@@ -19,11 +19,17 @@ namespace yinxia::db {
 //     fp:<album_artist>|<album>|<title>|<round(sec)>   指纹兜底
 //   track hint（JSON 对象，随同步 payload 走）：字段拆开的
 //     {contentId, sourceId, remoteId, title, artist, album, albumArtist, durationMs}
-//   接收方直接按字段做三级匹配，不用把全库每一行的 ref 拼出来比字符串。
+//     远程根的曲目另带 {rootId, path}（§19.10.7）
+//   接收方直接按字段做匹配，不用把全库每一行的 ref 拼出来比字符串。
 //
-// 三级匹配（resolveTrack）：content_id → source_id + remote_id → 指纹
-// （album_artist + album + title + 时长 ±2s）。都不中返回 nullopt，由调用方
-// 决定是记成「不可用条目」还是挂起等下次（sync/apply.h）。
+// 四级匹配（resolveTrack）：root_id + path（只对远程根的曲目，第零级，§19.10.7）
+// → content_id → source_id + remote_id → 指纹（album_artist + album + title +
+// 时长 ±2s）。都不中返回 nullopt，由调用方决定是记成「不可用条目」还是挂起等
+// 下次（sync/apply.h）。
+//
+// 远程根（WebDAV / Google Drive）的文件不下载整首、不算 content_id，跨设备身份是
+// root:<rootId>:<path>：根的定义本身会同步（§19.10.7），两边的 root id 相同。本地根
+// 的曲目不出 root: ——别的设备上没有那个根，出了也对不上。
 
 // 本机曲目 [trackId] 的 track_ref；曲目不存在（或已打墓碑）返回 nullopt。
 std::optional<std::string> trackRefOf(Database& db, std::string_view trackId);

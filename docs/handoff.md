@@ -27,7 +27,7 @@
 ### 接线和发布边界
 
 - Windows 侧栏内嵌详情、自绘标题栏、托盘、悬浮桌面歌词、选普通下载目录和缓存目录的设置均有桌面入口。手机继续使用 SAF 选音乐源、应用私有的缓存／下载目录、MediaStore 导出和系统媒体通知。共用的音量、缓存、歌词、队列与扫描修复从 `main` 直接验证即可。
-- 阶段 4 的核心部分（加密、仅本机歌单、投递箱分段 / 快照 / 合并）已落地，Dart 引擎和界面还没写，接手从「多源音乐库阶段 4」那一节的「接下来」开始；阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
+- 阶段 4 的核心部分（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份）已落地，Dart 引擎和界面还没写，接手从「多源音乐库阶段 4」那一节的「接下来」开始；阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
 - 开发机环境看 `AGENTS.md`，Android 配套 SDK、Gradle、JDK 和 Pub 缓存在 D 盘。`pwsh -File tools/build-android.ps1` 成功后将三种 APK 放到 `G:\YinXia\Android`；调试只装当前设备架构，发布前再用正式签名覆盖升级。签名材料沿用 §18.10，避免在仓库、日志或交接文档写入密钥。
 - 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。别复用 `v0.2.0` 标签发布手机版，届时按实际发布范围选择新版本并递增构建号。
 
@@ -59,13 +59,13 @@
 
 ## 多源音乐库阶段 4：投递箱同步（2026-12-04，核心已齐）
 
-- **现在到哪了**：阶段 4 的六步里前三步已提交——加密与逻辑时钟（`170fddc`）、迁移 006 + 仅本机歌单（`729979e`）、投递箱核心（分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法）。每一步的规则和取舍在 design.md §19.10.3 / §19.10.5 / §19.10.6 / §19.10.8 / §19.11 的落地注，总览在 §19.16「阶段 4 进行中」。
-- **接下来按这个顺序做**（每步一个提交，细节见 design.md §19.16「阶段 4 进行中」的第 4–6 步）：
-  1. `roots` 实体 + `root:<rootId>:<path>` 身份（§19.10.7）——别的设备才能看到这台设备挂了哪些远程文件夹。`kEntityRoots` 已加进实体清单（`sync/change.h`），其余未动。
-  2. Dart 引擎：`features/sync/mailbox_layout.dart`、`mailbox_engine.dart`、`sync_trigger.dart`，配置键 `sync.mode` / `sync.shareHistory`，`core_methods.dart` 的 16 个新常量（**记得同步 `CoreMethods.kAllMethods`**）和 `core/models/sync.dart` 的模型；用例 `mailbox_engine_test.dart` 用两三个真核心实例（§19.17）。
-  3. 界面：同步向导（创建 / 加入）、设置页同步卡改版、歌单「仅本机」的复选框 / 图标 / 右键菜单（§19.14）。
-- **这几步做完之前用户用不上投递箱同步**：核心方法只能从测试里调，Dart 侧还没有任何入口。口令错误无法加入、两张设备经网盘互相同步这些验收项等第 2、3 步做完再列。
-- 2026-12-04（晚）提交前复验：`ctest` 634 条全过（新增 `test_sync_mailbox.cpp` 8 条），`flutter analyze` 无 issue，`flutter test` 623 条全过（另 1 条原生 mpv 回归缺省跳过）。**没验证的**：核心这一层只有单测，没有对真实网盘跑过；发布、拉取、整理旧文件的调度都还没写（在第 2 步）。
+- **现在到哪了**：阶段 4 的六步里前四步已提交——加密与逻辑时钟（`170fddc`）、迁移 006 + 仅本机歌单（`729979e`）、投递箱核心（分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法）、`roots` 实体与 `root:` 身份（迁移 007）。每一步的规则和取舍在 design.md §19.10.3 / §19.10.5 / §19.10.6 / §19.10.7 / §19.10.8 / §19.11 的落地注，总览在 §19.16「阶段 4 进行中」。
+- **远程根现在会跟着同步**：别的设备能看到这台设备挂了哪些远程文件夹（WebDAV / Google Drive 的路径 + 是哪个账号，**不带密码和令牌**），本机有同一个账号就直接可用（`ready`），没有就标 `needs_auth`。接收方没挂那个根时，收藏先按 `root:<rootId>:<path>` 找，找不到退回原来的三级身份。同一个文件夹在两台设备上各挂了一次（两个 id）时，id 小的那个赢，另一边会改过来。
+- **接下来按这个顺序做**（每步一个提交，细节见 design.md §19.16「阶段 4 进行中」的第 5–6 步）：
+  1. Dart 引擎：`features/sync/mailbox_layout.dart`、`mailbox_engine.dart`、`sync_trigger.dart`，配置键 `sync.mode` / `sync.shareHistory`，`core_methods.dart` 的 16 个新常量（**记得同步 `CoreMethods.kAllMethods`**）和 `core/models/sync.dart` 的模型；用例 `mailbox_engine_test.dart` 用两三个真核心实例（§19.17）。
+  2. 界面：同步向导（创建 / 加入）、设置页同步卡改版、歌单「仅本机」的复选框 / 图标 / 右键菜单（§19.14）。
+- **这几步做完之前用户用不上投递箱同步**：核心方法只能从测试里调，Dart 侧还没有任何入口。口令错误无法加入、两张设备经网盘互相同步这些验收项等上面两步做完再列。
+- 2026-12-04（晚）提交前复验：`ctest` 638 条全过（`test_sync_mailbox.cpp` 8 条、`test_sync_roots.cpp` 4 条），`flutter analyze` 无 issue，`flutter test` 623 条全过（另 1 条原生 mpv 回归缺省跳过）。**没验证的**：核心这一层只有单测，没有对真实网盘跑过；发布、拉取、整理旧文件的调度都还没写（在 Dart 引擎那一步）。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 
