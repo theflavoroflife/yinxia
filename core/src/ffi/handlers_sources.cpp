@@ -1,6 +1,9 @@
-// design.md §19.3 / §19.12：账号只存配置，凭证由客户端的系统库保管。
+// design.md §19.3 / §19.12：账号只存配置，凭证由客户端的系统库保管。三种账号：
+// WebDAV（身份 = baseUrl|用户名，配置带 baseUrl）、Google Drive（身份 = 邮箱）、
+// 百度网盘（§19.5.3 落地注：身份 = uk，配置只带应用名；根路径 `baidu://<uk>/…`）。
 #include "handlers_sources.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 
@@ -14,12 +17,19 @@
 namespace yinxia::core::ffi {
 namespace {
 
-std::string requireAccount(CoreContext& ctx, const std::string& id, const std::string& kind) {
-  auto st = ctx.db().prepare("SELECT kind,config FROM accounts WHERE id=?");
+// design.md §19.3：账号行里和根校验有关的两样——身份（WebDAV 是 baseUrl|用户名，
+// Google 是邮箱，百度是 uk）和非机密配置（WebDAV 的 baseUrl、百度的应用名）。
+struct AccountRef {
+  std::string identity;
+  Json config = Json::object();
+};
+
+AccountRef requireAccount(CoreContext& ctx, const std::string& id, const std::string& kind) {
+  auto st = ctx.db().prepare("SELECT kind,identity,config FROM accounts WHERE id=?");
   st.bindText(1, id);
   if (!st.step() || st.columnText(0) != kind)
     throw std::runtime_error("invalid_arg: incompatible storage account");
-  return Json::parse(st.columnText(1)).value("baseUrl", std::string{});
+  return {st.columnText(1), Json::parse(st.columnText(2))};
 }
 
 void bindOpt(db::Statement& st, int index, const std::optional<std::string>& value) {
@@ -39,6 +49,30 @@ bool driveFolder(const std::string& path, const std::string& locator) {
          locator.find_first_not_of(
              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == std::string::npos &&
          path == "gdrive://folder/" + locator;
+}
+
+// 百度网盘账号的身份是 uk（用户 ID，一串数字）。根路径 `baidu://<uk>/<应用目录下的
+// 相对路径>`：账号根固定是 `/apps/<应用名>`（开放平台只让第三方应用碰这一层，
+// design.md §19.5.3），应用名本身记在账号 config 里，不进路径——换一个应用
+// 注册（AppKey 变、应用名变）不会让已入库的根对不上。
+bool baiduUser(const std::string& uk) {
+  return !uk.empty() && uk.size() <= 32 &&
+         uk.find_first_not_of("0123456789") == std::string::npos;
+}
+
+// 应用名就是开放平台建应用时填的产品名（`/apps/<它>`）。官方限制 0–12 个字
+// （汉字 / 字母 / 数字 / 空格 / - / _）；这里只拦住会拼坏路径的字符，合不合法
+// 最终由百度说了算——这个值是构建期填的，不是用户现敲的。
+bool baiduAppName(const std::string& name) {
+  return !name.empty() && name.size() <= 64 && name != "." && name != ".." &&
+         name.find_first_of("/\\") == std::string::npos &&
+         std::none_of(name.begin(), name.end(), [](unsigned char c) {
+           return c < 0x20 || c == 0x7F;
+         });
+}
+
+std::string baiduRoot(const std::string& uk, const std::string& encodedLocator) {
+  return encodedLocator.empty() ? "baidu://" + uk : "baidu://" + uk + "/" + encodedLocator;
 }
 
 std::string encodeLocator(std::string_view locator) {
@@ -103,6 +137,13 @@ Json handleAccountUpsert(CoreContext& ctx, const Json& args) {
   } else if (kind == "gdrive") {
     if (identity.find('@') == std::string::npos)
       throw std::runtime_error("invalid_arg: invalid Google Drive identity");
+  } else if (kind == "baidu") {
+    // 身份 = uk；config 只留应用名（AppKey / SecretKey / 令牌都在客户端的
+    // 凭证库里，和 WebDAV 的密码一样不进 accounts 表）。
+    const auto appName = requireString(cfg, "appName");
+    if (!baiduUser(identity) || !baiduAppName(appName))
+      throw std::runtime_error("invalid_arg: invalid Baidu Netdisk identity");
+    safe = {{"appName", appName}};
   } else {
     throw std::runtime_error("invalid_arg: unsupported storage kind");
   }
@@ -168,11 +209,12 @@ Json addRemoteRoot(CoreContext& ctx, const Json& args) {
   const auto kind = requireString(args, "kind");
   const auto account = requireString(args, "accountId");
   const auto path = requireString(args, "path");
-  const auto base = requireAccount(ctx, account, kind);
+  const auto owner = requireAccount(ctx, account, kind);
   const auto locator = optString(args, "locator").value_or("");
   const bool valid = kind == "gdrive" ? driveFolder(path, locator) :
+      kind == "baidu" ? path == baiduRoot(owner.identity, encodeLocator(locator)) :
       kind == "webdav" && path.starts_with("webdav+") && webUrl(path.substr(7)) &&
-          path == "webdav+" + base + encodeLocator(locator);
+          path == "webdav+" + owner.config.value("baseUrl", std::string{}) + encodeLocator(locator);
   if (!valid)
     throw std::runtime_error("invalid_arg: remote root URI does not match folder locator");
   if (auto existing = db::getRootByPath(ctx.db(), path)) {
@@ -198,7 +240,9 @@ Json addRemoteRoot(CoreContext& ctx, const Json& args) {
   st.bindText(5, account);
   bindOpt(st, 6, optString(args, "displayName"));
   st.bindText(7, locator);
-  st.bindInt64(8, optInt(args, "priority").value_or(kind == "gdrive" ? 30 : 20));
+  // 同曲去重按 priority 升序挑（§19.10）：本地 < WebDAV < Google Drive < 百度
+  // （非会员限速，能不选它就不选）。
+  st.bindInt64(8, optInt(args, "priority").value_or(kind == "gdrive" ? 30 : kind == "baidu" ? 40 : 20));
   st.bindInt64(9, syncEnabled ? 1 : 0);
   st.bindInt64(10, now);
   st.bindText(11, ctx.deviceId());
@@ -215,10 +259,13 @@ Json handleRootUpdate(CoreContext& ctx, const Json& args) {
   const db::RootRecord before = *root;
   if (auto name = optString(args, "displayName")) root->displayName = *name;
   if (auto id = optString(args, "accountId")) {
-    const auto base = requireAccount(ctx, *id, root->kind);
+    const auto owner = requireAccount(ctx, *id, root->kind);
+    const auto locator = root->locator.value_or("");
     const bool valid = root->kind == "gdrive" ?
-        driveFolder(root->path, root->locator.value_or("")) :
-        root->kind == "webdav" && root->path == "webdav+" + base + encodeLocator(root->locator.value_or(""));
+        driveFolder(root->path, locator) :
+        root->kind == "baidu" ? root->path == baiduRoot(owner.identity, encodeLocator(locator)) :
+        root->kind == "webdav" &&
+            root->path == "webdav+" + owner.config.value("baseUrl", std::string{}) + encodeLocator(locator);
     if (!valid)
       throw std::runtime_error("invalid_arg: remote root is outside its account");
     const bool newlyBound = !root->accountId || root->accountId != *id;
