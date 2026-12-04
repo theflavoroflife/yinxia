@@ -27,7 +27,7 @@
 ### 接线和发布边界
 
 - Windows 侧栏内嵌详情、自绘标题栏、托盘、悬浮桌面歌词、选普通下载目录和缓存目录的设置均有桌面入口。手机继续使用 SAF 选音乐源、应用私有的缓存／下载目录、MediaStore 导出和系统媒体通知。共用的音量、缓存、歌词、队列与扫描修复从 `main` 直接验证即可。
-- 阶段 4（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份、Dart 引擎、同步向导 / 设置卡 / 歌单「仅本机」界面）代码已全部落地，**真机验收还没做**——步骤见「待人工验收」第 10 条，状态见「多源音乐库阶段 4」那一节；阶段 5 的百度网盘按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
+- 阶段 4（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份、Dart 引擎、同步向导 / 设置卡 / 歌单「仅本机」界面）代码已全部落地，**真机验收还没做**——步骤见「待人工验收」第 10 条，状态见「多源音乐库阶段 4」那一节；阶段 5 的百度网盘代码也落地了（见下面「阶段 5」一节，要用户先注册应用）；阶段 6 收尾按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
 - 开发机环境看 `AGENTS.md`，Android 配套 SDK、Gradle、JDK 和 Pub 缓存在 D 盘。`pwsh -File tools/build-android.ps1` 成功后将三种 APK 放到 `G:\YinXia\Android`；调试只装当前设备架构，发布前再用正式签名覆盖升级。签名材料沿用 §18.10，避免在仓库、日志或交接文档写入密钥。
 - 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。别复用 `v0.2.0` 标签发布手机版，届时按实际发布范围选择新版本并递增构建号。
 
@@ -68,6 +68,13 @@
 - 2026-12-04（夜）提交前复验：`ctest` 638 条全过，`flutter analyze` 无 issue，`flutter test` 642 条全过（新增 `mailbox_engine_test.dart` 5 条、`sync_trigger_test.dart` 3 条、`sync_providers_test.dart` 1 条、`sync_scheduler_test.dart` 多 1 条；另 1 条原生 mpv 回归缺省跳过）。
 - 2026-12-04（界面提交前）复验：`flutter analyze` 无 issue，`flutter test` 654 条全过（新增 `sync_wizard_test.dart` 8 条、设置卡 2 条、歌单「仅本机」2 条；另 1 条原生 mpv 回归缺省跳过）；核心没改，`ctest` 没重跑。顺手修了两处用例抓出来的问题：`ExpansionTile` 的页存储和设置页 ListView 的 key 链撞上（展开「高级」后卡里的输入框会崩）、`SyncScheduler` 启动时那 5 秒的一次性定时器 `stop()` 不取消。**没验证的**：界面只在 widget 用例里跑过，没有在真窗口里看过；引擎只对着内存网盘和真核心跑过，没有对真实 WebDAV 跑过；整理（合快照删旧文件）的分支没有用例（要凑 64 段或拨 30 天时钟）；Windows / Android 整包没编。验收步骤见下面「待人工验收」第 10 条。
 - 2026-12-04（夜，Google Drive 当同步位置）复验：`flutter analyze` 无 issue，`flutter test` 659 条全过（新增 `gdrive_provider_test.dart` 3 条、`account_repository_google_play_test.dart` 1 条、`mailbox_engine_test.dart` 1 条；另 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 编过；核心没改，`ctest` 没重跑。
+
+## 多源音乐库阶段 5：百度网盘（2026-12-04，代码完成；没有应用凭证，一行都没对真接口验过）
+
+- **现在到哪了**：百度网盘当音乐源 + 同步位置的代码全部落地（design.md §19.5.3 落地注、§19.16「阶段 5」）：核心认百度账号和根（`bdde557`）；Dart `baidu_provider.dart` / `baidu_auth.dart` / `build_secrets.dart`、`AccountRepository.connectBaidu`、令牌续期（refresh_token 一次性，换到新的先落盘）、音乐源页「连接百度网盘」+ 用户码对话框、原生 `openUrl`（Windows + Android）、构建期配置（`app/dart_defines.local.json`，CI 走 secrets）。
+- **和设计初稿不一样的地方**：上传走 `locateupload` + 单步 `pcs/file?method=upload`（不是 precreate 三步）；`listall` 用不透明 `cursor` 翻页；二维码没渲染（用户看用户码手输）；移除账号不调开放平台的撤销接口。
+- **用户要做（不然入口是灰的）**：到 pan.baidu.com/union 建一个应用（要实名认证；要当同步位置的话确认应用有上传权限），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`（照 `dart_defines.example.json` 的键名；这个文件不进仓库），再用 `tools/build-windows.ps1` / `tools/build-android.ps1` 重新打包。没带这个文件的构建里「连接百度网盘」禁用并写「此构建未配置」。CI 要在仓库 secrets 里配 `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME`。
+- 2026-12-04 提交前复验：`ctest` 640 条全过（新增百度账号 / 根校验 2 条），`flutter analyze` 无 issue，`flutter test` 686 条全过（新增 `baidu_provider_test.dart` 11 条、`baidu_auth_test.dart` 4 条、`account_repository_baidu_test.dart` 10 条、音乐源页 2 条；另 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 编过。**没验证的**：全部——设备码授权在真浏览器里能不能走通、`listall` / dlink / 上传的真实行为、频控数值、应用目录要不要显式建、非会员到底多慢，都要有应用凭证 + 真账号才能试；Windows / Android 整包没编（`desktop_host.cpp` 只改了 `openUrl` 那一段，CI 的 windows.yml 会编）。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 
@@ -147,13 +154,15 @@
     - 顺手看一眼：向导对话框在 1280×720 和手机竖屏下不挤；「高级」那一栏展开 / 收起后，卡里其他输入框还能正常打字（这是这次修掉的一个崩）；开着自动同步时两台机器放半小时，各改一点，看有没有重复 / 丢改动。
     - **没验过的**：Google Drive 当同步位置（代码已落地，但没对真的 Google Drive 写过；验的时候桌面升级前连的账号先在「音乐源」里「重新授权」，再看向导里能不能勾上）；对真实 WebDAV 的整理（合快照删旧文件，要 64 段以上或放 30 天）。
 
+11. **百度网盘（2026-12-04，design.md §19.16 阶段 5；先按上面「阶段 5」那一节配好应用、重新打包）**：「设置 → 音乐源 → 连接百度网盘」→ 对话框里出用户码、浏览器自动打开 `https://openapi.baidu.com/device`（没自动开就手动打开）→ 登录网盘、输入用户码、确认 → 对话框自己关掉，账号列表里出现网盘名 + `/apps/<应用名>`；「添加文件夹」从应用根往下点（网盘里得先有 `/apps/<应用名>` 这个目录，里面放几首歌），扫描完成后的提示多一句限速说明；播放一首看能不能出声、有多慢；右键「缓存到本机」再播。Android 上同样走一遍。再试：账号菜单「重新授权」时换另一个百度账号 → 被拒；「用作同步位置」→ 同步向导里能勾上它（**应用要有上传权限**，不然会报不支持）；把网盘里的 `yinxia-sync` 目录删掉再同步一轮 → 自己重建。**没验证的**：以上全部。
+
 ## 剩余工作（按建议顺序）
 
 ### 1. 多源音乐库与无服务器同步（design.md §19，主线）
 
 > **2026-12-02 方向调整（D9–D12）**：用户不想长期维护 NAS，多端同步不再依赖自建 `yinxiad`，改为在已配置的网盘 / NAS 上用加密「投递箱」交换资料，同时把 NAS（WebDAV）、Google Drive、百度网盘和本地文件夹统一成平等的「音乐源」。完整设计在 **design.md §19**，按 **§19.16** 的 6 个阶段推进，动手前核 **§19.18**。
 
-> **进度（2026-12-04）**：阶段 1–3 的 Windows 部分和阶段 4 的代码（含 Google Drive 当同步位置）都已落地；Android 真机验收、阶段 4 的真机验收（「待人工验收」第 10 条）还没做。接下来能写的代码按这个顺序：① 阶段 5 百度网盘（§19.6 / §19.18 先实测设备码授权和 Range 支持）；② 应用内代理设置（FR-7.7，用户说过先放一放）；③ 「清理旧同步数据」「<设备> 只用了 <位置>」两个小项（design.md §19.14 落地注末尾）。
+> **进度（2026-12-04）**：阶段 1–3 的 Windows 部分和阶段 4 的代码（含 Google Drive 当同步位置）都已落地；阶段 5 百度网盘的代码也落地了（要用户先注册应用、填 `dart_defines.local.json`）；Android 真机验收、阶段 4 / 5 的真机验收（「待人工验收」第 10、11 条）还没做。接下来能写的代码按这个顺序：① 应用内代理设置（FR-7.7，用户说过先放一放）；② 「清理旧同步数据」「<设备> 只用了 <位置>」两个小项（design.md §19.14 落地注末尾）；③ 阶段 6 收尾（设置页把 yinxiad 收进「高级」、老配置升级路径，§19.16）。
 
 旧版 `yinxiad`（2026-12-01 第一版，§6.7 / §17.5）保留为可选的高级模式（`sync.mode=yinxiad`），代码不删；原收尾清单存档如下：
 

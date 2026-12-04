@@ -54,12 +54,20 @@
 //                                     用户在那个窗口上改了设置（菜单、双击锁定）
 //     floatingLyricsMoved {x, y}     用户把那个窗口拖走了（物理像素）
 //   托盘左键单击、第二个实例启动都由原生直接唤回窗口，不经 Dart。
+//   授权页（音乐源，design.md §19.5.3 / §19.6）：
+//     openGoogleAuthorization {url}  用系统浏览器打开 Google 的授权页；地址必须
+//                                     以 accounts.google.com 的授权前缀打头
+//     openUrl {url}                  同上，通用的那一个：地址必须以 Google 授权
+//                                     前缀或 https://openapi.baidu.com/device
+//                                     打头。返回 bool：打开了没有（地址不对 /
+//                                     没有浏览器 = false）
 //
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
 // MissingPluginException）和非 Windows 平台走同一条「什么都不做」的路，
 // 调用方不用到处判平台。
 //
-// Android（§18.7）复用这个 channel 的 media / mediaButton / mediaSeek 三项：
+// Android（§18.7）复用这个 channel 的 media / mediaButton / mediaSeek 三项，
+// 另加 moveTaskToBack 和 openUrl：
 // 原生端是 android/.../MediaBridge.kt（MediaSession + 前台服务的通知栏/锁屏
 // 卡片），协议一字不改，MediaControlsController 两个平台共用。
 library;
@@ -375,6 +383,15 @@ class DesktopHost {
   /// 同一个原生端（MediaBridge.kt），所以按 [mediaSupported] 放行；Windows
   /// 那边没实现，调了也只是 MissingPlugin 被吞掉，壳只在 Android 上调。
   Future<void> moveTaskToBack() => _invoke<void>('moveTaskToBack', null, true);
+
+  /// 在系统浏览器里打开一个授权页（design.md §19.5.3 落地注：百度网盘设备码
+  /// 授权页 `https://openapi.baidu.com/device`）。原生端只放行已知的授权
+  /// 地址前缀（Google 的授权页、百度的那一页），别的网址一律 invalid_url
+  /// → 这里回 false；没有浏览器能接（Android 上没装浏览器）也回 false，
+  /// 调用方据此提示「请手动打开 …」。两个原生端都实现了，按 [mediaSupported]
+  /// 放行（Windows 的 runner + Android 的 MediaBridge.kt）。
+  Future<bool> openUrl(Uri url) async =>
+      await _invoke<bool>('openUrl', {'url': '$url'}, true) ?? false;
 
   // —— 自绘标题栏（design.md §7.1 落地注，2026-12-02）。只有 Windows 的 runner
   // 实现；别处一律「不支持」。——

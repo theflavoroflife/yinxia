@@ -3067,7 +3067,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 
 ---
 
-## 19. 多源音乐库与无服务器同步（P1，2026-12-02 定设计；**阶段 1–3 已落地，阶段 4 进行中**，进度见 §19.16）
+## 19. 多源音乐库与无服务器同步（P1，2026-12-02 定设计；**阶段 1–5 代码已落地，阶段 4 / 5 待真机验收**，进度见 §19.16）
 
 > **本节是这块工作的权威设计**，写给接手实现的模型 / 开发者：照着它分阶段做（§19.16），每做完一阶段在对应小节末尾补「落地注」。需求侧见 requirements.md D9–D12、4.7、4.8、第 8 章。
 >
@@ -3348,6 +3348,25 @@ class StorageException implements Exception { final StorageErrorCode code; final
 - **writeFile**（≤ 4 MB 的小文件，投递箱足够）：`precreate`（`autoinit=1`、`block_list=[md5]`、`rtype=3` 覆盖）→ `superfile2 upload`（单分片）→ `create`。`create` 成功即原子可见。
 - **delete**：`xpan/file?method=filemanager&opera=delete`。
 
+**落地注（2026-12-04，代码 + 用例完成；没有应用凭证，没对真的百度网盘发过一个请求——见末尾「没验证的」）**
+
+- **文件**：适配器 `features/sources/baidu_provider.dart`、设备码授权 `baidu_auth.dart`、构建期应用配置 `build_secrets.dart`（`BaiduApp{appKey, secretKey, appName}`，`BaiduApp.environment` 读 `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME`，三项缺一为 null）。核心 `core/src/ffi/handlers_sources.cpp`：`account.upsert` 认 `kind=baidu`（身份 = uk，`config` 只留 `appName`），`library.addRoot` 校验根 URI 必须等于 `baidu://<uk>/<编码后的 locator>`，百度根缺省优先级 40。UI 在 `ui/settings/sources_page.dart`（§19.16「阶段 5」）。
+- **账号 / 根路径**：账号 `kind=baidu`、`identity=<uk 数字>`、`config={appName}`。根 URI `baidu://<uk>/<相对应用目录的子路径>`（Dart `root_uri.dart` 的 `baiduRootUri`，子路径按段百分号编码；账号根 `baidu://<uk>` 没有尾斜杠），`locator` 是未编码的相对子路径（`''` = 整个应用目录 `/apps/<应用名>`）。开放平台只能看 `/apps/<应用名>/` 这一层，所以账号根就是它，没有「往上」可浏览。同步数据放 `yinxia-sync/`（`MailboxLayout.syncHome` 对 baidu 固定回它，不吃 config）。
+- **授权（设备码）**：`AccountRepository.connectBaidu({onCode, openBrowser, cancelled, reconnect})`：`device/code` → `onCode(code)` 给界面显示 `user_code` → `openBrowser(verificationUri)` → `waitForApproval` 按 `interval` 轮询 `token`（`slow_down` 时间隔 +5 s；`expired_token` / 超时 / `authorization_declined` / `invalid_client` 各报各的）→ 用拿到的 access_token 调 `xpan/nas?method=uinfo` 认账号（uk、网盘名）→ `account.upsert` → 凭证落盘 → 建好缓存的 `BaiduProvider`，顺手 `mkdirs('')` 把应用目录建出来（失败不算授权失败）。`reconnect` 的 uk 和原账号不同时报「请用原来的百度网盘账号授权」。开放平台的接口一律要 `User-Agent: pan.baidu.com`。授权页地址只信 `https://openapi.baidu.com`（接口回的 `verification_url` 不在这个域上就用文档里的 `/device`）。**二维码（`qrcode_url`）没渲染**，用户看用户码手输。
+- **凭证**：`(username: 'baidu', password: JSON{access, refresh, expiresAt(毫秒)})`，AppKey / SecretKey 不在里面（来自构建期）。`providerFor` 对 baidu 账号：配置缺了或凭证解不出令牌 → authRequired「百度网盘需要重新授权」。
+- **令牌续期**：缓存的 access_token 用到过期前 1 小时；之后用 refresh_token 换新的，同一时刻只发一次；**开放平台的 refresh_token 只能用一次，换到新的先 `_saveBaidu` 落盘再返回**（进程在两步之间死掉的话下次只能重新授权，不会丢令牌）。续期失败 → authRequired「百度网盘授权已失效，请重新授权（error）」，不拿旧的再试。接口回 errno -6 / 20016 / 20017 / 31045 时 provider 用 `forceRefresh` 重试一次。
+- **接口实现（和上面设计初稿的差别）**：
+  - `walk` = `xpan/multimedia?method=listall&path&recursion=1&start=<游标>&limit=1000`：响应里的 `cursor` 是不透明游标（下一次 `start` 原样带上），`has_more` 为真才翻下一页，页间隔 `listAllGap`（2 s）；游标和上一页相同按协议错误处理（免得死循环）。`list` = `xpan/file?method=list&dir&start&limit`，按 `start` 翻页。
+  - `stat` = `xpan/file?method=meta&path`（空路径回一个合成的应用根目录）；`openRead` 先 `xpan/multimedia?method=filemetas&fsids=[<fs_id>]&dlink=1` 取 `dlink`（按 fs_id 缓存），再 `GET <dlink>&access_token=`（UA、跟 302、Range）。dlink 约 8 小时有效：下载回 errno 31360 就重取一次 dlink 再试，回 -6 就强刷令牌一次；下载拿到 JSON 错误体（HTTP 200 里带 errno）也按这个处理。区间请求必须收到 206 且 `Content-Range` 的首尾和总长都对，否则按协议错误。
+  - **上传没用 precreate / superfile2 三步**，用的是 `GET d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload&appid=250528&method=locateupload…` 先问上传域名（`servers` / `bak_servers`，取 https 的那个），再向它 `POST /rest/2.0/pcs/file?method=upload&path&ondup=overwrite&uploadid=<随机>` 发 multipart（字段 `file`，单步 ≤ 2 GB，投递箱文件远小于此）。`uploadid` 是本地随机生成的；**真接口对单步上传要不要带 `uploadid` 没核实**（带了没坏处，是文档里的可选参数）。
+  - `mkdirs` 逐段 `POST xpan/file?method=create`（表单 `path&isdir=1&rtype=0`），已存在（-8）当成功并留在缓存里；`delete` = `POST xpan/file?method=filemanager&opera=delete`（`async=0&filelist=[…]`），看 `info[].errno`。
+  - errno 归类：-6 / 20016 / 20017 / 31045 → authRequired（重试一次）；-3 / -9 / 31066 → notFound；-8 / 31061 → conflict；-10 → quota；31034 / 20012 → rateLimited（10 s）；111 → rateLimited（5 s）；6 → rateLimited（10 分钟）；20013 / 20020 / 31024 / 42213 → unsupported；其余 → protocol「百度网盘请求失败（errno N）」。限流：`StorageRateLimiter(2)`、`maxConcurrent 1`、`requestsPerSec 2`。
+- **构建期配置怎么进来**：`app/dart_defines.local.json`（已 gitignore，仓库里 `dart_defines.example.json` 是值留空的模板）→ `tools/build-windows.ps1` / `tools/build-android.ps1` 在本机有这个文件时加 `--dart-define-from-file`；CI 的 `windows.yml` / `android.yml` 配了 secrets `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME` 才生成这个文件。没带的构建里 `baiduSupportedProvider` 为 false：按钮「连接百度网盘」禁用，下面显示「此构建未配置」。
+- **打开授权页**：`DesktopHost.openUrl(Uri)`（通道 `yinxia/desktop` 的 `openUrl {url}`，Windows `desktop_host.cpp` 和 Android `MediaBridge.kt` 都实现）只放行两个前缀——Google 的授权页和 `https://openapi.baidu.com/device`——别的地址 `invalid_url`，没有浏览器能接收时回 false（对话框提示手动打开的地址）。`openGoogleAuthorization` 保留，和它共用同一张白名单。
+- **用例**：`app/test/features/sources/baidu_provider_test.dart`（11 条，回环假服务 `fake_pan_server.dart`：游标翻页、list 翻页、stat、dlink + Range、302、令牌失效重试、建目录已存在、locateupload + multipart 上传、删除、JSON 错误体只刷一次、errno 归类）、`baidu_auth_test.dart`（4 条）、`account_repository_baidu_test.dart`（8 条仓库 + 2 条 `baiduRootUri`，真核心 + 假授权服务 `fake_baidu_oauth.dart`）、`test/ui/sources_page_test.dart`（未配置禁用；对话框显示用户码 → 原生打开授权页 → 账号进列表）、核心 `test_ffi_accounts.cpp`（百度账号 / 根校验 2 条）。widget 用例里要让回环服务真的收发：假服务要在 `tester.runAsync` 里起、对话框那一帧也要在 `runAsync` 里 pump（§15.7）。
+- **刻意没做 / 默认值**：不渲染二维码；移除账号不调开放平台的撤销接口（只删本地凭证，和 WebDAV 一致）；`listall` 的页大小固定 1000；非会员限速只在扫描完成的提示里说一句（「直接播放可能卡顿，建议先缓存到本机」），曲目行不另加标记；不处理共享网盘。
+- **没验证的（都要有应用凭证 + 真账号）**：设备码授权在真浏览器里走通；`listall` / `filemetas` / dlink 的真实行为和频控数值；**上传权限**——开放平台的上传接口要应用有对应权限（没开通时 `locateupload` / `upload` 回 31024 / 42213，会被归到 unsupported），所以「当同步位置」要等应用开通上传权限后才能用；应用目录是否真的要显式创建；非会员限速到底多慢。用户要做：在 pan.baidu.com/union 建应用（需实名认证），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`，重新打包后按 handoff.md「待人工验收」验。
+
 #### 19.5.4 本地（不走 StorageProvider）
 
 `kind=local` 的根继续用核心现有扫描器（`library.scan.start`）与文件路径播放，**这条路径一行不改**。Windows 上 `\\nas\music` 这类 UNC 路径就是本地根。
@@ -3358,11 +3377,11 @@ class StorageException implements Exception { final StorageErrorCode code; final
 |---|---|---|
 | WebDAV | 表单：地址 + 用户名 + 密码；点「测试连接」做一次 `PROPFIND Depth:0` | 同左 |
 | Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | 注册 Android OAuth 客户端，通过 Google Play 服务的 `AuthorizationClient` 获取 Drive 访问令牌。访问令牌到期时再次请求授权。无 GMS 机型暂不提供 Drive 源，另行验证受支持的授权方式（§19.18）。（2026-12-04 落地，通道契约和注册步骤见 §19.16「阶段 3 Android 授权」；无 GMS 机型不显示入口。） |
-| 百度网盘 | **设备码模式**：`GET https://openapi.baidu.com/oauth/2.0/device/code?response_type=device_code&client_id=<AppKey>&scope=basic,netdisk` → 显示 `user_code` 与 `verification_url`（可附二维码）→ 按 `interval` 轮询 `oauth/2.0/token?grant_type=device_token` | 同左 |
+| 百度网盘 | **设备码模式**：`GET https://openapi.baidu.com/oauth/2.0/device/code?response_type=device_code&client_id=<AppKey>&scope=basic,netdisk` → 显示 `user_code` 与 `verification_url`（可附二维码）→ 按 `interval` 轮询 `oauth/2.0/token?grant_type=device_token`。（2026-12-04 落地，细节见 §19.5.3 落地注；二维码没做，用户看用户码手输；授权页由原生 `openUrl` 打开。） | 同左（同一条路，没有平台分叉） |
 
 - **令牌刷新**：`ensureAuthorized()` 在过期前 2 分钟刷新；刷新失败（refresh token 失效）→ 账号状态 `needs_auth`，该账号下的根显示「需要重新授权」，不删任何数据。
 - **Google 应用状态**：OAuth 同意屏幕若停在「测试」，refresh token **7 天失效**。个人自用的做法是发布到「正式版」不做验证（会有「未经验证的应用」警告页、上限 100 个用户）；`drive.readonly` 属受限作用域，**实现前核实**这样做仍可用（§19.18）。
-- **构建期密钥**（§19.2 #25）：`YINXIA_GOOGLE_DESKTOP_CLIENT_ID`、`YINXIA_GOOGLE_DESKTOP_CLIENT_SECRET`（桌面客户端的 secret 并不保密，但仍不进仓库）、`YINXIA_BAIDU_APP_KEY`、`YINXIA_BAIDU_SECRET_KEY`、`YINXIA_BAIDU_APP_NAME`。读取：`const String.fromEnvironment(...)`，集中在 `features/sources/build_secrets.dart`。`app/dart_defines.local.json` 加进 `.gitignore`，仓库放一份 `dart_defines.example.json`（值留空）。CI：`windows.yml` / `android.yml` 从 secrets 生成该文件；没配 secrets 的构建里对应适配器禁用。
+- **构建期密钥**（§19.2 #25）：`YINXIA_BAIDU_APP_KEY`、`YINXIA_BAIDU_SECRET_KEY`、`YINXIA_BAIDU_APP_NAME`。读取：`const String.fromEnvironment(...)`，集中在 `features/sources/build_secrets.dart`。`app/dart_defines.local.json` 已加进 `.gitignore`，仓库放一份 `dart_defines.example.json`（值留空）；本机的 `tools/build-windows.ps1` / `tools/build-android.ps1` 看到这个文件才传 `--dart-define-from-file`；CI 的 `windows.yml` / `android.yml` 配了同名 secrets 才生成它。没带的构建里百度网盘入口禁用并显示「此构建未配置」。（2026-12-04 落地。）Google 桌面端**不走这一套**——它用用户现选的 OAuth JSON 文件（§19.6 桌面流程），所以 `build_secrets.dart` 里没有 Google 的键；初稿里列的 `YINXIA_GOOGLE_DESKTOP_*` 两个变量没有实现。
 
 ### 19.7 远程扫描
 
@@ -3865,7 +3884,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 | **2 选源 / 去重 / 离线缓存** | `group_key` + 回填；`dedupe` 查询；`library.tracks.alternates`；`track_cache` + `cache.*`；`offline_cache`；随身携带钉住；曲目行标记；下载页缓存分区 | 同一张专辑放本地 + WebDAV 两处：列表只显示一份；拔网线后播放走本地；缓存超限按 LRU 淘汰；钉住的不被淘汰 |
 | **3 Google Drive** | `gdrive_provider`、`google_auth`（桌面回环 + PKCE；Android 经 Google Play 服务授权）；代理设置；构建期密钥接入 CI | 两端授权、挂 Drive 文件夹、扫描、播放；令牌过期后自动续；代理关掉时给出明确错误 |
 | **4 投递箱同步 + 仅本机** | 迁移 006；`sync/crypto`、`sync/clock`、`sync.mailbox.*`、`sync.library.*`、`peerCursor`、`detach`、`roots` 实体、`root:` 身份；Mbed TLS 全平台编；Dart `mailbox_engine`、`sync_trigger`、同步向导与设置页改版；歌单仅本机 UI | 两台设备 + 两个同步位置（WebDAV + Drive）：A 收藏 / 建歌单 / 拖顺序 → B 一轮内出现；关掉一个位置仍能同步；A 设歌单仅本机 → B 保留副本且之后互不影响；仅本机 → 同步 后 B 出现新歌单；口令错误无法加入；A 挂的 Drive 文件夹在 B 上显示为待授权、授权后可播 |
-| **5 百度网盘** | `baidu_provider`、`baidu_auth`（设备码）；百度源播放卡顿提示 | 授权、扫描、缓存、作为同步位置读写；直接播放能用（慢可接受） |
+| **5 百度网盘** | `baidu_provider`、`baidu_auth`（设备码）；百度源播放卡顿提示 | 授权、扫描、缓存、作为同步位置读写；直接播放能用（慢可接受）。**2026-12-04 代码完成**（下方落地注），完成标准一条都还没验——没有应用凭证 |
 | **6 收尾** | 设置页把 yinxiad 收进「高级」；老用户升级路径（`sync.mode` 迁移）；文档与 handoff | 已配对 yinxiad 的老配置升级后行为不变 |
 
 #### 阶段 1 落地注
@@ -3910,7 +3929,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - 令牌缓存：`AuthorizationResult` 不带有效期，按 50 分钟算；到期前一分钟起再调 `authorize`（已授权过时不弹窗），并把旧令牌作为 `clearToken` 传下去先清 Google Play 服务的缓存；Drive 回 401 时 `forceRefresh: true` 走同一条路。同一时刻只发一次请求。
 - `sources_page.dart` 的「连接 Google Drive」和账号行「重新授权」按 `googleDriveSupportedProvider` 显示：Windows 恒显示；Android 等 `available` 查完，有 Google Play 服务才显示。页面按 `repo.onDeviceGoogle` 分叉，Android 不选 JSON、不开浏览器，提示「请在弹出的 Google 窗口中完成授权」。
 - 用例：`app/test/features/sources/google_play_auth_test.dart`（假通道：令牌 / 有效期、`clearToken`、错误码映射、通道缺失、`available`、`revoke`）和 `account_repository_google_play_test.dart`（真核心 + 假 `GoogleTokenSource` + 回环假 Drive：连接落账号与占位凭证、过期换令牌、401 强刷、换账号被拒、移除撤销、无 GMS、桌面仓库遇到占位凭证）。
-- 刻意没做：账号预选（`AuthorizationRequest.setAccount`）——多账号设备上重新授权靠邮箱校验拦住换账号；应用内代理设置仍留后续；`build_secrets.dart` 那套构建期密钥仍只给桌面客户端。
+- 刻意没做：账号预选（`AuthorizationRequest.setAccount`）——多账号设备上重新授权靠邮箱校验拦住换账号；应用内代理设置仍留后续；构建期密钥（`build_secrets.dart`）只给百度网盘用，Google 走用户现选的 OAuth JSON（阶段 5 落地注）。
 - **待真机验收**（有 GMS 的设备，先按上面注册客户端）：首次授权弹账号选择与同意页；挂文件夹、扫描、播放；放一小时后再播（令牌过期自动续取，不弹窗）；「移除账号」后重新连接要再走一次同意页；重新授权时选另一个账号被拒；在系统设置的账号里撤销本应用访问后播放报待授权、「重新授权」能恢复；没有 GMS 的机型 / 模拟器不显示入口。
 
 #### 阶段 4 代码完成（2026-12-04，六步全部落地，剩真机验收）
@@ -3927,6 +3946,16 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 7. **Google Drive 当同步位置** ✅（2026-12-04 夜）：`gdrive_provider.dart` 加应用数据目录（`appDataFolder/…`）的列 / 建 / 写 / 删，桌面授权和 Android `AuthorizationRequest` 都加 `drive.appdata`，升级前连的账号提示重新授权（§19.5.2 落地注）。
 
 代码侧到此全部落地：`ctest` 638 条、`flutter test` 659 条全过。**下面表里阶段 4 的完成标准（两台设备 + 两个同步位置那一串）还没有真机验过**，已列进 handoff.md「待人工验收」；在验过之前不要把阶段 4 标成「已验收」。Google Drive 当同步位置的代码已落地，但**没对真的 Google Drive 写过一个字节**（用例是回环假服务）——验收可以先用两个 WebDAV 位置，Drive 位置单独验一次。
+
+#### 阶段 5 百度网盘（2026-12-04，代码完成；没有应用凭证，一行都没对真接口验过）
+
+- 核心：`account.upsert` 认 `kind=baidu`（身份 = uk，`config` 只有 `appName`），`library.addRoot` 校验 `baidu://<uk>/<编码后的 locator>`，百度根优先级 40（`core/src/ffi/handlers_sources.cpp`，用例 `test_ffi_accounts.cpp`）。
+- Dart：`features/sources/baidu_provider.dart`（列目录 / 递归枚举 / stat / dlink 区间读 / 建目录 / locateupload + 单步上传 / 删除、errno 归类、限流）、`baidu_auth.dart`（设备码：申请、轮询、取消、一次性 refresh_token）、`build_secrets.dart`（构建期 AppKey / SecretKey / 应用名）、`root_uri.dart` 的 `baiduRootUri`、`MailboxLayout.syncHome` 对 baidu 回 `yinxia-sync`。`AccountRepository` 加 `connectBaidu` / `_saveBaidu` / `_baiduProvider`（令牌缓存、单飞续期、新 refresh_token 先落盘），`providerFor` / `addFolder` 认 baidu，`baiduConfigured` 给 UI 判断入口。接口细节、和设计初稿的差别、没验证的事都在 **§19.5.3 落地注**。
+- UI：音乐源页多一个「连接百度网盘」（`OutlinedButton`，没带应用配置的构建里禁用并显示「此构建未配置」）→ `_BaiduCodeDialog`：打开就申请设备码，大字显示用户码 + 「授权码 5 分钟内有效」，用原生 `DesktopHost.openUrl` 打开 `https://openapi.baidu.com/device`（打不开就提示手动打开），轮询到用户在网页上确认为止；关掉对话框 = 取消；出错留在对话框里给「重试」。账号行显示 `/apps/<应用名>`，菜单里有「重新授权」（换了账号会被拒）；「添加文件夹」对话框从应用根往下点，根那层的按钮叫「添加整个应用目录」，路径栏起点是「我的应用数据/<应用名>」。扫描完成且找到音频时多一句「百度网盘非会员下载限速，直接播放可能卡顿，建议先缓存到本机」。同步向导的位置列表认百度（图标 + 名字）。
+- 原生：通道 `yinxia/desktop` 新增 `openUrl {url}`（Windows `desktop_host.cpp` / Android `MediaBridge.kt`），白名单只放 Google 授权页和百度设备页两个前缀；`openGoogleAuthorization` 保留并共用这张白名单。
+- 构建：`app/dart_defines.local.json`（gitignore）+ `dart_defines.example.json`（空模板）；两个本机构建脚本有这个文件才传 `--dart-define-from-file`；CI 从 secrets `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME` 生成。
+- 用例：Dart 24 条新的（provider 10、auth 4、仓库 8 + 根路径 2）+ 音乐源页 2 条；核心 2 条。`ctest` 640、`flutter analyze` 干净。
+- **用户要做**：pan.baidu.com/union 建应用（需实名认证；要当同步位置的话还得确认应用有上传权限），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`，重新打包。然后按 handoff.md「待人工验收」的阶段 5 那一串验。
 
 ### 19.17 测试策略
 
@@ -3958,7 +3987,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 |---|---|---|---|
 | 1 | Google：`drive.readonly`（受限作用域）的应用「正式版、未验证」时能否长期用、refresh token 是否不再 7 天过期 | 2026-12-03：测试项目 `yinxia`、已获授权的测试用户 已完成 OAuth；读取用户给出的单文件元数据成功，Range 分段读取返回 HTTP 206 / 1024 字节，即时 token refresh 成功。项目仍处于 Testing；正式版未验证行为和 7 天后 refresh token 是否失效仍未验证 | 改用 `drive.file` + Google Picker 让用户逐个授权文件夹（体验差）；或只把 Drive 当同步位置（`drive.appdata`，非受限） |
 | 2 | Android Google 授权及无 GMS 机型 | [Android 官方授权指南](https://developer.android.com/identity/authorization)推荐 `AuthorizationClient`，须在注册 Android OAuth 客户端后实测授权及令牌续取。[Google 回环迁移指南](https://developers.google.com/identity/protocols/oauth2/resources/loopback-migration)确认 Android 客户端已停用回环重定向。2026-12-04：代码已落地（§19.16「阶段 3 Android 授权」），**Android 客户端尚未注册、未上真机**。 | 无 GMS 机型不显示 Drive 入口，待有受支持的替代流程再实测。 |
-| 3 | 百度：设备码授权、`listall` / `filemetas` / dlink 的 UA 要求、上传路径限制、频控数值 | 对照开放平台文档 + 实测 | 百度只做「缓存下载」不做直接播放 |
+| 3 | 百度：设备码授权、`listall` / `filemetas` / dlink 的 UA 要求、上传路径限制、频控数值 | 对照开放平台文档 + 实测。2026-12-04：按官方文档实现、回环假服务对打通过（§19.5.3 落地注）；**没有应用凭证，真接口一次都没打过**——设备码在真浏览器里能否走通、上传要不要额外权限（31024）、频控数值都待实测。 | 百度只做「缓存下载」不做直接播放；上传不通就先不当同步位置，只做音乐源 |
 | 4 | vendored TagLib v2.3.2 的 `FileRef(IOStream*)` 读取稀疏探针 | 已查 `createFileFromStream` 的扩展名分派，并用 WAV 验证补齐探针缺口后能读到真实标签 | MP3 / FLAC / M4A 的真实库结果仍在阶段 1 验收 |
 | 5 | libmpv 在 Android 上访问 `http://127.0.0.1` | 模拟器实测 | 加 `network_security_config` 放行 127.0.0.1 |
 | 6 | DSM 6.2 的 WebDAV Server 套件与自签 HTTPS | DS712+ 上装一遍 | 用 HTTP + 「明文确认」，仅限局域网 / Tailscale |

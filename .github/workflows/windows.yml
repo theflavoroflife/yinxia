@@ -86,9 +86,32 @@ jobs:
           $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
           flutter test
 
+      # 构建期密钥（百度网盘 AppKey 等，design.md §19.2 #25）：配了 secrets 才
+      # 生成 app/dart_defines.local.json；没配的构建里「连接百度网盘」禁用。
+      - name: 构建期密钥
+        working-directory: app
+        env:
+          BAIDU_APP_KEY: ${{ secrets.YINXIA_BAIDU_APP_KEY }}
+          BAIDU_SECRET_KEY: ${{ secrets.YINXIA_BAIDU_SECRET_KEY }}
+          BAIDU_APP_NAME: ${{ secrets.YINXIA_BAIDU_APP_NAME }}
+        shell: pwsh
+        run: |
+          if ($env:BAIDU_APP_KEY -and $env:BAIDU_SECRET_KEY -and $env:BAIDU_APP_NAME) {
+            @{
+              YINXIA_BAIDU_APP_KEY = $env:BAIDU_APP_KEY
+              YINXIA_BAIDU_SECRET_KEY = $env:BAIDU_SECRET_KEY
+              YINXIA_BAIDU_APP_NAME = $env:BAIDU_APP_NAME
+            } | ConvertTo-Json | Set-Content -Encoding utf8 dart_defines.local.json
+            echo "defines=--dart-define-from-file=dart_defines.local.json" >> $env:GITHUB_ENV
+            echo "带百度网盘应用配置"
+          } else {
+            echo "defines=" >> $env:GITHUB_ENV
+            echo "没配百度网盘应用：这个包里「连接百度网盘」禁用"
+          }
+
       - name: flutter build windows --release
         working-directory: app
-        run: flutter build windows --release
+        run: flutter build windows --release ${{ env.defines }}
 
       - name: 上传 Release 包
         uses: actions/upload-artifact@v6

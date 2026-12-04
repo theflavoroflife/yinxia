@@ -69,6 +69,26 @@ jobs:
             echo "没配签名 secrets：退回 debug 签名"
           fi
 
+      # 构建期密钥（百度网盘 AppKey 等，design.md §19.2 #25）：配了 secrets 才
+      # 生成 app/dart_defines.local.json；没配的构建里「连接百度网盘」禁用。
+      - name: 构建期密钥
+        working-directory: app
+        env:
+          BAIDU_APP_KEY: ${{ secrets.YINXIA_BAIDU_APP_KEY }}
+          BAIDU_SECRET_KEY: ${{ secrets.YINXIA_BAIDU_SECRET_KEY }}
+          BAIDU_APP_NAME: ${{ secrets.YINXIA_BAIDU_APP_NAME }}
+        run: |
+          if [ -n "$BAIDU_APP_KEY" ] && [ -n "$BAIDU_SECRET_KEY" ] && [ -n "$BAIDU_APP_NAME" ]; then
+            jq -n --arg k "$BAIDU_APP_KEY" --arg s "$BAIDU_SECRET_KEY" --arg n "$BAIDU_APP_NAME" \
+              '{YINXIA_BAIDU_APP_KEY: $k, YINXIA_BAIDU_SECRET_KEY: $s, YINXIA_BAIDU_APP_NAME: $n}' \
+              > dart_defines.local.json
+            echo "defines=--dart-define-from-file=dart_defines.local.json" >> "$GITHUB_ENV"
+            echo "带百度网盘应用配置"
+          else
+            echo "defines=" >> "$GITHUB_ENV"
+            echo "没配百度网盘应用：这个包里「连接百度网盘」禁用"
+          fi
+
       - name: flutter build apk --release --split-per-abi
         working-directory: app
         env:
@@ -77,7 +97,7 @@ jobs:
           YINXIA_KEY_PASSWORD: ${{ secrets.YINXIA_KEY_PASSWORD }}
         run: |
           flutter pub get
-          flutter build apk --release --split-per-abi
+          flutter build apk --release --split-per-abi ${{ env.defines }}
           ls -l build/app/outputs/flutter-apk/
 
       # 核心 .so 必须进包，而且每个 ABI 都要有——少一个就是那类机器上

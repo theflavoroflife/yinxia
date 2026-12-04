@@ -3,6 +3,9 @@
 // 授权，Android 由 Google Play 服务弹授权页（§19.6），页面按
 // AccountRepository.onDeviceGoogle 分叉；没有 Google Play 服务的机型不显示
 // 入口（googleDriveSupportedProvider）。
+// 百度网盘（§19.5.3 落地注）两个平台同一条路：设备码授权，对话框里显示用户码、
+// 系统浏览器打开授权页；应用配置（AppKey / SecretKey / 应用名）来自构建期，
+// 没带的构建入口禁用并说明「此构建未配置」（§19.2 #25）。
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -19,6 +22,7 @@ import '../../features/sources/google_auth.dart';
 import '../../features/sources/providers.dart';
 import '../../features/sources/storage_provider.dart';
 import '../../features/sync/providers.dart';
+import '../../platform/desktop_host.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -35,6 +39,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   String? _scanMessage;
   bool _googleBusy = false;
   String? _googleError;
+  bool _baiduBusy = false;
 
   void _notice(String message) {
     if (mounted) {
@@ -117,6 +122,26 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
+  /// 百度网盘：弹对话框显示用户码，同时申请设备码、打开授权页、轮询到用户
+  /// 确认为止（都在 _BaiduCodeDialog 里）。[account] 非空是「重新授权」。
+  Future<void> _connectBaidu([StorageAccount? account]) async {
+    if (_baiduBusy) return;
+    final repo = ref.read(accountRepositoryProvider);
+    final host = ref.read(desktopHostProvider);
+    setState(() => _baiduBusy = true);
+    // 失败 / 取消的提示都在对话框里，关掉就算了；只有连上了才刷新列表。
+    final saved = await showDialog<bool>(
+        context: context,
+        builder: (_) => _BaiduCodeDialog(repo,
+            reconnect: account, openBrowser: host.openUrl));
+    if (!mounted) return;
+    setState(() => _baiduBusy = false);
+    if (saved == true) {
+      ref.invalidate(storageAccountsProvider);
+      _notice('百度网盘已连接，可以添加音乐文件夹');
+    }
+  }
+
   Future<void> _addFolder(StorageAccount account) async {
     final accounts = ref.read(accountRepositoryProvider);
     final library = ref.read(libraryRepositoryProvider);
@@ -124,7 +149,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       final provider = await accounts.providerFor(account.id);
       if (!mounted) return;
       final folder = await showDialog<({String path, String? locator})>(
-          context: context, builder: (_) => _FolderDialog(provider));
+          context: context,
+          builder: (_) => _FolderDialog(provider,
+              appName: account.kind == 'baidu'
+                  ? account.config['appName'] as String?
+                  : null));
       if (folder == null || !mounted) return;
       final id = await accounts.addFolder(account, folder.path,
           locator: folder.locator);
@@ -164,8 +193,15 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           '「$name」扫描完成，找到 ${result['audioFiles']} 个音频文件，新增 ${result['added']} 首，更新 ${result['updated']} 首',
         _ => '扫描未完成，可重新扫描',
       };
-      if (mounted) setState(() => _scanMessage = message);
-      _notice(message);
+      // 百度网盘的下载接口对非会员限速（design.md §19.5.3）：直接播放大概率
+      // 卡，先说一声，让人走「缓存到本机」。
+      final hint = root.kind == 'baidu' &&
+              result['state'] == 'done' &&
+              result['audioFiles'] != 0
+          ? '。百度网盘非会员下载限速，直接播放可能卡顿，建议先缓存到本机'
+          : '';
+      if (mounted) setState(() => _scanMessage = '$message$hint');
+      _notice('$message$hint');
     } on Object catch (e) {
       final message = '扫描失败：$e';
       if (mounted) setState(() => _scanMessage = message);
@@ -257,6 +293,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   Widget build(BuildContext context) {
     final accounts = ref.watch(storageAccountsProvider);
     final roots = ref.watch(libraryRootsProvider);
+    final baiduConfigured = ref.watch(baiduSupportedProvider);
     final colors = YxColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final linked = accounts.valueOrNull ?? const <StorageAccount>[];
@@ -307,8 +344,19 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                       icon: const Icon(Icons.dns_outlined, size: 18),
                       label: const Text('连接 WebDAV'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: baiduConfigured && !_baiduBusy
+                          ? () => _connectBaidu()
+                          : null,
+                      icon: const Icon(Icons.folder_special_outlined, size: 18),
+                      label: Text(_baiduBusy ? '等待百度网盘授权…' : '连接百度网盘'),
+                    ),
                   ],
                 ),
+                if (!baiduConfigured)
+                  const _SourceNotice(
+                      message: '此构建未配置百度网盘应用（AppKey / SecretKey），'
+                          '无法连接百度网盘。构建时请带上 dart_defines.local.json。'),
                 if (_googleError case final message?)
                   _SourceNotice(message: message, error: true),
                 const SizedBox(height: 24),
@@ -362,14 +410,23 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
 
   Widget _accountRow(StorageAccount account) {
     final google = account.kind == 'gdrive';
-    final endpoint =
-        google ? account.identity : account.config['baseUrl'] as String? ?? '';
-    final enabled = _scanning == null && !_googleBusy;
+    final baidu = account.kind == 'baidu';
+    // 百度账号能看的只有应用目录 /apps/<应用名>，当「地址」显示给用户。
+    final endpoint = google
+        ? account.identity
+        : baidu
+            ? '/apps/${account.config['appName']}'
+            : account.config['baseUrl'] as String? ?? '';
+    final enabled = _scanning == null && !_googleBusy && !_baiduBusy;
     return LayoutBuilder(builder: (context, constraints) {
       final add = enabled ? () => _addFolder(account) : null;
       return ListTile(
         leading: _SourceIcon(
-            icon: google ? Icons.cloud_outlined : Icons.dns_outlined),
+            icon: google
+                ? Icons.cloud_outlined
+                : baidu
+                    ? Icons.folder_special_outlined
+                    : Icons.dns_outlined),
         title: Text(account.displayName,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(
@@ -397,7 +454,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
               enabled: enabled,
               onSelected: (value) {
                 if (value == 'reauth') {
-                  _connectGoogle(account);
+                  if (baidu) {
+                    _connectBaidu(account);
+                  } else {
+                    _connectGoogle(account);
+                  }
                 } else if (value == 'remove') {
                   _remove(account);
                 } else if (value == 'sync') {
@@ -405,7 +466,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 }
               },
               itemBuilder: (_) => [
-                if (_googleSupported() && google)
+                if ((_googleSupported() && google) || baidu)
                   const PopupMenuItem(value: 'reauth', child: Text('重新授权')),
                 // 「用作同步位置」（design.md §19.14）。Google Drive 的同步数据
                 // 放在应用数据目录里，升级前连的账号要重新授权一次才有写权限
@@ -660,8 +721,11 @@ class _ConnectDialogState extends State<_ConnectDialog> {
 }
 
 class _FolderDialog extends StatefulWidget {
-  const _FolderDialog(this.provider);
+  const _FolderDialog(this.provider, {this.appName});
   final StorageProvider provider;
+
+  /// 百度网盘：应用目录名，用来显示路径的起点（账号根就是 /apps/<应用名>）。
+  final String? appName;
   @override
   State<_FolderDialog> createState() => _FolderDialogState();
 }
@@ -671,6 +735,14 @@ class _FolderDialogState extends State<_FolderDialog> {
   String get _path => _trail.lastOrNull?.path ?? '';
   String? get _locator => _trail.lastOrNull?.locator;
   late var _entries = widget.provider.list(_path, dirLocator: _locator);
+
+  /// 路径栏最前面那一段：Drive 是「My Drive」，百度是「我的应用数据/<应用名>」
+  /// （开放平台只让看这一层），WebDAV 是服务器根。
+  String get _origin => switch (widget.provider.kind) {
+        'gdrive' => 'My Drive',
+        'baidu' => '我的应用数据/${widget.appName ?? ''}',
+        _ => '',
+      };
 
   void _browse(void Function() move) => setState(() {
         move();
@@ -694,11 +766,8 @@ class _FolderDialogState extends State<_FolderDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                    '${widget.provider.kind == 'gdrive' ? 'My Drive' : ''}/'
-                    '${_trail.map((dir) => dir.name).join('/')}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis),
+                Text('$_origin/${_trail.map((dir) => dir.name).join('/')}',
+                    maxLines: 2, overflow: TextOverflow.ellipsis),
                 if (_trail.isNotEmpty)
                   TextButton.icon(
                       onPressed: () => _browse(_trail.removeLast),
@@ -741,11 +810,129 @@ class _FolderDialogState extends State<_FolderDialog> {
           FilledButton(
               onPressed: () =>
                   Navigator.pop(context, (path: _path, locator: _locator)),
-              child: Text(_trail.isEmpty && widget.provider.kind == 'gdrive'
-                  ? '添加整个 My Drive'
-                  : '添加当前文件夹')),
+              child: Text(switch (widget.provider.kind) {
+                'gdrive' when _trail.isEmpty => '添加整个 My Drive',
+                'baidu' when _trail.isEmpty => '添加整个应用目录',
+                _ => '添加当前文件夹',
+              })),
         ],
       );
+}
+
+/// 百度网盘的授权对话框（design.md §19.5.3 落地注）：打开就申请设备码，把
+/// 用户码显示出来、用系统浏览器打开授权页，然后轮询到用户在网页上确认为止。
+/// 关掉对话框 = 取消（仓库的轮询每轮问一次 cancelled）。出错时留在对话框里
+/// 给出「重试」；浏览器打不开时提示手动打开的地址。
+class _BaiduCodeDialog extends StatefulWidget {
+  const _BaiduCodeDialog(this.repo,
+      {required this.openBrowser, this.reconnect});
+  final AccountRepository repo;
+  final Future<bool> Function(Uri) openBrowser;
+  final StorageAccount? reconnect;
+
+  @override
+  State<_BaiduCodeDialog> createState() => _BaiduCodeDialogState();
+}
+
+class _BaiduCodeDialogState extends State<_BaiduCodeDialog> {
+  String? _code;
+  String? _error;
+  bool _running = false;
+  bool _browserFailed = false;
+
+  static const _devicePage = 'https://openapi.baidu.com/device';
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    setState(() {
+      _code = null;
+      _error = null;
+      _browserFailed = false;
+      _running = true;
+    });
+    try {
+      await widget.repo.connectBaidu(
+        onCode: (code) {
+          if (mounted) setState(() => _code = code.userCode);
+        },
+        openBrowser: (uri) async {
+          if (!await widget.openBrowser(uri) && mounted) {
+            setState(() => _browserFailed = true);
+          }
+        },
+        cancelled: () => !mounted,
+        reconnect: widget.reconnect,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } on Object catch (e) {
+      // 用户关掉对话框后仓库抛的「已取消」：对话框已经没了，不用显示。
+      if (!mounted) return;
+      setState(() {
+        _running = false;
+        _error = e is StorageException ? e.message : '连接失败：$e';
+      });
+    }
+  }
+
+  void _close() {
+    Navigator.pop(context, false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    return AlertDialog(
+      title: Text(widget.reconnect == null ? '连接百度网盘' : '重新授权百度网盘'),
+      content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_code case final code?) ...[
+                const Text('在打开的网页里登录百度网盘，输入下面的码并确认授权：'),
+                const SizedBox(height: 12),
+                Center(
+                  child: SelectableText(code,
+                      style: textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.bold, letterSpacing: 4)),
+                ),
+                const SizedBox(height: 4),
+                Text('授权码 5 分钟内有效',
+                    style: textTheme.bodySmall
+                        ?.copyWith(color: colors.textSecondary)),
+                if (_browserFailed)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('没能自动打开浏览器，请手动打开 $_devicePage',
+                        style: TextStyle(color: colors.danger)),
+                  ),
+              ] else
+                const Text('正在向百度网盘申请授权码…'),
+              if (_error case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(message,
+                      style:
+                          textTheme.bodyMedium?.copyWith(color: colors.danger)),
+                ),
+            ],
+          )),
+      actions: [
+        TextButton(
+            onPressed: _running ? _close : () => Navigator.pop(context),
+            child: Text(_running ? '取消' : '关闭')),
+        if (!_running && _error != null)
+          FilledButton(onPressed: _start, child: const Text('重试')),
+      ],
+    );
+  }
 }
 
 class _DriveFolderLinkDialog extends StatefulWidget {

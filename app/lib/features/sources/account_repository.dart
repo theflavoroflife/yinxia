@@ -1,13 +1,17 @@
 // design.md §19.4：账号查库、凭证访问和每个账号的连接池。Google 账号有两条
 // 授权路：桌面是 OAuth JSON + refresh token（§19.6 桌面流程），Android 是
 // Google Play 服务现发访问令牌（§19.6 AuthorizationClient）——构造时传不传
-// googlePlay 决定走哪条，文件夹选择、扫描、媒体代理两边共用。
+// googlePlay 决定走哪条，文件夹选择、扫描、媒体代理两边共用。百度网盘是
+// 设备码授权（§19.5.3 落地注），两个平台同一条路，应用配置来自构建期。
 import 'dart:convert';
 import 'dart:io';
 
 import '../../core/ffi/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/account.dart';
+import 'baidu_auth.dart';
+import 'baidu_provider.dart';
+import 'build_secrets.dart';
 import 'credential_store.dart';
 import 'gdrive_provider.dart';
 import 'google_auth.dart';
@@ -18,12 +22,21 @@ import 'webdav_provider.dart';
 
 class AccountRepository {
   AccountRepository(this._core, this._credentials,
-      {GoogleTokenSource? googlePlay, Uri? driveEndpoint})
+      {GoogleTokenSource? googlePlay,
+      Uri? driveEndpoint,
+      BaiduApp? baiduApp,
+      Uri? baiduOauthEndpoint,
+      Uri? baiduEndpoint,
+      Uri? baiduLocateEndpoint})
       : _googlePlay = googlePlay,
-        _driveEndpoint = driveEndpoint;
+        _driveEndpoint = driveEndpoint,
+        _baiduApp = baiduApp ?? BaiduApp.environment,
+        _baiduOauthEndpoint = baiduOauthEndpoint,
+        _baiduEndpoint = baiduEndpoint,
+        _baiduLocateEndpoint = baiduLocateEndpoint;
 
   /// 生产环境用的那一份：Android 上 Google 授权走 Google Play 服务，其他
-  /// 平台走桌面 OAuth。
+  /// 平台走桌面 OAuth；百度网盘的应用配置来自构建期 dart-define。
   factory AccountRepository.production(
           CoreClient core, CredentialStore credentials) =>
       AccountRepository(core, credentials,
@@ -35,10 +48,20 @@ class AccountRepository {
 
   /// Drive 接口地址；测试指向本地 HttpServer，生产留空走 Google。
   final Uri? _driveEndpoint;
+
+  /// 百度网盘的应用配置（AppKey / SecretKey / 应用名）；没带的构建为 null，
+  /// 界面据此禁用「连接百度网盘」。下面三个地址同 _driveEndpoint。
+  final BaiduApp? _baiduApp;
+  final Uri? _baiduOauthEndpoint;
+  final Uri? _baiduEndpoint;
+  final Uri? _baiduLocateEndpoint;
   final _providers = <String, StorageProvider>{};
 
   /// 这台设备上 Google 授权由 Google Play 服务完成（Android）。
   bool get onDeviceGoogle => _googlePlay != null;
+
+  /// 这个构建能不能连百度网盘。
+  bool get baiduConfigured => _baiduApp != null;
 
   /// 能不能连 Google Drive：桌面恒可以；Android 要有 Google Play 服务。
   Future<bool> googleDriveAvailable() async =>
@@ -289,6 +312,143 @@ class AccountRepository {
     }, endpoint: _driveEndpoint);
   }
 
+  /// 百度网盘设备码授权（design.md §19.5.3 落地注）。[onCode] 拿到用户码后
+  /// 交给界面显示；[openBrowser] 打开授权页；[cancelled] 在授权对话框关掉后
+  /// 为 true，轮询随之停止。[reconnect] 是「重新授权」的那个账号：换了账号
+  /// （uk 不同）会被拒绝，和 Google 一致。
+  Future<String> connectBaidu(
+      {required void Function(BaiduDeviceCode code) onCode,
+      required Future<void> Function(Uri verification) openBrowser,
+      required bool Function() cancelled,
+      StorageAccount? reconnect}) async {
+    final app = _baiduApp;
+    if (app == null) {
+      throw const StorageException(
+          StorageErrorCode.unsupported, '此构建未配置百度网盘应用');
+    }
+    final auth = BaiduAuth(app, oauthEndpoint: _baiduOauthEndpoint);
+    final code = await auth.requestDeviceCode();
+    onCode(code);
+    await openBrowser(code.verificationUri);
+    var session = await auth.waitForApproval(code, cancelled: cancelled);
+    final probe = BaiduProvider(
+        (({required forceRefresh}) async => session.accessToken),
+        appName: app.appName,
+        endpoint: _baiduEndpoint,
+        locateEndpoint: _baiduLocateEndpoint);
+    final ({String uk, String name}) identity;
+    try {
+      identity = await probe.account();
+    } finally {
+      probe.close();
+    }
+    if (reconnect != null && reconnect.identity != identity.uk) {
+      throw const StorageException(
+          StorageErrorCode.authRequired, '请用原来的百度网盘账号授权');
+    }
+    final existing = (await list())
+        .where((a) => a.kind == 'baidu' && a.identity == identity.uk)
+        .firstOrNull;
+    final result = await _core.call(CoreMethods.accountUpsert, {
+      if (existing != null) 'id': existing.id,
+      'kind': 'baidu',
+      'identity': identity.uk,
+      'displayName': identity.name,
+      'useForSync': existing?.useForSync ?? true,
+      'config': {'appName': app.appName},
+    });
+    final id = result['id'] as String;
+    try {
+      await _saveBaidu(id, session);
+    } catch (_) {
+      if (existing == null) {
+        await _core.call(CoreMethods.accountRemove, {'id': id});
+      }
+      throw const StorageException(
+          StorageErrorCode.authRequired, '百度网盘授权已完成，但无法将凭证保存到系统凭证库');
+    }
+    _providers.remove(id)?.close();
+    final provider = _baiduProvider(id, app, session: session);
+    _providers[id] = provider;
+    // 新注册的应用第一次用时应用目录可能还不存在：顺手建好，之后列目录 /
+    // 同步才不会报「不存在」。建不了（空间满、没权限）不算授权失败，等真正
+    // 用到时再报。
+    try {
+      await provider.mkdirs('');
+    } on StorageException {
+      // 见上。
+    }
+    return id;
+  }
+
+  /// 百度账号的凭证：密码字段是一段 JSON（访问令牌、刷新令牌、访问令牌的
+  /// 过期时刻）。AppKey / SecretKey 不在这里，来自构建期。
+  Future<void> _saveBaidu(String id, BaiduSession session) =>
+      _credentials.write(id, (
+        username: baiduUser,
+        password: jsonEncode({
+          'access': session.accessToken,
+          'refresh': session.refreshToken,
+          'expiresAt': session.expires.millisecondsSinceEpoch,
+        }),
+      ));
+
+  static BaiduSession? _baiduSession(StorageCredential credential) {
+    try {
+      final saved = jsonDecode(credential.password) as Map<String, dynamic>;
+      final access = saved['access'];
+      final refresh = saved['refresh'];
+      final expiresAt = saved['expiresAt'];
+      if (access is! String || refresh is! String) return null;
+      return (
+        accessToken: access,
+        refreshToken: refresh,
+        expires: expiresAt is int
+            ? DateTime.fromMillisecondsSinceEpoch(expiresAt)
+            : DateTime.fromMillisecondsSinceEpoch(0)
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// 百度的 BaiduProvider：访问令牌过期前一小时起用 refresh_token 换新的。
+  /// refresh_token 只能用一次——换到新的先落盘再返回（§19.6）；续期失败时
+  /// 旧的已经作废，直接报需要重新授权，不拿旧的再试。同一时刻只发一次。
+  BaiduProvider _baiduProvider(String id, BaiduApp app,
+      {BaiduSession? session}) {
+    final auth = BaiduAuth(app, oauthEndpoint: _baiduOauthEndpoint);
+    Future<BaiduSession>? pending;
+    Future<BaiduSession> renew() async {
+      final refresh = session?.refreshToken;
+      if (refresh == null || refresh.isEmpty) {
+        throw const StorageException(
+            StorageErrorCode.authRequired, '百度网盘需要重新授权');
+      }
+      final token = await auth.refresh(refresh);
+      await _saveBaidu(id, token);
+      return session = token;
+    }
+
+    return BaiduProvider(({required forceRefresh}) async {
+      if (!forceRefresh &&
+          session != null &&
+          session!.expires
+              .isAfter(DateTime.now().add(const Duration(hours: 1)))) {
+        return session!.accessToken;
+      }
+      final flight = pending ??= renew();
+      try {
+        return (await flight).accessToken;
+      } finally {
+        if (identical(pending, flight)) pending = null;
+      }
+    },
+        appName: app.appName,
+        endpoint: _baiduEndpoint,
+        locateEndpoint: _baiduLocateEndpoint);
+  }
+
   Future<StorageProvider> providerFor(String id) async {
     if (_providers[id] case final provider?) return provider;
     final account = (await list()).where((a) => a.id == id).firstOrNull;
@@ -313,6 +473,16 @@ class AccountRepository {
           id,
           () => _googleProvider(id, client, saved['refresh'] as String,
               canWrite: _canWriteAppData(saved)));
+    }
+    if (account.kind == 'baidu') {
+      final app = _baiduApp;
+      final session = _baiduSession(credential);
+      if (app == null || session == null) {
+        throw const StorageException(
+            StorageErrorCode.authRequired, '百度网盘需要重新授权');
+      }
+      return _providers.putIfAbsent(
+          id, () => _baiduProvider(id, app, session: session));
     }
     if (account.kind != 'webdav') {
       throw const StorageException(StorageErrorCode.unsupported, '不支持该音乐源');
@@ -342,6 +512,19 @@ class AccountRepository {
         'path': 'gdrive://folder/$id',
         'locator': id,
         'displayName': folder.name,
+      });
+      return result['rootId'] as String;
+    }
+    if (account.kind == 'baidu') {
+      // 路径是相对应用目录 /apps/<应用名> 的子路径（用户在对话框里从应用根
+      // 往下点出来的）：开放平台只让看这一层，locator 就存这个相对路径。
+      final result = await _core.call(CoreMethods.libraryAddRoot, {
+        'kind': 'baidu',
+        'accountId': account.id,
+        'path': baiduRootUri(account.identity, path),
+        'locator': path,
+        'displayName':
+            path.isEmpty ? account.displayName : path.split('/').last,
       });
       return result['rootId'] as String;
     }

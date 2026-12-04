@@ -32,6 +32,9 @@ app/ios/Flutter/Flutter.framework/
 app/ios/Flutter/Flutter.podspec
 app/web/
 app/lib/core/ffi/bindings.g.dart
+# 构建期密钥（百度网盘 AppKey / SecretKey / 应用名，design.md §19.2 #25）。
+# 仓库里放的是值留空的 dart_defines.example.json。
+app/dart_defines.local.json
 
 # ---- 本地工具链 / 临时校验包（scripts/dart_check.sh 自己会重建） ----
 # dart-sdk 是下载来的 standalone SDK（200MB+），harness 是脚本生成的镜像包，

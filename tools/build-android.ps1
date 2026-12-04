@@ -8,6 +8,10 @@ $repo = Split-Path -Parent $PSScriptRoot
 $output = 'G:\YinXia\Android'
 $apkNames = 'app-arm64-v8a-release.apk', 'app-armeabi-v7a-release.apk', 'app-x86_64-release.apk'
 $buildArgs = @('build', 'apk', '--release', '--split-per-abi')
+# 构建期密钥（百度网盘 AppKey 等，design.md §19.2 #25）：本机有
+# app/dart_defines.local.json（已 gitignore）就带上，没有就不传。
+$defines = Join-Path $repo 'app/dart_defines.local.json'
+if (Test-Path -LiteralPath $defines) { $buildArgs += "--dart-define-from-file=$defines" }
 if ($NoPub) { $buildArgs += '--no-pub' }
 
 Push-Location -LiteralPath (Join-Path $repo 'app')

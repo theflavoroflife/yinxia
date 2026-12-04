@@ -66,6 +66,11 @@ try {
     $redirectedBuild = $true
 
     $buildArgs = @('build', 'windows', '--release')
+    # 构建期密钥（百度网盘 AppKey 等，design.md §19.2 #25）：本机有
+    # app/dart_defines.local.json（已 gitignore）就带上，没有就不传——
+    # 那种构建里「连接百度网盘」显示「此构建未配置」。
+    $defines = Join-Path $app 'dart_defines.local.json'
+    if (Test-Path -LiteralPath $defines) { $buildArgs += "--dart-define-from-file=$defines" }
     if ($NoPub) { $buildArgs += '--no-pub' }
     & $flutter @flutterArgs @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'Windows Release 构建失败。' }

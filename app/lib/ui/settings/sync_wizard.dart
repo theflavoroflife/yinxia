@@ -422,9 +422,11 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       secondary: Icon(
-                          loc.kind == 'gdrive'
-                              ? Icons.cloud_outlined
-                              : Icons.dns_outlined,
+                          switch (loc.kind) {
+                            'gdrive' => Icons.cloud_outlined,
+                            'baidu' => Icons.folder_special_outlined,
+                            _ => Icons.dns_outlined,
+                          },
                           size: 20,
                           color: YxColors.of(context).textSecondary),
                       title: Text(loc.displayName),
@@ -433,6 +435,7 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
                           switch (loc.kind) {
                             'gdrive' => 'Google Drive',
                             'webdav' => 'WebDAV',
+                            'baidu' => '百度网盘',
                             _ => '远程音乐源',
                           },
                           if (!loc.writable)

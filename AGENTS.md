@@ -33,7 +33,7 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（638 条，含 server/tests 的 12 条）
+# C++ 核心 + yinxiad：Debug + 单测（640 条，含 server/tests 的 12 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：
@@ -42,7 +42,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；659 条，另 1 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；686 条，另 1 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -56,7 +56,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 1. `app/windows/runner/` 下的 C++ 源文件**必须纯 ASCII**（zh-CN 系统的 MSVC 按 936 代码页读源码，C4819 被 /WX 升成错误）。中文字符串用码点数组写。
 2. 核心里**不要直接用** `std::filesystem` 的 `directory_iterator` / `create_directories` / `remove_all` 碰用户路径——MinGW 上对长路径、UNC 有静默错误，用 `util/paths` 的 `listDirectory` / `createDirs` / `win32Extended`（design.md §14.8）。
 3. 开发机上**不要模拟鼠标点击、不要注入键盘媒体键**做 GUI 验收：用户同时在这台机器上干活。截图、读日志可以；交互式验收列进待验收清单交给用户。自己启动的 `yinxia.exe` 用完要结束掉。
-4. 密钥（keystore、密码）不进仓库。签名走 `app/android/key.properties`（已 gitignore）或 `YINXIA_KEYSTORE*` 环境变量（design.md §18.10）。
+4. 密钥（keystore、密码、百度网盘 AppKey / SecretKey）不进仓库。签名走 `app/android/key.properties`（已 gitignore）或 `YINXIA_KEYSTORE*` 环境变量（design.md §18.10）；百度网盘的应用配置走 `app/dart_defines.local.json`（已 gitignore，键名照 `dart_defines.example.json`；design.md §19.2 #25）。
 5. 这台开发机 C 盘空间紧张：新装的工具、缓存一律放 D 盘。
 
 ## 代码习惯

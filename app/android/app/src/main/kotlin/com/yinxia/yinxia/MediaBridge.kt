@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
+import android.net.Uri
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.SystemClock
@@ -124,6 +126,24 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
             "moveTaskToBack" -> {
                 activity.moveTaskToBack(true)
                 result.success(null)
+            }
+            // 在浏览器里打开授权页（design.md §19.5.3 落地注：百度网盘的设备码
+            // 授权页）。只放行已知的两个授权地址，别把这个通道变成「打开任意
+            // 网址」；没有浏览器能接时回 false，Dart 侧提示手动打开。
+            "openUrl" -> {
+                val url = (call.arguments as? Map<String, Any?>)?.get("url") as? String
+                val allowed = url != null && (url.startsWith(GOOGLE_AUTH_PREFIX) ||
+                    url.startsWith(BAIDU_DEVICE_PAGE)) && !url.contains('\n') && !url.contains('\r')
+                if (!allowed) {
+                    result.error("invalid_url", null, null)
+                } else {
+                    try {
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        result.success(true)
+                    } catch (e: ActivityNotFoundException) {
+                        result.success(false)
+                    }
+                }
             }
             else -> result.notImplemented()
         }
@@ -349,6 +369,10 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
         const val CHANNEL = "yinxia/desktop"
         const val NOTIFICATION_CHANNEL = "playback"
         const val NOTIFICATION_ID = 0x5960
+
+        /** openUrl 只放行这两个前缀（和 Windows 侧 desktop_host.cpp 保持一致）。 */
+        const val GOOGLE_AUTH_PREFIX = "https://accounts.google.com/o/oauth2/v2/auth?"
+        const val BAIDU_DEVICE_PAGE = "https://openapi.baidu.com/device"
 
         /** 当前活着的那一个（PlaybackService 转发通知栏按钮用）。 */
         @Volatile

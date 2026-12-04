@@ -305,10 +305,23 @@ void DesktopHost::HandleMethodCall(
   const flutter::EncodableMap& map = args != nullptr ? *args : kEmpty;
   const std::string& method = call.method_name();
 
-  if (method == "openGoogleAuthorization") {
+  if (method == "openGoogleAuthorization" || method == "openUrl") {
+    // Both only open a known authorization page in the default browser; the
+    // allowlist keeps this channel from becoming "open any URL". openUrl is
+    // the generic one (Baidu device-code page, design.md 19.5.3).
+    static const wchar_t* kAllowedUrls[] = {
+        L"https://accounts.google.com/o/oauth2/v2/auth?",
+        L"https://openapi.baidu.com/device",
+    };
     const std::wstring url = StringField(map, "url");
-    if (url.rfind(L"https://accounts.google.com/o/oauth2/v2/auth?", 0) != 0 ||
-        url.find_first_of(L"\r\n") != std::wstring::npos ||
+    bool allowed = false;
+    for (const wchar_t* prefix : kAllowedUrls) {
+      if (url.rfind(prefix, 0) == 0) {
+        allowed = true;
+        break;
+      }
+    }
+    if (!allowed || url.find_first_of(L"\r\n") != std::wstring::npos ||
         url.find(L'\0') != std::wstring::npos) {
       result->Error("invalid_url");
       return;

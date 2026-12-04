@@ -174,6 +174,15 @@ class FakeDesktopHost extends DesktopHost {
   @override
   Future<void> closeWindow() => _record('closeWindow');
 
+  /// openUrl 的返回值：系统浏览器打没打开（缺省打开）。
+  bool urlResult = true;
+
+  @override
+  Future<bool> openUrl(Uri url) async {
+    await _record('openUrl', {'url': '$url'});
+    return urlResult;
+  }
+
   // —— 桌面悬浮歌词（design.md §7.8）——
 
   /// showFloatingLyrics 的返回值：原生端支不支持（缺省支持）。
