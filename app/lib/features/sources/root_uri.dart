@@ -43,3 +43,11 @@ Uri webDavUrl(Uri base, String path, {bool directory = false}) {
 
 String webDavRootUri(Uri base, String path) =>
     'webdav+${webDavUrl(base, path)}';
+
+/// 百度网盘根：`baidu://<uk>/<应用目录下的相对路径>`（design.md §19.5.3）。
+/// 账号根就是应用目录 `/apps/<应用名>`，所以 [path] 是相对它的；为空时没有
+/// 尾斜杠。核心按同样的规则校验（handlers_sources.cpp 的 baiduRoot）。
+String baiduRootUri(String uk, String path) => path.isEmpty
+    ? Uri(scheme: 'baidu', host: uk).toString()
+    : Uri(scheme: 'baidu', host: uk, pathSegments: remoteSegments(path))
+        .toString();

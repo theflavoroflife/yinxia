@@ -25,6 +25,10 @@ class MailboxLayout {
   /// 路径第一段本来是文件夹 id），不是用户能改的。
   static const googleSyncHome = 'appDataFolder/yinxia-sync';
 
+  /// 百度网盘的同步位置：应用目录 `/apps/<应用名>` 下的这一层（§19.5.3）。
+  /// 不带点——网盘客户端里看不见隐藏目录的约定，带了点反而像系统文件。
+  static const baiduSyncHome = 'yinxia-sync';
+
   static const deviceMeta = 'device.yxs';
   static const cursorsMeta = 'cursors.yxs';
 
@@ -32,6 +36,7 @@ class MailboxLayout {
   /// 里的非机密部分：WebDAV 可以用 `syncHome` 改位置，别的种类不认这个键。
   static String syncHome(Map<String, dynamic> accountConfig, String kind) {
     if (kind == 'gdrive') return googleSyncHome;
+    if (kind == 'baidu') return baiduSyncHome;
     final custom = accountConfig['syncHome'];
     if (custom is String && custom.isNotEmpty) return _trimSlashes(custom);
     return defaultSyncHome;

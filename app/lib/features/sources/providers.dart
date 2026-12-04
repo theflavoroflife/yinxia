@@ -35,6 +35,11 @@ final googleDriveSupportedProvider = FutureProvider<bool>((ref) async {
   return Platform.isWindows;
 });
 
+/// 这个构建能不能连百度网盘：看带没带应用配置（AppKey / SecretKey / 应用名，
+/// design.md §19.2 #25）。没带的构建不显示入口。
+final baiduSupportedProvider = Provider<bool>(
+    (ref) => ref.watch(accountRepositoryProvider).baiduConfigured);
+
 final remoteScannerProvider = FutureProvider((ref) async {
   final core = ref.watch(coreClientProvider);
   final info = await core.call(CoreMethods.appInfo);

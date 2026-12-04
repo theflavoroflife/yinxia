@@ -14,7 +14,7 @@ void main() {
         '.yinxia-sync/v1/lib-x/devices');
   });
 
-  test('syncHome：WebDAV 可改、缺省 .yinxia-sync；Drive 固定在 appData 下', () {
+  test('syncHome：WebDAV 可改、缺省 .yinxia-sync；Drive / 百度固定', () {
     expect(MailboxLayout.syncHome(const {}, 'webdav'), '.yinxia-sync');
     expect(
         MailboxLayout.syncHome({'syncHome': 'dav/sync'}, 'webdav'), 'dav/sync');
@@ -23,6 +23,9 @@ void main() {
     expect(MailboxLayout.syncHome({'syncHome': ''}, 'webdav'), '.yinxia-sync');
     expect(MailboxLayout.syncHome({'syncHome': 'elsewhere'}, 'gdrive'),
         'appDataFolder/yinxia-sync');
+    // 百度的账号根就是应用目录，同步位置在它下面；不认 WebDAV 的 syncHome。
+    expect(MailboxLayout.syncHome({'syncHome': 'elsewhere'}, 'baidu'),
+        'yinxia-sync');
   });
 
   test('认得出分段和快照，别的一律不当', () {
