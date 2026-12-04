@@ -29,6 +29,10 @@ class FakeAudioBackend implements AudioBackend {
 
   /// 最近一次收到的（已做 v² 映射的）线性音量。
   double? lastVolumeLinear;
+  final volumesAtOpen = <double?>[];
+  final volumesAtPlay = <double?>[];
+  final volumesAtPause = <double?>[];
+  double? volumeAtDispose;
 
   bool disposed = false;
   int disposeCount = 0;
@@ -47,6 +51,7 @@ class FakeAudioBackend implements AudioBackend {
   @override
   Future<void> open(String uri, {required bool autoPlay}) async {
     opened.add(uri);
+    volumesAtOpen.add(lastVolumeLinear);
     final before = beforeOpen;
     if (before != null) await before(uri);
     final thrown = throwOnOpen;
@@ -65,10 +70,16 @@ class FakeAudioBackend implements AudioBackend {
   }
 
   @override
-  Future<void> play() async => _playing.add(true);
+  Future<void> play() async {
+    volumesAtPlay.add(lastVolumeLinear);
+    _playing.add(true);
+  }
 
   @override
-  Future<void> pause() async => _playing.add(false);
+  Future<void> pause() async {
+    volumesAtPause.add(lastVolumeLinear);
+    _playing.add(false);
+  }
 
   @override
   Future<void> seek(int positionMs) async {
@@ -108,6 +119,7 @@ class FakeAudioBackend implements AudioBackend {
   @override
   Future<void> dispose() async {
     disposeCount++;
+    volumeAtDispose = lastVolumeLinear;
     disposed = true;
   }
 

@@ -124,11 +124,10 @@ class AppConfig {
   set playbackPauseOnUnplug(bool value) =>
       _group('playback')['pauseOnUnplug'] = value;
 
-  /// 淡入淡出（FR-5.7）：开头 600ms 淡入、结尾 1.5s 淡出，音量斜坡做（§6.3）。
-  /// 缺省关——大多数人要的是原样放。
+  /// 淡入淡出（FR-5.7，§6.3）。Windows 默认开启，保留用户明确保存过的选择。
   bool get playbackFade {
     final v = _group('playback')['fade'];
-    return v is bool ? v : false;
+    return v is bool ? v : Platform.isWindows;
   }
 
   set playbackFade(bool value) => _group('playback')['fade'] = value;

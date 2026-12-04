@@ -45,7 +45,7 @@ void main() {
     expect(config.syncAutoSync, isTrue);
     expect(config.syncAutoSyncMinutes, 15);
     expect(config.syncCarryPlaylists, isEmpty);
-    expect(config.playbackFade, isFalse);
+    expect(config.playbackFade, Platform.isWindows);
     expect(config.playbackPauseOnUnplug, isTrue);
     expect(config.theme, AppThemeMode.dark);
     expect(config.playbackGapless, isTrue);

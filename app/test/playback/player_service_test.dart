@@ -517,6 +517,7 @@ void main() {
     test('开着：开始出声时从 0 淡入，600ms 后到满；用户音量不动', () async {
       await service.setFade(true);
       await startPlaying(['a']);
+      expect(backend.volumesAtOpen, [0.0]);
       expect(backend.lastVolumeLinear, 0.0);
       await Future<void>.delayed(const Duration(milliseconds: 250));
       final midway = backend.lastVolumeLinear!;
@@ -530,6 +531,53 @@ void main() {
       // 播放中关掉：立刻回满音量。
       await service.setFade(false);
       expect(backend.lastVolumeLinear, 1.0);
+    });
+
+    test('手动暂停先降低音量，继续时从静音开始，并保留音量设置', () async {
+      await service.setVolume(0.5);
+      await service.setFade(true);
+      await startPlaying(['a', 'b']);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+
+      final paused = service.toggle();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(backend.volumesAtPause, isEmpty);
+      expect(backend.lastVolumeLinear!, inExclusiveRange(0.0, 0.25));
+      await paused;
+      await pumpEventQueue();
+      expect(backend.volumesAtPause, [0.0]);
+      expect(service.status, PlayerStatus.paused);
+
+      await service.toggle();
+      expect(backend.volumesAtPlay, [0.0]);
+      expect(service.volume, 0.5);
+      expect(service.currentId, 'a');
+    });
+
+    test('暂停淡出期间切歌，旧暂停不会停住新曲', () async {
+      await service.setFade(true);
+      await startPlaying(['a', 'b']);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      final paused = service.toggle();
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+      await service.next();
+      await paused;
+      await pumpEventQueue();
+      expect(backend.volumesAtPause, isEmpty);
+      expect(backend.volumesAtOpen, [0.0, 0.0]);
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+    });
+
+    test('退出时先把在播曲目的音量降到零，再释放后端', () async {
+      await service.setFade(true);
+      await startPlaying(['a']);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(backend.lastVolumeLinear!, greaterThan(0));
+
+      await service.shutdown();
+      expect(backend.volumeAtDispose, 0.0);
     });
 
     test('快进到结尾 1.5s 内：按剩余时间淡出到 0', () async {

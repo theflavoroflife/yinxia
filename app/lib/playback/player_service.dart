@@ -27,6 +27,8 @@ const kMaxRate = 2.0;
 /// 淡入淡出（FR-5.7）的时长：开头 [kFadeInMs] 淡入、结尾 [kFadeOutMs] 淡出。
 const kFadeInMs = 600;
 const kFadeOutMs = 1500;
+const _transportFadeMs = 180;
+const _transportFadeStep = Duration(milliseconds: 16);
 
 /// §6.3 的状态机。
 enum PlayerStatus {
@@ -115,6 +117,9 @@ class PlayerService extends ChangeNotifier {
   /// 当前后端音量相对用户音量的倍率（0..1）。
   double _ramp = 1.0;
   Timer? _rampTimer;
+  bool _fadingToSilence = false;
+  int? _pendingPauseToken;
+  bool _fadeInPending = false;
 
   /// 本曲（或这次恢复）开始出声的时刻；null = 还没开始，不出淡入。
   int? _fadeStartedAt;
@@ -172,8 +177,10 @@ class PlayerService extends ChangeNotifier {
     final save = _saveNow();
     _queue.playQueue(const []);
     _userAction();
+    final fadePrevious = _status == PlayerStatus.playing;
     final token = _beginOpen();
-    await _openUriResolved(url, id: null, token: token, autoPlay: true);
+    await _openUriResolved(url,
+        id: null, token: token, autoPlay: true, fadePrevious: fadePrevious);
     await save;
   }
 
@@ -181,10 +188,15 @@ class PlayerService extends ChangeNotifier {
     if (_stopped) return;
     switch (_status) {
       case PlayerStatus.playing:
-        await pause();
+        await _pauseWithFade();
       case PlayerStatus.paused:
         if (_receivesBackendEvents) {
-          await _runBackend(_openToken, _backend.play);
+          final token = _openToken;
+          await _runBackend(token, () async {
+            if (_status != PlayerStatus.paused) return;
+            if (_fade) await _muteForFade();
+            if (_isCurrent(token)) await _backend.play();
+          });
         }
       case PlayerStatus.error:
         if (_queue.isEmpty) return;
@@ -206,6 +218,21 @@ class PlayerService extends ChangeNotifier {
   Future<void> pause() async {
     if (_receivesBackendEvents && _status == PlayerStatus.playing) {
       await _runBackend(_openToken, _backend.pause);
+    }
+  }
+
+  Future<void> _pauseWithFade() async {
+    final token = _openToken;
+    if (!_receivesBackendEvents || _pendingPauseToken == token) return;
+    _pendingPauseToken = token;
+    bool canPause() => _isCurrent(token) && _status == PlayerStatus.playing;
+    try {
+      await _runBackend(token, () async {
+        await _fadeToSilence(canPause);
+        if (canPause()) await _backend.pause();
+      });
+    } finally {
+      if (_pendingPauseToken == token) _pendingPauseToken = null;
     }
   }
 
@@ -254,28 +281,61 @@ class PlayerService extends ChangeNotifier {
   /// 用户音量 × 斜率，v² 映射在后端音量上（§6.3）。
   Future<void> _applyVolume() => _backend.setVolume(_volume * _volume * _ramp);
 
-  /// 淡入淡出开关（FR-5.7）。关掉立刻恢复满音量；开着且正在播就从现在起淡入。
+  /// 淡入淡出开关（FR-5.7）。播放中开启时不重置当前音量。
   Future<void> setFade(bool value) async {
     if (_stopped || _fade == value) return;
     _fade = value;
     if (!_fade) {
+      _fadeInPending = false;
+      _fadeStartedAt = null;
       _stopRamp();
       _ramp = 1.0;
       await _applyVolume();
     } else if (_status == PlayerStatus.playing) {
-      _beginFadeIn();
       _startRamp();
     }
   }
 
-  void _beginFadeIn() {
-    _fadeStartedAt = DateTime.now().millisecondsSinceEpoch;
+  Future<void> _muteForFade() {
     _ramp = 0.0;
-    // 立刻压到 0：_rampTick 看到倍率没变（都是 0）不会再推一次后端。
-    unawaited(_applyVolume());
+    return _applyVolume();
+  }
+
+  void _startFadeInWhenReady() {
+    if (!_fadeInPending ||
+        _status != PlayerStatus.playing ||
+        (_durationMs <= 0 && _positionMs <= 0)) {
+      return;
+    }
+    _fadeInPending = false;
+    _fadeStartedAt = DateTime.now().millisecondsSinceEpoch;
+    if (_ramp != 0.0) unawaited(_muteForFade());
+    _startRamp();
+  }
+
+  Future<void> _fadeToSilence(bool Function() isActive) async {
+    if (!_fade || _ramp == 0.0 || !isActive()) return;
+    _stopRamp();
+    _fadingToSilence = true;
+    final initial = _ramp;
+    final elapsed = Stopwatch()..start();
+    try {
+      while (true) {
+        await Future<void>.delayed(_transportFadeStep);
+        if (!_fade || !isActive()) return;
+        final t =
+            (elapsed.elapsedMilliseconds / _transportFadeMs).clamp(0.0, 1.0);
+        _ramp = initial * (1 - t * t * (3 - 2 * t));
+        await _applyVolume();
+        if (t == 1.0) return;
+      }
+    } finally {
+      _fadingToSilence = false;
+    }
   }
 
   void _startRamp() {
+    if (_fadingToSilence) return;
     _rampTimer ??=
         Timer.periodic(const Duration(milliseconds: 33), (_) => _rampTick());
     _rampTick();
@@ -307,7 +367,8 @@ class PlayerService extends ChangeNotifier {
         factor = math.min(factor, (remaining / kFadeOutMs).clamp(0.0, 1.0));
       }
     }
-    if ((factor - _ramp).abs() >= 0.01) {
+    if (factor != _ramp &&
+        (factor == 0.0 || factor == 1.0 || (factor - _ramp).abs() >= 0.01)) {
       _ramp = factor;
       unawaited(_applyVolume());
     }
@@ -339,7 +400,7 @@ class PlayerService extends ChangeNotifier {
   /// Ctrl+Q（§7.5）退出前调用：断点/lastSession 落盘 + 后端关干净，
   /// 都 await 完了才轮到 exit(0) 杀进程。dispose() 里那套是 unawaited
   /// 的——fire-and-forget 赌不过 exit。
-  Future<void> shutdown() => _shutdownFuture ??= _shutdown();
+  Future<void> shutdown() => _shutdownFuture ??= _shutdown(fade: true);
 
   void setMode(PlayMode value) {
     if (_stopped || value == _queue.mode) return;
@@ -358,7 +419,7 @@ class PlayerService extends ChangeNotifier {
 
   @override
   void dispose() {
-    unawaited(shutdown());
+    unawaited(_shutdownFuture ??= _shutdown(fade: false));
     unawaited(_notices.close());
     super.dispose();
   }
@@ -380,19 +441,24 @@ class PlayerService extends ChangeNotifier {
       _ended = true;
       await _stopPlayback(pauseBackend: !auto);
     } else {
-      await _openCurrent();
+      await _openCurrent(fadePrevious: !auto);
     }
     await save;
   }
 
   /// 打开当前曲（解析路径 → open → 断点跳转）。失败（解析不到 / open
   /// 抛 / errors 流上报）统一进 [_reportFailure]：通知 + 自动跳下一首。
-  Future<void> _openCurrent({int? seekToMs, bool autoPlay = true}) async {
+  Future<void> _openCurrent({
+    int? seekToMs,
+    bool autoPlay = true,
+    bool fadePrevious = true,
+  }) async {
     final id = _queue.currentId;
     if (id == null) {
       await _stopPlayback(pauseBackend: true);
       return;
     }
+    final fadePlaying = fadePrevious && _status == PlayerStatus.playing;
     final token = _beginOpen(restorePositionMs: seekToMs ?? 0);
     final String? uri;
     try {
@@ -403,7 +469,11 @@ class PlayerService extends ChangeNotifier {
     }
     if (!_isCurrent(token)) return;
     await _openUriResolved(uri,
-        id: id, token: token, seekToMs: seekToMs, autoPlay: autoPlay);
+        id: id,
+        token: token,
+        seekToMs: seekToMs,
+        autoPlay: autoPlay,
+        fadePrevious: fadePlaying);
   }
 
   int _beginOpen({int restorePositionMs = 0}) =>
@@ -412,6 +482,8 @@ class PlayerService extends ChangeNotifier {
   int _resetPlayback(PlayerStatus status, {int positionMs = 0}) {
     final token = ++_openToken;
     _stopRamp();
+    _fadeInPending = false;
+    _fadeStartedAt = null;
     _positionMs = positionMs;
     _waitingForRestoreSeek = positionMs > 0;
     _durationMs = 0;
@@ -425,9 +497,13 @@ class PlayerService extends ChangeNotifier {
 
   Future<void> _stopPlayback({required bool pauseBackend}) async {
     final hadSource = _backendToken != null;
+    final fadePlaying = _status == PlayerStatus.playing;
     final token = _resetPlayback(PlayerStatus.idle);
     if (pauseBackend && hadSource) {
-      await _runBackend(token, _backend.pause);
+      await _runBackend(token, () async {
+        if (fadePlaying) await _fadeToSilence(() => _isCurrent(token));
+        if (_isCurrent(token)) await _backend.pause();
+      });
     }
   }
 
@@ -448,6 +524,7 @@ class PlayerService extends ChangeNotifier {
     required int token,
     int? seekToMs,
     required bool autoPlay,
+    required bool fadePrevious,
   }) async {
     if (uri == null || uri.isEmpty) {
       await _reportFailure(id, '曲目不在库里（可能刚被移出）');
@@ -455,6 +532,10 @@ class PlayerService extends ChangeNotifier {
     }
     try {
       await _runBackend(token, () async {
+        if (fadePrevious) await _fadeToSilence(() => _isCurrent(token));
+        if (!_isCurrent(token)) return;
+        if (_fade) await _muteForFade();
+        if (!_isCurrent(token)) return;
         _backendToken = token;
         // 恢复会话时保留断点值。等待 seek 时退出也不会写成 0。
         if (id != null) {
@@ -519,11 +600,8 @@ class PlayerService extends ChangeNotifier {
     if (playing) {
       if (_status != PlayerStatus.playing) {
         _status = PlayerStatus.playing;
-        // 刚开始（或恢复）出声：淡入从头起。
-        if (_fade) {
-          _beginFadeIn();
-          _startRamp();
-        }
+        _fadeInPending = _fade;
+        _startFadeInWhenReady();
         notifyListeners();
       }
       if (_isCurrent(token)) _maybeRecordPlay();
@@ -532,6 +610,7 @@ class PlayerService extends ChangeNotifier {
       // 恢复时重新淡入。
       _status = PlayerStatus.paused;
       _stopRamp();
+      _fadeInPending = false;
       unawaited(_saveNow());
       notifyListeners();
     }
@@ -552,6 +631,7 @@ class PlayerService extends ChangeNotifier {
 
   void _onCompleted(bool completed) {
     if (!completed || !_receivesBackendEvents) return;
+    if (_pendingPauseToken == _openToken) return;
     // 打开失败 / 中途出错时 libmpv 也会报一次 end-file：那边已经在跳了，
     // 这里再跳就是一次失败跳两首。
     if (_status == PlayerStatus.loading || _status == PlayerStatus.error) {
@@ -570,6 +650,7 @@ class PlayerService extends ChangeNotifier {
     _positionMs = ms;
     notifyListeners();
     if (!_isCurrent(token)) return;
+    _startFadeInWhenReady();
     // 快进到淡出区（或淡入完之后自然播到）：把斜坡表再起来。
     if (_fade &&
         _status == PlayerStatus.playing &&
@@ -646,10 +727,14 @@ class PlayerService extends ChangeNotifier {
     final token = _openToken;
     _durationMs = ms;
     notifyListeners();
-    if (_isCurrent(token)) _maybeRecordPlay();
+    if (_isCurrent(token)) {
+      _startFadeInWhenReady();
+      _maybeRecordPlay();
+    }
   }
 
-  Future<void> _shutdown() async {
+  Future<void> _shutdown({required bool fade}) async {
+    final fadePlaying = fade && _status == PlayerStatus.playing;
     _saveNow();
     _stopped = true;
     _stopRamp();
@@ -659,6 +744,7 @@ class PlayerService extends ChangeNotifier {
         _backendWork,
         _positionWrites,
       ]);
+      if (fadePlaying) await _fadeToSilence(() => true);
     } finally {
       await _backend.dispose();
     }

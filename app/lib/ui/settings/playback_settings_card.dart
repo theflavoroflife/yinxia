@@ -90,7 +90,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('淡入淡出'),
-              subtitle: Text('开头淡入、结尾淡出（各 0.6 秒 / 1.5 秒）', style: secondary),
+              subtitle: Text('开始和继续时渐强，暂停、切歌和退出时渐弱', style: secondary),
               value: config.playbackFade,
               onChanged: (v) async {
                 config.playbackFade = v;
