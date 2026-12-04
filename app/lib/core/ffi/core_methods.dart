@@ -69,6 +69,10 @@ abstract final class CoreMethods {
   static const playlistAddItems = 'playlist.addItems';
   static const playlistRemoveItems = 'playlist.removeItems';
   static const playlistMoveItem = 'playlist.moveItem';
+
+  /// `{id, localOnly}` -> `{id}`。打开「仅本机」后这个歌单不再同步；关掉时核心
+  /// 会换一个新 id 整份重新发布，**返回值的 id 可能和入参不同**（design.md §19.11）。
+  static const playlistSetLocalOnly = 'playlist.setLocalOnly';
   static const favoriteSet = 'favorite.set';
   static const favoriteList = 'favorite.list';
 
@@ -125,6 +129,64 @@ abstract final class CoreMethods {
   static const syncRetryPending = 'sync.retryPending';
   static const syncReset = 'sync.reset';
 
+  // —— 投递箱同步（design.md §19.12，阶段 4）：核心只管加解密、合并和游标，
+  // 读写哪个同步位置、列目录、删旧文件在 features/sync/mailbox_engine.dart。
+  // 这一组都不发事件，和上面 sync.* 一样。没设密钥时 mailbox.* 报 invalid_arg。 ——
+  /// `{passphrase}` -> `{libraryJson, libraryId, key}`（§19.10.3）。key 是 32 字节
+  /// 密钥的 base64，之后原样交给 [syncKeySet]；核心不落盘。
+  static const syncLibraryCreate = 'sync.library.create';
+
+  /// `{libraryJson, passphrase}` -> `{ok, key, libraryId}`。口令错是 `ok:false`，不抛。
+  static const syncLibraryUnlock = 'sync.library.unlock';
+
+  /// `{key, libraryId, appVersion?}` -> `{ok, libraryId}`。库换了时核心会清掉全部
+  /// 发布进度和对端台账。
+  static const syncKeySet = 'sync.key.set';
+
+  /// `{}` -> `{ok}`。只清内存里的密钥，meta 里的 libraryId 不动。
+  static const syncKeyClear = 'sync.key.clear';
+
+  /// `{afterSeq, limit?, excludeEntities?}` -> `{name, data, from, to, count}`。
+  /// 没有可发的行时 name / data 为 null（§19.10.5）。
+  static const syncMailboxBuild = 'sync.mailbox.build';
+
+  /// `{upTo?, excludeEntities?}` -> `{name, data, upTo, count}`（§19.10.8）。
+  static const syncMailboxSnapshot = 'sync.mailbox.snapshot';
+
+  /// `{author, name, data}` -> 账 `{applied, stale, ...}` 外加 `from / to /
+  /// total / skipped`。failed > 0 表示整份已回滚、游标没动（§19.10.6）。
+  static const syncMailboxIngest = 'sync.mailbox.ingest';
+
+  /// `{name, body}` -> `{data}`；name 只认 device.yxs / cursors.yxs。
+  static const syncMailboxSealMeta = 'sync.mailbox.sealMeta';
+
+  /// `{author, name, data}` -> `{body}`。
+  static const syncMailboxOpenMeta = 'sync.mailbox.openMeta';
+
+  /// `{accountId}` -> `{seq, latestSeq, logRows}`：发到这个位置的最大 seq。
+  static const syncPubCursor = 'sync.pubCursor';
+
+  /// `{accountId, seq}` -> `{ok, seq}`。只增不减由调用方保证。
+  static const syncPubCursorSet = 'sync.pubCursor.set';
+
+  /// `{}` -> `{removed}`。
+  static const syncPubCursorClear = 'sync.pubCursor.clear';
+
+  /// `{}` -> `{items:[{deviceId, name, platform, lastSeq, ackedSeq, lastSeenAt,
+  /// hidden}]}`。
+  static const syncPeersList = 'sync.peers.list';
+
+  /// `{deviceId, name?, platform?, lastSeenAt?, ackedSeq?}` -> `{ok}`。有则更新
+  /// 给了值的字段，没有则建一行；不动 last_seq。
+  static const syncPeersTouch = 'sync.peers.touch';
+
+  /// `{deviceId, hidden}` -> `{ok}`。只是不在列表里显示，目录不删。
+  static const syncPeersHide = 'sync.peers.hide';
+
+  /// `{}` -> `{deviceId, previous}`。本机库从旧备份还原、seq 倒退了的时候用
+  /// （§19.10.5）：换一个设备 id，发布进度清零。
+  static const syncRotateDeviceId = 'sync.rotateDeviceId';
+
   // —— 备份 / 恢复（FR-6.5，design.md §6.9）：核心收发 JSON 对象，文件在 Dart 侧 ——
   /// `{}` -> 备份对象（Dart 原样 jsonEncode 落盘）。
   static const backupExport = 'backup.export';
@@ -180,6 +242,7 @@ abstract final class CoreMethods {
     playlistAddItems,
     playlistRemoveItems,
     playlistMoveItem,
+    playlistSetLocalOnly,
     favoriteSet,
     favoriteList,
     historyRecord,
@@ -204,6 +267,22 @@ abstract final class CoreMethods {
     syncStatus,
     syncRetryPending,
     syncReset,
+    syncLibraryCreate,
+    syncLibraryUnlock,
+    syncKeySet,
+    syncKeyClear,
+    syncMailboxBuild,
+    syncMailboxSnapshot,
+    syncMailboxIngest,
+    syncMailboxSealMeta,
+    syncMailboxOpenMeta,
+    syncPubCursor,
+    syncPubCursorSet,
+    syncPubCursorClear,
+    syncPeersList,
+    syncPeersTouch,
+    syncPeersHide,
+    syncRotateDeviceId,
     backupExport,
     backupImport,
   ];

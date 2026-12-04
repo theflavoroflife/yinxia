@@ -3714,6 +3714,14 @@ retryPending()
 
 方法名常量照 §15.4 进 `core_methods.dart`（**同步更新 `CoreMethods.kAllMethods`**，否则 `core_methods_test.dart` 会红）；模型照 §15.5 手写进 `core/models/`（新文件 `account.dart`、`storage.dart`、扩展 `library.dart` 的 `LibraryRoot`、`sync.dart`）。**这些 FFI 都不发事件**（`library.scan.remote.finish` 除外，它发 `scan.done`），Dart 改完自己 `ref.invalidate`。
 
+**落地注（2026-12-04，Dart 侧的常量 / 模型 / 封装）**
+
+- `core_methods.dart`：上表阶段 4 的 16 个方法和 `playlist.setLocalOnly` 都有了常量并进了 `kAllMethods`（现在 dispatch 表和 Dart 名单又是一一对应的）。封在 `features/sync/data/mailbox_repository.dart`（`MailboxRepository`：建库 / 解锁 / 交密钥、build / snapshot / ingest、sealMeta / openMeta、pubCursor 三个、peers 三个、rotateDeviceId、retryPending），和 yinxiad 模式用的 `SyncRepository` 分开；二进制过 FFI 的 base64 在这里原样透传，解 / 编在引擎读写文件时做。
+- `core/models/sync.dart`：`SyncStatus` 多了 `hasKey / libraryId / retiredDeviceIds`；新增 `MailboxSegment`、`MailboxSnapshot`、`MailboxIngestReport`（继承 `SyncApplyReport`，多 `from / to / rows / skipped`——文件里的行数在 FFI 里叫 `total`，Dart 侧改叫 `rows`，免得盖掉父类的 `total` getter）、`SyncPubCursor`、`SyncPeer`。`Playlist.localOnly`；`PlaylistRepository.create(name, localOnly:)` 和 `setLocalOnly(id, value) → 新 id`（换 id 的规矩见 §19.11）。
+- `config/app_config.dart`：`syncMode`（线上值 `sync.mode` = `off / mailbox / yinxiad`；老配置没这个键时配对过 yinxiad 的取 `yinxiad`，其余 `off`）、`syncShareHistory`（缺省 true）、`syncAutoSyncMinutes` 网盘模式缺省 5、夹 2–1440，服务器模式沿用缺省 15、下限 5。
+- `features/sync/mailbox_layout.dart`：路径和文件名的拼 / 认（`syncHome` / `libraryDir` / `deviceDir`、`parseSegment` / `parseSnapshot` / `nameOf`），没有任何依赖。WebDAV 的 `syncHome` 可由 `accounts.config.syncHome` 改，缺省 `.yinxia-sync`；Drive 固定 `yinxia-sync`（appDataFolder 下）。
+- 用例：`test/features/sync/mailbox_layout_test.dart`（4 条）、`test/features/sync/mailbox_repository_test.dart`（两个真核心经 build → ingest 同步收藏和歌单、发布进度与换设备 id、对端台账与元信息文件、仅本机换 id，4 条）、`app_config_test.dart` 多一条同步模式的缺省与回退。
+
 ### 19.13 Dart 文件清单
 
 ```

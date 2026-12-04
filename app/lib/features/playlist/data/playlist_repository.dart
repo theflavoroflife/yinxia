@@ -16,8 +16,23 @@ class PlaylistRepository {
     ];
   }
 
-  Future<String> create(String name) async {
-    final data = await _core.call(CoreMethods.playlistCreate, {'name': name});
+  /// 新建歌单。[localOnly] 为真时它不进 change_log、不同步（§19.11）。
+  Future<String> create(String name, {bool localOnly = false}) async {
+    final data = await _core.call(CoreMethods.playlistCreate, {
+      'name': name,
+      if (localOnly) 'localOnly': true,
+    });
+    return data['id'] as String;
+  }
+
+  /// 打开 / 关闭「仅本机」（§19.11）。**返回歌单当前的 id**：从仅本机改回同步
+  /// 时核心会换一个新 id 整份重新发布，调用方手里存着的旧 id 要换成返回值
+  /// （打开着的详情页、`sync.carryPlaylists`）。
+  Future<String> setLocalOnly(String id, bool value) async {
+    final data = await _core.call(CoreMethods.playlistSetLocalOnly, {
+      'id': id,
+      'localOnly': value,
+    });
     return data['id'] as String;
   }
 

@@ -45,6 +45,8 @@ void main() {
     expect(config.syncAutoSync, isTrue);
     expect(config.syncAutoSyncMinutes, 15);
     expect(config.syncCarryPlaylists, isEmpty);
+    expect(config.syncMode, SyncMode.off);
+    expect(config.syncShareHistory, isTrue);
     expect(config.playbackFade, Platform.isWindows);
     expect(config.playbackPauseOnUnplug, isTrue);
     expect(config.theme, AppThemeMode.dark);
@@ -97,6 +99,32 @@ void main() {
     expect(reloaded.volume, 0.5);
   });
 
+  test('同步模式：老配置按有没有配对过推；网盘模式的间隔缺省 5、下限 2（§19.2 #12 / #24）', () async {
+    // 老配置没有 mode 键：配对过 yinxiad 的取 yinxiad，其余 off。
+    expect((await loadRaw('{"version":1,"sync":{"token":"tok"}}')).syncMode,
+        SyncMode.yinxiad);
+    expect(
+        (await loadRaw('{"version":1,"sync":{"server":"http://nas:8720"}}'))
+            .syncMode,
+        SyncMode.off);
+    // 写了就以写的为准。
+    final mailbox =
+        await loadRaw('{"version":1,"sync":{"mode":"mailbox","token":"tok"}}');
+    expect(mailbox.syncMode, SyncMode.mailbox);
+    expect(mailbox.syncAutoSyncMinutes, 5);
+    mailbox.syncAutoSyncMinutes = 1;
+    expect(mailbox.syncAutoSyncMinutes, 2);
+    mailbox.syncAutoSyncMinutes = 3;
+    expect(mailbox.syncAutoSyncMinutes, 3);
+    mailbox.syncMode = SyncMode.off;
+    expect(mailbox.syncAutoSyncMinutes, 15, reason: '服务器模式不吃 3 这种值');
+    mailbox.syncShareHistory = false;
+    await mailbox.save();
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.syncMode, SyncMode.off);
+    expect(reloaded.syncShareHistory, isFalse);
+  });
+
   test('写盘后重新读入，各字段都读得回来', () async {
     final config = await AppConfig.load(dir.path);
     config.volume = 0.8;
@@ -140,6 +168,7 @@ void main() {
     expect(reloaded.syncAutoSync, isFalse);
     expect(reloaded.syncAutoSyncMinutes, 60);
     expect(reloaded.syncCarryPlaylists, ['p1']);
+    expect(reloaded.syncMode, SyncMode.yinxiad);
     expect(reloaded.playbackFade, isTrue);
     expect(reloaded.playbackPauseOnUnplug, isFalse);
     expect(reloaded.theme, AppThemeMode.light);

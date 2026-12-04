@@ -13,6 +13,7 @@ class Playlist {
     required this.updatedAt,
     required this.deviceId,
     required this.deletedAt,
+    this.localOnly = false,
   });
 
   factory Playlist.fromJson(Map<String, dynamic> json) => Playlist(
@@ -24,6 +25,7 @@ class Playlist {
         updatedAt: asInt(json['updatedAt']),
         deviceId: asString(json['deviceId']),
         deletedAt: asIntOrNull(json['deletedAt']),
+        localOnly: asBool(json['localOnly']),
       );
 
   final String id;
@@ -38,6 +40,10 @@ class Playlist {
   /// 最后改动它的设备（§7 同步用）。
   final String deviceId;
   final int? deletedAt;
+
+  /// 仅本机（design.md §19.11 / D12）：不发布、也不接收任何变更。别的设备上
+  /// 若本来有这个歌单，它们各留一份副本，从此不再合并。
+  final bool localOnly;
 
   @override
   String toString() => 'Playlist($id, $name)';

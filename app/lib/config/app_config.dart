@@ -631,15 +631,38 @@ class AppConfig {
 
   set syncAutoSync(bool value) => _group('sync')['autoSync'] = value;
 
-  /// 自动同步的间隔（分钟），夹在 [5, 1440]。缺省 15。
+  /// 自动同步的间隔（分钟，夹在 [2, 1440]）。网盘投递箱模式缺省 5、下限 2
+  /// （design.md §19.2 #12）；服务器模式沿用原来的缺省 15、下限 5。
   int get syncAutoSyncMinutes {
     final v = _group('sync')['autoSyncMinutes'];
-    if (v is int && v >= 5 && v <= 1440) return v;
-    return 15;
+    final mailbox = syncMode == SyncMode.mailbox;
+    if (v is int && v >= (mailbox ? 2 : 5) && v <= 1440) return v;
+    return mailbox ? 5 : 15;
   }
 
   set syncAutoSyncMinutes(int value) =>
-      _group('sync')['autoSyncMinutes'] = value.clamp(5, 1440);
+      _group('sync')['autoSyncMinutes'] = value.clamp(2, 1440);
+
+  /// 同步模式（design.md §19.2 #24 / §19.13）：网盘投递箱和自建服务器二选一。
+  /// 老配置里没有这个键：配对过 yinxiad 的取 `yinxiad`，其余 `off`。
+  SyncMode get syncMode {
+    final v = _group('sync')['mode'];
+    if (v == 'mailbox') return SyncMode.mailbox;
+    if (v == 'yinxiad') return SyncMode.yinxiad;
+    if (v == 'off') return SyncMode.off;
+    return syncToken.isNotEmpty ? SyncMode.yinxiad : SyncMode.off;
+  }
+
+  set syncMode(SyncMode value) => _group('sync')['mode'] = value.name;
+
+  /// 播放历史和进度要不要同步（design.md §19.2 #20）。缺省开；关掉后发布时
+  /// 排除 `history` / `playstate` 两个实体，本机照常记。
+  bool get syncShareHistory {
+    final v = _group('sync')['shareHistory'];
+    return v is bool ? v : true;
+  }
+
+  set syncShareHistory(bool value) => _group('sync')['shareHistory'] = value;
 
   // —— 桌面（§8.2 desktop，§7.6 托盘）：只有 Windows 消费，别的平台透传。 ——
 
@@ -689,3 +712,10 @@ class AppConfig {
 
 /// 主题模式（§8.2 `theme`）。名字就是线上值。
 enum AppThemeMode { dark, light, system }
+
+/// 同步模式（design.md §19.2 #24）。名字就是 `sync.mode` 的线上值。
+enum SyncMode {
+  off,
+  mailbox,
+  yinxiad,
+}
