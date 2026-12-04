@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -69,6 +70,29 @@ class CoreContext {
   // 本机设备 id（meta 表的 device_id，首次打开库时生成）。所有写操作都要带上
   // 它写进 change_log，所以缓存在 context 上，避免每个 handler 都去查一次 meta。
   const std::string& deviceId() const { return deviceId_; }
+  // sync.rotateDeviceId 之后把缓存换成新值（design.md §19.10.5）。
+  void setDeviceId(std::string_view deviceId) { deviceId_ = deviceId; }
+
+  // 投递箱同步的密钥（design.md §19.10.3 / §19.10.8）：只放内存，不落盘。每次启动
+  // 由 Dart 从系统凭证存储取出密钥、sync.key.set 交进来；没交进来之前所有
+  // sync.mailbox.* 都报 invalid_arg。库 id 另外写进 meta（sync_library_id），设置页
+  // 据此知道本机属于哪个库。
+  bool hasSyncKey() const { return hasSyncKey_; }
+  const std::array<unsigned char, 32>& syncKey() const { return syncKey_; }
+  const std::string& syncLibraryId() const { return syncLibraryId_; }
+  const std::string& appVersion() const { return appVersion_; }
+  void setSyncKey(const std::array<unsigned char, 32>& key,
+                  std::string_view libraryId,
+                  std::string_view appVersion) {
+    syncKey_ = key;
+    hasSyncKey_ = true;
+    syncLibraryId_ = libraryId;
+    appVersion_ = appVersion;
+  }
+  void clearSyncKey() {
+    hasSyncKey_ = false;
+    syncKey_.fill(0);
+  }
 
   // 统一的"现在"：Unix 毫秒。db/ 层的所有写函数都要求调用方传 now，这样单测
   // 能喂固定时间戳；真实调用链上的那个"调用方"就是 handler，它从这里取。
@@ -109,6 +133,10 @@ class CoreContext {
   std::unique_ptr<db::Database> db_;
   std::unique_ptr<EventBus> events_;
   std::string deviceId_;
+  std::array<unsigned char, 32> syncKey_{};
+  bool hasSyncKey_ = false;
+  std::string syncLibraryId_;
+  std::string appVersion_;
   std::mutex dbMutex_;
   std::unique_ptr<cover::CoverCache> covers_;
   // 下面三个的析构都会 join 自己的后台线程，所以必须排在它们用到的资源

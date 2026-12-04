@@ -6,6 +6,7 @@
 
 #include "handlers_common.h"
 #include "sync/apply.h"
+#include "sync/mailbox.h"
 #include "sync/pull.h"
 
 namespace yinxia::core::ffi {
@@ -93,11 +94,17 @@ Json handleSyncMarkPushed(CoreContext& ctx, const Json& args) {
 }
 
 Json handleSyncStatus(CoreContext& ctx, const Json& /*args*/) {
+  // hasKey / libraryId / retiredDeviceIds 给投递箱同步的设置页用（§19.10.8）。
+  Json retired = Json::array();
+  for (const auto& id : sync::retiredDeviceIds(ctx.db())) retired.push_back(id);
   return Json{{"deviceId", ctx.deviceId()},
               {"latestSeq", sync::latestSeq(ctx.db())},
               {"pushCursor", sync::getPushCursor(ctx.db())},
               {"pullCursor", sync::getPullCursor(ctx.db())},
-              {"pending", sync::pendingCount(ctx.db())}};
+              {"pending", sync::pendingCount(ctx.db())},
+              {"hasKey", ctx.hasSyncKey()},
+              {"libraryId", ctx.syncLibraryId()},
+              {"retiredDeviceIds", std::move(retired)}};
 }
 
 Json handleSyncRetryPending(CoreContext& ctx, const Json& /*args*/) {

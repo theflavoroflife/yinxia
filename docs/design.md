@@ -2457,7 +2457,7 @@ Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt
 
 ### 14.9 `sync/`（P1，✅ 核心合并逻辑已落地 2026-12-01；不含网络）
 
-> 2026-12-02 设计、待实现的新文件：`sync/mailbox.*`（打包 / 解析 `.yxs`、快照），以及 `meta/sparse_stream.*`、`db/root_uri.*`、`db/repo_accounts.*`、`db/repo_cache.*`，见 §19。
+> 2026-12-02 设计的新文件：`sync/mailbox.*` 已落地（2026-12-04，见下表）；`meta/sparse_stream.*` 随阶段 1 落地（§19.16）。设计初稿里单列的 `db/root_uri.*`、`db/repo_accounts.*`、`db/repo_cache.*` **没有按独立文件实现**：账号与根的校验在 `ffi/handlers_sources.cpp`，根 URI 的拼 / 拆在 Dart 的 `features/sources/root_uri.dart`，缓存索引的 SQL 在 `ffi/handlers_cache.cpp` 和 `db/repo_tracks.cpp`。
 
 | 文件 | 职责 |
 |---|---|
@@ -2466,10 +2466,12 @@ Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt
 | `apply.h/.cpp` | `applyChanges`（LWW + 幂等 + 回声）、挂起队列 `sync_pending`、游标、`resetSyncState` |
 | `crypto.h/.cpp`、`library.h/.cpp` | 投递箱加密：PBKDF2 口令派生、AES-256-GCM 的 `.yxs` 封装、library.json 读写（§19.10.3 / §19.10.4 落地注，2026-12-04） |
 | `clock.h/.cpp` | 同步用的单调逻辑时钟 `nowMs(db)` / `observe`（§19.10.9 落地注，2026-12-04） |
-| `ffi/handlers_sync.cpp` | `sync.*` 六个方法的 FFI 入口 |
+| `mailbox.h/.cpp` | 投递箱：分段 / 快照的打包（`buildSegment` / `buildSnapshot`）与合并（`ingest`）、`device.yxs` / `cursors.yxs` 的封装（`sealMeta` / `openMeta`）、每个同步位置的发布进度、对端台账 `sync_peers`、换设备 id（§19.10.5 / §19.10.6 / §19.10.8 落地注，2026-12-04） |
+| `ffi/handlers_sync.cpp` | `sync.changes / apply / markPushed / status / retryPending / reset` 的 FFI 入口（yinxiad 模式那一半 + `sync.status`） |
+| `ffi/handlers_mailbox.cpp` | `sync.library.* / sync.key.* / sync.mailbox.* / sync.pubCursor* / sync.peers.* / sync.rotateDeviceId` 共 16 个方法的 FFI 入口（§19.12） |
 | `db/track_identity.{h,cpp}` | 跨设备身份：`trackRefOf` / `trackHintOf` / `resolveTrack`（§5.1 三级） |
 
-配对码 / token / TLS 指纹那一半在 `server/`（§17），不在核心里。用例：`tests/test_sync.cpp`（合并逻辑 15 条）、`tests/test_ffi_sync.cpp`（FFI 3 条）。
+配对码 / token / TLS 指纹那一半在 `server/`（§17），不在核心里。用例：`tests/test_sync.cpp`（合并逻辑 15 条）、`tests/test_ffi_sync.cpp`（FFI 3 条）、`tests/test_sync_crypto.cpp`、`tests/test_sync_clock.cpp`、`tests/test_local_only.cpp`、`tests/test_sync_mailbox.cpp`（投递箱核心 7 条 + FFI 1 条）。
 
 ---
 
@@ -3062,7 +3064,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 
 ---
 
-## 19. 多源音乐库与无服务器同步（P1，2026-12-02 定设计，**未实现**）
+## 19. 多源音乐库与无服务器同步（P1，2026-12-02 定设计；**阶段 1–3 已落地，阶段 4 进行中**，进度见 §19.16）
 
 > **本节是这块工作的权威设计**，写给接手实现的模型 / 开发者：照着它分阶段做（§19.16），每做完一阶段在对应小节末尾补「落地注」。需求侧见 requirements.md D9–D12、4.7、4.8、第 8 章。
 >
@@ -3465,6 +3467,13 @@ AAD 里带文件名和作者，所以把文件挪到别人目录、改名、拿�
 - **新增同步位置**：如果那里没有 library.json，写入本机持有的那份；有但 `libraryId` 不同 → 设置页提示「这里是另一套同步数据」，用户选「加入它」（需要它的口令，本机会换到那个库）或「不用这个位置同步」。
 - **重新创建**（忘记口令）：新 libraryId + 新盐，覆盖各位置的 library.json；旧 `lib-<旧id>/` 目录留着，设置页给「清理旧同步数据」按钮。本机所有发布进度清零，从快照重新发布（§19.10.5）。
 
+**落地注（2026-12-04，核心部分；Dart 的向导在阶段 4 的第 4 步）**
+
+- `sync.library.create {passphrase}` → `{libraryJson, libraryId, key}`；`sync.library.unlock {libraryJson, passphrase}` → `{ok, key, libraryId}`。口令错是 `ok:false` + `key:null`（不抛）；`libraryJson` 不是合法的 library.json 才抛 `invalid_arg`；空口令抛 `invalid_arg`。`key` 是 32 字节密钥的 base64，之后原样传给 `sync.key.set`。
+- `sync.key.set {key, libraryId, appVersion?}` → `{ok, libraryId}`。密钥只放 `CoreContext` 的内存（`hasSyncKey / syncKey / syncLibraryId / appVersion`，`core/include/yx/context.h`），**核心不把它落盘**；`libraryId` 另外写进 meta `sync_library_id`（`sync.status` 报出来，设置页据此知道本机属于哪个库）；`appVersion` 只进文件头的 `app` 字段。本机 meta 里已经有**另一个** `libraryId` 时视为换库：同一个事务里清掉全部发布进度（`sync_pub_cursor:*`）和 `sync_peers`。`key` 不是 32 字节的 base64、`libraryId` 为空 → `invalid_arg`。
+- `sync.key.clear {}` → `{ok}`：只清内存里的密钥，meta 不动（下次 `sync.key.set` 同一个库不必重新开始）。没设密钥时所有 `sync.mailbox.*` 报 `invalid_arg: sync key is not set`——「同步没开」是调用方的状态，不算 internal。
+- **Dart 存什么**（阶段 3 定，缺省值写在这里）：凭证存储里存**密钥**（base64）和 `libraryId`，不存口令；每次启动取出来直接 `sync.key.set`，不用再跑 PBKDF2。代价是本机没法把口令显示给用户（口令只在创建 / 加入时输入一次），设置页的文案要写清「忘了口令只能重新创建同步库」。
+
 #### 19.10.4 加密实现
 
 - `core/src/sync/crypto.{h,cpp}`：`deriveKey(passphrase, salt, iterations)`（`mbedtls_pkcs5_pbkdf2_hmac_ext`）、`seal(key, aad, plaintext)` / `open(key, aad, blob)`（`mbedtls_gcm_*`），随机数用 `mbedtls_ctr_drbg` + 平台熵源。
@@ -3504,6 +3513,24 @@ loop:
 
 - **库被还原的检测**：第一次向某位置发布前列自己的目录，若已有分段的 `to` > 本机 `latestSeq`（说明本机库是从旧备份 / 旧拷贝还原的，seq 倒退了）→ 核心 `sync.rotateDeviceId`（meta 换新 device_id、清所有发布进度），再按「老用户第一次启用」发快照。旧 deviceId 的目录留着，别的设备照常能读。
 
+**落地注（2026-12-04，核心部分；Dart 的 `MailboxEngine` 在阶段 4 的第 3 步）**
+
+- 代码：`core/src/sync/mailbox.{h,cpp}`，FFI 入口 `core/src/ffi/handlers_mailbox.cpp`。
+- `sync.mailbox.build {afterSeq, limit?, excludeEntities?}` → `{name, data(base64), from, to, count}`；没有可发的行时 `{name:null, data:null, from:0, to:0, count:0}`。
+  - `afterSeq` **必填**：发布进度是「每个同步位置一份」，由 Dart 存取（核心不替它挑游标）。`limit` 缺省 500、上限 500（`kSegmentMax`），越界报 `invalid_arg`。`excludeEntities` 里出现不认识的实体名报 `invalid_arg`（这些名字要拼进 SQL，不替调用方过滤）。
+  - **可发布** = 同步实体 − 调用方排除的 − 下面两类行（SQL 里直接过滤）：
+    1. 仅本机歌单（`playlists.local_only = 1`）的 `upsert / delete` 和它名下条目的任何变更；`detach` 行照发。正常情况下这些行根本不会写进 change_log（§19.11），这里挡的是老库、备份导入回声（§19.10.6）这类来路。
+    2. **任何接收方都应用不了的残行**（对应 `apply.cpp` 里报 `failed` 的几个分支）：收藏 / 进度没有 `track` hint；历史既没有 `trackRef` 也没有 `track`；歌单 / 条目的 `upsert` 缺 `name + sortKey` / `playlistId + sortKey`。这些行只在老库里有。留着的后果不是「接收方少一条」，而是整份文件回滚、那个作者的游标在这台设备上永远卡住（§19.10.6）。
+  - `from / to` 是这批里第一条和最后一条**真正发出去的行**的 seq。被过滤掉的行不占 `limit` 的名额（SQL 不加 LIMIT，攒够 `limit` 条就停止扫描），所以 `to` 之后不会再出现 seq 更小的可发行。`roots` 只出 `kind≠local AND sync_enabled=1` 的那条规则随 §19.10.7 落地。
+  - 文件名 `seg-<from:012>-<to:012>.yxs`（`segmentName`）。`buildSegment` 只负责打包：不写文件、不推进进度。
+- **发布进度**（每个同步位置一份，meta 键 `sync_pub_cursor:<accountId>`）：
+  - `sync.pubCursor {accountId}` → `{seq, latestSeq, logRows}`。`logRows` 是 change_log 里同步实体的行数——上面伪代码里的「超过 2000 行」（`kFirstPublishSnapshotRows`）拿它比；`latestSeq` 含 `tracks` 这类不同步的行，不能直接拿来比。
+  - `sync.pubCursor.set {accountId, seq}` → `{ok, seq}`；`sync.pubCursor.clear {}` → `{removed}`（换库、换设备 id、重新创建同步库时核心会自己调同样的清理）。
+- **换设备 id** `sync.rotateDeviceId {}` → `{deviceId, previous}`：meta `device_id` 换成新的 UUIDv7；旧 id 追加进 meta `sync_retired_devices`（JSON 数组、去重；`sync.status` 的 `retiredDeviceIds` 原样报出，设置页列设备时用它把旧目录折叠成「本机以前的身份」）；全部发布进度清零；`sync_peers` 不动（那是「别人发到哪了」，与本机身份无关）。`CoreContext` 里缓存的 deviceId 同步换成新值。
+- **元信息文件**：`sync.mailbox.sealMeta {name, body}` → `{data}`；`sync.mailbox.openMeta {author, name, data}` → `{body}`。`name` 只认 `device.yxs` / `cursors.yxs`（别的报 `invalid_arg`），头里的 `kind` 由文件名决定，AAD 照常带作者和文件名；读的时候核对头里的 `kind` 与 `author`。`body` 是什么内容由 Dart 定（§19.10.2 的两个形状），核心不校验字段。
+- **错误码**（ingest / openMeta 共用）：解不开文件——密钥不对、字节被改、AAD 对不上、根本不是 `.yxs`——一律 `tampered`（坏格式的消息以 `not a yxs file:` 开头），Dart 的处置统一是「跳过这个文件、不推进游标、记日志」；头不对（`author` 和目录不一致、`kind` 不认识、`schema` 比本机新、缺字段）和「明文不是 NDJSON / 行不是合法的 Change」是 `invalid_arg` / `unsupported`；`data` 不是 base64、参数缺失是 `invalid_arg`。
+- 用例：`core/tests/test_sync_mailbox.cpp`（§19.17）。
+
 #### 19.10.6 拉取（各同步位置 → 本机）
 
 ```
@@ -3530,6 +3557,15 @@ retryPending()
 - **作者 ≠ 变更里的 deviceId 没关系**：备份导入会把别人的变更回声进本机 change_log（§6.9），它们由本机发布、`deviceId` 保持原样；游标按「作者目录」记，去重按 `(entity, entityId, deviceId, rev)`，两不相干。
 - `ApplyOptions` 新增 `std::optional<PeerCursor> peerCursor {deviceId, seq}`，与现有 `pullCursor` 同样在事务内落地。
 
+**落地注（2026-12-04，核心部分；Dart 的拉取流程在阶段 4 的第 3 步）**
+
+- `sync.mailbox.ingest {author, name, data}` → `{applied, stale, duplicate, unresolved, failed, from, to, total, skipped, results:[{index, entityId, status, error?}]}`。
+- 流程照上面的设计：解密并核对头（头里的 `author` 必须等于入参，否则 `invalid_arg`——密钥是整个库共享的，AAD 挡不住「用自己的密钥往别人的目录里放文件」，只有头里的作者能对出来）→ 只取 `seq > sync_peers[author].last_seq` 的行（其余计入 `skipped`）→ `applyChanges(requireComplete = true, peerCursor = {author, 头里的 to 或 upTo})`。
+- **整份回滚时不抛异常**：有 `failed` 就事务回滚、`sync_peers.last_seq` 不动，但函数照常返回报告，由调用方看 `failed > 0`。`results[].index` 是**文件里的行号**（不是过滤后那批的下标），方便对着文件排查。
+- 一份文件里一行都不剩（全在游标之前，或者空快照）时仍然把游标推到 `to` / `upTo`——空快照就是靠这个对齐游标的。
+- 已知局限：某个作者的分段里只要有一行在**这台**设备上应用失败，这个作者后面的分段在这台设备上就永远进不来（每轮都从这一份重来，见 §19.10.8 的处置）。发布侧已经把「一定失败」的行挡掉了，能留到分段里的只有「看接收方脸色」的失败——典型是老库里带曲目 hint、没有 `trackRef` 的历史行，接收方解析不出那首歌。新写的行都带 `trackRef`，不会这样。
+- Dart 拉取一轮的最后调一次 `sync.retryPending`（挂起队列里的曲目等本地扫描到之后补上）。
+
 #### 19.10.7 远程源清单同步与 `root:` 身份
 
 - 新实体 `kRoots = "roots"`，`entity_id = roots.id`（UUIDv7，跟着变更走，两边一样）。payload：`{kind, path(规范 URI), locator, displayName, priority, accountHint:{kind, identity}}`——**没有任何凭证**。
@@ -3542,6 +3578,18 @@ retryPending()
 - `sync.mailbox.snapshot {upTo}`：对本机 change_log 里 `seq ≤ upTo` 的同步实体，每个 `(entity, entity_id)` 只留 seq 最大的那条；history 只留最近 5000 条；`op=delete` 只留 180 天内的；结果打成 `snap-<upTo>.yxs`。
 - 触发：§19.2 #14；写成功后删自己目录里被覆盖的旧快照，旧分段按 §19.2 #15 删（对端读到哪看它们的 `cursors.yxs`）。
 - 已知局限（v1 接受）：离线超过 180 天的设备回来后，可能错过一些删除（它那边删掉的东西会留着）；设置页对 `last_seen_at` 超过 180 天的对端标「太久没同步，建议在那台设备上重新加入同步」。
+
+**落地注（2026-12-04，核心部分；触发和删旧文件在 Dart 引擎）**
+
+- `sync.mailbox.snapshot {upTo?, excludeEntities?}` → `{name, data(base64), upTo, count}`；`upTo` 缺省取当前的 `latestSeq`，负数报 `invalid_arg`。文件名 `snap-<upTo:012>.yxs`（`snapshotName`）。
+- 取行规则（在 §19.10.5「可发布」的基础上）：
+  1. `seq ≤ upTo` 的同步实体行，每个 `(entity, entity_id)` 只留 seq 最大的那条。
+  2. 再丢掉三类**到了接收方那里会失败**的行。快照是新设备进门的唯一通路，不能让它有机会整体回滚：没有 `trackRef` 的历史（接收方解析不出 hint、又没有引用串，就是 `failed`）；所属歌单在来源这边已经删除的条目 `upsert`（歌单删除不逐条记条目，接收方会报 `playlist not found`）；以及 §19.10.5 列的残行。歌单自己的 `delete` 行照常带着，接收方靠它落墓碑。
+  3. 历史从最新的往前只留 5000 条（`kSnapshotHistoryKeep`）；`delete` 行只留 180 天内的（`kSnapshotDeleteKeepMs`，按行自己的 `updatedAt` 和**系统时间**比，不走逻辑时钟）。
+- 顺序：**歌单（含 detach / delete）→ 条目 → 其余**，同一类里按 seq。只按 seq 排是错的：歌单「最后一次出现」的行（比如一次改名）可能比它条目的行更晚，接收方会先碰到 `playlist not found`。
+- 一行都不剩时也产出一份合法的空快照（`count = 0`，文件头照常），接收方 ingest 之后游标对齐到 `upTo`。
+- **卡住的对端怎么解**（§19.10.6 的已知局限）：在作者那台设备上整理一次——发一份快照、删掉被它覆盖的旧分段（§19.2 #14 / #15）。接收方下一轮发现缺口改读快照，游标跳到 `upTo`，那份坏文件因为 `to ≤ 游标` 不再被读。快照里没有会失败的行（见第 2 条），所以这一步一定解得开。
+- `roots` 的过滤（`kind≠local AND sync_enabled=1`）随 §19.10.7 落地。
 
 #### 19.10.9 时钟
 
@@ -3588,6 +3636,10 @@ retryPending()
 - 已知局限：仅本机歌单里「曲目在本机还没有」的条目没有补全的机会（没有别的设备会替它发布）；重新扫描到那首歌后也不会自动接上。
 - 用例：`core/tests/test_local_only.cpp`（不进 change_log、detach 之后不再写、对端收到 detach 之后一律 stale、换新 id 重建、备份、`changeFromJson` 放行 detach），`core/tests/test_ffi_playlist.cpp` 里 `playlist.setLocalOnly` 一条。
 
+### 19.12 新增 FFI 方法
+
+「阶段」列的 ✅ 表示核心已实现并有用例；Dart 侧的常量和模型在 `core_methods.dart` / `core/models/` 里补齐之前，这些方法只能从测试里直接调。
+
 | 方法 | 入参 → 出参 | 阶段 |
 |---|---|---|
 | `account.list` | `{}` → `{accounts:[{id,kind,displayName,identity,config,useForSync,createdAt}]}` | 1 |
@@ -3605,16 +3657,18 @@ retryPending()
 | `library.tracks.alternates` | `{trackId}` → `{tracks:[...]}`（每项带 `rootKind`、`cached`） | 2 |
 | `library.tracks.query` 等 | 加 `dedupe?: bool`（`library.tracks.getMany` 不做去重，原样按 ID 返回） | 2 |
 | `cache.put / touch / remove / list / stats` | 读写 `track_cache` | 2 |
-| `sync.library.create` | `{passphrase}` → `{libraryJson, key}` | 4 |
-| `sync.library.unlock` | `{libraryJson, passphrase}` → `{ok, key?}` | 4 |
-| `sync.key.set` | `{key, libraryId}` → `{}` | 4 |
-| `sync.mailbox.build` | `{afterSeq, limit, excludeEntities?}` → `{name,data,from,to,count}` | 4 |
-| `sync.mailbox.snapshot` | `{upTo}` → `{name,data,count}` | 4 |
-| `sync.mailbox.ingest` | `{author,name,data}` → ApplyReport + `{from,to}` | 4 |
-| `sync.mailbox.sealMeta` / `openMeta` | device / cursors 文件的封装与解析 | 4 |
-| `sync.peers.list` / `sync.peers.hide` | `sync_peers` | 4 |
-| `sync.rotateDeviceId` | `{}` → `{deviceId}` | 4 |
-| `playlist.create`（扩展）/ `playlist.setLocalOnly` | §19.11 | 4 |
+| `sync.library.create` | `{passphrase}` → `{libraryJson, libraryId, key}` | 4 ✅ |
+| `sync.library.unlock` | `{libraryJson, passphrase}` → `{ok, key\|null, libraryId}` | 4 ✅ |
+| `sync.key.set` / `sync.key.clear` | `{key, libraryId, appVersion?}` → `{ok, libraryId}`；`{}` → `{ok}`（密钥只进内存，§19.10.3 落地注） | 4 ✅ |
+| `sync.mailbox.build` | `{afterSeq, limit?, excludeEntities?}` → `{name, data, from, to, count}`（没有可发行的行时 `name / data` 为 null，§19.10.5 落地注） | 4 ✅ |
+| `sync.mailbox.snapshot` | `{upTo?, excludeEntities?}` → `{name, data, upTo, count}` | 4 ✅ |
+| `sync.mailbox.ingest` | `{author, name, data}` → `{applied, stale, duplicate, unresolved, failed, from, to, total, skipped, results}` | 4 ✅ |
+| `sync.mailbox.sealMeta` / `openMeta` | `{name, body}` → `{data}`；`{author, name, data}` → `{body}`（`device.yxs` / `cursors.yxs`） | 4 ✅ |
+| `sync.pubCursor` / `sync.pubCursor.set` / `sync.pubCursor.clear` | `{accountId}` → `{seq, latestSeq, logRows}`；`{accountId, seq}` → `{ok, seq}`；`{}` → `{removed}`（每个同步位置的发布进度） | 4 ✅ |
+| `sync.peers.list` / `sync.peers.touch` / `sync.peers.hide` | `{}` → `{items:[{deviceId, name, platform, lastSeq, ackedSeq, lastSeenAt, hidden}]}`；`{deviceId, name?, platform?, lastSeenAt?, ackedSeq?}` → `{ok}`；`{deviceId, hidden}` → `{ok}` | 4 ✅ |
+| `sync.rotateDeviceId` | `{}` → `{deviceId, previous}` | 4 ✅ |
+| `sync.status`（扩展） | 多出 `hasKey, libraryId, retiredDeviceIds` | 4 ✅ |
+| `playlist.create`（扩展）/ `playlist.setLocalOnly` | §19.11 | 4 ✅ |
 
 方法名常量照 §15.4 进 `core_methods.dart`（**同步更新 `CoreMethods.kAllMethods`**，否则 `core_methods_test.dart` 会红）；模型照 §15.5 手写进 `core/models/`（新文件 `account.dart`、`storage.dart`、扩展 `library.dart` 的 `LibraryRoot`、`sync.dart`）。**这些 FFI 都不发事件**（`library.scan.remote.finish` 除外，它发 `scan.done`），Dart 改完自己 `ref.invalidate`。
 
@@ -3734,6 +3788,19 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - 刻意没做：账号预选（`AuthorizationRequest.setAccount`）——多账号设备上重新授权靠邮箱校验拦住换账号；应用内代理设置仍留后续；`build_secrets.dart` 那套构建期密钥仍只给桌面客户端。
 - **待真机验收**（有 GMS 的设备，先按上面注册客户端）：首次授权弹账号选择与同意页；挂文件夹、扫描、播放；放一小时后再播（令牌过期自动续取，不弹窗）；「移除账号」后重新连接要再走一次同意页；重新授权时选另一个账号被拒；在系统设置的账号里撤销本应用访问后播放报待授权、「重新授权」能恢复；没有 GMS 的机型 / 模拟器不显示入口。
 
+#### 阶段 4 进行中（2026-12-04，核心已齐，Dart 与界面未动）
+
+阶段 4 拆成几个提交，每一步先核心 + 用例：
+
+1. **加密与逻辑时钟** ✅：`sync/crypto`、`sync/library`、`util/base64`、Mbed TLS 全平台编（§19.10.3 / §19.10.4），`sync/clock`（§19.10.9）。
+2. **迁移 006 + 仅本机歌单** ✅：`local_only`、`detach`、`playlist.setLocalOnly`、`sync_peers` 与 `peerCursor`（§19.3 / §19.11）。
+3. **投递箱核心** ✅：`sync/mailbox.{h,cpp}` 的分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法和 `sync.status` 的扩展（§19.10.5 / §19.10.6 / §19.10.8 / §19.12）。
+4. **`roots` 实体与 `root:` 身份**：§19.10.7。让别的设备看到这台设备挂了哪些远程文件夹。
+5. **Dart 引擎**：`features/sync/mailbox_layout.dart`、`mailbox_engine.dart`、`sync_trigger.dart`，配置键 `sync.mode` / `sync.shareHistory`，`core_methods.dart` 常量和 `core/models/sync.dart` 模型，用例 `mailbox_engine_test.dart`（§19.10.10 / §19.13 / §19.17）。
+6. **界面**：同步向导、设置页同步卡改版、歌单「仅本机」的入口和标识（§19.14）。
+
+到这里为止只做了核心的单测（`ctest` 634 条全过）；第 5、6 步做完之前用户还用不上投递箱同步，验收项（两张设备 + 两个同步位置那一串）留到那时再列进 handoff。
+
 ### 19.17 测试策略
 
 - **C++（core/tests）**：
@@ -3742,7 +3809,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - `test_root_uri.cpp`、`test_group_key.cpp`（含全角、空白、时长分桶边界）、`test_dedupe_query.cpp`。
   - `test_sync_crypto.cpp`：往返；错密钥 / 改 AAD / 改一个字节都失败；PBKDF2-HMAC-SHA256 已知向量（RFC 7914 §11）。
   - `test_local_only.cpp`：仅本机歌单的写入不进 change_log；`detach` 后入站变更全 stale；仅本机 → 同步换新 id；备份带着走但不回声；`peerCursor` 只往前走、整批回滚时不动。
-  - `test_sync_mailbox.cpp`：build → ingest 往返；重复 ingest 幂等；快照 + 后续分段等价于全量分段；`local_only` 不出现在 build；`roots` 实体 apply 的三种情况与 id 迁移；`root:` 身份解析。
+  - `test_sync_mailbox.cpp`：build → ingest 往返；重复 ingest 幂等；快照 + 后续分段等价于全量分段；`local_only` 不出现在 build；`roots` 实体 apply 的三种情况与 id 迁移；`root:` 身份解析。（2026-12-04：前四项和 FFI 已落地，共 8 条——分段往返 / 快照等价 / 仅本机与残行 / 整份回滚 / 密钥与头校验 / 元信息文件 / 发布进度与换设备 id / FFI base64 往返；`roots` 相关的用例随 §19.10.7 补。）
   - `test_sync_clock.cpp`：floor 单调；远端超前 > 24h 被夹住。
 - **Dart（app/test，镜像 lib/）**：
   - `test/features/sources/fake_storage_provider.dart`：内存实现 + 故障注入（离线、限流、写一半失败、同名重复）。所有引擎用例基于它。

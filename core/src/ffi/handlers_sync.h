@@ -24,7 +24,8 @@ Json handleSyncApply(CoreContext& ctx, const Json& args);
 // {seq} -> {ok, pushCursor}
 Json handleSyncMarkPushed(CoreContext& ctx, const Json& args);
 
-// {} -> {deviceId, latestSeq, pushCursor, pullCursor, pending}
+// {} -> {deviceId, latestSeq, pushCursor, pullCursor, pending,
+//        hasKey, libraryId, retiredDeviceIds}   后三个给投递箱同步的设置页用
 Json handleSyncStatus(CoreContext& ctx, const Json& args);
 
 // {} -> {resolved, pending}

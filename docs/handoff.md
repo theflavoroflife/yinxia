@@ -27,7 +27,7 @@
 ### 接线和发布边界
 
 - Windows 侧栏内嵌详情、自绘标题栏、托盘、悬浮桌面歌词、选普通下载目录和缓存目录的设置均有桌面入口。手机继续使用 SAF 选音乐源、应用私有的缓存／下载目录、MediaStore 导出和系统媒体通知。共用的音量、缓存、歌词、队列与扫描修复从 `main` 直接验证即可。
-- 阶段 4 的加密投递箱／仅本机歌单和阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
+- 阶段 4 的核心部分（加密、仅本机歌单、投递箱分段 / 快照 / 合并）已落地，Dart 引擎和界面还没写，接手从「多源音乐库阶段 4」那一节的「接下来」开始；阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
 - 开发机环境看 `AGENTS.md`，Android 配套 SDK、Gradle、JDK 和 Pub 缓存在 D 盘。`pwsh -File tools/build-android.ps1` 成功后将三种 APK 放到 `G:\YinXia\Android`；调试只装当前设备架构，发布前再用正式签名覆盖升级。签名材料沿用 §18.10，避免在仓库、日志或交接文档写入密钥。
 - 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。别复用 `v0.2.0` 标签发布手机版，届时按实际发布范围选择新版本并递增构建号。
 
@@ -56,6 +56,16 @@
 - 2026-12-04 提交前复验：`ctest` 605 条全过，`flutter analyze` 无 issue，`flutter test` 579 条全过（另有 1 条原生 mpv 回归 `audio_backend_test` 缺省跳过，设 `YINXIA_MPV_TEST_LIB` 指向随包 `libmpv-2.dll` 后单独跑过，通过）。这一轮拆成五个提交：`fix(playback)` 关闭 libmpv 的字幕自动探测、`fix(core)` 下载路径按 UTF-8 传、`feat(sources)` 下载 / 缓存目录与曲库曲目下载、`feat(ui)` 唱盘播放页、`chore(app)` Windows 图标。这次只跑了上面三项，Windows / Android 整包构建和各项人工验收照旧待办。
 - 2026-12-04（午后）提交前复验：`ctest` 605 条全过，`flutter analyze` 无 issue，`flutter test` 582 条全过（另有 1 条原生 mpv 回归缺省跳过）。这一轮两个提交：`feat(core)` 扫描白名单补 MP1 / MP2 / DSF、`feat(playback)` 淡入淡出改为开播和继续前先静音再渐强，暂停 / 切歌 / 退出前先渐弱，Windows 缺省开（design.md §6.3）。淡入淡出的实际听感和 DSF 能否出声没有人工验过，整包构建照旧待办。
 - 2026-12-04（傍晚）Android Google Drive 授权落地（design.md §19.16「阶段 3 Android 授权」）：`flutter analyze` 无 issue，`flutter test` 623 条全过（新增 `google_play_auth_test.dart` 7 条、`account_repository_google_play_test.dart` 7 条，另有 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 在开发机编过。**没验证的**：Android OAuth 客户端还没在 Google Cloud 注册（要用户做），授权、过期续取、撤销、换账号、无 GMS 机型都还没上真机；APK 整包靠 CI。只验 Kotlin 能不能编：在 `app/android` 下跑 `./gradlew.bat :app:compileDebugKotlin`，首次要下依赖，之后约 10 秒。
+
+## 多源音乐库阶段 4：投递箱同步（2026-12-04，核心已齐）
+
+- **现在到哪了**：阶段 4 的六步里前三步已提交——加密与逻辑时钟（`170fddc`）、迁移 006 + 仅本机歌单（`729979e`）、投递箱核心（分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法）。每一步的规则和取舍在 design.md §19.10.3 / §19.10.5 / §19.10.6 / §19.10.8 / §19.11 的落地注，总览在 §19.16「阶段 4 进行中」。
+- **接下来按这个顺序做**（每步一个提交，细节见 design.md §19.16「阶段 4 进行中」的第 4–6 步）：
+  1. `roots` 实体 + `root:<rootId>:<path>` 身份（§19.10.7）——别的设备才能看到这台设备挂了哪些远程文件夹。`kEntityRoots` 已加进实体清单（`sync/change.h`），其余未动。
+  2. Dart 引擎：`features/sync/mailbox_layout.dart`、`mailbox_engine.dart`、`sync_trigger.dart`，配置键 `sync.mode` / `sync.shareHistory`，`core_methods.dart` 的 16 个新常量（**记得同步 `CoreMethods.kAllMethods`**）和 `core/models/sync.dart` 的模型；用例 `mailbox_engine_test.dart` 用两三个真核心实例（§19.17）。
+  3. 界面：同步向导（创建 / 加入）、设置页同步卡改版、歌单「仅本机」的复选框 / 图标 / 右键菜单（§19.14）。
+- **这几步做完之前用户用不上投递箱同步**：核心方法只能从测试里调，Dart 侧还没有任何入口。口令错误无法加入、两张设备经网盘互相同步这些验收项等第 2、3 步做完再列。
+- 2026-12-04（晚）提交前复验：`ctest` 634 条全过（新增 `test_sync_mailbox.cpp` 8 条），`flutter analyze` 无 issue，`flutter test` 623 条全过（另 1 条原生 mpv 回归缺省跳过）。**没验证的**：核心这一层只有单测，没有对真实网盘跑过；发布、拉取、整理旧文件的调度都还没写（在第 2 步）。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 
@@ -227,10 +237,11 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 - app：`app.info`
 - library：`library.addRoot / removeRoot / roots / stats / scan.start / scan.cancel / scan.status / tracks.query / tracks.get / tracks.getMany / albums.query / artists.query / folders.query`
 - 封面/歌词：`cover.get`、`lyrics.get`、`lyrics.parse`（在线歌词取回的文本交给核心解析，§6.2「在线歌词」）
-- 收藏/歌单/历史/断点：`favorite.set / list`、`playlist.create / rename / delete / list / items / addItems / removeItems / moveItem`、`history.record / list / clear`、`playstate.get / set`
+- 收藏/歌单/历史/断点：`favorite.set / list`、`playlist.create / rename / delete / list / items / addItems / removeItems / moveItem / setLocalOnly`（最后一个是「仅本机歌单」，design.md §19.11）、`history.record / list / clear`、`playstate.get / set`
 - 下载：`download.configure / enqueue / list / pause / resume / cancel / remove / removeAlbum`
 - 转码：`transcode.start / cancel / list`
-- 同步：`sync.changes / apply / markPushed / status / retryPending / reset`（§6.7 落地注；`apply` 的 `echo` 只给当 hub 的桌面端 / yinxiad 用）
+- 同步（yinxiad 模式）：`sync.changes / apply / markPushed / status / retryPending / reset`（§6.7 落地注；`apply` 的 `echo` 只给当 hub 的桌面端 / yinxiad 用）
+- 同步（投递箱，design.md §19.12）：`sync.library.create / unlock`、`sync.key.set / clear`、`sync.mailbox.build / snapshot / ingest / sealMeta / openMeta`、`sync.pubCursor / pubCursor.set / pubCursor.clear`、`sync.peers.list / touch / hide`、`sync.rotateDeviceId`。**这 16 个方法和 `playlist.setLocalOnly` 都还没有 Dart 常量**，`core_methods.dart` / `CoreMethods.kAllMethods` 要在阶段 4 的 Dart 那一步补齐
 - 事件（原生端口推送）：`library.changed`、扫描进度、`download.progress / done / error`、转码进度。**加新方法**：handlers_*.cpp 注册 → core_methods.dart 加常量 → repository 封装 → 用例两边各一条 → design.md §4 / §14 / §15 补落地注。
 
 ### 改某类功能去哪

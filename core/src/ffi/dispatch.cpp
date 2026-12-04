@@ -9,6 +9,7 @@
 #include "handlers_cache.h"
 #include "handlers_download.h"
 #include "handlers_library.h"
+#include "handlers_mailbox.h"
 #include "handlers_playback.h"
 #include "handlers_playlist.h"
 #include "handlers_sync.h"
@@ -111,6 +112,23 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"sync.status", handleSyncStatus},
       {"sync.retryPending", handleSyncRetryPending},
       {"sync.reset", handleSyncReset},
+      // design.md §19.12：投递箱同步（阶段 4）。
+      {"sync.library.create", handleSyncLibraryCreate},
+      {"sync.library.unlock", handleSyncLibraryUnlock},
+      {"sync.key.set", handleSyncKeySet},
+      {"sync.key.clear", handleSyncKeyClear},
+      {"sync.mailbox.build", handleSyncMailboxBuild},
+      {"sync.mailbox.snapshot", handleSyncMailboxSnapshot},
+      {"sync.mailbox.ingest", handleSyncMailboxIngest},
+      {"sync.mailbox.sealMeta", handleSyncMailboxSealMeta},
+      {"sync.mailbox.openMeta", handleSyncMailboxOpenMeta},
+      {"sync.pubCursor", handleSyncPubCursor},
+      {"sync.pubCursor.set", handleSyncPubCursorSet},
+      {"sync.pubCursor.clear", handleSyncPubCursorClear},
+      {"sync.peers.list", handleSyncPeersList},
+      {"sync.peers.touch", handleSyncPeersTouch},
+      {"sync.peers.hide", handleSyncPeersHide},
+      {"sync.rotateDeviceId", handleSyncRotateDeviceId},
       {"backup.export", handleBackupExport},
       {"backup.import", handleBackupImport},
   };
