@@ -4,10 +4,32 @@
 
 ## 基线
 
-- 提交：`main` 上本快照所在的提交（`518dd8a` 之前是 2026-12-02 白天的工作，之后是当晚的五项重构和一个文档提交，见下一节的表）。已发标签 `v0.1.0`（pubspec `0.1.0+1`，版本号唯一来源 `app/lib/app_version.dart`）；`v0.1.0` 之后的改动都还没发版。
+- 提交：原交接快照记录的是 `main` 上 2026-12-02 的工作。`518dd8a` 之后是当晚的五项重构和一个文档提交，见「换模型先读」。原快照发布基线为 `v0.1.0`（pubspec `0.1.0+1`）；后续发布和平台状态见「Android 接手清单」。
 - 测试：C++ `ctest` 598 条（含 `server/tests` 12 条）、Dart `flutter test` 555 条全绿；`flutter analyze` 零 issue。
 - CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
 - 下列基线时间为 2026-12-02。之后的阶段 1–3 改动已提交到 `main`，见下面两节。
+
+## Android 接手清单（2026-12-04）
+
+从当前 `main` 继续。[Windows v0.2.0](https://github.com/theflavoroflife/yinxia/releases/tag/v0.2.0) 已发布，提交为 `6230f2e`，共用版本号是 `0.2.0+2`。`v0.2.0` 标签只触发 Windows 发布，Android 仍跑 `main` 与 PR 的构建。`6230f2e` 的 [Android 主分支构建](https://github.com/theflavoroflife/yinxia/actions/runs/47298082625) 已成功，可从该次运行的 `yinxia-android-apk` 工件取三个 ABI 的 APK。本轮未生成本机 APK，Android 真机验收待做。
+
+### 建议实施顺序
+
+| 优先级 | 状态 | 接手事项和验收条件 |
+|---|---|---|
+| P0 | 先建立设备基线 | 从当前 `main` 取 ARM64 包，先保留一套 `v0.1.0` 已有曲库、收藏和歌单做覆盖升级验证，再做一次干净安装。检查迁移 002–005、SAF 内部存储和 SD 卡、扫描、封面、中文路径。CI 要有 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三个 APK，各自包含 `libyinxia_core.so`。CI 通过只能证明编译和包结构，通过覆盖升级需要同一签名。入口见 `.github/workflows/android.yml`、`tools/build-android.ps1` 和 design.md §18.5、§18.10–§18.11。 |
+| P0 | 共用播放修复已合入，待真机 | 从一个至少两首歌的歌单开始播放并退出，重启后继续，用自然结束验证列表循环会切下一首、队尾回队首。核对 25%/50% 音量、同名 `.lrc` 文件、在线播放时锁屏 30 分钟、通知栏／耳机媒体键、拔耳机、来电和后台返回。淡入淡出在 Android 默认关闭，另开一轮验证。看 `playback/player_service.dart`、`config/app_config.dart`、Android `MediaBridge.kt`／`PlaybackService.kt`。旧版记录只有断点，先从列表点一次播放才能写入完整队列。 |
+| P1 | WebDAV 已接通，待真机 | 「我的 → 设置 → 音乐源」挂一处 WebDAV，借一份含中文目录、MP3 / FLAC / M4A 的库验证凭证、安全证书、重扫、取消，播放时拖到前中后并切到后台再返回。重点检查 `media_proxy.dart` 的 `127.0.0.1` 区间响应能被 Android libmpv 读取，切网后有可理解的报错或回退，缓存完整后飞行模式可播，清理缓存不会删普通下载。验仅 Wi-Fi 对缓存和主动下载生效，同时可以独立播放。入口见 `features/sources/`、Android `CredentialBridge.kt`、design.md §19.7–§19.8、§19.16。 |
+| P1 | Google Drive 授权待开发 | Android 没有「连接 Google Drive」入口；`sources_page.dart` 和 `account_repository.dart` 的授权、重连和续期仍绑定 Windows 的桌面 OAuth 流程。实现 design.md §19.6 / §19.18 的 Android `AuthorizationClient`，注册与 `com.yinxia.app` 及实际签名匹配的客户端。为 `GoogleDriveProvider` 提供 Android 令牌回调，复用文件夹选择、分页扫描、媒体代理和缓存。先验有 GMS 的真机，再验过期、撤销、换账号和重新授权。无 GMS 暂隐藏入口，沿用设计中的缺省策略。 |
+| P1 | 手机下载交互有缺口 | 唱盘页远程曲目的「下载」走 `features/downloads/library_track_download.dart`，写入应用私有下载目录。此路径目前没有下载任务记录，`downloads_page.dart` 按任务分组的 MediaStore 导出入口无法接到它。先复现「提示下载成功，但文件管理器和下载任务里找不到」；优先让主动下载的文件有可见的管理或导出入口，复用现有公共 Music 导出链路，离线缓存继续放应用私有目录。验成功可访问、重复导出、仅 Wi-Fi 和失败后重试。见 design.md §7.1、§18.9、§18.12。 |
+| P1 | 手机布局需补回归 | 安卓当前用窄屏四 Tab 和 MiniPlayer，自建歌单走二级页。`playlist_detail_page.dart` 仍使用桌面表头与多列 `TrackRow`，在 320–390 逻辑像素宽时应优先验证歌名、来源、移除和排序是否可用，必要时为共用曲目行补紧凑布局。随后检查收藏／最近播放／详情页、唱盘与歌词切换、深浅主题、歌词大字体、系统导航手势区；补至少一个 360 宽的真实曲目页面用例。`app_shell_mobile_test.dart` 当前用 800×600，只验证了窄屏导航。 |
+
+### 接线和发布边界
+
+- Windows 侧栏内嵌详情、自绘标题栏、托盘、悬浮桌面歌词、选普通下载目录和缓存目录的设置均有桌面入口。手机继续使用 SAF 选音乐源、应用私有的缓存／下载目录、MediaStore 导出和系统媒体通知。共用的音量、缓存、歌词、队列与扫描修复从 `main` 直接验证即可。
+- 阶段 4 的加密投递箱／仅本机歌单和阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
+- 开发机环境看 `AGENTS.md`，Android 配套 SDK、Gradle、JDK 和 Pub 缓存在 D 盘。`pwsh -File tools/build-android.ps1` 成功后将三种 APK 放到 `G:\YinXia\Android`；调试只装当前设备架构，发布前再用正式签名覆盖升级。签名材料沿用 §18.10，避免在仓库、日志或交接文档写入密钥。
+- 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。别复用 `v0.2.0` 标签发布手机版，届时按实际发布范围选择新版本并递增构建号。
 
 ## 多源音乐库阶段 1
 
