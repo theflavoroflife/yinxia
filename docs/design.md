@@ -1622,12 +1622,12 @@ cmake --build build/core --config Release -j
 > PATH="/c/mingw64/bin:$PATH" cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
 >   -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 > PATH="/c/mingw64/bin:$PATH" cmake --build build-release -j 8
-> cd app && flutter build windows --release
+> pwsh -File tools/build-windows.ps1
 > ```
 >
 > - `core/CMakeLists.txt` 给共享库 `yinxia_core` 在 MinGW 下加了 `-static`（Release/MinSizeRel 再加 `-s` 去符号）：libgcc / libstdc++ / winpthread 静态进 dll，导入表只剩系统 dll 和 UCRT（`api-ms-win-crt-*`，Win10 自带），**不用再随包带 `libgcc_s_seh-1.dll` 那三个**。只动共享库——tests/cli 链静态库，FFI 边界只有 C ABI，dll 自带一份 C++ 运行时不跟谁冲突。体积：Release 去符号 7.2 MB；`build/` 的 Debug 版 129 MB（带调试信息，别拿去发）。
 > - `app/windows/CMakeLists.txt` 的 install 段把核心 dll 拷进 bundle（和 `yinxia.exe` 同目录，§15.5 loader 的「裸库名」候选直接命中）。默认取 `build-release/core/libyinxia_core.dll`，没有就退到 `build/core/`；都没有只打 WARNING 不失败（`flutter run` 从 `app/` 起，loader 还会回退 `../build/core`）。要换别的产物用 `-DYINXIA_CORE_DLL=<路径>`（缓存变量）。
-> - 产出的 `app/build/windows/x64/runner/Release/` 是自包含的：2026-11-30 把整个目录拷到仓库外的临时目录直接双击，核心加载成功（数据目录建库、`yinxia.log` 写出「core: 已启动」）、空状态页正常。
+> - 本机 Windows 构建用 `tools/build-windows.ps1`。脚本通过独立的 Flutter 配置将构建目录设在 `G:\YinXia\PC\.flutter-build`，构建成功后关闭该交付目录中的运行实例、复制并校验完整的运行目录。入口是 `G:\YinXia\PC\yinxia.exe`；原生启动程序、`data/app.so` 及依赖 DLL 共同组成便携版。CI 继续使用 Flutter 的默认输出路径。
 > - MSVC 那条路（上面的代码块）没删：Inno Setup 正式打包（M9）时再定用哪个工具链出 dll；loader 两个文件名都认（§15.5）。
 >
 > **CI（2026-11-30 落地，`.github/workflows/windows.yml`）**：GitHub Actions 把上面这套原样搬上 `windows-2022` runner。
@@ -1639,10 +1639,8 @@ cmake --build build/core --config Release -j
 
 **Flutter**
 
-```bash
-cd app
-flutter pub get            # 需要 Flutter >= 3.13 / Dart >= 3.1，理由见 §15.7
-flutter build windows --release
+```powershell
+pwsh -File tools/build-windows.ps1
 ```
 
 绑定是手写的，**没有代码生成这一步**（§15.1）。本机 Flutter 已升到 3.50.1，直接 `flutter analyze` + `flutter test`；`dart_check.sh` 已删（§15.7）。
@@ -2918,6 +2916,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 > - **本机工具链全放 D 盘**（C 盘空间紧）：SDK `D:\Android\Sdk`、`GRADLE_USER_HOME=D:\Android\gradle-home`、`PUB_CACHE=D:\Android\pub-cache`、`ANDROID_USER_HOME=D:\Android\.android`、`JAVA_HOME` 用 Android Studio 自带的 jbr。Git Bash 下还要 `MSYS_NO_PATHCONV=1`，否则 adb 的 `/sdcard/...` 参数会被改写成 Windows 路径。
 > - 一次 Dart-only 的增量 `flutter build apk --debug` 约 20–60 秒；动了 C++ 要重编三个 ABI 的核心，约 8 分钟（调试时加 `--target-platform android-x64` 只给模拟器编）。
 > - release 签名见 §18.10。
+> - 本机 `tools/build-android.ps1` 沿用 `flutter build apk --release --split-per-abi`，构建成功后将三个架构的 APK 复制到 `G:\YinXia\Android`。
 
 ### 18.6 权限清单
 

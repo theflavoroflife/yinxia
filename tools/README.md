@@ -17,11 +17,15 @@
 pwsh -File tools/organize-build.ps1
 ```
 
-如果 `G:\YinXia` 已存在，构建目录放在 `G:\YinXia\EvolMusic-build`。如果目录不存在，产物集中在仓库的 `build`。受限会话只能写仓库时，运行 `pwsh -File tools/organize-build.ps1 -Local`。
+本机的构建目录和缓存集中在 `G:\YinXia\EvolMusic-build`。在其他机器上，如果 `G:\YinXia` 不存在，脚本使用仓库的 `build`。尚未迁移时，可以用 `-Local` 显式选择仓库内存储。
 
-CMake 的 Release 和降级构建、Flutter/Android 产物、Dart/Gradle/Windows 临时目录和本地工具缓存放到构建目录下的 `generated`。原路径保留为 Windows 目录联接，现有编译命令、IDE 配置、CI 和打包脚本可继续使用。脚本保留已有文件，遇到目录冲突会停下。源码、文档、签名配置、应用数据和全局 SDK 仍在各自的位置。
+CMake 的 Release 和降级构建、Flutter/Android 产物、Dart/Gradle/Windows 临时目录、Android 原生 `.cxx` 中间产物和本地工具缓存放到构建目录下的 `generated`。原路径保留为 Windows 目录联接，现有编译命令、IDE 配置、CI 和打包脚本可继续使用。脚本保留已有文件，遇到目录冲突会停下。源码、文档、签名配置、应用数据和全局 SDK 仍在各自的位置。
 
-Windows 便携版的交付目录固定为 `build\YinXia-PC`，入口为 `yinxia.exe`。每次构建成功后，将完整 Release 运行目录更新到这里。更新前确认该目录中的实例已退出。
+本机 Windows 便携版用 `pwsh -File tools/build-windows.ps1` 构建。编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。脚本用独立的 Flutter 配置指定构建路径，构建成功后关闭该交付目录中正在运行的实例，再复制并核对完整的 Release 运行文件。受限会话已准备好 Flutter SDK 缓存与项目依赖时，可以传 `-FlutterSdk <SDK 目录> -NoPub`。
+
+构建期间，脚本临时将 `app\build` 的目录入口指向 `.flutter-build`，让 Flutter 固定写入 `app\build` 的资源和 Dart 产物也进入便携版目录。脚本退出时还原入口。同一份检出中使用 `app\build` 的其他任务需等本次构建完成。
+
+本机手机版使用 `pwsh -File tools/build-android.ps1`。脚本沿用 Android Gradle 的构建目录与现有签名配置，把 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个 Release APK 放到 `G:\YinXia\Android`。SDK、JDK 和 Gradle 环境变量见 `AGENTS.md`。
 
 ## Google Drive 桌面授权预验
 

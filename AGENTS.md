@@ -28,7 +28,9 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 
 工具链：MinGW-w64 GCC 15（`C:\mingw64`）+ CMake + Ninja；Flutter 3.50.1。
 
-Windows 构建目录整理见 [tools/README.md](tools/README.md)。`pwsh -File tools/organize-build.ps1` 优先使用已有的 `G:\YinXia`，没有时用仓库的 `build`；若会话只能写仓库，显式加 `-Local`。构建和测试仍用下方的项目相对路径。
+本机的构建目录和缓存集中在 `G:\YinXia\EvolMusic-build`。`pwsh -File tools/organize-build.ps1` 负责整理目录，仓库里的 `build` 等路径是目录联接，原有构建和测试命令继续使用下方的项目相对路径。本机目录布局见 [tools/README.md](tools/README.md)。
+
+本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
 
 ```bash
 # C++ 核心 + yinxiad：Debug + 单测（605 条，含 server/tests 的 12 条）

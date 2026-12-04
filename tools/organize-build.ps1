@@ -101,6 +101,7 @@ $directories = [ordered]@{
     'app\build' = 'flutter'
     'app\.dart_tool' = 'dart-tool'
     'app\android\.gradle' = 'android-gradle'
+    'app\android\app\.cxx' = 'android-native'
     'app\windows\flutter\ephemeral' = 'windows-flutter'
     '.tooling' = 'local-tooling'
 }
