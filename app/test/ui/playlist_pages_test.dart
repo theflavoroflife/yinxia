@@ -126,6 +126,26 @@ void main() {
       // 这一页的列表行。点的是列表里那一行（在侧栏之后）。
       expect(find.text('夜跑'), findsNWidgets(2));
       final sidebar = find.byType(YxSidebar);
+      final overviewLabel =
+          find.descendant(of: sidebar, matching: find.text('播放列表'));
+      final playlistLabel =
+          find.descendant(of: sidebar, matching: find.text('夜跑'));
+      final overviewRow =
+          find.ancestor(of: overviewLabel, matching: find.byType(InkWell));
+      final playlistRow =
+          find.ancestor(of: playlistLabel, matching: find.byType(InkWell));
+      expect(
+          find.descendant(
+              of: overviewRow,
+              matching: find.byIcon(Icons.format_list_bulleted)),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: playlistRow,
+              matching: find.byIcon(Icons.queue_music_outlined)),
+          findsOneWidget);
+      expect(tester.widget<Text>(playlistLabel).style!.fontSize,
+          lessThan(tester.widget<Text>(overviewLabel).style!.fontSize!));
       final topBar = find.byType(YxTopBar);
       final playerBar = find.byType(PlayerBar);
       final detail = find.byType(PlaylistDetailPage);

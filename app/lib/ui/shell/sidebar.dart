@@ -2,7 +2,7 @@
 // 右边一条分隔线。和网易云一个路数：图标 + 文字的条目按组排——
 //   发现音乐 / 本地音乐
 //   我的音乐：我喜欢的 / 最近播放 / 下载
-//   歌单：播放列表（总览）+ 每个歌单直接列在这里，标题行有「+」
+//   歌单：播放列表用列表图标，自建歌单用音乐图标和略小的字号，标题行有「+」
 //   设置钉在最下面
 // 条目高 36、圆角 8：平时图标和文字都是次级色，悬停浮一层底纹；选中时
 // 文字和图标变主色、底色是主色 6%，不加左边那条竖杠（网易云也没有）。
@@ -119,7 +119,7 @@ class YxSidebar extends ConsumerWidget {
                   ),
                 ),
                 _NavItem(
-                  icon: Icons.queue_music,
+                  icon: Icons.format_list_bulleted,
                   label: kSectionTitles[YxSection.playlists]!,
                   selected: section == YxSection.playlists &&
                       selectedPlaylistId == null,
@@ -129,6 +129,7 @@ class YxSidebar extends ConsumerWidget {
                   _NavItem(
                     icon: Icons.queue_music_outlined,
                     label: p.name,
+                    smallerLabel: true,
                     selected: selectedPlaylistId == p.id,
                     onTap: () => onSelectPlaylist(p.id),
                   ),
@@ -158,6 +159,7 @@ class _NavItem extends StatelessWidget {
   const _NavItem({
     required this.icon,
     this.selectedIcon,
+    this.smallerLabel = false,
     required this.label,
     required this.selected,
     required this.onTap,
@@ -167,6 +169,7 @@ class _NavItem extends StatelessWidget {
 
   /// 选中时换实心图标；不给就一直是 [icon]。
   final IconData? selectedIcon;
+  final bool smallerLabel;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -175,7 +178,9 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final labelStyle =
+        smallerLabel ? textTheme.bodyMedium : textTheme.bodyLarge;
     final colors = YxColors.of(context);
     final fg = selected ? colors.primary : colors.textSecondary;
     return Material(
@@ -202,7 +207,7 @@ class _NavItem extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyLarge?.copyWith(
+                    style: labelStyle?.copyWith(
                       color: selected ? colors.primary : colors.textSecondary,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                     ),

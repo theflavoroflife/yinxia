@@ -926,6 +926,7 @@ abstract class MusicSource {
 > `.last`；最近播放的行是 `TrackRow` 不是 `ListTile`。
 >
 > **落地注（2026-12-04，桌面歌单详情内嵌）**：`AppShell` 用歌单 ID 记录当前选中项，`YxSidebar` 和 `PlaylistsPage` 的总览行共用打开回调。详情填满顶栏与底部播放栏之间的内容区，打开歌单时隐藏总览的「播放列表」标题和「新建歌单」按钮。选中的歌单在侧栏高亮，点详情返回按钮或侧栏「播放列表」回总览，恢复总览标题与按钮。`PlaylistDetailPage` 沿用曲目表、拖拽排序、移除和随身携带，窄屏继续通过原有二级路由打开。`playlist_pages_test.dart` 覆盖两个桌面入口、详情的上下边界、移除曲目和返回总览。
+> `YxSidebar` 用列表图标和 `bodyLarge` 区分「播放列表」总览，自建歌单使用带音符的列表图标和 `bodyMedium`，选中时沿用侧栏高亮。两个入口的图标和字号差异由 `playlist_pages_test.dart` 验证。
 >
 > **自绘标题栏（2026-12-02，Windows，缺省开）**
 >
