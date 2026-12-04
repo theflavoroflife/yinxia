@@ -33,7 +33,8 @@ import '../features/library/providers.dart'
 import '../features/playlist/providers.dart' show playlistsProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
-import '../features/sync/providers.dart' show syncSchedulerProvider;
+import '../features/sync/providers.dart'
+    show syncSchedulerProvider, syncTriggerProvider;
 import '../platform/desktop_host.dart';
 import '../playback/floating_lyrics.dart' show floatingLyricsControllerProvider;
 import '../platform/media_controls.dart';
@@ -109,14 +110,19 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onExitRequested: () async {
-      // §7.6：关窗 ≠ 退出。托盘接住就取消退出，播放不断。
-      if (await _tray.hideToTray(ref.read(appConfigProvider))) {
-        return AppExitResponse.cancel;
-      }
-      await _shutdown();
-      return AppExitResponse.exit;
-    });
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: () async {
+        // §7.6：关窗 ≠ 退出。托盘接住就取消退出，播放不断。
+        if (await _tray.hideToTray(ref.read(appConfigProvider))) {
+          return AppExitResponse.cancel;
+        }
+        await _shutdown();
+        return AppExitResponse.exit;
+      },
+      // 回前台立刻同步一轮（design.md §19.2 #12）：笔记本合盖回来、手机切回来
+      // 的时候最想看到别的设备刚改的东西。
+      onResume: () => ref.read(syncTriggerProvider).kick(),
+    );
     // 播放栏的提示（§6.3 解码失败等）→ SnackBar。壳常驻，订阅不丢。
     _noticesSub = ref.read(playerServiceProvider).notices.listen((message) {
       // 事件可能在 shell 拆到一半时才到（dispose 竞态），mounted 先判。

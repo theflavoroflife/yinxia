@@ -8,10 +8,15 @@ import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
 import '../library/providers.dart'
     show coreClientProvider, libraryRepositoryProvider;
+import '../sync/providers.dart' show syncTriggerProvider;
 import 'data/playlist_repository.dart';
 
 final playlistRepositoryProvider = Provider<PlaylistRepository>(
-  (ref) => PlaylistRepository(ref.watch(coreClientProvider)),
+  // 改完资料顺手戳一下同步触发器（design.md §19.2 #12）。sync/providers.dart
+  // 这边也 import 了本文件（L2 要 playlistRepositoryProvider），两个库互相引用
+  // 在 Dart 里没问题——provider 都是惰性求值的顶层变量。
+  (ref) => PlaylistRepository(ref.watch(coreClientProvider),
+      onLocalChange: () => ref.read(syncTriggerProvider).bump()),
 );
 
 /// 收藏的曲目 id 集合。歌曲列表的红心列靠它判断点亮状态。

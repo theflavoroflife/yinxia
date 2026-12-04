@@ -5,9 +5,6 @@ import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yinxia/config/app_config.dart';
-import 'package:yinxia/features/sync/data/sync_repository.dart';
-import 'package:yinxia/features/sync/data/sync_server.dart';
 import 'package:yinxia/features/sync/sync_engine.dart';
 import 'package:yinxia/features/sync/sync_scheduler.dart';
 
@@ -22,9 +19,7 @@ const _report = SyncReport(
   pending: 0,
 );
 
-class _FakeEngine extends SyncEngine {
-  _FakeEngine() : super(_NoRepo(), _NoServer(), AppConfig.forTesting());
-
+class _FakeEngine implements SyncRunner {
   int calls = 0;
   Completer<SyncReport>? gate;
   Object? throwNext;
@@ -40,16 +35,6 @@ class _FakeEngine extends SyncEngine {
     if (gate != null) return gate!.future;
     return Future.value(_report);
   }
-}
-
-class _NoRepo implements SyncRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
-}
-
-class _NoServer implements SyncServer {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
 void main() {
@@ -133,5 +118,30 @@ void main() {
     await scheduler.tick();
     expect(engine.calls, 0);
     expect(scheduler.isRunning, isFalse);
+  });
+
+  test('initialDelay：网盘模式启动后先等一会儿再跑第一轮，之后的间隔不变', () {
+    FakeAsync().run((async) {
+      final engine = _FakeEngine();
+      final scheduler = SyncScheduler(engine, minutes: 5);
+      scheduler.start(initialDelay: const Duration(seconds: 5));
+      async.elapse(const Duration(seconds: 4));
+      async.flushMicrotasks();
+      expect(engine.calls, 0);
+      async.elapse(const Duration(seconds: 1));
+      async.flushMicrotasks();
+      expect(engine.calls, 1);
+      async.elapse(const Duration(minutes: 5));
+      async.flushMicrotasks();
+      expect(engine.calls, 2);
+      // 等的这 5 秒里被 stop 掉：到点也不再跑。
+      scheduler.stop();
+      scheduler.start(initialDelay: const Duration(seconds: 5));
+      scheduler.stop();
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+      expect(engine.calls, 2);
+      scheduler.dispose();
+    });
   });
 }

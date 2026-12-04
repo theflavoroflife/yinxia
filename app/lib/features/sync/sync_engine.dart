@@ -28,6 +28,7 @@ class SyncReport {
     required this.unresolved,
     required this.failed,
     required this.pending,
+    this.locations = const [],
   });
 
   final int pulled;
@@ -43,19 +44,50 @@ class SyncReport {
   /// 挂起队列当前长度（含之前积压的）。
   final int pending;
 
+  /// 投递箱模式（§19.10.10）：每个同步位置这一轮的结果。服务器模式为空。
+  final List<SyncLocationStatus> locations;
+
   /// 一句话总结。
   String summary() {
-    if (pulled == 0 && pushed == 0) return '已是最新，没有需要同步的变更。';
+    final unreachable = locations.where((l) => !l.ok).length;
+    if (pulled == 0 && pushed == 0 && unreachable == 0) {
+      return '已是最新，没有需要同步的变更。';
+    }
     return [
       if (pulled > 0) '收到 $pulled 条',
       if (pushed > 0) '发送 $pushed 条',
       if (unresolved > 0) '$unresolved 条等本机曲库出现对应曲目后再补',
       if (failed > 0) '$failed 条失败',
+      if (unreachable == 1)
+        '「${locations.firstWhere((l) => !l.ok).displayName}」连不上',
+      if (unreachable > 1) '$unreachable 个同步位置连不上',
     ].join('，');
   }
 }
 
-class SyncEngine {
+/// 投递箱模式下，一个同步位置在一轮里的结果。连不上不弹窗，只在设置页显示
+/// （§19.10.10）；[error] 是给人看的一句。
+class SyncLocationStatus {
+  const SyncLocationStatus({
+    required this.accountId,
+    required this.displayName,
+    required this.ok,
+    this.error,
+  });
+
+  final String accountId;
+  final String displayName;
+  final bool ok;
+  final String? error;
+}
+
+/// 两种同步引擎共同的那一个入口，`SyncScheduler` 只认它（§19.10.10：按
+/// `sync.mode` 选引擎，调度器复用）。
+abstract interface class SyncRunner {
+  Future<SyncReport> syncOnce();
+}
+
+class SyncEngine implements SyncRunner {
   SyncEngine(this._repo, this._server, this._config, {this.afterSync});
 
   final SyncRepository _repo;
@@ -122,6 +154,7 @@ class SyncEngine {
   }
 
   /// 「立即同步」和定时器重叠时共用结果，完成后下一次调用才开启新一轮。
+  @override
   Future<SyncReport> syncOnce() {
     if (_disposed || _unpaired || _unpairing != null) {
       return Future.error(const SyncCancelled());

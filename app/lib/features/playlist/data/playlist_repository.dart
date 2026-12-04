@@ -1,12 +1,17 @@
 // playlist.* / favorite.* 的 Repository（§4.2 M4）。结构同 LibraryRepository。
+// 这些 FFI 不发事件，所以同步的触发（design.md §19.2 #12「本机资料变了」）靠
+// [onLocalChange]：每个写方法改完调一下，providers.dart 接到 SyncTrigger.bump。
 import '../../../core/ffi/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
 
 class PlaylistRepository {
-  PlaylistRepository(this._core);
+  PlaylistRepository(this._core, {this.onLocalChange});
   final CoreClient _core;
+
+  /// 收藏 / 歌单 / 条目改了之后调（同步触发用，§19.2 #12）。
+  final void Function()? onLocalChange;
 
   Future<List<Playlist>> list() async {
     final data = await _core.call(CoreMethods.playlistList);
@@ -22,6 +27,7 @@ class PlaylistRepository {
       'name': name,
       if (localOnly) 'localOnly': true,
     });
+    onLocalChange?.call();
     return data['id'] as String;
   }
 
@@ -33,15 +39,18 @@ class PlaylistRepository {
       'id': id,
       'localOnly': value,
     });
+    onLocalChange?.call();
     return data['id'] as String;
   }
 
   Future<void> rename(String id, String name) async {
     await _core.call(CoreMethods.playlistRename, {'id': id, 'name': name});
+    onLocalChange?.call();
   }
 
   Future<void> delete(String id) async {
     await _core.call(CoreMethods.playlistDelete, {'id': id});
+    onLocalChange?.call();
   }
 
   /// 歌单内容，已按 sortKey 排好。
@@ -65,6 +74,7 @@ class PlaylistRepository {
       'trackIds': trackIds,
       if (after != null) 'after': after,
     });
+    onLocalChange?.call();
     return [
       for (final e in (data['itemIds'] as List? ?? const []))
         if (e is String) e,
@@ -78,6 +88,7 @@ class PlaylistRepository {
       'id': id,
       'itemIds': itemIds,
     });
+    onLocalChange?.call();
     return data['removed'] as int? ?? 0;
   }
 
@@ -95,6 +106,7 @@ class PlaylistRepository {
       if (beforeItemId != null) 'beforeItemId': beforeItemId,
       if (afterItemId != null) 'afterItemId': afterItemId,
     });
+    onLocalChange?.call();
     return data['sortKey'] as String;
   }
 
@@ -106,6 +118,7 @@ class PlaylistRepository {
       'trackId': trackId,
       'value': value,
     });
+    onLocalChange?.call();
     return data['value'] == true;
   }
 

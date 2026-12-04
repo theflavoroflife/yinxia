@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/track.dart';
 import '../library/providers.dart'
     show coreClientProvider, libraryRepositoryProvider;
+import '../sync/providers.dart' show syncTriggerProvider;
 import 'data/playback_repository.dart';
 
 final playbackRepositoryProvider = Provider<PlaybackRepository>(
-  (ref) => PlaybackRepository(ref.watch(coreClientProvider)),
+  (ref) => PlaybackRepository(ref.watch(coreClientProvider),
+      onLocalChange: () => ref.read(syncTriggerProvider).bump()),
 );
 
 /// 「最近播放」页面的一行：曲目详情 + 这次播放的时间。

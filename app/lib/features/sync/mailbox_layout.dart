@@ -35,7 +35,7 @@ class MailboxLayout {
     return defaultSyncHome;
   }
 
-  static String libraryJson(String syncHome) => '$syncHome/library.json';
+  static String libraryJson(String syncHome) => '$syncHome/v1/library.json';
 
   static String libraryDir(String syncHome, String libraryId) =>
       '$syncHome/v1/lib-$libraryId';

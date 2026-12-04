@@ -27,7 +27,7 @@
 ### 接线和发布边界
 
 - Windows 侧栏内嵌详情、自绘标题栏、托盘、悬浮桌面歌词、选普通下载目录和缓存目录的设置均有桌面入口。手机继续使用 SAF 选音乐源、应用私有的缓存／下载目录、MediaStore 导出和系统媒体通知。共用的音量、缓存、歌词、队列与扫描修复从 `main` 直接验证即可。
-- 阶段 4 的核心部分（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份）已落地，Dart 引擎和界面还没写，接手从「多源音乐库阶段 4」那一节的「接下来」开始；阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
+- 阶段 4 的核心部分（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份）和 Dart 引擎（创建 / 加入、发布 / 拉取 / 整理、触发与调度）已落地，界面（向导、设置卡、歌单「仅本机」入口）还没写，接手从「多源音乐库阶段 4」那一节的「接下来做界面」开始；阶段 5 的百度网盘仍按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
 - 开发机环境看 `AGENTS.md`，Android 配套 SDK、Gradle、JDK 和 Pub 缓存在 D 盘。`pwsh -File tools/build-android.ps1` 成功后将三种 APK 放到 `G:\YinXia\Android`；调试只装当前设备架构，发布前再用正式签名覆盖升级。签名材料沿用 §18.10，避免在仓库、日志或交接文档写入密钥。
 - 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。别复用 `v0.2.0` 标签发布手机版，届时按实际发布范围选择新版本并递增构建号。
 
@@ -57,15 +57,18 @@
 - 2026-12-04（午后）提交前复验：`ctest` 605 条全过，`flutter analyze` 无 issue，`flutter test` 582 条全过（另有 1 条原生 mpv 回归缺省跳过）。这一轮两个提交：`feat(core)` 扫描白名单补 MP1 / MP2 / DSF、`feat(playback)` 淡入淡出改为开播和继续前先静音再渐强，暂停 / 切歌 / 退出前先渐弱，Windows 缺省开（design.md §6.3）。淡入淡出的实际听感和 DSF 能否出声没有人工验过，整包构建照旧待办。
 - 2026-12-04（傍晚）Android Google Drive 授权落地（design.md §19.16「阶段 3 Android 授权」）：`flutter analyze` 无 issue，`flutter test` 623 条全过（新增 `google_play_auth_test.dart` 7 条、`account_repository_google_play_test.dart` 7 条，另有 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 在开发机编过。**没验证的**：Android OAuth 客户端还没在 Google Cloud 注册（要用户做），授权、过期续取、撤销、换账号、无 GMS 机型都还没上真机；APK 整包靠 CI。只验 Kotlin 能不能编：在 `app/android` 下跑 `./gradlew.bat :app:compileDebugKotlin`，首次要下依赖，之后约 10 秒。
 
-## 多源音乐库阶段 4：投递箱同步（2026-12-04，核心已齐）
+## 多源音乐库阶段 4：投递箱同步（2026-12-04，核心 + Dart 引擎已齐，界面未动）
 
-- **现在到哪了**：阶段 4 的六步里前四步已提交——加密与逻辑时钟（`170fddc`）、迁移 006 + 仅本机歌单（`729979e`）、投递箱核心（分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法）、`roots` 实体与 `root:` 身份（迁移 007）。每一步的规则和取舍在 design.md §19.10.3 / §19.10.5 / §19.10.6 / §19.10.7 / §19.10.8 / §19.11 的落地注，总览在 §19.16「阶段 4 进行中」。
+- **现在到哪了**：阶段 4 的六步里前五步已提交——加密与逻辑时钟（`170fddc`）、迁移 006 + 仅本机歌单（`729979e`）、投递箱核心（分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法）、`roots` 实体与 `root:` 身份（迁移 007）、Dart 常量 / 模型 / 配置 / 布局（`bf82f59`）和 Dart 引擎 + 触发 + 创建 / 加入（最新提交）。每一步的规则和取舍在 design.md §19.10.3 / §19.10.5 / §19.10.6 / §19.10.8 / §19.10.10 / §19.11 的落地注，总览在 §19.16「阶段 4 进行中」。
 - **远程根现在会跟着同步**：别的设备能看到这台设备挂了哪些远程文件夹（WebDAV / Google Drive 的路径 + 是哪个账号，**不带密码和令牌**），本机有同一个账号就直接可用（`ready`），没有就标 `needs_auth`。接收方没挂那个根时，收藏先按 `root:<rootId>:<path>` 找，找不到退回原来的三级身份。同一个文件夹在两台设备上各挂了一次（两个 id）时，id 小的那个赢，另一边会改过来。
-- **接下来按这个顺序做**（每步一个提交，细节见 design.md §19.16「阶段 4 进行中」的第 5–6 步）：
-  1. Dart 引擎：`features/sync/mailbox_layout.dart`、`mailbox_engine.dart`、`sync_trigger.dart`，配置键 `sync.mode` / `sync.shareHistory`，`core_methods.dart` 的 16 个新常量（**记得同步 `CoreMethods.kAllMethods`**）和 `core/models/sync.dart` 的模型；用例 `mailbox_engine_test.dart` 用两三个真核心实例（§19.17）。
-  2. 界面：同步向导（创建 / 加入）、设置页同步卡改版、歌单「仅本机」的复选框 / 图标 / 右键菜单（§19.14）。
-- **这几步做完之前用户用不上投递箱同步**：核心方法只能从测试里调，Dart 侧还没有任何入口。口令错误无法加入、两张设备经网盘互相同步这些验收项等上面两步做完再列。
-- 2026-12-04（晚）提交前复验：`ctest` 638 条全过（`test_sync_mailbox.cpp` 8 条、`test_sync_roots.cpp` 4 条），`flutter analyze` 无 issue，`flutter test` 623 条全过（另 1 条原生 mpv 回归缺省跳过）。**没验证的**：核心这一层只有单测，没有对真实网盘跑过；发布、拉取、整理旧文件的调度都还没写（在 Dart 引擎那一步）。
+- **Dart 引擎能做什么了**（`features/sync/mailbox_engine.dart`，细节见 design.md §19.10.10 落地注）：勾了「用于同步」的 WebDAV 账号各算一个同步位置，每个位置独立记发布进度，一个连不上不影响别的；库被还原过（位置上的分段比本机新）自动换设备 id 重发；自己目录里分段超过 64 个或 2 MB 自动合快照、删被覆盖且对端都读过的旧分段；本机改了收藏 / 歌单 / 播放记录 10 秒后自动同步，App 回前台也同步；全部位置连不上连续 3 轮 → `engine.unreachable`（设置卡该显示黄色）。密钥存在系统凭证存储（id `sync-mailbox-key`，连同 `library.json`），启动时取出来交给核心。
+- **Google Drive 现在不能当同步位置**：只申请了 `drive.readonly`，引擎对它报 `unsupported`「这个网盘还不能写入」。要放开需要给 `GoogleDriveProvider` 加 appDataFolder 写（新 scope `drive.appdata`，目录固定 `yinxia-sync`）；向导里先把 Drive 账号灰掉并说明原因。
+- **接下来做界面**（design.md §19.14、§19.16 第 6 步，一个或两个提交）：
+  1. `ui/settings/sync_wizard.dart`：勾同步位置（`AccountSyncLocations.locations(includeUnused: true)`，没有账号先引导去音乐源页）→ 每个位置先用 `MailboxSetup.readLibraryJson` 探一下：有且 `libraryId` 和本机一样 → 直接用；有但不同 → 问「加入它」（输口令 `setup.join`）/ 「覆盖」（警告后 `setup.create`）/ 不用这个位置；都没有 → 「创建」（口令输两遍 + 「忘了只能重新创建」）。做完 `ref.invalidate(syncSchedulerProvider)` 和 `mailboxEngineProvider`。
+  2. 设置页同步卡（`ui/settings/sync_settings_card.dart`）：模式三选一（关闭 / 网盘同步 / yinxiad 收进「高级」）；网盘模式下显示本机名称、上次同步、立即同步（`ref.read(syncSchedulerProvider)?.tick()` 或直接 `mailboxEngineProvider` 的 `syncOnce()`）、每个位置的状态（`SyncReport.locations`）、`engine.unreachable` 时整卡黄色、设备列表（`MailboxRepository.peers()`：名称 / 平台 / 最后出现 / 隐藏）、「本机播放记录不上传」（`syncShareHistory`）、自动同步间隔、「退出同步」（`setup.leave`）。
+  3. 歌单「仅本机」：新建对话框复选框（`PlaylistRepository.create(name, localOnly:)`）、侧栏 / 详情头小图标、右键菜单「设为仅本机」/「开始同步」（`setLocalOnly` **关掉时返回新 id**，打开着的详情页要换 id）。
+- **界面做完之前用户用不上投递箱同步**：引擎和创建 / 加入都有了，但没有入口。做完后把 §19.16 阶段 4 的验收项列进「待人工验收」。
+- 2026-12-04（夜）提交前复验：`ctest` 638 条全过，`flutter analyze` 无 issue，`flutter test` 642 条全过（新增 `mailbox_engine_test.dart` 5 条、`sync_trigger_test.dart` 3 条、`sync_providers_test.dart` 1 条、`sync_scheduler_test.dart` 多 1 条；另 1 条原生 mpv 回归缺省跳过）。**没验证的**：引擎只对着内存网盘和真核心跑过，没有对真实 WebDAV 跑过；整理（合快照删旧文件）的分支没有用例（要凑 64 段或拨 30 天时钟）；Windows / Android 整包没编。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 
@@ -241,7 +244,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 - 下载：`download.configure / enqueue / list / pause / resume / cancel / remove / removeAlbum`
 - 转码：`transcode.start / cancel / list`
 - 同步（yinxiad 模式）：`sync.changes / apply / markPushed / status / retryPending / reset`（§6.7 落地注；`apply` 的 `echo` 只给当 hub 的桌面端 / yinxiad 用）
-- 同步（投递箱，design.md §19.12）：`sync.library.create / unlock`、`sync.key.set / clear`、`sync.mailbox.build / snapshot / ingest / sealMeta / openMeta`、`sync.pubCursor / pubCursor.set / pubCursor.clear`、`sync.peers.list / touch / hide`、`sync.rotateDeviceId`。**这 16 个方法和 `playlist.setLocalOnly` 都还没有 Dart 常量**，`core_methods.dart` / `CoreMethods.kAllMethods` 要在阶段 4 的 Dart 那一步补齐
+- 同步（投递箱，design.md §19.12）：`sync.library.create / unlock`、`sync.key.set / clear`、`sync.mailbox.build / snapshot / ingest / sealMeta / openMeta`、`sync.pubCursor / pubCursor.set / pubCursor.clear`、`sync.peers.list / touch / hide`、`sync.rotateDeviceId`。Dart 常量在 `core_methods.dart`，封装在 `features/sync/data/mailbox_repository.dart`（`MailboxRepository`），编排和取舍见 design.md §19.10.10
 - 事件（原生端口推送）：`library.changed`、扫描进度、`download.progress / done / error`、转码进度。**加新方法**：handlers_*.cpp 注册 → core_methods.dart 加常量 → repository 封装 → 用例两边各一条 → design.md §4 / §14 / §15 补落地注。
 
 ### 改某类功能去哪

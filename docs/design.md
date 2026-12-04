@@ -2560,11 +2560,12 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 | 文件 | 覆盖的方法 | 事件流 |
 |---|---|---|
 | `features/library/data/library_repository.dart` | `library.*`（addRoot/removeRoot/roots/scan.start/cancel/status/stats/tracks.query/tracks.get/albums.query/artists.query/folders.query）+ `cover.get`（trackId 与 coverId 两分支；`TrackFilter` 含专辑/艺术家精确键，见 §4.2 注）+ `lyrics.get` / `lyrics.parse`（§6.2；后者是纯函数式的一次调用，输入文本、输出和前者同形状的行表） | `scanProgress` / `scanDone` / `libraryChanged` |` |
-| `features/playlist/data/playlist_repository.dart` | `playlist.*` + `favorite.*` | —（这组方法不发事件：`features/playlist/providers.dart` 文件头有落地注，UI 改完显式 invalidate） |
-| `features/playback/data/playback_repository.dart` | `history.*` + `playstate.*` | — |
+| `features/playlist/data/playlist_repository.dart` | `playlist.*` + `favorite.*` | —（这组方法不发事件：`features/playlist/providers.dart` 文件头有落地注，UI 改完显式 invalidate）。构造参数 `onLocalChange`：每个写方法之后调一次，接的是 `SyncTrigger.bump()`（§19.10.10） |
+| `features/playback/data/playback_repository.dart` | `history.*` + `playstate.*` | —（`recordPlay` 之后同样调 `onLocalChange`，`playstate.set` 不调） |
 | `features/transcode/data/transcode_repository.dart` | `transcode.start` / `cancel` / `list` | `progress` / `done` |
 | `features/downloads/data/download_repository.dart` | `download.enqueue` / `pause` / `resume` / `cancel` / `remove` / `removeAlbum`（整组删除，键是原始 artist/album 串，返回 `AlbumRemovalResult` 三计数实账） / `list` / `configure` | `progress` / `done` / `errors`（`removeAlbum` 同样不发事件，UI 操作后自己 invalidate） |
 | `features/sync/data/sync_repository.dart` | `sync.changes` / `apply` / `markPushed` / `status` / `retryPending` / `reset`（§6.7 落地注） | — |
+| `features/sync/data/mailbox_repository.dart` | 投递箱那 17 个：`sync.library.*` / `sync.key.*` / `sync.mailbox.*` / `sync.pubCursor*` / `sync.peers.*` / `sync.rotateDeviceId`（§19.12 落地注） | — |
 
 `TrackSortField` 是 enum，但带一个 `wireName`，和核心 `parseSortField` 认的字符串一一对应——排序字段是闭集合，适合 enum；错误码（§4.4）是开集合，所以反过来用 String。`TranscodeFormat` / `Quality` / `Structure` / `Preset` 同理；但 `TranscodeJob.format` 这类**回显**字段仍然是 String，核心哪天多支持一种格式，旧版 App 不该因为认不出来就崩在 `fromJson` 里。
 
@@ -2578,6 +2579,8 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 `DownloadTask.progress` 和 `DownloadProgress.fraction` 在总大小未知时返回 **null 而不是 0.0**：前者让 UI 画不确定进度条，后者会让进度条停在最左边装死。核心那边"未知"有两种写法——`download.list` 里是 JSON `null`，`download.progress` 事件里是 `-1`（那一侧是个 `int64_t`）——模型负责把它们统一掉。`get`/`active` 要拉全表，`limit` 用 **500**：核心对 `download.list` 的合法区间是 [1, 500]，传再大会被 `invalid_arg` 拒掉（这条就是 2026-11-29 从一组被静默跳过的用例里炸出来的，见 §15.2 的第三个坑）。
 
 同步的 Dart 侧（2026-12-01，P1）分三层：`features/sync/data/sync_repository.dart`（FFI，变更原样透传成 `Map`，不建类——Dart 不读里面的字段）、`data/sync_server.dart`（`HttpSyncServer`：§17.2 的 health / pair.confirm / sync.pull / sync.push，`dart:io` + Bearer token；`SyncServerException.code` 是 HTTP 状态码，0 = 没连上）、`sync_engine.dart`（`SyncEngine.syncOnce`：health → 按页拉（500/页，带 `excludeDevice` 省掉自己刚推的）→ 按页推（200/页，服务器确认一页才推进一页游标）→ retryPending → 记 `sync.lastSyncAt`；`pair` / `unpair` 管 token）。`providers.dart` 里 `syncServerProvider` / `syncEngineProvider` 依赖可变的 AppConfig，配对后设置页要 `invalidate` 它们；`syncServerFactoryProvider` 只是给用例换假服务器的口子。用例：`test/features/sync/sync_engine_test.dart`（`FakeHub` 拿另一个真核心当服务器，echo 模式，A 推 → hub 转发 → B 拉的端到端）、`sync_server_test.dart`（dart:io 起假 yinxiad，验 URL / 头 / 参数 / 错误码）、`test/ui/settings_page_test.dart` 的同步卡两条。
+
+网盘投递箱模式（2026-12-04，§19.10）在同一个目录里另起一套，和上面那套并存、按 `sync.mode` 二选一：`data/mailbox_repository.dart`（FFI 封装）、`mailbox_layout.dart`（纯路径函数）、`mailbox_locations.dart`（同步位置 = 账号）、`mailbox_files.dart`（StorageProvider 上的文件读写）、`mailbox_setup.dart`（创建 / 加入 / 退出）、`mailbox_engine.dart`（`MailboxEngine`，一轮的编排）、`data/mailbox_key_store.dart`（密钥存凭证存储）。`SyncScheduler` 改成只认 `SyncRunner` 接口，`syncSchedulerProvider` 按模式挑引擎；`SyncTrigger` 是本机改动 → 同步的 10 秒防抖入口。细节和取舍见 §19.10.10 落地注。
 
 在线歌词的 Dart 侧（2026-12-01，`lib/features/lyrics/`，不走 FFI，只在最后解析那一步调 `lyrics.parse`）分四块：`lyric_match.dart`（候选打分，纯函数）、`online_lyrics.dart`（`OnlineLyricsProvider` 接口 + 几个 JSON 取值的兜底小函数）、`qq_source.dart` / `lrclib_source.dart`（两家接口，§13.6）、`lyrics_cache.dart` + `lyrics_service.dart`（磁盘缓存 + 调度）。装配在 `features/lyrics/providers.dart`；取用入口还是 `playback/player_providers.dart` 的 `lyricsProvider`（本地 → 在线）。`lyrics_sidecar.dart` 是「保存到歌曲旁边」那一个函数。规则全文见 §6.2「在线歌词」。测试替身集中在 `test/features/lyrics/fakes.dart`（`MemoryLyricsCache` 盖掉缓存的存取三件套——widget 用例等不到真 IO；`FakeLyricsProvider`、`simpleParse` 不碰核心）。
 
@@ -3488,12 +3491,18 @@ AAD 里带文件名和作者，所以把文件挪到别人目录、改名、拿�
 - **新增同步位置**：如果那里没有 library.json，写入本机持有的那份；有但 `libraryId` 不同 → 设置页提示「这里是另一套同步数据」，用户选「加入它」（需要它的口令，本机会换到那个库）或「不用这个位置同步」。
 - **重新创建**（忘记口令）：新 libraryId + 新盐，覆盖各位置的 library.json；旧 `lib-<旧id>/` 目录留着，设置页给「清理旧同步数据」按钮。本机所有发布进度清零，从快照重新发布（§19.10.5）。
 
-**落地注（2026-12-04，核心部分；Dart 的向导在阶段 4 的第 4 步）**
+**落地注（2026-12-04，核心部分 + Dart 的 `MailboxSetup`；设置向导界面在阶段 4 的第 6 步）**
 
 - `sync.library.create {passphrase}` → `{libraryJson, libraryId, key}`；`sync.library.unlock {libraryJson, passphrase}` → `{ok, key, libraryId}`。口令错是 `ok:false` + `key:null`（不抛）；`libraryJson` 不是合法的 library.json 才抛 `invalid_arg`；空口令抛 `invalid_arg`。`key` 是 32 字节密钥的 base64，之后原样传给 `sync.key.set`。
 - `sync.key.set {key, libraryId, appVersion?}` → `{ok, libraryId}`。密钥只放 `CoreContext` 的内存（`hasSyncKey / syncKey / syncLibraryId / appVersion`，`core/include/yx/context.h`），**核心不把它落盘**；`libraryId` 另外写进 meta `sync_library_id`（`sync.status` 报出来，设置页据此知道本机属于哪个库）；`appVersion` 只进文件头的 `app` 字段。本机 meta 里已经有**另一个** `libraryId` 时视为换库：同一个事务里清掉全部发布进度（`sync_pub_cursor:*`）和 `sync_peers`。`key` 不是 32 字节的 base64、`libraryId` 为空 → `invalid_arg`。
 - `sync.key.clear {}` → `{ok}`：只清内存里的密钥，meta 不动（下次 `sync.key.set` 同一个库不必重新开始）。没设密钥时所有 `sync.mailbox.*` 报 `invalid_arg: sync key is not set`——「同步没开」是调用方的状态，不算 internal。
 - **Dart 存什么**（阶段 3 定，缺省值写在这里）：凭证存储里存**密钥**（base64）和 `libraryId`，不存口令；每次启动取出来直接 `sync.key.set`，不用再跑 PBKDF2。代价是本机没法把口令显示给用户（口令只在创建 / 加入时输入一次），设置页的文案要写清「忘了口令只能重新创建同步库」。
+- **Dart 的创建 / 加入 / 退出**（`features/sync/mailbox_setup.dart` 的 `MailboxSetup`，接口给设置向导用）：
+  - 密钥存储是 `data/mailbox_key_store.dart`：`MailboxKeyStore {read, write, clear}`，线上实现 `CredentialMailboxKeyStore(CredentialStore)`——凭证 id `sync-mailbox-key`，username = `libraryId`，password = JSON `{"key": …, "libraryJson": …}`（旧版只存裸密钥的也认）。**多存一份 `libraryJson`**：往新的同步位置加一份时不必再去哪个位置上读。`StoredMailboxKey {libraryId, key, libraryJson}`。
+  - `create(passphrase, locations) → libraryId`：核心建库 → 把 `libraryJson` 写到每个位置的 `<home>/v1/library.json`（`MailboxSetup.writeLibraryJson`）→ `_install`。**某个位置写失败就把这次已经写过的几个删掉再抛 `MailboxSetupException`**（文案「同步库描述写不到「<位置名>」：…」），不留下半套。「位置上已有 library.json 先问覆盖 / 改为加入」是向导的事（第 6 步），向导先用静态方法 `readLibraryJson(location)` / `libraryIdOf(json)` 探一下再决定调哪个。
+  - `join(passphrase, locations) → bool`：按位置顺序找第一个读得到的 library.json → `sync.library.unlock`；口令错返回 false、**不落密钥**；一个位置都读不到抛 `MailboxSetupException`。成功后 `_install`。
+  - `_install`：密钥进凭证存储 → `sync.key.set(key, libraryId, appVersion)` → `syncMode` 不是 mailbox 就改成 mailbox → `syncLastSyncAt = 0` → `save()`。
+  - `leave()`：核心 `clearKey` + 凭证清掉；模式是 mailbox 就改回 off，`syncLastSyncAt = 0`。**各位置上的文件不动**（别的设备还在用；本机的目录等「清理旧同步数据」）。
 
 #### 19.10.4 加密实现
 
@@ -3534,7 +3543,7 @@ loop:
 
 - **库被还原的检测**：第一次向某位置发布前列自己的目录，若已有分段的 `to` > 本机 `latestSeq`（说明本机库是从旧备份 / 旧拷贝还原的，seq 倒退了）→ 核心 `sync.rotateDeviceId`（meta 换新 device_id、清所有发布进度），再按「老用户第一次启用」发快照。旧 deviceId 的目录留着，别的设备照常能读。
 
-**落地注（2026-12-04，核心部分；Dart 的 `MailboxEngine` 在阶段 4 的第 3 步）**
+**落地注（2026-12-04，核心部分）**
 
 - 代码：`core/src/sync/mailbox.{h,cpp}`，FFI 入口 `core/src/ffi/handlers_mailbox.cpp`。
 - `sync.mailbox.build {afterSeq, limit?, excludeEntities?}` → `{name, data(base64), from, to, count}`；没有可发的行时 `{name:null, data:null, from:0, to:0, count:0}`。
@@ -3551,6 +3560,15 @@ loop:
 - **元信息文件**：`sync.mailbox.sealMeta {name, body}` → `{data}`；`sync.mailbox.openMeta {author, name, data}` → `{body}`。`name` 只认 `device.yxs` / `cursors.yxs`（别的报 `invalid_arg`），头里的 `kind` 由文件名决定，AAD 照常带作者和文件名；读的时候核对头里的 `kind` 与 `author`。`body` 是什么内容由 Dart 定（§19.10.2 的两个形状），核心不校验字段。
 - **错误码**（ingest / openMeta 共用）：解不开文件——密钥不对、字节被改、AAD 对不上、根本不是 `.yxs`——一律 `tampered`（坏格式的消息以 `not a yxs file:` 开头），Dart 的处置统一是「跳过这个文件、不推进游标、记日志」；头不对（`author` 和目录不一致、`kind` 不认识、`schema` 比本机新、缺字段）和「明文不是 NDJSON / 行不是合法的 Change」是 `invalid_arg` / `unsupported`；`data` 不是 base64、参数缺失是 `invalid_arg`。
 - 用例：`core/tests/test_sync_mailbox.cpp`（§19.17）。
+
+**落地注（2026-12-04，Dart 的发布流程：`mailbox_engine.dart` 的 `_publish`）**
+
+- 一个「同步位置」= `SyncLocation {id = accountId, displayName, kind, config, provider}`（`mailbox_locations.dart`），`AccountSyncLocations.locations()` 把 `useForSync = 1` 的账号按**账号列表的顺序**列出来（这个顺序就是拉取时找对端的优先级；`providerFor` 失败的位置 `provider = null`，本轮记一条 `authRequired`「这个账号需要先在本机授权」，不拖累别的位置）。`provider.caps.canWrite == false` 的位置（现在是 Google Drive，只申请了 `drive.readonly`）报 `unsupported`「这个网盘还不能写入，暂时不能当同步位置」——**Drive 要等 appDataFolder 写支持落地后才能当同步位置**，第 6 步的向导里把它灰掉并说明原因。
+- 库被还原的判定有两条，满足任一就 `rotateDeviceId`：① `cur.seq > cur.latestSeq`（进度在、本机 change_log 倒退了）；② `cur.seq == 0` 且自己目录里已有分段的 `to > cur.latestSeq`（账号删了又加、进度丢了，目录里留着旧身份发的更新的东西——此时按 ① 比不出来，因为进度是 0）。换完重新取进度、重列目录。旧目录**不删不改**，拉取时按 `retiredDeviceIds` 跳过。
+- 第一次往一个位置发布（`cur.seq == 0`）：`logRows > 2000` **或目录里已经有文件** → 先发一份快照（`upTo = latestSeq`）、进度直接设到 `upTo`。后一条覆盖「账号删了又加」的情况——目录里有旧分段但进度丢了，不补快照的话新分段会从 1 起和旧文件撞名。
+- 分段循环按上面伪代码；`seg.count < 500` 就不再 build（省一次 FFI）。`build` 的结果 `count == 0` 也退出。
+- `device.yxs` 每轮最后写（`{name: config.syncDeviceName, platform, lastSeenAt, app: appVersion}`），写失败算这个位置本轮失败。
+- 每个位置写成功一段就把 `sync_pub_cursor` 推一格；写失败（`StorageException`）这个位置本轮到此为止，下一轮从上次推进的进度重来。
 
 #### 19.10.6 拉取（各同步位置 → 本机）
 
@@ -3578,7 +3596,7 @@ retryPending()
 - **作者 ≠ 变更里的 deviceId 没关系**：备份导入会把别人的变更回声进本机 change_log（§6.9），它们由本机发布、`deviceId` 保持原样；游标按「作者目录」记，去重按 `(entity, entityId, deviceId, rev)`，两不相干。
 - `ApplyOptions` 新增 `std::optional<PeerCursor> peerCursor {deviceId, seq}`，与现有 `pullCursor` 同样在事务内落地。
 
-**落地注（2026-12-04，核心部分；Dart 的拉取流程在阶段 4 的第 3 步）**
+**落地注（2026-12-04，核心部分）**
 
 - `sync.mailbox.ingest {author, name, data}` → `{applied, stale, duplicate, unresolved, failed, from, to, total, skipped, results:[{index, entityId, status, error?}]}`。
 - 流程照上面的设计：解密并核对头（头里的 `author` 必须等于入参，否则 `invalid_arg`——密钥是整个库共享的，AAD 挡不住「用自己的密钥往别人的目录里放文件」，只有头里的作者能对出来）→ 只取 `seq > sync_peers[author].last_seq` 的行（其余计入 `skipped`）→ `applyChanges(requireComplete = true, peerCursor = {author, 头里的 to 或 upTo})`。
@@ -3586,6 +3604,15 @@ retryPending()
 - 一份文件里一行都不剩（全在游标之前，或者空快照）时仍然把游标推到 `to` / `upTo`——空快照就是靠这个对齐游标的。
 - 已知局限：某个作者的分段里只要有一行在**这台**设备上应用失败，这个作者后面的分段在这台设备上就永远进不来（每轮都从这一份重来，见 §19.10.8 的处置）。发布侧已经把「一定失败」的行挡掉了，能留到分段里的只有「看接收方脸色」的失败——典型是老库里带曲目 hint、没有 `trackRef` 的历史行，接收方解析不出那首歌。新写的行都带 `trackRef`，不会这样。
 - Dart 拉取一轮的最后调一次 `sync.retryPending`（挂起队列里的曲目等本地扫描到之后补上）。
+
+**落地注（2026-12-04，Dart 的拉取流程：`mailbox_engine.dart` 的 `_pull` / `_pullPeer`）**
+
+- 对端 = **够得着的位置**（这一轮发布成功的）的 `devices/` 目录名并集 − 本机 − `retiredDeviceIds`；每个对端记着它出现在哪几个位置，按位置顺序逐个试。
+- 缺口规则比伪代码多一条：`hole = fresh.isEmpty || (last > 0 && fresh.first.from > last + 1)`。**第一次读某个作者（`last == 0`）时第一段不从 1 开始不算缺口**——新库里 seq 1 通常是扫描写的 `tracks` 行（不可发布），第一个分段一般从 2 起；按伪代码会每次都去找快照、找不到就记一条「有缺口又没有快照」的日志。
+- 有缺口：在**这个位置**的文件里找 `upTo ≥ (fresh 为空 ? last + 1 : fresh.first.from − 1)` 的最新快照；有就 ingest 快照、游标对齐到 `upTo`，再把 `to > upTo` 的分段读掉，**这个对端到此为止**（最新的已到）。没有快照：`fresh` 为空 → 换下一个位置；不为空 → 记下这些分段换下一个位置，都不行就照样 ingest（LWW 容忍空洞）。
+- 一份文件 `failed > 0`（整份回滚）→ 这个对端本轮到此为止，不读后面的分段，下轮重试。`tampered` / `invalid_arg` → 记一行、跳过这份文件、**继续读后面的**（游标没推进，下轮还会试这份；卡住的处置见 §19.10.8）。
+- 元信息：每个对端只在**第一个有它目录的位置**读 `device.yxs` / `cursors.yxs`（`openMeta`），`cursors.yxs` 里 `peers[本机]` 就是它的 `ackedSeq`；四个字段有一个读到了就 `sync.peers.touch`（读不到 / 解不开只记日志）。
+- 拉完所有对端之后，每个够得着的位置写 `cursors.yxs`（`{peers: {对端 → 本机读到的 last_seq}, updatedAt}`）：**一个对端都没有时不写**（没人会读它）；和上次在这个位置写出去的内容一样也不重写（`_cursorsWritten` 按位置记）。写失败只记日志。
 
 #### 19.10.7 远程源清单同步与 `root:` 身份
 
@@ -3620,7 +3647,7 @@ retryPending()
 - 触发：§19.2 #14；写成功后删自己目录里被覆盖的旧快照，旧分段按 §19.2 #15 删（对端读到哪看它们的 `cursors.yxs`）。
 - 已知局限（v1 接受）：离线超过 180 天的设备回来后，可能错过一些删除（它那边删掉的东西会留着）；设置页对 `last_seen_at` 超过 180 天的对端标「太久没同步，建议在那台设备上重新加入同步」。
 
-**落地注（2026-12-04，核心部分；触发和删旧文件在 Dart 引擎）**
+**落地注（2026-12-04，核心部分）**
 
 - `sync.mailbox.snapshot {upTo?, excludeEntities?}` → `{name, data(base64), upTo, count}`；`upTo` 缺省取当前的 `latestSeq`，负数报 `invalid_arg`。文件名 `snap-<upTo:012>.yxs`（`snapshotName`）。
 - 取行规则（在 §19.10.5「可发布」的基础上）：
@@ -3631,6 +3658,14 @@ retryPending()
 - 一行都不剩时也产出一份合法的空快照（`count = 0`，文件头照常），接收方 ingest 之后游标对齐到 `upTo`。
 - **卡住的对端怎么解**（§19.10.6 的已知局限）：在作者那台设备上整理一次——发一份快照、删掉被它覆盖的旧分段（§19.2 #14 / #15）。接收方下一轮发现缺口改读快照，游标跳到 `upTo`，那份坏文件因为 `to ≤ 游标` 不再被读。快照里没有会失败的行（见第 2 条），所以这一步一定解得开。
 - `roots` 的过滤（`kind≠local AND sync_enabled=1`）已落地，见 §19.10.7 落地注。
+
+**落地注（2026-12-04，Dart 的整理：`mailbox_engine.dart` 的 `_compact`）**
+
+- 触发：发布前（`cur.seq > 0` 时）列自己目录，分段数 **> 64**（`kCompactSegments`）或总字节 **> 2 MB**（`kCompactBytes`）就整理。两个阈值都是经验值，按「一台设备每轮写 1 段」算 64 段≈两个月的日常改动。
+- 整理 = `snapshot(upTo: 已发布进度)` 写进自己目录（同 `upTo` 的快照已经在就不重写）→ 删旧文件，只动**自己目录**：
+  - 旧的快照（`upTo` 更小的）删；
+  - 被快照覆盖的分段（`to ≤ upTo`）：**近 30 天出现过的对端都读到了它**（`ackedSeq ≥ to`，看 `sync_peers`）**或它自己已经放了 30 天**（按远端 mtime）→ 删；否则留着并记一行「还有对端没读到」。没在近 30 天出现过的对端不算数（它们可能早就不用了；真回来了走快照，§19.10.8 的 180 天局限）。
+- 整理后新快照的 `count` 计进本轮 `pushed`（它确实要传），旧文件删除失败只记日志。
 
 #### 19.10.9 时钟
 
@@ -3650,6 +3685,18 @@ retryPending()
 - 触发：§19.2 #12。本机资料改动的信号：`favorite.* / playlist.*` 这些 FFI 不发事件（AGENTS.md），由 Dart 的 Repository 包装方法调 `SyncTrigger.bump()`（10 秒防抖）。
 - 连不上某个位置：只在设置页显示，不弹窗；**所有位置**都连不上连续 3 轮 → 设置页同步卡显示黄色状态。
 
+**落地注（2026-12-04）**
+
+- 代码：`features/sync/mailbox_engine.dart`（`MailboxEngine implements SyncRunner`）、`mailbox_locations.dart`（`SyncLocation` / `SyncLocationSource` / `AccountSyncLocations`）、`mailbox_files.dart`（列目录、读文件、写文件三个小函数：`listMailboxDir` 把 `notFound` 当空目录、`writeRemoteFile` 每个目录只 `mkdirs` 一次、`readRemoteFile` 上限 64 MB）、`sync_trigger.dart`、`sync_scheduler.dart`、`providers.dart`。
+- `syncOnce()` 的顺序和 `SyncEngine` 一样排成一条队（`_inFlight`，手动和定时重叠共用一轮）：`unlock` → 逐个位置发布 → 拉取 → `retryPending` → 写 `cursors.yxs` → 记 `sync.lastSyncAt` → 返回 `SyncReport`。
+- **密钥**：`unlock()` 先看 `sync.status`，核心内存里没有就从 `MailboxKeyStore` 取出来 `sync.key.set`。没加入过（没存密钥）抛 `MailboxNotSetUp`，调度器只记一行，设置页按「同步没开」处理。
+- **`SyncReport`** 多了 `locations: [{accountId, displayName, ok, error}]`（每个位置一条，顺序同账号列表）；`summary()`：没有任何收发且没有连不上的位置 → 「已是最新，没有需要同步的变更。」；有连不上的 → 在末尾加「「<位置>」连不上」或「N 个同步位置连不上」。
+- **黄色状态**：`locations` 非空而本轮一个位置都没成功 → `failedRounds++`，否则清零；`unreachable = failedRounds ≥ 3`（`kUnreachableRounds`）。一个同步位置都没勾的时候永远不算连不上。`sync.lastSyncAt` 只在至少一个位置成功时记。
+- **触发（§19.2 #12）**：`SyncTrigger {run, debounce = 10 s}`，`bump()` 重开防抖计时器、`kick()` 立刻跑。`PlaylistRepository` / `PlaybackRepository` 多了 `onLocalChange` 回调（收藏、歌单、歌单项的每个写方法，以及 `recordPlay`——**playstate 不算**，否则每换一首歌都触发一轮；拉下来的变更不算，它们不走这些方法），`providers.dart` 里接 `ref.read(syncTriggerProvider).bump()`。`AppShell` 的 `AppLifecycleListener.onResume` 两种模式都 `kick()`。
+- **调度器按模式选引擎**（`syncSchedulerProvider`）：`off` → 没有调度器；`mailbox` → `mailboxEngineProvider`（只在 mailbox 模式下建，`ref.onDispose(engine.dispose)`），启动后**先等 5 秒**再跑第一轮（`SyncScheduler.start(initialDelay:)`，给 `unlock` 和账号初始化留时间；yinxiad 模式和以前一样立刻跑）；`yinxiad` → 原来的 `syncEngineProvider`。`SyncScheduler` 现在只认 `SyncRunner` 接口（`syncOnce()`），两个引擎都实现它。
+- **一个接线环**：歌单 provider → trigger → 调度器 → 引擎 → `l2SyncProvider` → 歌单 provider。破法是 `SyncTrigger.run` 做成**可变字段**：trigger 本身不依赖任何东西，调度器建出来时把 `tick` 赋给它（`trigger.run = scheduler.tick`），销毁时比对同一个 tear-off 再清掉。`sync_providers_test.dart` 盖这条链。
+- 用例：`test/features/sync/mailbox_engine_test.dart`（5 条，两个真核心共用一个内存网盘：双机同步收藏 / 歌单 / 仅本机不出现、对端台账与 `cursors.yxs`；一个位置离线只记它头上 + 三轮黄色 + 恢复；对端整理后的缺口用快照补齐；库还原 → 换设备 id（两条规则各一次）；没加入抛 `MailboxNotSetUp`），`sync_trigger_test.dart`（3 条），`sync_scheduler_test.dart` 多一条 `initialDelay`，`sync_providers_test.dart`（1 条）。整份 Dart 用例现在 642 条 + 1 条缺省跳过。
+
 ### 19.11 仅本机（D12）
 
 - **歌单 `local_only`**（迁移 006）：
@@ -3663,7 +3710,7 @@ retryPending()
 - **历史**：`sync.shareHistory`（缺省 true）。
 - **备份**：`backup.export` 带上 `localOnly`（可选字段，format version 不变；老版本读到会忽略）。
 
-**落地注（2026-12-04，核心部分；UI 在阶段 4 的第 4 步）**
+**落地注（2026-12-04，核心部分；UI 在阶段 4 的第 6 步）**
 
 - `db::PlaylistRecord::localOnly`；`db::createPlaylist(db, name, sortKey, now, deviceId, localOnly = false)`。`renamePlaylist / movePlaylist / deletePlaylist` 在 `rec.localOnly` 时不 `append`；`addItem / removeItem / moveItem` 看条目所属的歌单。`playlistSnapshot` 也带 `localOnly`（只是让 change_log 行自己说清楚，接收方不读它）。`playlist.list` 的每一项带 `localOnly`。
 - `playlist.setLocalOnly {id, localOnly} → {id}`（`db::setPlaylistLocalOnly`）：
@@ -3735,6 +3782,8 @@ app/lib/features/sources/
 app/lib/core/net/cert_pin.dart         ← 从 sync_server.dart 挪出的指纹逻辑
 app/lib/features/sync/
   mailbox_engine.dart  mailbox_layout.dart（路径与文件名的拼 / 解析）  sync_trigger.dart
+  mailbox_locations.dart（同步位置 = 勾了「用于同步」的账号）  mailbox_files.dart（列 / 读 / 写三个小函数）
+  mailbox_setup.dart（创建 / 加入 / 退出，给向导用）  data/mailbox_key_store.dart  data/mailbox_repository.dart
   （现有 sync_engine.dart / sync_server.dart / l2_sync.dart 保留给 yinxiad 模式）
 app/lib/ui/settings/sources_page.dart  ← 音乐源管理页
 app/lib/ui/settings/sync_wizard.dart   ← 创建 / 加入同步
@@ -3838,7 +3887,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - 刻意没做：账号预选（`AuthorizationRequest.setAccount`）——多账号设备上重新授权靠邮箱校验拦住换账号；应用内代理设置仍留后续；`build_secrets.dart` 那套构建期密钥仍只给桌面客户端。
 - **待真机验收**（有 GMS 的设备，先按上面注册客户端）：首次授权弹账号选择与同意页；挂文件夹、扫描、播放；放一小时后再播（令牌过期自动续取，不弹窗）；「移除账号」后重新连接要再走一次同意页；重新授权时选另一个账号被拒；在系统设置的账号里撤销本应用访问后播放报待授权、「重新授权」能恢复；没有 GMS 的机型 / 模拟器不显示入口。
 
-#### 阶段 4 进行中（2026-12-04，核心已齐，Dart 与界面未动）
+#### 阶段 4 进行中（2026-12-04，核心与 Dart 引擎已齐，界面未动）
 
 阶段 4 拆成几个提交，每一步先核心 + 用例：
 
@@ -3846,10 +3895,10 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 2. **迁移 006 + 仅本机歌单** ✅：`local_only`、`detach`、`playlist.setLocalOnly`、`sync_peers` 与 `peerCursor`（§19.3 / §19.11）。
 3. **投递箱核心** ✅：`sync/mailbox.{h,cpp}` 的分段 / 快照 / 合并、元信息文件、发布进度、对端台账、换设备 id，16 个 FFI 方法和 `sync.status` 的扩展（§19.10.5 / §19.10.6 / §19.10.8 / §19.12）。
 4. **`roots` 实体与 `root:` 身份** ✅：§19.10.7（迁移 007、根的墓碑、id 冲突收敛）。别的设备能看到这台设备挂了哪些远程文件夹。
-5. **Dart 引擎**：`features/sync/mailbox_layout.dart`、`mailbox_engine.dart`、`sync_trigger.dart`，配置键 `sync.mode` / `sync.shareHistory`，`core_methods.dart` 常量和 `core/models/sync.dart` 模型，用例 `mailbox_engine_test.dart`（§19.10.10 / §19.13 / §19.17）。
+5. **Dart 常量 / 模型 / 配置 / 引擎与触发** ✅（两个提交）：`core_methods.dart` 常量、`core/models/sync.dart` 模型、配置键 `sync.mode` / `sync.shareHistory`（§19.12 落地注）；`mailbox_layout.dart`、`mailbox_engine.dart`、`mailbox_locations.dart`、`mailbox_files.dart`、`mailbox_setup.dart`、`sync_trigger.dart`，调度器按模式选引擎（§19.10.10 落地注）。用例 `mailbox_engine_test.dart` 等。
 6. **界面**：同步向导、设置页同步卡改版、歌单「仅本机」的入口和标识（§19.14）。
 
-到这里为止只做了核心的单测（`ctest` 638 条全过）；第 5、6 步做完之前用户还用不上投递箱同步，验收项（两张设备 + 两个同步位置那一串）留到那时再列进 handoff。
+到这里为止做的是核心和 Dart 的单测（`ctest` 638 条、`flutter test` 642 条全过）；第 6 步做完之前用户还用不上投递箱同步（没有创建 / 加入的入口），验收项（两张设备 + 两个同步位置那一串）留到那时再列进 handoff。**Google Drive 目前不能当同步位置**（只申请了 `drive.readonly`，引擎对它报 `unsupported`），等 appDataFolder 写支持落地后再放开。
 
 ### 19.17 测试策略
 
@@ -3863,11 +3912,11 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - `test_sync_roots.cpp`：handler 只在定义变了时发布远程根、不带凭证、本地根不发布、移除写 delete + 墓碑；apply 的 ready / needs_auth / LWW / 墓碑 / 三种删除；同一个文件夹两个 id 收敛到一个；`root:` 身份与收藏往返（4 条，2026-12-04，§19.10.7）。
   - `test_sync_clock.cpp`：floor 单调；远端超前 > 24h 被夹住。
 - **Dart（app/test，镜像 lib/）**：
-  - `test/features/sources/fake_storage_provider.dart`：内存实现 + 故障注入（离线、限流、写一半失败、同名重复）。所有引擎用例基于它。
+  - `test/features/sources/fake_storage_provider.dart` ✅：内存实现（两个集合：目录名、文件名 → 字节；路径是相对账号根的正斜杠）+ 故障注入（`offline` 全部报 offline、`failWrites` 写和删失败、`clockSec` 决定新文件的 mtime）；`writes` 记每笔写 / 删，`names(dir)` 列直接子文件。引擎用例都基于它。
   - WebDAV / Drive / 百度适配器：各起一个 `HttpServer` 假服务端（回环端口）按 §19.5 的报文对打，覆盖分页、Range、401 刷新、429 退避、原子写。
   - `media_proxy_test.dart`：Range / HEAD / 断开取消 / 上游 502。
   - `remote_scanner_test.dart`：真核心 + 假 provider（`tester.runAsync` 或纯 `test()`，见 AGENTS.md 的坑）。
-  - `mailbox_engine_test.dart`：**两到三个真核心实例** + 共享的假 provider（参照 `backup_repository_test.dart` 两个真核心走文件的写法）：交叉收藏、并发改同一歌单、一个位置离线、对端快照后缺口补齐、库还原换 deviceId、仅本机 / detach。
+  - `mailbox_engine_test.dart` ✅（5 条）：**两个真核心** + 共享的假 provider（`_Device.open()` 开一个 `CoreFixture`、放一首歌、扫完）：双机经同一个位置同步收藏 / 歌单、仅本机不出现、对端台账与 `cursors.yxs`；一个位置离线只记它头上、全部离线三轮 → 黄色、恢复后清掉；对端整理后的缺口用快照补齐；库还原 → 换设备 id（两条规则各验一次）；没加入抛 `MailboxNotSetUp`。**没盖的**：并发改同一歌单的合并（核心 `test_sync_mailbox.cpp` 盖了合并规则）、整理（`_compact`）的删旧文件——要凑 64 段或拨 30 天时钟，留给真机验收。
   - UI：音乐源页、同步向导、歌单仅本机切换的 widget 用例（`fakePlayerOverrides()`）。
 - **人工验收**：每阶段的「完成标准」列进 handoff.md「待人工验收」。
 

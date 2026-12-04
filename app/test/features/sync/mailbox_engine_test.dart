@@ -1,0 +1,293 @@
+// 投递箱引擎（design.md §19.10.10）对着真核心 + 内存网盘跑：两台设备怎么经同一个
+// 位置同步、位置连不上怎么记、对端整理后留下的缺口怎么补、库还原后怎么换身份。
+// 创建 / 加入（§19.10.3）顺带跑一遍。合并规则本身在 mailbox_repository_test
+// 和 core/tests/test_sync_mailbox.cpp。
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/app_version.dart';
+import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/features/library/data/library_repository.dart';
+import 'package:yinxia/features/playlist/data/playlist_repository.dart';
+import 'package:yinxia/features/sync/data/mailbox_key_store.dart';
+import 'package:yinxia/features/sync/data/mailbox_repository.dart';
+import 'package:yinxia/features/sync/mailbox_engine.dart';
+import 'package:yinxia/features/sync/mailbox_layout.dart';
+import 'package:yinxia/features/sync/mailbox_locations.dart';
+import 'package:yinxia/features/sync/mailbox_setup.dart';
+
+import '../../core_test_util.dart';
+import '../sources/fake_storage_provider.dart';
+
+const _passphrase = 'correct horse battery staple';
+
+class _FixedLocations implements SyncLocationSource {
+  _FixedLocations(this._locations);
+  final List<SyncLocation> _locations;
+
+  @override
+  Future<List<SyncLocation>> locations() async => _locations;
+}
+
+class _MemoryKeys implements MailboxKeyStore {
+  StoredMailboxKey? value;
+
+  @override
+  Future<StoredMailboxKey?> read() async => value;
+  @override
+  Future<void> write(StoredMailboxKey v) async => value = v;
+  @override
+  Future<void> clear() async => value = null;
+}
+
+/// 一台「设备」：一个真核心 + 一首歌 + 自己的密钥存储和配置。
+class _Device {
+  _Device(this.fixture, this.song, this.keys, this.config)
+      : repo = MailboxRepository(fixture.core),
+        playlists = PlaylistRepository(fixture.core);
+
+  final CoreFixture fixture;
+  final String song;
+  final _MemoryKeys keys;
+  final AppConfig config;
+  final MailboxRepository repo;
+  final PlaylistRepository playlists;
+
+  static Future<_Device> open() async {
+    final f = await CoreFixture.open();
+    final music = f.sub('music');
+    writeWav('$music${Platform.pathSeparator}Ann${Platform.pathSeparator}One'
+        '${Platform.pathSeparator}01.wav');
+    final library = LibraryRepository(f.core);
+    await library.addRoot(music);
+    await library.startScan();
+    await waitForScan(f.core);
+    final song = (await library.queryTracks()).items.single.id;
+    return _Device(f, song, _MemoryKeys(), AppConfig.forTesting());
+  }
+
+  MailboxSetup get setup =>
+      MailboxSetup(repo: repo, keys: keys, config: config);
+
+  MailboxEngine engine(List<SyncLocation> locations) => MailboxEngine(
+        repo: repo,
+        locations: _FixedLocations(locations),
+        keys: keys,
+        config: config,
+        platform: 'windows',
+      );
+}
+
+SyncLocation _location(String id, FakeStorageProvider provider,
+        {String name = 'NAS'}) =>
+    SyncLocation(
+        id: id,
+        displayName: name,
+        kind: 'webdav',
+        config: const {},
+        provider: provider);
+
+String _deviceDir(String libraryId, String deviceId) => MailboxLayout.deviceDir(
+    MailboxLayout.libraryDir('.yinxia-sync', libraryId), deviceId);
+
+void main() {
+  group('mailbox engine',
+      skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
+    test('两台设备经同一个位置同步收藏和歌单；仅本机歌单不出来', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      final b = await _Device.open();
+
+      final libraryId = await a.setup.create(_passphrase, [loc]);
+      expect(a.config.syncMode, SyncMode.mailbox);
+      expect(
+          MailboxSetup.libraryIdOf(
+              utf8.decode(nas.files['.yinxia-sync/v1/library.json']!)),
+          libraryId);
+      expect(a.keys.value?.libraryId, libraryId);
+      expect((await a.repo.status()).hasKey, isTrue);
+
+      await a.playlists.setFavorite(a.song, true);
+      final road = await a.playlists.create('Road');
+      await a.playlists.addItems(road, [a.song]);
+      await a.playlists.create('Secret', localOnly: true);
+
+      final reportA = await a.engine([loc]).syncOnce();
+      expect(reportA.pushed, 3, reason: '收藏 + 歌单 + 条目；仅本机歌单不发布');
+      expect(reportA.locations.single.ok, isTrue);
+      final devA = (await a.repo.status()).deviceId;
+      final dirA = _deviceDir(libraryId, devA);
+      expect(nas.names(dirA), hasLength(2));
+      expect(nas.names(dirA), contains('device.yxs'));
+      final meta = await a.repo.openMeta(
+          author: devA,
+          name: MailboxLayout.deviceMeta,
+          data: base64Encode(nas.files['$dirA/device.yxs']!));
+      expect(meta['name'], '音匣');
+      expect(meta['platform'], 'windows');
+      expect(meta['app'], appVersion);
+      // 还没有对端：不写 cursors.yxs
+      expect(nas.names(dirA), isNot(contains('cursors.yxs')));
+
+      expect(await b.setup.join('wrong password', [loc]), isFalse);
+      expect(b.keys.value, isNull, reason: '口令错不落密钥');
+      expect(await b.setup.join(_passphrase, [loc]), isTrue);
+      final reportB = await b.engine([loc]).syncOnce();
+      expect(reportB.pulled, 3);
+      expect(reportB.applied, 3);
+      expect(reportB.pushed, 0, reason: '拉下来的不回声进本机 change_log');
+      expect((await b.playlists.favorites()).items.map((f) => f.trackId),
+          [b.song]);
+      expect((await b.playlists.list()).map((p) => p.name), ['Road']);
+      expect((await b.playlists.items(road)).single.trackId, b.song);
+      final peer = (await b.repo.peers()).single;
+      expect(peer.deviceId, devA);
+      expect(peer.name, '音匣');
+      expect(peer.platform, 'windows');
+      expect(peer.lastSeq, greaterThan(0));
+      expect(peer.lastSeenAt, greaterThan(0));
+      final devB = (await b.repo.status()).deviceId;
+      expect(nas.names(_deviceDir(libraryId, devB)), contains('cursors.yxs'));
+
+      // 第二轮：A 读到 B 的 cursors.yxs（B 读到了 A 的哪里）；自己只重写
+      // device.yxs 和第一次有的 cursors.yxs，不再写分段。
+      nas.writes.clear();
+      final again = await a.engine([loc]).syncOnce();
+      expect(again.pushed, 0);
+      expect(again.pulled, 0);
+      expect(nas.writes,
+          unorderedEquals(['$dirA/device.yxs', '$dirA/cursors.yxs']));
+      final peerB = (await a.repo.peers()).single;
+      expect(peerB.deviceId, devB);
+      expect(peerB.ackedSeq, peer.lastSeq);
+      expect(a.config.syncLastSyncAt, greaterThan(0));
+      expect(again.summary(), '已是最新，没有需要同步的变更。');
+    });
+
+    test('一个位置连不上只记到它头上；全部连不上三轮 → 黄色，恢复后清掉', () async {
+      final online = FakeStorageProvider();
+      final offline = FakeStorageProvider()..offline = true;
+      final loc1 = _location('acct-1', online, name: 'NAS');
+      final loc2 = _location('acct-2', offline, name: 'U盘');
+      final a = await _Device.open();
+      await a.setup.create(_passphrase, [loc1]);
+      await a.playlists.setFavorite(a.song, true);
+
+      final engine = a.engine([loc1, loc2]);
+      final report = await engine.syncOnce();
+      expect(report.locations.map((l) => l.ok), [true, false]);
+      expect(report.locations[1].error, '网盘离线');
+      expect(report.locations[1].displayName, 'U盘');
+      expect(report.pushed, 1);
+      expect(report.summary(), '发送 1 条，「U盘」连不上');
+      expect(engine.unreachable, isFalse);
+      expect(a.config.syncLastSyncAt, greaterThan(0));
+
+      a.config.syncLastSyncAt = 0;
+      online.offline = true;
+      for (var i = 0; i < kUnreachableRounds; i++) {
+        final r = await engine.syncOnce();
+        expect(r.locations.every((l) => !l.ok), isTrue);
+        expect(r.summary(), '2 个同步位置连不上');
+      }
+      expect(engine.unreachable, isTrue);
+      expect(a.config.syncLastSyncAt, 0, reason: '一个位置都没成功不算同步过');
+
+      online.offline = false;
+      await engine.syncOnce();
+      expect(engine.unreachable, isFalse);
+
+      // 一个同步位置都没勾：不算「连不上」。
+      final none = a.engine([]);
+      for (var i = 0; i < kUnreachableRounds; i++) {
+        await none.syncOnce();
+      }
+      expect(none.unreachable, isFalse);
+    });
+
+    test('对端整理后留下的缺口用快照补齐', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      final b = await _Device.open();
+      final libraryId = await a.setup.create(_passphrase, [loc]);
+      await b.setup.join(_passphrase, [loc]);
+
+      await a.playlists.setFavorite(a.song, true);
+      await a.engine([loc]).syncOnce();
+      final first = await b.engine([loc]).syncOnce();
+      expect(first.applied, 1);
+      final devA = (await a.repo.status()).deviceId;
+      final dirA = _deviceDir(libraryId, devA);
+      final to1 = (await b.repo.peers()).single.lastSeq;
+
+      await a.playlists.create('Road');
+      await a.engine([loc]).syncOnce();
+      expect(nas.names(dirA).where((n) => n.startsWith('seg-')), hasLength(2));
+
+      // 模拟 A 那边整理过：合了一份快照，旧分段删了。B 只读到 to1，下一段从 to1+1
+      // 起——按文件看是缺口，要靠快照把中间补上。
+      final snap = await a.repo.snapshot();
+      nas.files['$dirA/${snap.name}'] = base64Decode(snap.data);
+      for (final name in nas.names(dirA).where((n) => n.startsWith('seg-'))) {
+        nas.files.remove('$dirA/$name');
+      }
+      final report = await b.engine([loc]).syncOnce();
+      expect(report.applied, 1, reason: '快照里只有歌单那条是新的');
+      expect(report.pulled, 1, reason: '收藏那条在游标之前，整条跳过，不算收到');
+      expect((await b.playlists.list()).map((p) => p.name), ['Road']);
+      expect((await b.repo.peers()).single.lastSeq, snap.upTo);
+      expect(snap.upTo, greaterThan(to1));
+
+      // 快照把游标对齐到 upTo 之后再读分段：快照之后的新分段照常应用。
+      await a.playlists.rename((await a.playlists.list()).single.id, 'Trip');
+      await a.engine([loc]).syncOnce();
+      await b.engine([loc]).syncOnce();
+      expect((await b.playlists.list()).map((p) => p.name), ['Trip']);
+    });
+
+    test('位置上的分段比本机新 → 库被还原过，换设备 id 重发', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      final libraryId = await a.setup.create(_passphrase, [loc]);
+      final devA = (await a.repo.status()).deviceId;
+      final dirA = _deviceDir(libraryId, devA);
+      // 别人从备份还原之前，这个位置上有本机（旧身份）发的、seq 比现在还新的分段。
+      nas.files['$dirA/seg-000000000100-000000000200.yxs'] = Uint8List(8);
+      await a.playlists.setFavorite(a.song, true);
+
+      final engine = a.engine([loc]);
+      final report = await engine.syncOnce();
+      expect(report.locations.single.ok, isTrue);
+      expect(report.pushed, 1);
+      final rotated = await a.repo.status();
+      expect(rotated.deviceId, isNot(devA));
+      expect(rotated.retiredDeviceIds, [devA]);
+      final dirNew = _deviceDir(libraryId, rotated.deviceId);
+      expect(nas.names(dirNew), contains('device.yxs'));
+      expect(
+          nas.names(dirNew).where((n) => n.startsWith('seg-')), hasLength(1));
+      expect(nas.names(dirA), ['seg-000000000100-000000000200.yxs'],
+          reason: '旧目录是旧身份发的，不动');
+
+      // 发布进度比本机最新 seq 还大（进度在、库倒退了）：同样换身份。
+      await a.repo.setPubCursor('acct-nas', 999999);
+      await engine.syncOnce();
+      final again = await a.repo.status();
+      expect(again.deviceId, isNot(rotated.deviceId));
+      expect(again.retiredDeviceIds, [devA, rotated.deviceId]);
+      expect((await a.repo.pubCursor('acct-nas')).seq, lessThan(999999));
+    });
+
+    test('没加入同步库时一轮直接报没设置；同步模式关闭时引擎照常能跑', () async {
+      final a = await _Device.open();
+      final engine = a.engine([_location('acct', FakeStorageProvider())]);
+      await expectLater(engine.syncOnce(), throwsA(isA<MailboxNotSetUp>()));
+      expect(a.config.syncLastSyncAt, 0);
+    });
+  });
+}

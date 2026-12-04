@@ -4,8 +4,8 @@ import 'package:yinxia/features/sync/mailbox_layout.dart';
 
 void main() {
   test('路径按 §19.10.1 拼，序号补零到 12 位', () {
-    expect(
-        MailboxLayout.libraryJson('.yinxia-sync'), '.yinxia-sync/library.json');
+    expect(MailboxLayout.libraryJson('.yinxia-sync'),
+        '.yinxia-sync/v1/library.json');
     expect(MailboxLayout.libraryDir('.yinxia-sync', 'lib-1'),
         '.yinxia-sync/v1/lib-lib-1');
     expect(MailboxLayout.deviceDir('.yinxia-sync/v1/lib-x', 'dev-a'),

@@ -1,23 +1,32 @@
-// 同步（design.md §6.7）的 Riverpod 层。
+// 同步（design.md §6.7 / §19.10.10）的 Riverpod 层。
 //
 // AppConfig 是可变对象、appConfigProvider 是值 provider：配对之后 token 变了，
-// 这里不会自己重建——设置页在配对 / 解除配对之后要 `ref.invalidate` 这组
-// provider（sync_engine 的注释里有写）。
+// 这里不会自己重建——设置页在配对 / 解除配对 / 切换同步模式 / 创建或加入同步库
+// 之后要 `ref.invalidate` 这组 provider（sync_engine 的注释里有写）。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/app_config.dart';
 import '../../config/providers.dart' show appConfigProvider;
+import '../../platform/android_storage.dart' show meteredNetworkProvider;
 
 import '../downloads/providers.dart' show downloadRepositoryProvider;
 import '../library/providers.dart'
     show coreClientProvider, libraryRepositoryProvider;
-import '../../platform/android_storage.dart' show meteredNetworkProvider;
 import '../playlist/providers.dart' show playlistRepositoryProvider;
+import '../sources/credential_store.dart';
+import '../sources/providers.dart' show accountRepositoryProvider;
+import 'data/mailbox_key_store.dart';
+import 'data/mailbox_repository.dart';
 import 'data/sync_repository.dart';
 import 'data/sync_server.dart';
 import 'l2_sync.dart';
+import 'mailbox_engine.dart';
+import 'mailbox_locations.dart';
+import 'mailbox_setup.dart';
 import 'mdns_discovery.dart';
 import 'sync_engine.dart';
 import 'sync_scheduler.dart';
+import 'sync_trigger.dart';
 
 final syncRepositoryProvider = Provider<SyncRepository>(
   (ref) => SyncRepository(ref.watch(coreClientProvider)),
@@ -64,16 +73,79 @@ final syncServerFactoryProvider = Provider<SyncServer Function(String baseUrl)>(
   (ref) => (url) => HttpSyncServer(baseUrl: url, acceptAnyCertificate: true),
 );
 
-/// 定时同步（§6.7 补遗）：配对了才有；`sync.autoSync` 开着就起计时器并立刻跑
-/// 一轮（顶替「启动时同步」）。非 autoDispose，壳 watch 一次就活到 App 退出。
-/// 改开关 / 间隔 / 配对状态后设置页 invalidate 它。
-final syncSchedulerProvider = Provider<SyncScheduler?>((ref) {
-  final engine = ref.watch(syncEngineProvider);
+// —— 网盘投递箱（design.md §19.10.10）——
+
+final mailboxRepositoryProvider = Provider<MailboxRepository>(
+  (ref) => MailboxRepository(ref.watch(coreClientProvider)),
+);
+
+/// 同步库密钥在系统安全存储里的那一条。用例换成 MemoryCredentialStore。
+final mailboxKeyStoreProvider = Provider<MailboxKeyStore>(
+  (ref) => CredentialMailboxKeyStore(SecureCredentialStore()),
+);
+
+/// 哪些账号是同步位置（勾了「用于同步」的那些）。
+final mailboxLocationsProvider = Provider<SyncLocationSource>(
+  (ref) => AccountSyncLocations(ref.watch(accountRepositoryProvider)),
+);
+
+final mailboxSetupProvider = Provider<MailboxSetup>(
+  (ref) => MailboxSetup(
+    repo: ref.watch(mailboxRepositoryProvider),
+    keys: ref.watch(mailboxKeyStoreProvider),
+    config: ref.watch(appConfigProvider),
+  ),
+);
+
+/// 只在 `sync.mode = mailbox` 时存在。密钥每轮开头由引擎自己从安全存储取。
+final mailboxEngineProvider = Provider<MailboxEngine?>((ref) {
   final config = ref.watch(appConfigProvider);
-  if (engine == null || config.syncToken.isEmpty) return null;
+  if (config.syncMode != SyncMode.mailbox) return null;
+  final engine = MailboxEngine(
+    repo: ref.watch(mailboxRepositoryProvider),
+    locations: ref.watch(mailboxLocationsProvider),
+    keys: ref.watch(mailboxKeyStoreProvider),
+    config: config,
+  );
+  ref.onDispose(engine.dispose);
+  return engine;
+});
+
+/// 「本机资料变了」（§19.2 #12）：Repository 的写方法调 `bump`，10 秒后跑一轮。
+/// 触发器本身不认识调度器——`syncSchedulerProvider` 建出来时把 `tick` 接上去
+/// （理由见 sync_trigger.dart 文件头）。
+final syncTriggerProvider = Provider<SyncTrigger>((ref) {
+  final trigger = SyncTrigger();
+  ref.onDispose(trigger.dispose);
+  return trigger;
+});
+
+/// 定时同步（§6.7 补遗）：按 `sync.mode` 选引擎（§19.10.10）；`sync.autoSync`
+/// 开着就起计时器并跑一轮（顶替「启动时同步」；网盘模式启动后等 5 秒）。
+/// 非 autoDispose，壳 watch 一次就活到 App 退出。改开关 / 间隔 / 模式 / 配对
+/// 状态后设置页 invalidate 它。
+final syncSchedulerProvider = Provider<SyncScheduler?>((ref) {
+  final config = ref.watch(appConfigProvider);
+  final SyncRunner? engine;
+  var initialDelay = Duration.zero;
+  switch (config.syncMode) {
+    case SyncMode.yinxiad:
+      engine = config.syncToken.isEmpty ? null : ref.watch(syncEngineProvider);
+    case SyncMode.mailbox:
+      engine = ref.watch(mailboxEngineProvider);
+      initialDelay = const Duration(seconds: 5);
+    case SyncMode.off:
+      engine = null;
+  }
+  if (engine == null) return null;
   final scheduler = SyncScheduler(engine, minutes: config.syncAutoSyncMinutes);
   ref.onDispose(scheduler.dispose);
-  if (config.syncAutoSync) scheduler.start();
+  final trigger = ref.watch(syncTriggerProvider);
+  trigger.run = scheduler.tick;
+  ref.onDispose(() {
+    if (trigger.run == scheduler.tick) trigger.run = null;
+  });
+  if (config.syncAutoSync) scheduler.start(initialDelay: initialDelay);
   return scheduler;
 });
 

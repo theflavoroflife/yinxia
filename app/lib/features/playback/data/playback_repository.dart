@@ -8,8 +8,12 @@ import '../../../core/models/json.dart';
 import '../../../core/models/playlist.dart';
 
 class PlaybackRepository {
-  PlaybackRepository(this._core);
+  PlaybackRepository(this._core, {this.onLocalChange});
   final CoreClient _core;
+
+  /// 记了一次播放之后调（同步触发用，design.md §19.2 #12）。进度不调——它每
+  /// 几秒就写一次，跟着下一轮定时同步走就行。
+  final void Function()? onLocalChange;
 
   /// 记一次播放，返回这条记录的 id。[playedAt] 省略就是现在——只有离线补记
   /// 才需要显式传。曲目不存在时抛 `CoreException(not_found)`。
@@ -26,6 +30,7 @@ class PlaybackRepository {
       if (playedAt != null) 'playedAt': playedAt,
       'positionMs': positionMs,
     });
+    onLocalChange?.call();
     return asInt(data['id']);
   }
 
@@ -52,7 +57,8 @@ class PlaybackRepository {
   // —— 断点续播 ——
 
   Future<PlayState> playState(String trackId) async {
-    final data = await _core.call(CoreMethods.playstateGet, {'trackId': trackId});
+    final data =
+        await _core.call(CoreMethods.playstateGet, {'trackId': trackId});
     return PlayState.fromJson(data);
   }
 

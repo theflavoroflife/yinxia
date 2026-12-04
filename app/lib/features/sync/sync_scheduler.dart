@@ -1,9 +1,10 @@
 // design.md §6.7 补遗：定时同步。配对且开了自动同步时每 N 分钟在后台跑一轮
-// `SyncEngine.syncOnce`；`start()` 先立刻跑一轮（顶替以前的「启动时同步」）。
+// `SyncRunner.syncOnce`；`start()` 先立刻跑一轮（顶替以前的「启动时同步」）。
+// 网盘投递箱模式（§19.10.10）启动后等 5 秒再跑第一轮，给界面先起来的机会。
 //
 // 两条规矩：
 //   · 同一时刻只跑一轮——上一轮还没结束（NAS 慢）就跳过这一次，不排队堆积；
-//     设置页点「立即同步」时定时器刚好触发，由 SyncEngine 共用同一轮；
+//     设置页点「立即同步」时定时器刚好触发，由引擎共用同一轮；
 //   · 失败只记一行。定时同步是后台的事，服务器关着很正常（笔记本带出门了），
 //     不该弹 SnackBar 打扰人；结果体现在设置页的「上次同步」上。
 import 'dart:async';
@@ -15,7 +16,7 @@ import 'sync_engine.dart';
 class SyncScheduler {
   SyncScheduler(this._engine, {this.minutes = 15, this.onSynced});
 
-  final SyncEngine _engine;
+  final SyncRunner _engine;
 
   /// 间隔（分钟）。改了要 `restart()`。
   int minutes;
@@ -29,12 +30,19 @@ class SyncScheduler {
 
   bool get isRunning => _timer != null;
 
-  void start() {
+  /// [initialDelay] 是第一轮之前等多久；之后的每轮间隔不变。
+  void start({Duration initialDelay = Duration.zero}) {
     if (_disposed) return;
     _timer?.cancel();
     _timer =
         Timer.periodic(Duration(minutes: minutes), (_) => unawaited(tick()));
-    unawaited(tick());
+    if (initialDelay == Duration.zero) {
+      unawaited(tick());
+    } else {
+      Timer(initialDelay, () {
+        if (!_disposed && isRunning) unawaited(tick());
+      });
+    }
   }
 
   void stop() {
@@ -42,8 +50,8 @@ class SyncScheduler {
     _timer = null;
   }
 
-  /// 跑一轮；上一轮没结束就跳过。
-  @visibleForTesting
+  /// 跑一轮；上一轮没结束就跳过。定时器、启动、回前台、本机资料改动这几条
+  /// 触发（§19.2 #12）最后都落到这里。
   Future<void> tick() async {
     if (_running || _disposed) return;
     _running = true;
