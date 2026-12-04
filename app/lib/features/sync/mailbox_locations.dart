@@ -15,6 +15,7 @@ class SyncLocation {
     required this.kind,
     required this.config,
     this.provider,
+    this.useForSync = true,
   });
 
   /// 账号 id。它同时是核心里发布进度的键（`sync.pubCursor {accountId}`）。
@@ -31,17 +32,25 @@ class SyncLocation {
   /// 这个账号的连接；没授权时为 null——位置照样列出来，这一轮记成失败。
   final StorageProvider? provider;
 
+  /// 账号上「用作同步位置」的开关（向导列出全部账号时才有意义：引擎拿到的
+  /// 列表里都是 true）。
+  final bool useForSync;
+
   /// 同步数据所在的目录（相对账号根）。
   String get home => MailboxLayout.syncHome(config, kind);
+
+  /// 现在能不能往这里写（没授权、或者网盘本身只读都不能）。
+  bool get writable => provider?.caps.canWrite ?? false;
 }
 
 abstract interface class SyncLocationSource {
-  Future<List<SyncLocation>> locations();
+  /// [includeUnused] 为真时把没勾「用于同步」的账号也列出来（向导选位置用）。
+  Future<List<SyncLocation>> locations({bool includeUnused = false});
 }
 
-/// 生产环境：所有勾了「用于同步」的账号（[includeUnused] 为真时全部账号都给，
-/// 向导选位置用），按账号列表的顺序——这个顺序就是拉取时「按账号优先级」的
-/// 优先级：先加的账号先用。
+/// 生产环境：所有勾了「用于同步」的账号（[includeUnused] 为真时全部账号都给），
+/// 按账号列表的顺序——这个顺序就是拉取时「按账号优先级」的优先级：先加的
+/// 账号先用。
 class AccountSyncLocations implements SyncLocationSource {
   AccountSyncLocations(this._accounts);
 
@@ -70,6 +79,7 @@ class AccountSyncLocations implements SyncLocationSource {
       kind: account.kind,
       config: account.config,
       provider: provider,
+      useForSync: account.useForSync,
     );
   }
 }

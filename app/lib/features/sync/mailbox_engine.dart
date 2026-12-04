@@ -21,7 +21,7 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show ChangeNotifier, debugPrint;
 
 import '../../app_version.dart';
 import '../../config/app_config.dart';
@@ -61,6 +61,12 @@ class MailboxNotSetUp implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// 「跑完一轮了」的信号。单独一个类是为了让引擎能在类外触发通知
+/// （`notifyListeners` 是受保护的）。
+class _RoundNotifier extends ChangeNotifier {
+  void tick() => notifyListeners();
 }
 
 /// 一轮里合并结果的累加。
@@ -104,6 +110,11 @@ class MailboxEngine implements SyncRunner {
   final String _platform;
   final DateTime Function() _now;
 
+  /// 每跑完一轮通知一次（设置卡的「上次同步 / 各位置状态」据此刷新；定时
+  /// 跑的那几轮 widget 本来不会重建）。[lastReport] 是最近一轮的账。
+  final rounds = _RoundNotifier();
+  SyncReport? lastReport;
+
   /// 建过目录的 `<位置, 目录>`，同一个目录只 mkdirs 一次。
   final _madeDirs = <String>{};
 
@@ -141,6 +152,7 @@ class MailboxEngine implements SyncRunner {
   void dispose() {
     _disposed = true;
     _inFlight = null;
+    rounds.dispose();
   }
 
   /// 和 `SyncEngine` 一样：手动和定时重叠时共用同一轮。
@@ -215,7 +227,7 @@ class MailboxEngine implements SyncRunner {
       _config.syncLastSyncAt = _now().millisecondsSinceEpoch;
       await _config.save();
     }
-    return SyncReport(
+    final report = SyncReport(
       pulled: tally.pulled,
       pushed: pushed,
       applied: tally.applied,
@@ -226,6 +238,9 @@ class MailboxEngine implements SyncRunner {
       pending: pending.pending,
       locations: results,
     );
+    lastReport = report;
+    if (!_disposed) rounds.tick();
+    return report;
   }
 
   static String _describe(Object e) => switch (e) {

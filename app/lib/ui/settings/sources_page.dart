@@ -18,6 +18,7 @@ import '../../features/sources/gdrive_provider.dart';
 import '../../features/sources/google_auth.dart';
 import '../../features/sources/providers.dart';
 import '../../features/sources/storage_provider.dart';
+import '../../features/sync/providers.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -205,6 +206,26 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
+  /// 「用作同步位置」开关（design.md §19.14）。位置变了，引擎（它拿到的位置
+  /// 列表是建的时候取的）要重建；新勾的位置要尽快发一轮。
+  Future<void> _setUseForSync(StorageAccount account, bool value) async {
+    try {
+      await ref.read(accountRepositoryProvider).setUseForSync(account, value);
+    } on Object catch (e) {
+      _notice('设置失败：$e');
+      return;
+    }
+    if (!mounted) return;
+    ref.invalidate(storageAccountsProvider);
+    ref.invalidate(mailboxEngineProvider);
+    ref.invalidate(mailboxPeersProvider);
+    ref.invalidate(syncSchedulerProvider);
+    if (value) ref.read(syncTriggerProvider).bump();
+    _notice(value
+        ? '「${account.displayName}」已设为同步位置'
+        : '「${account.displayName}」不再用作同步位置');
+  }
+
   Future<void> _removeFolder(LibraryRoot root) async {
     final name = _folderName(root);
     final confirmed = await showDialog<bool>(
@@ -379,11 +400,24 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   _connectGoogle(account);
                 } else if (value == 'remove') {
                   _remove(account);
+                } else if (value == 'sync') {
+                  _setUseForSync(account, !account.useForSync);
                 }
               },
               itemBuilder: (_) => [
                 if (_googleSupported() && google)
                   const PopupMenuItem(value: 'reauth', child: Text('重新授权')),
+                // 「用作同步位置」（design.md §19.14）：只读的网盘（Google Drive
+                // 只申请了 drive.readonly）先不能选。
+                PopupMenuItem(
+                  value: 'sync',
+                  enabled: !google,
+                  child: Text(google
+                      ? '用作同步位置（这个网盘还不能写入）'
+                      : account.useForSync
+                          ? '不再用作同步位置'
+                          : '用作同步位置'),
+                ),
                 const PopupMenuItem(value: 'remove', child: Text('移除账号')),
               ],
             ),

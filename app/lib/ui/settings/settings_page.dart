@@ -201,9 +201,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           const _DesktopCard(),
           const SizedBox(height: 24),
         ],
-        // 多端同步（§6.7，P1）：收藏 / 歌单经局域网里的 yinxiad 同步。
+        // 多端同步（§6.7 / §19.14）：网盘投递箱或局域网里的 yinxiad。
         const _SectionTitle('同步'),
-        const SyncSettingsCard(),
+        SyncSettingsCard(
+          onOpenSources: () => setState(() => _showSources = true),
+        ),
         const SizedBox(height: 24),
         // 播放（FR-5.7 无缝播放 / FR-5.8 均衡器）。
         const _SectionTitle('播放'),

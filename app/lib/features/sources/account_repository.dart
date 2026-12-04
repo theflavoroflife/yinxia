@@ -342,6 +342,19 @@ class AccountRepository {
     return result['rootId'] as String;
   }
 
+  /// 「用作同步位置」开关（design.md §19.14）。`account.upsert` 是整行覆盖，
+  /// 所以把现有字段原样再发一遍、只换 useForSync。
+  Future<void> setUseForSync(StorageAccount account, bool value) async {
+    await _core.call(CoreMethods.accountUpsert, {
+      'id': account.id,
+      'kind': account.kind,
+      'identity': account.identity,
+      'displayName': account.displayName,
+      'config': account.config,
+      'useForSync': value,
+    });
+  }
+
   Future<void> remove(String id) async {
     // Android：Google Play 服务那边的授权也撤掉，否则下次点「连接」会不声不响
     // 地回到同一个账号。尽力而为，失败不影响下面的本地删除。

@@ -25,7 +25,26 @@ class MailboxSetupException implements Exception {
   String toString() => message;
 }
 
-class MailboxSetup {
+/// 设置向导和设置卡用到的几个操作。抽成接口只为用例能换成不碰网的。
+abstract interface class MailboxSetupApi {
+  /// 本机存的那份 library.json（往新位置铺用）；没加入过为 null。
+  Future<String?> currentLibraryJson();
+
+  /// 看一个位置上有没有 library.json；没有为 null，连不上抛 StorageException。
+  Future<String?> libraryJsonAt(SyncLocation location);
+
+  Future<String> create(String passphrase, List<SyncLocation> locations);
+
+  /// 返回 false = 口令不对。
+  Future<bool> join(String passphrase, List<SyncLocation> locations);
+
+  /// 往还没有 library.json 的位置铺本机这份，返回没铺成的。
+  Future<List<SyncLocation>> propagateLibraryJson(List<SyncLocation> locations);
+
+  Future<void> leave();
+}
+
+class MailboxSetup implements MailboxSetupApi {
   MailboxSetup({
     required MailboxRepository repo,
     required MailboxKeyStore keys,
@@ -62,6 +81,7 @@ class MailboxSetup {
   }
 
   /// 新建同步库，返回 libraryId。口令至少 8 位（核心也会查）。
+  @override
   Future<String> create(String passphrase, List<SyncLocation> locations) async {
     if (locations.isEmpty) {
       throw const MailboxSetupException('至少选择一个同步位置');
@@ -102,6 +122,7 @@ class MailboxSetup {
   }
 
   /// 加入位置上已有的同步库。返回 false = 口令不对。
+  @override
   Future<bool> join(String passphrase, List<SyncLocation> locations) async {
     if (locations.isEmpty) {
       throw const MailboxSetupException('至少选择一个同步位置');
@@ -142,6 +163,7 @@ class MailboxSetup {
 
   /// 退出同步库：密钥从核心和安全存储里清掉，切回「不同步」。位置上的文件不动
   /// （别的设备还在用）。
+  @override
   Future<void> leave() async {
     await _repo.clearKey();
     await _keys.clear();
@@ -151,6 +173,41 @@ class MailboxSetup {
   }
 
   /// 本机存的那份 library.json（往新位置铺用）；没加入过为 null。
+  @override
   Future<String?> currentLibraryJson() async =>
       (await _keys.read())?.libraryJson;
+
+  /// 看一个位置上有没有 library.json。向导用它决定「创建」还是「加入」；
+  /// 做成实例方法是为了用例能换成不碰网的。
+  @override
+  Future<String?> libraryJsonAt(SyncLocation location) =>
+      readLibraryJson(location);
+
+  /// 往还没有 library.json 的位置铺本机这份（新增同步位置、或加入之后把
+  /// 剩下的位置补齐）。位置上已经是**另一个**库的不动，原样返回给调用方
+  /// 提示；连不上的也返回（不动它，之后每轮同步会再报）。返回没铺成的。
+  @override
+  Future<List<SyncLocation>> propagateLibraryJson(
+      List<SyncLocation> locations) async {
+    final mine = await currentLibraryJson();
+    final myId = mine == null ? null : libraryIdOf(mine);
+    final failed = <SyncLocation>[];
+    for (final loc in locations) {
+      try {
+        final existing = await libraryJsonAt(loc);
+        if (existing != null) {
+          if (libraryIdOf(existing) != myId) failed.add(loc);
+          continue;
+        }
+        if (mine == null) {
+          failed.add(loc);
+          continue;
+        }
+        await writeLibraryJson(loc, mine);
+      } on Object {
+        failed.add(loc);
+      }
+    }
+    return failed;
+  }
 }

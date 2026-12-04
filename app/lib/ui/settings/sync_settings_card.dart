@@ -1,20 +1,32 @@
-// 设置页的多端同步卡（design.md §6.7、§6.8）。
+// 设置页的多端同步卡（design.md §6.7、§6.8、§19.14）。
+//
+// 三种模式（§19.2 #24）：关闭 / 网盘同步（投递箱）/ 自建 yinxiad 服务器。
+// 网盘同步：没加入同步库 → 「启用同步」向导（sync_wizard.dart）；已加入 →
+// 本机名称、上次同步、各同步位置的状态、设备列表、播放记录开关、退出 / 重新创建。
+// yinxiad 的配对 UI 收在「高级」里（展开后是原来的那一套）。
+// AppConfig 是可变对象、provider 不会自己重建，所以配对 / 解除 / 切模式 / 创建、
+// 加入或退出同步库之后都要 invalidate（providers.dart 文件头）；本卡自己
+// setState 刷新。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../config/app_config.dart';
 import '../../config/providers.dart';
+import '../../core/models/sync.dart' show SyncPeer;
 import '../../features/sync/data/sync_server.dart';
+import '../../features/sync/mailbox_engine.dart';
 import '../../features/sync/mdns_discovery.dart';
 import '../../features/sync/providers.dart';
 import '../theme/theme.dart';
+import 'sync_wizard.dart';
 
-/// 「同步」（design.md §6.7）：收藏 / 歌单经局域网里的 yinxiad 在各设备间同步。
-/// 没配对时：服务器地址 + 配对码 + 设备名；配对后：状态行 + 立即同步 / 解除配对。
-/// AppConfig 是可变对象、provider 不会自己重建，所以配对 / 解除之后要
-/// invalidate（providers.dart 文件头）；本卡自己 setState 刷新。
+/// 「多端同步」卡。
 class SyncSettingsCard extends ConsumerStatefulWidget {
-  const SyncSettingsCard({super.key});
+  const SyncSettingsCard({super.key, this.onOpenSources});
+
+  /// 向导里一个存储账号都没有时，用户点「去连接存储账号」：设置页切到音乐源页。
+  /// 为 null（单独 pump 这张卡的用例）时什么也不做。
+  final VoidCallback? onOpenSources;
 
   @override
   ConsumerState<SyncSettingsCard> createState() => _SyncSettingsCardState();
@@ -27,11 +39,79 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
   late final TextEditingController _server;
   late final TextEditingController _code;
   late final TextEditingController _deviceName;
+  // 网盘模式那一半的「本机名称」，和配对那行各用一个，免得两个 TextField 共用控制器。
+  late final TextEditingController _mailboxName;
+  late final ExpansibleController _advanced;
+  // ExpansionTile 只在第一次 build 时读 initiallyExpanded，所以存成 final。
+  late final bool _advancedInitiallyExpanded;
   bool _busy = false;
 
   /// mDNS 发现（design.md §6.8）：没配对时自动找一轮，也可以手动刷新。
   List<DiscoveredServer>? _found;
   bool _discovering = false;
+
+  /// 正在监听 rounds 的引擎（引擎随配置失效重建，监听要跟着换）。
+  MailboxEngine? _listened;
+
+  /// 设备列表里被隐藏的那些默认不显示。
+  bool _showHiddenPeers = false;
+
+  /// 「高级」里面的内容自己的页存储（原因见 [_advancedSection]）。
+  final _advancedBodyStorage = PageStorageBucket();
+
+  @override
+  void initState() {
+    super.initState();
+    final config = ref.read(appConfigProvider);
+    _server = TextEditingController(text: config.syncServer);
+    _code = TextEditingController();
+    _deviceName = TextEditingController(text: config.syncDeviceName);
+    _mailboxName = TextEditingController(text: config.syncDeviceName);
+    _mailboxName.addListener(_onNameChanged);
+    // 已配对 yinxiad 的直接展开「高级」；其余收着。
+    _advanced = ExpansibleController();
+    _advancedInitiallyExpanded =
+        config.syncMode == SyncMode.yinxiad || config.syncToken.isNotEmpty;
+    // 没配对、而且「高级」是展开的，先找一轮（2 秒窗口，不挡界面）。
+    if (config.syncToken.isEmpty && _advancedInitiallyExpanded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _discover();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _listened?.rounds.removeListener(_onRound);
+    _server.dispose();
+    _code.dispose();
+    _deviceName.dispose();
+    _mailboxName.removeListener(_onNameChanged);
+    _mailboxName.dispose();
+    _advanced.dispose();
+    super.dispose();
+  }
+
+  AppConfig get _config => ref.read(appConfigProvider);
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _run(Future<void> Function() op) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await op();
+    } on SyncServerException catch (e) {
+      _toast(e.message);
+    } on Object catch (e) {
+      _toast('同步失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _discover() async {
     setState(() {
@@ -104,58 +184,40 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     );
   }
 
-  @override
-  void initState() {
-    super.initState();
-    final config = ref.read(appConfigProvider);
-    _server = TextEditingController(text: config.syncServer);
-    _code = TextEditingController();
-    _deviceName = TextEditingController(text: config.syncDeviceName);
-    // 没配对就先找一轮（2 秒窗口，不挡界面）。
-    if (config.syncToken.isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _discover();
-      });
-    }
+  // —— 切模式 / 让同步相关的 provider 重建 ——
+
+  /// 配对 / 解除配对 / 切模式 / 创建、加入或退出同步库之后调：AppConfig 是
+  /// 可变对象，盯着它的 provider 不会自己重建。
+  void _refreshConnection() {
+    final container = ProviderScope.containerOf(context, listen: false);
+    container.invalidate(syncServerProvider);
+    container.invalidate(syncEngineProvider);
+    container.invalidate(mailboxEngineProvider);
+    container.invalidate(mailboxPeersProvider);
+    container.invalidate(mailboxSetUpProvider);
+    container.invalidate(syncSchedulerProvider);
   }
 
-  @override
-  void dispose() {
-    _server.dispose();
-    _code.dispose();
-    _deviceName.dispose();
-    super.dispose();
+  Future<void> _setMode(SyncMode next) async {
+    final config = _config;
+    if (next == config.syncMode) return;
+    config.syncMode = next;
+    await config.save();
+    _refreshConnection();
+    // 选了「自建服务器」：把配对那一套展开给用户看。
+    if (next == SyncMode.yinxiad && !_advanced.isExpanded) _advanced.expand();
+    if (mounted) setState(() {});
   }
 
-  AppConfig get _config => ref.read(appConfigProvider);
-
-  void _toast(String text) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  }
-
-  Future<void> _run(Future<void> Function() op) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await op();
-    } on SyncServerException catch (e) {
-      _toast(e.message);
-    } on Object catch (e) {
-      _toast('同步失败：$e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  // —— yinxiad 配对（原设置卡的那一套）——
 
   Future<void> _saveServer() async {
-    final container = ProviderScope.containerOf(context, listen: false);
     final config = _config;
     await _run(() async {
       config.syncServer = _server.text.trim();
       config.syncDeviceName = _deviceName.text.trim();
       await config.save();
-      _refreshConnection(container);
+      _refreshConnection();
       _toast('已保存');
     });
   }
@@ -166,7 +228,6 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       _toast('先填 NAS 上显示的 6 位配对码');
       return;
     }
-    final container = ProviderScope.containerOf(context, listen: false);
     final config = _config;
     final url = _server.text.trim();
     final deviceName = _deviceName.text.trim();
@@ -183,8 +244,12 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       config.syncDeviceName = deviceName;
       config.syncToken = r.token;
       config.syncFingerprint = r.fingerprint;
+      // 配对上了就按 yinxiad 走（从「网盘同步」点进「高级」来配对的也算）。
+      if (config.syncMode != SyncMode.yinxiad) {
+        config.syncMode = SyncMode.yinxiad;
+      }
       await config.save();
-      _refreshConnection(container);
+      _refreshConnection();
       if (!mounted) return;
       _code.clear();
       setState(() {});
@@ -205,21 +270,116 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
 
   Future<void> _unpair() async {
     final engine = ref.read(syncEngineProvider);
-    final container = ProviderScope.containerOf(context, listen: false);
+    final config = _config;
     await _run(() async {
       await engine?.unpair();
-      _refreshConnection(container);
+      if (config.syncMode == SyncMode.yinxiad) config.syncMode = SyncMode.off;
+      await config.save();
+      _refreshConnection();
       if (!mounted) return;
       setState(() {});
       _toast('已解除配对。本机的收藏和歌单保留。');
     });
   }
 
-  void _refreshConnection(ProviderContainer container) {
-    container.invalidate(syncServerProvider);
-    container.invalidate(syncEngineProvider);
-    container.invalidate(syncSchedulerProvider);
+  // —— 网盘同步 ——
+
+  Future<void> _startWizard({bool recreate = false}) async {
+    final result = await showDialog<SyncWizardResult>(
+      context: context,
+      builder: (_) => SyncWizard(recreate: recreate),
+    );
+    if (!mounted || result == null) return;
+    if (result.openSources) {
+      widget.onOpenSources?.call();
+      return;
+    }
+    if (!result.done) return;
+    _refreshConnection();
+    setState(() {});
+    _toast(result.note ?? (recreate ? '已重新创建同步库' : '同步已启用，5 秒后做第一轮同步。'));
   }
+
+  Future<void> _mailboxSyncNow() async {
+    final engine = ref.read(mailboxEngineProvider);
+    if (engine == null) return;
+    await _run(() async {
+      final report = await engine.syncOnce();
+      if (!mounted) return;
+      setState(() {});
+      _toast(report.summary());
+    });
+  }
+
+  Future<void> _saveMailboxName() async {
+    final config = _config;
+    config.syncDeviceName = _mailboxName.text;
+    await config.save();
+    if (mounted) setState(() {});
+  }
+
+  void _onNameChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _hidePeer(SyncPeer peer, bool hidden) async {
+    await ref.read(mailboxRepositoryProvider).hidePeer(peer.deviceId, hidden);
+    ref.invalidate(mailboxPeersProvider);
+  }
+
+  Future<void> _leave() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('退出同步？'),
+        content: const Text('本机不再和这个同步库交换数据。收藏、歌单和播放记录都留在'
+            '本机；同步位置上的文件不动，其他设备照常用。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _run(() async {
+      await ref.read(mailboxSetupProvider).leave();
+      _refreshConnection();
+      if (!mounted) return;
+      setState(() {});
+      _toast('已退出同步');
+    });
+  }
+
+  Future<void> _setShareHistory(bool value) async {
+    _config.syncShareHistory = value;
+    await _config.save();
+    // 下一轮按新开关发布；有要发的东西就 10 秒内跑一轮。
+    ref.read(syncTriggerProvider).bump();
+    if (mounted) setState(() {});
+  }
+
+  /// 引擎每跑完一轮：刷新「上次同步 / 各位置状态」，顺便重取设备列表。
+  /// 定时跑的那几轮卡片本来不会重建，所以要监听。
+  void _trackEngine(MailboxEngine? engine) {
+    if (identical(engine, _listened)) return;
+    _listened?.rounds.removeListener(_onRound);
+    _listened = engine;
+    engine?.rounds.addListener(_onRound);
+  }
+
+  void _onRound() {
+    if (!mounted) return;
+    setState(() {});
+    ref.invalidate(mailboxPeersProvider);
+  }
+
+  // —— 自动同步（两种模式共用）——
 
   Future<void> _setAutoSync(bool value) async {
     _config.syncAutoSync = value;
@@ -253,14 +413,36 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     return sameDay ? '今天 $hh:$mm' : '${t.year}-${t.month}-${t.day} $hh:$mm';
   }
 
+  static String _platformLabel(String platform) => switch (platform) {
+        'windows' => 'Windows',
+        'android' => 'Android',
+        'linux' => 'Linux',
+        'macos' => 'macOS',
+        'ios' => 'iOS',
+        '' => '未知平台',
+        _ => platform,
+      };
+
+  static IconData _platformIcon(String platform) => switch (platform) {
+        'android' || 'ios' => Icons.smartphone_outlined,
+        _ => Icons.desktop_windows_outlined,
+      };
+
   @override
   Widget build(BuildContext context) {
     // 壳已经 watch 着它；这里再 watch 一次是为了用例只 pump 这张卡时调度器
     // 也能起来（test/ui/settings_page_test.dart 的自动同步那条）。
     ref.watch(syncSchedulerProvider);
-    final paired = _config.syncToken.isNotEmpty;
-    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    final config = _config;
+    final mode = config.syncMode;
+    _trackEngine(ref.watch(mailboxEngineProvider));
+    final setUp = ref.watch(mailboxSetUpProvider);
+    final colors = YxColors.of(context);
+    final secondary = TextStyle(color: colors.textSecondary);
+    final yellow = _listened?.unreachable == true;
     return Card(
+      // 所有同步位置连着几轮都连不上：整卡变黄（§19.2 的黄色状态）。
+      color: yellow ? colors.warning.withValues(alpha: 0.14) : null,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -269,114 +451,367 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             Text('多端同步', style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 4),
             Text(
-              paired
-                  ? '已配对 · 上次同步：${_lastSyncText(_config.syncLastSyncAt)}'
-                      '${_config.syncFingerprint.isEmpty ? '' : '\n证书指纹 ${_shortFingerprint(_config.syncFingerprint)}（和 NAS 终端打的对得上就对）'}'
-                  : '在 NAS 上运行 yinxiad，输入它显示的配对码。收藏、歌单会在'
-                      '各设备间同步；只在局域网内，不走任何第三方服务器。',
+              switch (mode) {
+                SyncMode.off => '收藏、歌单和播放记录可以在各设备间保持一致。用「网盘同步」放在自己的 NAS / 网盘上，'
+                    '不经过第三方服务器；自建了 yinxiad 的在「高级」里配对。',
+                SyncMode.mailbox => '加密的同步数据放在你勾选的网盘 / NAS 上，各设备经它交换。',
+                SyncMode.yinxiad => '经局域网里的 yinxiad 服务器同步（design.md §6.7）。',
+              },
               style: secondary,
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _server,
-                    enabled: !paired && !_busy,
-                    decoration: const InputDecoration(
-                      labelText: '服务器地址（如 http://nas:8720）',
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                if (!paired) ...[
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: _busy ? null : _saveServer,
-                    child: const Text('保存'),
-                  ),
-                ],
+            SegmentedButton<SyncMode>(
+              segments: const [
+                ButtonSegment(value: SyncMode.off, label: Text('关闭')),
+                ButtonSegment(
+                    value: SyncMode.mailbox,
+                    label: Text('网盘同步'),
+                    icon: Icon(Icons.cloud_outlined, size: 18)),
+                ButtonSegment(value: SyncMode.yinxiad, label: Text('自建服务器')),
               ],
+              selected: {mode},
+              onSelectionChanged: (selection) => _setMode(selection.first),
             ),
-            if (!paired) ...[
-              const SizedBox(height: 12),
-              _discoveryList(secondary),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  SizedBox(
-                    width: 120,
-                    child: TextField(
-                      controller: _code,
-                      enabled: !_busy,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                          labelText: '配对码', isDense: true),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _deviceName,
-                      enabled: !_busy,
-                      decoration: const InputDecoration(
-                          labelText: '本机名称', isDense: true),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _pair,
-                    icon: const Icon(Icons.link, size: 18),
-                    label: const Text('配对'),
-                  ),
-                ],
-              ),
-            ] else ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _syncNow,
-                    icon: _busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.sync, size: 18),
-                    label: const Text('立即同步'),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: _busy ? null : _unpair,
-                    child: const Text('解除配对'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              // 自动同步（§6.7 补遗）：开关 + 间隔。改完 invalidate 调度器。
-              Row(
-                children: [
-                  const Text('自动同步'),
-                  const Spacer(),
-                  DropdownButton<int>(
-                    value: _config.syncAutoSyncMinutes,
-                    onChanged: _busy ? null : _setAutoSyncMinutes,
-                    items: [
-                      for (final m in const [15, 30, 60, 180])
-                        DropdownMenuItem(value: m, child: Text('每 $m 分钟')),
-                    ],
-                  ),
-                  const SizedBox(width: 8),
-                  Switch(
-                    value: _config.syncAutoSync,
-                    onChanged: _busy ? null : _setAutoSync,
-                  ),
-                ],
-              ),
-            ],
+            const SizedBox(height: 12),
+            if (mode == SyncMode.mailbox)
+              if (setUp.isLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: LinearProgressIndicator(minHeight: 2),
+                )
+              else
+                _mailboxBody(setUp.valueOrNull ?? false, secondary),
+            _advancedSection(secondary),
           ],
         ),
       ),
+    );
+  }
+
+  /// 网盘模式那一半：没加入同步库 → 一句说明 + 「启用同步」；已加入 → 状态。
+  Widget _mailboxBody(bool setUp, TextStyle secondary) {
+    final config = _config;
+    final colors = YxColors.of(context);
+    if (!setUp) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('选一处或几处网盘 / NAS 放同步数据；每台设备用同一个口令加入。', style: secondary),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: _busy ? null : () => _startWizard(),
+            icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+            label: const Text('启用同步'),
+          ),
+        ],
+      );
+    }
+    final engine = _listened;
+    final report = engine?.lastReport;
+    final nameDirty = _mailboxName.text.trim() != config.syncDeviceName &&
+        _mailboxName.text.trim().isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 220,
+              child: TextField(
+                controller: _mailboxName,
+                enabled: !_busy,
+                decoration:
+                    const InputDecoration(labelText: '本机名称', isDense: true),
+                onSubmitted: (_) {
+                  if (nameDirty) _saveMailboxName();
+                },
+              ),
+            ),
+            if (nameDirty) ...[
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: _saveMailboxName,
+                child: const Text('保存'),
+              ),
+            ],
+            const Spacer(),
+            Text('上次同步：${_lastSyncText(config.syncLastSyncAt)}',
+                style: secondary),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: _busy ? null : _mailboxSyncNow,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.sync, size: 18),
+              label: const Text('立即同步'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (engine?.unreachable == true)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('所有同步位置都连不上好几轮了。检查网络，或到「音乐源」里看看账号是否需要重新授权。',
+                style: TextStyle(color: colors.danger)),
+          ),
+        if (report == null)
+          Text('还没同步过。开着自动同步的话，启动后 5 秒跑第一轮。', style: secondary)
+        else if (report.locations.isEmpty)
+          Text('还没有同步位置。到「音乐源」里把一个账号设为「用作同步位置」。', style: secondary)
+        else
+          for (final loc in report.locations)
+            Row(
+              children: [
+                Icon(loc.ok ? Icons.check_circle_outline : Icons.error_outline,
+                    size: 16, color: loc.ok ? colors.link : colors.danger),
+                const SizedBox(width: 6),
+                Text(loc.displayName),
+                const SizedBox(width: 6),
+                Text(loc.ok ? '正常' : '连不上：${loc.error ?? ''}',
+                    style: secondary),
+              ],
+            ),
+        const SizedBox(height: 4),
+        _peersSection(secondary),
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('本机播放记录不上传'),
+          subtitle: Text('关着时播放历史和进度也会同步到其他设备；本机照常记。', style: secondary),
+          value: !config.syncShareHistory,
+          onChanged: _setShareHistory,
+        ),
+        _autoSyncRow(),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton(
+              onPressed: _busy ? null : () => _startWizard(),
+              child: const Text('同步位置…'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : () => _startWizard(recreate: true),
+              child: const Text('重新创建同步库'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _leave,
+              child: const Text('退出同步'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 同步库里的其他设备（`sync.peers.list`）：名称 / 平台 / 上次出现；可以隐藏
+  /// 不想再看到的（换掉的旧设备）。隐藏的收在「显示已隐藏的设备」后面。
+  Widget _peersSection(TextStyle secondary) {
+    final colors = YxColors.of(context);
+    return ref.watch(mailboxPeersProvider).when(
+          data: (peers) {
+            final hidden = peers.where((p) => p.hidden).toList();
+            final visible = peers.where((p) => !p.hidden).toList();
+            final showHidden = _showHiddenPeers ? hidden : const <SyncPeer>[];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('其他设备', style: Theme.of(context).textTheme.bodySmall),
+                if (peers.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Text('还没有看到其他设备。在另一台设备上用同一个同步库启用同步后，这里会列出来。',
+                        style: secondary),
+                  ),
+                for (final p in [...visible, ...showHidden])
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(_platformIcon(p.platform),
+                        size: 18, color: colors.textSecondary),
+                    title: Text(p.name.isEmpty ? '未命名设备' : p.name),
+                    subtitle: Text(
+                      '${_platformLabel(p.platform)} · 上次出现 ${p.lastSeenAt == 0 ? '还没出现过' : _lastSyncText(p.lastSeenAt)}'
+                      '${p.hidden ? ' · 已隐藏' : ''}',
+                      style: secondary,
+                    ),
+                    trailing: IconButton(
+                      tooltip: p.hidden ? '取消隐藏' : '不再显示这台设备',
+                      icon: Icon(
+                          p.hidden
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18),
+                      onPressed: () => _hidePeer(p, !p.hidden),
+                    ),
+                  ),
+                if (hidden.isNotEmpty)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    onPressed: () =>
+                        setState(() => _showHiddenPeers = !_showHiddenPeers),
+                    child: Text(_showHiddenPeers
+                        ? '收起已隐藏的设备'
+                        : '显示已隐藏的设备（${hidden.length}）'),
+                  ),
+              ],
+            );
+          },
+          loading: () => const SizedBox.shrink(),
+          error: (_, __) =>
+              Text('设备列表读取失败', style: TextStyle(color: colors.danger)),
+        );
+  }
+
+  Widget _autoSyncRow() {
+    final config = _config;
+    // 当前值不在常用档里（老配置 / 夹过的）也要有一项，不然 Dropdown 会断言。
+    final items = {
+      ...const [5, 15, 30, 60, 180],
+      config.syncAutoSyncMinutes
+    }.toList()
+      ..sort();
+    return Row(
+      children: [
+        const Text('自动同步'),
+        const Spacer(),
+        DropdownButton<int>(
+          value: config.syncAutoSyncMinutes,
+          onChanged: _busy ? null : _setAutoSyncMinutes,
+          items: [
+            for (final m in items)
+              DropdownMenuItem(value: m, child: Text('每 $m 分钟')),
+          ],
+        ),
+        const SizedBox(width: 8),
+        Switch(
+          value: config.syncAutoSync,
+          onChanged: _busy ? null : _setAutoSync,
+        ),
+      ],
+    );
+  }
+
+  /// 「高级（自建 yinxiad 服务器）」：展开后是原来的配对 UI（§6.7 / §6.8）。
+  Widget _advancedSection(TextStyle secondary) {
+    final config = _config;
+    final paired = config.syncToken.isNotEmpty;
+    final body = <Widget>[
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _server,
+              enabled: !paired && !_busy,
+              decoration: const InputDecoration(
+                labelText: '服务器地址（如 http://nas:8720）',
+                isDense: true,
+              ),
+            ),
+          ),
+          if (!paired) ...[
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: _busy ? null : _saveServer,
+              child: const Text('保存'),
+            ),
+          ],
+        ],
+      ),
+      if (!paired) ...[
+        const SizedBox(height: 12),
+        _discoveryList(secondary),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            SizedBox(
+              width: 120,
+              child: TextField(
+                controller: _code,
+                enabled: !_busy,
+                keyboardType: TextInputType.number,
+                decoration:
+                    const InputDecoration(labelText: '配对码', isDense: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _deviceName,
+                enabled: !_busy,
+                decoration:
+                    const InputDecoration(labelText: '本机名称', isDense: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: _busy ? null : _pair,
+              icon: const Icon(Icons.link, size: 18),
+              label: const Text('配对'),
+            ),
+          ],
+        ),
+      ] else ...[
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            FilledButton.icon(
+              onPressed: _busy ? null : _syncNow,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.sync, size: 18),
+              label: const Text('立即同步'),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: _busy ? null : _unpair,
+              child: const Text('解除配对'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _autoSyncRow(),
+      ],
+    ];
+    return ExpansionTile(
+      // Expansible 会把「展没展开」按「到 PageStorage 为止的 key 链」写进页存储，
+      // 而设置页的 ListView 带 PageStorageKey('settings-overview')，链永远非空：
+      // 展开一次之后，同一条链上的输入框（里面每个 TextField 的内部滚动条）会把
+      // 这个 bool 当滚动位置读出来直接崩（settings_page_test 的配对用例抓到的）。
+      // 所以这里给折叠块自己的 key，并让里面的内容用独立的页存储。
+      key: const PageStorageKey('sync-advanced'),
+      controller: _advanced,
+      initiallyExpanded: _advancedInitiallyExpanded,
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(top: 4),
+      shape: const Border(),
+      collapsedShape: const Border(),
+      onExpansionChanged: (open) {
+        // 展开时没配对就找一轮服务器。
+        if (open && _found == null && !paired) _discover();
+      },
+      title: Text('高级（自建 yinxiad 服务器）',
+          style: Theme.of(context).textTheme.bodyMedium),
+      subtitle: paired
+          ? Text('已配对 · 上次同步：${_lastSyncText(config.syncLastSyncAt)}'
+              '${config.syncFingerprint.isEmpty ? '' : '\n证书指纹 ${_shortFingerprint(config.syncFingerprint)}（和 NAS 终端打的对得上就对）'}')
+          : Text('自己搭了 yinxiad 的在这里配对；没有服务器用上面的「网盘同步」。', style: secondary),
+      children: [
+        PageStorage(
+          bucket: _advancedBodyStorage,
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch, children: body),
+        ),
+      ],
     );
   }
 }

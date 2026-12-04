@@ -25,6 +25,11 @@ class SyncScheduler {
   void Function(SyncReport report)? onSynced;
 
   Timer? _timer;
+
+  /// 第一轮之前那一下（[start] 的 initialDelay）。停了就要一起取消，不然它会
+  /// 一直挂到到期（到期后看 isRunning 再决定跑不跑，功能上没事，白占着一个
+  /// 定时器；widget 用例收尾时会报「还有定时器没清」）。
+  Timer? _initial;
   bool _running = false;
   bool _disposed = false;
 
@@ -34,12 +39,14 @@ class SyncScheduler {
   void start({Duration initialDelay = Duration.zero}) {
     if (_disposed) return;
     _timer?.cancel();
+    _initial?.cancel();
     _timer =
         Timer.periodic(Duration(minutes: minutes), (_) => unawaited(tick()));
     if (initialDelay == Duration.zero) {
       unawaited(tick());
     } else {
-      Timer(initialDelay, () {
+      _initial = Timer(initialDelay, () {
+        _initial = null;
         if (!_disposed && isRunning) unawaited(tick());
       });
     }
@@ -47,6 +54,8 @@ class SyncScheduler {
 
   void stop() {
     _timer?.cancel();
+    _initial?.cancel();
+    _initial = null;
     _timer = null;
   }
 

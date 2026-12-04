@@ -35,6 +35,7 @@ class YxPalette extends ThemeExtension<YxPalette> {
     required this.hover,
     required this.link,
     required this.danger,
+    required this.warning,
     required this.toast,
     required this.onToast,
   });
@@ -57,6 +58,7 @@ class YxPalette extends ThemeExtension<YxPalette> {
     hover: Color(0x14FFFFFF),
     link: Color(0xFF789EF0),
     danger: Color(0xFFFF5A5A),
+    warning: Color(0xFFFFC53D),
     toast: Color(0xFF34343E),
     onToast: Colors.white,
   );
@@ -78,6 +80,7 @@ class YxPalette extends ThemeExtension<YxPalette> {
     hover: Color(0xFFFFFFFF),
     link: Color(0xFF5975B2),
     danger: Color(0xFFFC3D49),
+    warning: Color(0xFFE09A1B),
     toast: Color(0xFF2D2D38),
     onToast: Colors.white,
   );
@@ -121,6 +124,9 @@ class YxPalette extends ThemeExtension<YxPalette> {
   final Color link;
   final Color danger;
 
+  /// 「要注意但没坏」：同步卡全部位置连不上时的黄色状态（design.md §19.10.10）。
+  final Color warning;
+
   /// 提示条（SnackBar / Tooltip）的底色和它的前景：两套都用深灰底白字。
   final Color toast;
   final Color onToast;
@@ -149,6 +155,7 @@ class YxPalette extends ThemeExtension<YxPalette> {
     Color? hover,
     Color? link,
     Color? danger,
+    Color? warning,
     Color? toast,
     Color? onToast,
   }) {
@@ -168,6 +175,7 @@ class YxPalette extends ThemeExtension<YxPalette> {
       hover: hover ?? this.hover,
       link: link ?? this.link,
       danger: danger ?? this.danger,
+      warning: warning ?? this.warning,
       toast: toast ?? this.toast,
       onToast: onToast ?? this.onToast,
     );
@@ -193,6 +201,7 @@ class YxPalette extends ThemeExtension<YxPalette> {
       hover: Color.lerp(hover, other.hover, t)!,
       link: Color.lerp(link, other.link, t)!,
       danger: Color.lerp(danger, other.danger, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
       toast: Color.lerp(toast, other.toast, t)!,
       onToast: Color.lerp(onToast, other.onToast, t)!,
     );

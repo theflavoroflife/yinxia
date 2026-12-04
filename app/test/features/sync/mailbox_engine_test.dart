@@ -28,7 +28,8 @@ class _FixedLocations implements SyncLocationSource {
   final List<SyncLocation> _locations;
 
   @override
-  Future<List<SyncLocation>> locations() async => _locations;
+  Future<List<SyncLocation>> locations({bool includeUnused = false}) async =>
+      _locations;
 }
 
 class _MemoryKeys implements MailboxKeyStore {

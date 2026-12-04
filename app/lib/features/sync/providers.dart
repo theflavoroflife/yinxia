@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/app_config.dart';
 import '../../config/providers.dart' show appConfigProvider;
+import '../../core/models/sync.dart' show SyncPeer;
 import '../../platform/android_storage.dart' show meteredNetworkProvider;
 
 import '../downloads/providers.dart' show downloadRepositoryProvider;
@@ -89,12 +90,24 @@ final mailboxLocationsProvider = Provider<SyncLocationSource>(
   (ref) => AccountSyncLocations(ref.watch(accountRepositoryProvider)),
 );
 
-final mailboxSetupProvider = Provider<MailboxSetup>(
+final mailboxSetupProvider = Provider<MailboxSetupApi>(
   (ref) => MailboxSetup(
     repo: ref.watch(mailboxRepositoryProvider),
     keys: ref.watch(mailboxKeyStoreProvider),
     config: ref.watch(appConfigProvider),
   ),
+);
+
+/// 向导把「用作同步位置」的勾选写回账号。向导只认 SyncLocation，这里补上
+/// 账号对象（用例换成记一笔）。
+final syncLocationToggleProvider =
+    Provider<Future<void> Function(SyncLocation location, bool value)>(
+  (ref) => (location, value) async {
+    final accounts = ref.read(accountRepositoryProvider);
+    final account =
+        (await accounts.list()).where((a) => a.id == location.id).firstOrNull;
+    if (account != null) await accounts.setUseForSync(account, value);
+  },
 );
 
 /// 只在 `sync.mode = mailbox` 时存在。密钥每轮开头由引擎自己从安全存储取。
@@ -109,6 +122,22 @@ final mailboxEngineProvider = Provider<MailboxEngine?>((ref) {
   );
   ref.onDispose(engine.dispose);
   return engine;
+});
+
+/// 同步库里别的设备（设置页的设备列表）。每轮同步之后设置卡 invalidate 它；
+/// 没加入同步库（或不是网盘模式）时为空列表，不碰核心。
+final mailboxPeersProvider = FutureProvider<List<SyncPeer>>((ref) async {
+  if (ref.watch(appConfigProvider).syncMode != SyncMode.mailbox) {
+    return const [];
+  }
+  return ref.watch(mailboxRepositoryProvider).peers();
+});
+
+/// 本机有没有加入同步库（系统安全存储里有密钥）。设置卡据此显示「启用同步」
+/// 还是状态；向导创建 / 加入 / 退出之后设置卡 invalidate 它。
+final mailboxSetUpProvider = FutureProvider<bool>((ref) async {
+  if (ref.watch(appConfigProvider).syncMode != SyncMode.mailbox) return false;
+  return await ref.watch(mailboxSetupProvider).currentLibraryJson() != null;
 });
 
 /// 「本机资料变了」（§19.2 #12）：Repository 的写方法调 `bump`，10 秒后跑一轮。

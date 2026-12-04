@@ -30,8 +30,15 @@ import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
+import 'package:yinxia/ui/settings/sync_settings_card.dart';
+import 'package:yinxia/ui/settings/sync_wizard.dart';
+import 'package:yinxia/features/sync/data/mailbox_repository.dart';
 import 'package:yinxia/features/sync/data/sync_repository.dart';
 import 'package:yinxia/features/sync/data/sync_server.dart';
+import 'package:yinxia/features/sync/data/mailbox_key_store.dart';
+import 'package:yinxia/features/sync/mailbox_engine.dart';
+import 'package:yinxia/features/sync/mailbox_locations.dart';
+import 'package:yinxia/features/sync/mailbox_setup.dart';
 import 'package:yinxia/features/sync/providers.dart';
 import 'package:yinxia/features/sync/sync_engine.dart';
 import 'package:yinxia/features/sync/mdns_discovery.dart';
@@ -284,7 +291,14 @@ void main() {
     });
   });
 
-  group('同步卡（P1，design.md §6.7）', () {
+  group('同步卡（P1，design.md §6.7 / §19.14）', () {
+    // yinxiad 的配对 UI 收在「高级」里（§19.14），没配对时要先展开。
+    Future<void> openAdvanced(WidgetTester tester) async {
+      await tester.tap(find.text('高级（自建 yinxiad 服务器）'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
     // 配对走 syncServerFactoryProvider（换成假的，不连网）；「立即同步」走
     // syncEngineProvider（假引擎，回一份固定的账）。两边都只验卡片把它们
     // 串对了——合并逻辑在 sync_engine_test 里对着真核心测。
@@ -294,6 +308,7 @@ void main() {
         syncServerFactoryProvider.overrideWithValue((_) => fakeServer),
         syncEngineProvider.overrideWithValue(_FakeEngine(config)),
       ]);
+      await openAdvanced(tester);
       await tester.enterText(
           find.widgetWithText(TextField, '服务器地址（如 http://nas:8720）'),
           'http://nas:8720');
@@ -307,6 +322,7 @@ void main() {
       final reloaded = await AppConfig.load(dir.path);
       expect(reloaded.syncServer, 'http://nas:8720');
       expect(reloaded.syncToken, 'tok-fake');
+      expect(reloaded.syncMode, SyncMode.yinxiad, reason: '配对上了就按 yinxiad 走');
       expect(find.textContaining('已配对 · 上次同步'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '立即同步'), findsOneWidget);
 
@@ -321,6 +337,120 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.textContaining('收到 2 条'), findsOneWidget);
       expect(find.textContaining('上次同步'), findsOneWidget);
+    });
+
+    testWidgets('模式：网盘同步未加入时给「启用同步」；没有账号时向导交回「去连接」', (tester) async {
+      var openedSources = false;
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          appConfigProvider.overrideWithValue(config),
+          syncDiscoveryProvider.overrideWithValue(() async => const []),
+          mailboxLocationsProvider.overrideWithValue(_NoLocations()),
+          mailboxSetupProvider.overrideWithValue(_FakeMailboxSetup(config)),
+          mailboxEngineProvider
+              .overrideWith((ref) => _FakeMailboxEngine(config)),
+          mailboxPeersProvider.overrideWith((ref) async => const []),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SyncSettingsCard(onOpenSources: () => openedSources = true),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('启用同步'), findsNothing, reason: '缺省关闭');
+
+      await tester.tap(find.text('网盘同步'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((await AppConfig.load(dir.path)).syncMode, SyncMode.mailbox);
+      expect(find.text('启用同步'), findsOneWidget);
+      expect(find.text('自建服务器'), findsOneWidget);
+
+      // 向导里一个账号都没有 → 「去连接存储账号」→ 设置页切到音乐源。
+      await tester.tap(find.text('启用同步'));
+      await tester.pumpAndSettle();
+      expect(find.text('启用同步'), findsNWidgets(2), reason: '对话框标题同名');
+      expect(find.text('去连接存储账号'), findsOneWidget);
+      await tester.tap(find.text('去连接存储账号'));
+      await tester.pumpAndSettle();
+      expect(openedSources, isTrue);
+      expect(find.byType(SyncWizard), findsNothing);
+      ProviderScope.containerOf(tester.element(find.byType(SyncSettingsCard)))
+          .read(syncSchedulerProvider)
+          ?.stop();
+    });
+
+    testWidgets('已加入同步库：上次同步、位置状态、设备列表；全部连不上变黄；退出同步回关闭', (tester) async {
+      config.syncMode = SyncMode.mailbox;
+      config.syncLastSyncAt = DateTime.now().millisecondsSinceEpoch;
+      await config.save();
+      final engine = _FakeMailboxEngine(config);
+      final setup = _FakeMailboxSetup(config)
+        ..libraryJson = '{"format":"yinxia-sync","libraryId":"lib-x"}';
+      await pumpPage(tester, overrides: [
+        mailboxEngineProvider.overrideWithValue(engine),
+        mailboxSetupProvider.overrideWithValue(setup),
+        mailboxPeersProvider.overrideWith((ref) async => [
+              const SyncPeer(
+                  deviceId: 'p1',
+                  name: '书房的电脑',
+                  platform: 'windows',
+                  lastSeenAt: 1700000000000),
+              const SyncPeer(
+                  deviceId: 'p2',
+                  name: '旧手机',
+                  platform: 'android',
+                  hidden: true),
+            ]),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('启用同步'), findsNothing);
+      expect(find.text('书房的电脑'), findsOneWidget);
+      expect(find.textContaining('Windows · 上次出现'), findsOneWidget);
+      expect(find.text('旧手机'), findsNothing, reason: '隐藏的不默认显示');
+      expect(find.text('显示已隐藏的设备（1）'), findsOneWidget);
+      expect(find.text('本机播放记录不上传'), findsOneWidget);
+      expect(find.text('自动同步'), findsOneWidget);
+      // 「高级」收着，yinxiad 那套不露出来。
+      expect(find.text('服务器地址（如 http://nas:8720）'), findsNothing);
+
+      // 立即同步：假引擎回两个位置的账（一个连不上）→ 行里出现；全连不上 → 黄。
+      await tester.tap(find.widgetWithText(FilledButton, '立即同步'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(engine.calls, 1);
+      expect(find.text('客厅NAS'), findsOneWidget);
+      expect(find.text('正常'), findsOneWidget);
+      expect(find.text('连不上：网盘离线'), findsOneWidget);
+      expect(find.textContaining('所有同步位置都连不上'), findsOneWidget);
+      final card = tester.widget<Card>(find
+          .ancestor(of: find.text('多端同步'), matching: find.byType(Card))
+          .first);
+      expect(card.color, isNotNull, reason: '黄色状态给卡上了色');
+
+      // 显示隐藏的 → 旧手机出现，带「已隐藏」。
+      await tester.tap(find.text('显示已隐藏的设备（1）'));
+      await tester.pump();
+      expect(find.text('旧手机'), findsOneWidget);
+      expect(find.textContaining('· 已隐藏'), findsOneWidget);
+
+      // 退出同步：确认 → 密钥清掉、模式回关闭。
+      await tester.tap(find.widgetWithText(TextButton, '退出同步'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('退出'));
+      await tester.pumpAndSettle();
+      expect(setup.left, isTrue);
+      expect(config.syncMode, SyncMode.off, reason: 'leave() 按契约把模式改回关闭');
+      expect(config.syncLastSyncAt, 0);
+      expect(find.text('启用同步'), findsNothing);
+      expect(find.text('书房的电脑'), findsNothing, reason: '设备列表随同步库一起收起');
+      ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
+          .read(syncSchedulerProvider)
+          ?.stop();
     });
 
     testWidgets('已配对的配置直接显示同步态；解除配对清 token', (tester) async {
@@ -343,6 +473,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       final reloaded = await AppConfig.load(dir.path);
       expect(reloaded.syncToken, isEmpty);
+      expect(reloaded.syncMode, SyncMode.off, reason: '解除配对后模式跟着回关闭');
       expect(find.widgetWithText(FilledButton, '配对'), findsOneWidget);
     });
 
@@ -483,7 +614,14 @@ void main() {
   });
 
   group('同步卡 · mDNS 发现（§6.8）', () {
-    testWidgets('首帧后自动找一轮；列表点一条把地址填进去', (tester) async {
+    // 发现列表在「高级」里：展开时自动找一轮。
+    Future<void> openAdvanced(WidgetTester tester) async {
+      await tester.tap(find.text('高级（自建 yinxiad 服务器）'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    testWidgets('展开「高级」自动找一轮；列表点一条把地址填进去', (tester) async {
       var calls = 0;
       await pumpPage(tester, discover: () async {
         calls++;
@@ -505,6 +643,9 @@ void main() {
         ];
       });
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calls, 0, reason: '「高级」收着时不找');
+      await openAdvanced(tester);
       await tester.pump(const Duration(milliseconds: 100));
       expect(calls, 1); // 自动找了一轮
       expect(find.text('发现的同步服务器'), findsOneWidget);
@@ -533,6 +674,9 @@ void main() {
     testWidgets('一台都没找到：提示去确认 yinxiad 在跑', (tester) async {
       await pumpPage(tester);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('没找到'), findsNothing);
+      await openAdvanced(tester);
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.textContaining('没找到'), findsOneWidget);
     });
@@ -774,4 +918,101 @@ class _NoLibrary extends LibraryRepository {
 class _NoCore implements CoreClient {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+// —— 网盘同步（§19.14）那几条用例的假件 ——
+
+class _NoLocations implements SyncLocationSource {
+  @override
+  Future<List<SyncLocation>> locations({bool includeUnused = false}) async =>
+      const [];
+}
+
+class _NoKeys implements MailboxKeyStore {
+  @override
+  Future<StoredMailboxKey?> read() async => null;
+  @override
+  Future<void> write(StoredMailboxKey v) async {}
+  @override
+  Future<void> clear() async {}
+}
+
+/// 假的创建 / 加入 / 退出：只记一笔。
+/// 假的创建 / 加入：只改内存里的状态。`leave()` 照真 MailboxSetup 的契约
+/// （design.md §19.12：清凭证、模式改回 off、上次同步清零）——设置卡「退出同步」
+/// 之后显示什么，全靠这几条。
+class _FakeMailboxSetup implements MailboxSetupApi {
+  _FakeMailboxSetup(this.config);
+
+  final AppConfig config;
+  String? libraryJson;
+  bool left = false;
+
+  @override
+  Future<String?> currentLibraryJson() async => libraryJson;
+  @override
+  Future<String?> libraryJsonAt(SyncLocation location) async => null;
+  @override
+  Future<String> create(String passphrase, List<SyncLocation> locations) async {
+    libraryJson = '{"format":"yinxia-sync","libraryId":"lib-new"}';
+    return 'lib-new';
+  }
+
+  @override
+  Future<bool> join(String passphrase, List<SyncLocation> locations) async =>
+      true;
+  @override
+  Future<List<SyncLocation>> propagateLibraryJson(
+          List<SyncLocation> locations) async =>
+      const [];
+
+  @override
+  Future<void> leave() async {
+    libraryJson = null;
+    left = true;
+    if (config.syncMode == SyncMode.mailbox) config.syncMode = SyncMode.off;
+    config.syncLastSyncAt = 0;
+  }
+}
+
+/// 假的投递箱引擎：syncOnce 回一份「一个位置正常、一个连不上」的账，并像真引擎
+/// 那样通知 rounds；通知过后算「全部连不上」（unreachable），好验黄色状态。
+class _FakeMailboxEngine extends MailboxEngine {
+  _FakeMailboxEngine(this.config)
+      : super(
+            repo: MailboxRepository(_NoCore()),
+            locations: _NoLocations(),
+            keys: _NoKeys(),
+            config: config,
+            platform: 'windows');
+
+  final AppConfig config;
+  int calls = 0;
+
+  @override
+  bool get unreachable => calls > 0;
+
+  @override
+  Future<SyncReport> syncOnce() async {
+    calls++;
+    config.syncLastSyncAt = DateTime.now().millisecondsSinceEpoch;
+    const report = SyncReport(
+      pulled: 0,
+      pushed: 1,
+      applied: 0,
+      stale: 0,
+      duplicate: 0,
+      unresolved: 0,
+      failed: 0,
+      pending: 0,
+      locations: [
+        SyncLocationStatus(accountId: 'nas', displayName: '客厅NAS', ok: true),
+        SyncLocationStatus(
+            accountId: 'usb', displayName: 'U盘', ok: false, error: '网盘离线'),
+      ],
+    );
+    lastReport = report;
+    rounds.tick();
+    return report;
+  }
 }
