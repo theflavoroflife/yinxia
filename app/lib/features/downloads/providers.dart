@@ -16,11 +16,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/providers.dart';
 import '../../core/models/download.dart';
+import '../../core/models/json.dart' show asString;
 import '../../platform/android_storage.dart' show meteredNetworkProvider;
 import '../library/providers.dart';
+import '../settings/providers.dart' show appInfoProvider;
 import '../sources/providers.dart';
 import 'data/download_repository.dart';
 import 'library_track_download.dart';
+import 'saved_downloads.dart';
 
 final downloadRepositoryProvider = Provider<DownloadRepository>(
   (ref) => DownloadRepository(ref.watch(coreClientProvider)),
@@ -47,9 +50,27 @@ final downloadSettingsProvider = FutureProvider<DownloadSettings>(
   ),
 );
 
+/// 唱盘页下载的账本（saved_downloads.dart）。文件在数据目录下——数据目录问
+/// 核心的 app.info，和日志 / 歌词缓存同一个来路，所以是异步解析、第一次
+/// 用到才算。
+final savedDownloadStoreProvider = Provider<SavedDownloadStore>((ref) {
+  return SavedDownloadStore(() async {
+    final info = await ref.read(appInfoProvider.future);
+    final dataDir = asString(info['dataDir']);
+    return File('$dataDir${Platform.pathSeparator}saved-downloads.json');
+  });
+});
+
+/// 账上的条目。store 在 provider 之外被写（唱盘页下载、下载页删除），写完
+/// 自己 invalidate——和 favorite.* / playlist.* 那些 FFI 同一个规矩。
+final savedDownloadsProvider = FutureProvider.autoDispose<List<SavedDownload>>(
+  (ref) => ref.watch(savedDownloadStoreProvider).all(),
+);
+
 /// 曲库远程文件通过各自的存储授权下载，落到同一个普通下载目录。
 final libraryTrackDownloadProvider = Provider<LibraryTrackDownload>((ref) {
   return LibraryTrackDownload(
+    store: ref.watch(savedDownloadStoreProvider),
     directory: () async =>
         (await ref.read(downloadSettingsProvider.future)).dir,
     cachedFile: (track) async {

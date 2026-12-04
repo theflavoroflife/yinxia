@@ -6,6 +6,9 @@
 //     （download.done / download.error），FakeAsync 不泵原生端口消息
 //     （§15.7 陷阱 3）——每个等待循环里先 runAsync 转真实事件循环，再
 //     pump 送帧。
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,8 +16,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/core/models/download.dart';
+import 'package:yinxia/features/downloads/album_export.dart';
 import 'package:yinxia/features/downloads/data/download_repository.dart';
 import 'package:yinxia/features/downloads/providers.dart';
+import 'package:yinxia/features/downloads/saved_downloads.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/ui/downloads/downloads_page.dart';
 
@@ -28,13 +33,15 @@ void main() {
     Future<CoreFixture> fixture() async =>
         CoreFixture.open(registerTeardown: false);
 
-    Future<void> pumpPage(WidgetTester tester, CoreFixture f) async {
+    Future<void> pumpPage(WidgetTester tester, CoreFixture f,
+        {List<Override> extra = const []}) async {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           appConfigProvider.overrideWithValue(AppConfig.forTesting()),
           coreClientProvider.overrideWithValue(f.core),
           downloadSettingsProvider.overrideWith(
               (ref) async => DownloadSettings(dir: f.sub('Yinxia'))),
+          ...extra,
         ],
         // 页面在 AppShell 里由外层 Scaffold 提供 Material，直接挂测试自己包。
         child: const MaterialApp(home: Scaffold(body: DownloadsPage())),
@@ -226,6 +233,160 @@ void main() {
       // 失败行给的是「重试」（canResume），不是「继续」。
       expect(find.byTooltip('重试'), findsOneWidget);
       expect(find.byTooltip('继续'), findsNothing);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('已保存的曲目：没有任务也列出，可导出、连文件删除', (tester) async {
+      // 唱盘页下载的文件没有任务记录，靠 saved-downloads.json 列出来（§7.2
+      // 落地注）。账本按生产路径放在数据目录下（appInfoProvider → CoreFixture
+      // 的临时目录），这里直接写文件；音频文件在另一个临时目录里。
+      final f = await fixture();
+      final audioDir = Directory.systemTemp.createTempSync('yinxia_saved_src_');
+      final out = Directory.systemTemp.createTempSync('yinxia_saved_out_');
+      final audio = File('${audioDir.path}${Platform.pathSeparator}歌.mp3')
+        ..writeAsBytesSync([1, 2, 3]);
+      addTearDown(() {
+        try {
+          audioDir.deleteSync(recursive: true);
+          out.deleteSync(recursive: true);
+        } on FileSystemException {
+          // systemTemp 自己会清。
+        }
+      });
+      File(f.sub('saved-downloads.json')).writeAsStringSync(jsonEncode({
+        'items': [
+          SavedDownload(
+            trackId: 'a',
+            rootId: 'r',
+            title: '存下的歌',
+            artist: '甲',
+            album: '乙',
+            path: audio.path,
+            bytes: 3,
+            savedAt: 0,
+          ).toJson(),
+          SavedDownload(
+            trackId: 'b',
+            rootId: 'r',
+            title: '不在的歌',
+            artist: '',
+            album: '',
+            path: '${audioDir.path}${Platform.pathSeparator}没了.mp3',
+            bytes: 3,
+            savedAt: 0,
+          ).toJson(),
+        ],
+      }));
+      await pumpPage(tester, f, extra: [
+        albumExportTargetProvider
+            .overrideWithValue(() async => DirectoryExportTarget(out.path)),
+      ]);
+
+      // 没有任务时不显示空状态，而是这一节；文件不在了的行要说清楚。
+      expect(find.text('已保存的曲目'), findsOneWidget);
+      expect(find.textContaining('唱盘页下载 · 2 首 · 6 B'), findsOneWidget);
+      expect(find.text('存下的歌'), findsOneWidget);
+      expect(find.text('甲 · 3 B'), findsOneWidget);
+      expect(find.text('不在的歌'), findsOneWidget);
+      expect(find.text('文件不在了'), findsOneWidget);
+      expect(find.text('没有下载任务'), findsNothing);
+
+      Finder rowOf(String title) =>
+          find.ancestor(of: find.text(title), matching: find.byType(ListTile));
+      Finder inRow(String title, Finder icon) =>
+          find.descendant(of: rowOf(title), matching: icon);
+
+      /// 导出要碰真文件：续体排在真事件循环上，得在 runAsync 里点（§7.1
+      /// 落地注），回来再 pump 送帧。上一条报账要先播完退场动画（250 ms）
+      /// 结果才上屏，所以多走一小段时间。
+      Future<void> tapForReal(Finder finder) async {
+        await tester.runAsync(() async {
+          await tester.tap(finder);
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        // 导出那套是在真事件循环上给 SnackBar 的退场动画挂了回调的；动画
+        // 由上面两帧送完，回调本身排在真事件循环的微任务里，得再转一圈
+        // 才会跑。不转的话它们留到测试收尾之后才执行，撞上框架里的
+        // assert(mounted)。
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+
+      // 节头的导出是整节：在的那首拷过去，不在的那首记失败，两边都报。
+      final headerRow = find
+          .ancestor(of: find.text('已保存的曲目'), matching: find.byType(Row))
+          .first;
+      await tapForReal(find.descendant(
+          of: headerRow,
+          matching: find.byIcon(Icons.drive_file_move_outlined)));
+      expect(find.textContaining('已导出 1 首到'), findsOneWidget);
+      expect(find.textContaining('1 首失败（源文件不在了'), findsOneWidget);
+      final exported =
+          File('${out.path}${Platform.pathSeparator}甲${Platform.pathSeparator}乙'
+              '${Platform.pathSeparator}歌.mp3');
+      expect(exported.existsSync(), isTrue);
+
+      // 单首再导一次：同名同大小已在目标里，不产生副本。
+      await tapForReal(
+          inRow('存下的歌', find.byIcon(Icons.drive_file_move_outlined)));
+      expect(find.textContaining('1 首已在目标里'), findsOneWidget);
+      expect(exported.parent.listSync().whereType<File>(), hasLength(1));
+
+      /// SnackBar 是排队的：让当前这条超时退场，否则下一条提示排在它后面
+      /// 看不见（导出那套自己会清场，删除的提示不抢位）。超时计时器是在
+      /// 入场动画 completed 那一帧的 build 里才建的，所以要先把入场送完，
+      /// 再让 4 秒在假时钟里流逝，最后送走退场动画。
+      Future<void> letSnackBarGo() async {
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      await letSnackBarGo();
+
+      // 删「文件不在了」的那首：只销账。
+      await tester.tap(inRow('不在的歌', find.byIcon(Icons.delete_outline)));
+      await tester.pump();
+      expect(find.text('删除「不在的歌」？'), findsOneWidget);
+      expect(find.textContaining('文件已不在，只移除这条记录'), findsOneWidget);
+      await tester.tap(find.text('删除'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('不在的歌'), findsNothing);
+      expect(find.textContaining('已删除「不在的歌」'), findsOneWidget);
+      expect(find.textContaining('唱盘页下载 · 1 首 · 3 B'), findsOneWidget);
+
+      await letSnackBarGo();
+
+      // 删在的那首：连文件一起。取消一次什么都不发生。
+      await tester.tap(inRow('存下的歌', find.byIcon(Icons.delete_outline)));
+      await tester.pump();
+      expect(find.textContaining('将删除已下载的文件（约 3 B）'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      expect(audio.existsSync(), isTrue);
+      await tester.tap(inRow('存下的歌', find.byIcon(Icons.delete_outline)));
+      await tester.pump();
+      await tester.tap(find.text('删除'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(audio.existsSync(), isFalse);
+      // 账也销了，节收掉，回到空状态。
+      final ledger =
+          jsonDecode(File(f.sub('saved-downloads.json')).readAsStringSync())
+              as Map;
+      expect(ledger['items'], isEmpty);
+      expect(find.text('已保存的曲目'), findsNothing);
+      expect(find.text('没有下载任务'), findsOneWidget);
+      expect(find.textContaining('已删除「存下的歌」'), findsOneWidget);
+
+      // 让最后这条提示走完（真机上 4 秒后自己退场），别把排队中的动画留给
+      // 测试收尾。
+      await letSnackBarGo();
+      expect(find.byType(SnackBar), findsNothing);
 
       await f.finishInBody();
     });

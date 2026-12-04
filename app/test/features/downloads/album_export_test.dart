@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/core/models/download.dart';
 import 'package:yinxia/features/downloads/album_export.dart';
 import 'package:yinxia/features/downloads/album_groups.dart';
+import 'package:yinxia/features/downloads/saved_downloads.dart';
 
 import 'album_groups_test.dart' show task;
 
@@ -97,6 +98,37 @@ void main() {
     expect(r.firstError, contains('源文件不在了'));
     // 空的艺术家/专辑走兜底名（和下载落盘的兜底一致）。
     expect(File(outPath(['未知艺术家', '未知专辑', 'b.mp3'])).existsSync(), isTrue);
+  });
+
+  test('已保存的曲目走同一条链路：分目录、文件不在了记失败、重复导出跳过', () async {
+    final a = write('a.mp3', 'aaaa');
+    SavedDownload item(String id, String path, {String artist = 'X'}) =>
+        SavedDownload(
+          trackId: id,
+          rootId: 'r',
+          title: id,
+          artist: artist,
+          album: 'Y',
+          path: path,
+          bytes: 4,
+          savedAt: 0,
+        );
+    final target = DirectoryExportTarget(out.path);
+
+    final r = await exportSavedDownloads(
+        [item('a', a), item('gone', '${src.path}/gone.mp3')], target);
+    expect(r.exported, 1);
+    expect(r.failed, 1);
+    expect(r.firstError, contains('源文件不在了'));
+    expect(File(outPath(['X', 'Y', 'a.mp3'])).readAsStringSync(), 'aaaa');
+
+    final again = await exportSavedDownloads([item('a', a)], target);
+    expect(again.exported, 0);
+    expect(again.skipped, 1);
+
+    // 空艺术家走兜底目录名。
+    await exportSavedDownloads([item('b', a, artist: '')], target);
+    expect(File(outPath(['未知艺术家', 'Y', 'a.mp3'])).existsSync(), isTrue);
   });
 
   test('safePathSegment：非法字符换掉，尾部点和空格去掉，空名兜底', () {

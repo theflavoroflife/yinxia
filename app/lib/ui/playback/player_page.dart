@@ -9,8 +9,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/library.dart';
 import '../../core/models/track.dart';
+import '../../features/downloads/album_export.dart' show exportSavedDownloads;
 import '../../features/downloads/providers.dart'
-    show libraryTrackDownloadProvider;
+    show libraryTrackDownloadProvider, savedDownloadStoreProvider;
 import '../../features/library/providers.dart';
 import '../../platform/desktop_host.dart'
     show FloatingLyricsOptions, desktopHostProvider;
@@ -18,6 +19,7 @@ import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider, setFloatingLyricsLocked;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
+import '../common/export_snackbar.dart' show exportWithSnackBars;
 import '../common/isolated_semantics.dart';
 import '../common/track_cells.dart' show FavoriteButton;
 import '../shell/window_frame.dart';
@@ -342,21 +344,46 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     );
   }
 
+  /// 下载结果通过提示显示。Android 的下载目录是 App 私有的（§18.8），提示里
+  /// 直接给「导出到系统音乐目录」的入口（FR-3.8）——和下载页「已保存的曲目」
+  /// 走同一条链路（export_snackbar.dart）。
   Future<void> _downloadTrack(Track track, LibraryRoot root) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _downloading.add(track.id));
     String message;
+    SnackBarAction? action;
     try {
       final file =
           await ref.read(libraryTrackDownloadProvider).save(track, root);
-      message = '已下载：${file.path}';
+      if (Platform.isAndroid) {
+        message = '已下载：${file.uri.pathSegments.last}';
+        final saved = await ref.read(savedDownloadStoreProvider).find(track.id);
+        if (saved != null) {
+          action = SnackBarAction(
+            label: '导出',
+            onPressed: () {
+              if (!mounted) return;
+              exportWithSnackBars(
+                messenger,
+                ref,
+                subject: '「${track.title}」',
+                run: (target) => exportSavedDownloads([saved], target),
+                emptyHint: '没有可导出的文件',
+              );
+            },
+          );
+        }
+      } else {
+        // 桌面的下载目录用户够得着，给全路径。
+        message = '已下载：${file.path}';
+      }
     } on Object catch (error) {
       message = '下载失败：$error';
     } finally {
       if (mounted) setState(() => _downloading.remove(track.id));
     }
     if (messenger.mounted) {
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      messenger.showSnackBar(SnackBar(content: Text(message), action: action));
     }
   }
 

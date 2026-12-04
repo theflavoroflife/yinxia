@@ -1,4 +1,6 @@
 // FR-3.8「导出到系统可见目录」：把下载页一个专辑组里已下好的文件拷出去。
+// 唱盘页「下载」存下的曲库文件（saved_downloads.dart）没有任务记录，由
+// [exportSavedDownloads] 走同一条链路拷出去。
 //
 // 下载目录在 Android 上是 App 私有目录（design.md §18.8），别的播放器、
 // 文件管理器、电脑连线都看不见；Windows 上虽然默认就在「音乐」下面，用户
@@ -22,6 +24,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/download.dart';
 import '../../platform/android_storage.dart';
 import 'album_groups.dart';
+import 'saved_downloads.dart';
 
 /// 一次导出的账。
 class ExportResult {
@@ -67,19 +70,44 @@ String safePathSegment(String name, String fallback) {
   return cleaned;
 }
 
+/// `艺术家/专辑` 两级目录，名字经 [safePathSegment]，空的兜底。
+String _relativeDir(String artist, String album) =>
+    '${safePathSegment(artist, '未知艺术家')}/'
+    '${safePathSegment(album, '未知专辑')}';
+
 /// 导出 [album] 里所有已完成的任务。逐首拷，一首失败不影响其他。
 Future<ExportResult> exportAlbum(
-    DownloadAlbum album, AlbumExportTarget target) async {
-  final relativeDir = '${safePathSegment(album.artist, '未知艺术家')}/'
-      '${safePathSegment(album.album, '未知专辑')}';
+        DownloadAlbum album, AlbumExportTarget target) =>
+    _exportFiles(
+      [
+        for (final task in album.tasks)
+          if (task.state == DownloadState.done && task.filePath != null)
+            (File(task.filePath!), _relativeDir(album.artist, album.album)),
+      ],
+      target,
+    );
+
+/// 导出唱盘页「下载」存下的文件（saved_downloads.dart）。规则同 [exportAlbum]：
+/// 复制不是移动，按 艺术家/专辑 分目录，目标已有同名同大小的跳过；账上
+/// 的文件不在了记失败，其余照拷。
+Future<ExportResult> exportSavedDownloads(
+        Iterable<SavedDownload> items, AlbumExportTarget target) =>
+    _exportFiles(
+      [
+        for (final item in items)
+          (File(item.path), _relativeDir(item.artist, item.album)),
+      ],
+      target,
+    );
+
+Future<ExportResult> _exportFiles(
+    List<(File, String)> files, AlbumExportTarget target) async {
   var exported = 0;
   var skipped = 0;
   var failed = 0;
   String? firstError;
-  for (final task in album.tasks) {
-    final path = task.filePath;
-    if (task.state != DownloadState.done || path == null) continue;
-    final source = File(path);
+  for (final (source, relativeDir) in files) {
+    final path = source.path;
     final name = source.uri.pathSegments.last;
     try {
       if (!source.existsSync()) {

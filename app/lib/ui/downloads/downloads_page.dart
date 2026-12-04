@@ -3,6 +3,12 @@
 // 管分组，删除走 download.removeAlbum）。单行的「删除记录」仍然是文件保留
 // ——清任务和删歌是两件事（§6.5），连文件删的是专辑头上的那把扫帚。
 //
+// 列表最上面另有一节「已保存的曲目」：唱盘页对远程曲目点「下载」存下来的
+// 文件（features/downloads/saved_downloads.dart 的账本）。它们没有任务记录、
+// 核心不知道，所以在这一页单独列出——能导出到系统可见目录（FR-3.8，和专辑
+// 组同一条链路，Android 上这是它们出现在文件管理器里的唯一途径），能连文件
+// 一起删。
+//
 // 事件驱动是这一页的骨架（§15.7 陷阱 3）：进度/完成/失败事件经原生端口
 // 消息回来，页开着时订阅三个流 → invalidate downloadsProvider 重查列表。
 // 页关了也没漏状态：队列真相在 downloads 表里，重开一次 list() 拿全量。
@@ -17,11 +23,13 @@ import '../../core/models/download.dart';
 import '../../features/downloads/album_export.dart';
 import '../../features/downloads/album_groups.dart';
 import '../../features/downloads/providers.dart';
+import '../../features/downloads/saved_downloads.dart';
 import '../../features/sources/providers.dart'
     show
         cachedTrackIdsProvider,
         offlineCacheProvider,
         offlineCacheStatsProvider;
+import '../common/export_snackbar.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -56,6 +64,21 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       _groups = groupDownloads(items);
     }
     return _groups;
+  }
+
+  /// 已保存曲目的「文件还在不在」，同样按账本列表的身份缓存。
+  List<SavedDownload>? _presentFrom;
+  Set<String> _present = const {};
+
+  Set<String> _presentOf(List<SavedDownload> items) {
+    if (!identical(items, _presentFrom)) {
+      _presentFrom = items;
+      _present = {
+        for (final item in items)
+          if (item.exists) item.trackId,
+      };
+    }
+    return _present;
   }
 
   @override
@@ -136,39 +159,72 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   }
 
   /// FR-3.8「导出」：拷一份已下好的文件到系统可见的地方（album_export.dart
-  /// 文件头）。结果用 SnackBar 报账。
-  Future<void> _exportAlbum(DownloadAlbum group) async {
+  /// 文件头）。提示那套在 export_snackbar.dart，专辑组和已保存的曲目共用。
+  Future<void> _exportAlbum(DownloadAlbum group) => exportWithSnackBars(
+        ScaffoldMessenger.of(context),
+        ref,
+        subject: '「${group.name}」',
+        run: (target) => exportAlbum(group, target),
+      );
+
+  /// 导出整节 / 单首已保存的曲目。
+  Future<void> _exportSaved(List<SavedDownload> items, {String? single}) =>
+      exportWithSnackBars(
+        ScaffoldMessenger.of(context),
+        ref,
+        subject: single == null ? ' ${items.length} 首' : '「$single」',
+        run: (target) => exportSavedDownloads(items, target),
+        emptyHint: '没有可导出的文件',
+      );
+
+  /// 删一首已保存的曲目：连文件带账（和专辑组头那把扫帚同一个口径，只是
+  /// 单曲）。文件删不掉（被占用、下载目录在没插的盘上）时账留着、行也留着，
+  /// 用户知道还有这么个文件。
+  Future<void> _confirmDeleteSaved(SavedDownload item) async {
+    final exists = item.exists;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('删除「${item.title}」？'),
+        content: Text(
+          '${exists ? '将删除已下载的文件（约 ${formatSize(item.bytes)}）和这条记录' : '文件已不在，只移除这条记录'}。'
+          '此操作不可恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: YxColors.of(context).danger),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     final messenger = ScaffoldMessenger.of(context);
-    final AlbumExportTarget? target;
     try {
-      target = await ref.read(albumExportTargetProvider)();
-    } on ExportTargetUnavailable catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      final file = File(item.path);
+      if (file.existsSync()) file.deleteSync();
+      await ref.read(savedDownloadStoreProvider).remove(item.trackId);
+    } on Object catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('没删掉「${item.title}」：$e')));
       return;
     }
-    if (target == null || !mounted) return;
-    messenger.showSnackBar(SnackBar(content: Text('正在导出「${group.name}」…')));
-    final result = await exportAlbum(group, target);
-    if (!mounted) return;
-    messenger.hideCurrentSnackBar();
-    final where =
-        target is DirectoryExportTarget ? target.root : '系统「音乐/Yinxia」';
-    messenger.showSnackBar(SnackBar(
-      content: Text([
-        if (result.exported > 0) '已导出 ${result.exported} 首到 $where',
-        if (result.skipped > 0) '${result.skipped} 首已在目标里',
-        if (result.failed > 0)
-          '${result.failed} 首失败（${result.firstError ?? '未知原因'}）',
-        if (result.exported + result.skipped + result.failed == 0)
-          '这个专辑还没有下好的文件',
-      ].join('，')),
-    ));
+    ref.invalidate(savedDownloadsProvider);
+    messenger.showSnackBar(SnackBar(content: Text('已删除「${item.title}」')));
   }
 
   @override
   Widget build(BuildContext context) {
     final tasks = ref.watch(downloadsProvider);
     final settings = ref.watch(downloadSettingsProvider).valueOrNull;
+    final savedAsync = ref.watch(savedDownloadsProvider);
+    final saved = savedAsync.valueOrNull ?? const <SavedDownload>[];
 
     return Column(
       children: [
@@ -201,13 +257,19 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             onRetry: () => ref.invalidate(downloadsProvider),
             data: (context) {
               final items = tasks.requireValue;
-              if (items.isEmpty) return const _EmptyView();
+              // 账本还在读：先转圈，别先闪一下「没有下载任务」再冒出一节。
+              if (savedAsync.isLoading) return const LoadingView();
+              if (items.isEmpty && saved.isEmpty) return const _EmptyView();
               return _AlbumList(
                 groups: _groupsOf(items),
+                saved: saved,
+                present: _presentOf(saved),
                 latest: _latest,
                 failureText: _failureText,
                 onDeleteAlbum: _confirmDeleteAlbum,
                 onExportAlbum: _exportAlbum,
+                onDeleteSaved: _confirmDeleteSaved,
+                onExportSaved: _exportSaved,
               );
             },
           ),
@@ -255,34 +317,53 @@ class _OfflineCacheSummary extends ConsumerWidget {
   }
 }
 
-/// 列表的一行：专辑头（[album] 非空）或任务行（[task] 非空）。
+/// 列表的一行：已保存曲目的节头（[savedHeader]）或一行（[saved] 非空）、
+/// 专辑头（[album] 非空）或任务行（[task] 非空）。
 class _Row {
-  const _Row({this.album, this.task});
+  const _Row({this.album, this.task, this.saved, this.savedHeader = false});
   final DownloadAlbum? album;
   final DownloadTask? task;
+  final SavedDownload? saved;
+  final bool savedHeader;
 }
 
-/// 按专辑分组渲染的队列列表。头显示「专辑 · 艺术家 · N 首 · 存储占用」和
-/// 整组删除按钮；组里每条仍是原来的任务行。
+/// 列表：最上面是「已保存的曲目」一节（有账才出），下面按专辑分组的队列。
+/// 专辑头显示「专辑 · 艺术家 · N 首 · 存储占用」和整组删除按钮；组里每条
+/// 仍是原来的任务行。
 class _AlbumList extends StatelessWidget {
   const _AlbumList({
     required this.groups,
+    required this.saved,
+    required this.present,
     required this.latest,
     required this.failureText,
     required this.onDeleteAlbum,
     required this.onExportAlbum,
+    required this.onDeleteSaved,
+    required this.onExportSaved,
   });
 
   final List<DownloadAlbum> groups;
+  final List<SavedDownload> saved;
+
+  /// 文件还在盘上的那些条目的曲目 id（页面按列表身份 stat 一次）。
+  final Set<String> present;
   final Map<String, DownloadProgress> latest;
   final Map<String, String> failureText;
   final ValueChanged<DownloadAlbum> onDeleteAlbum;
   final ValueChanged<DownloadAlbum> onExportAlbum;
+  final ValueChanged<SavedDownload> onDeleteSaved;
+  final void Function(List<SavedDownload> items, {String? single})
+      onExportSaved;
 
   @override
   Widget build(BuildContext context) {
     // 头和自己组的任务交错：头 1、组 1 的任务、头 2、组 2 的任务……
     final rows = <_Row>[
+      if (saved.isNotEmpty) ...[
+        const _Row(savedHeader: true),
+        for (final s in saved) _Row(saved: s),
+      ],
       for (final g in groups) ...[
         _Row(album: g),
         for (final t in g.tasks) _Row(task: t),
@@ -301,6 +382,22 @@ class _AlbumList extends StatelessWidget {
             onExport: () => onExportAlbum(album),
           );
         }
+        if (row.savedHeader) {
+          return _SavedHeader(
+            count: saved.length,
+            bytes: saved.fold(0, (sum, item) => sum + item.bytes),
+            onExport: () => onExportSaved(saved),
+          );
+        }
+        final item = row.saved;
+        if (item != null) {
+          return _SavedTile(
+            item: item,
+            exists: present.contains(item.trackId),
+            onExport: () => onExportSaved([item], single: item.title),
+            onDelete: () => onDeleteSaved(item),
+          );
+        }
         final task = row.task!;
         return _TaskTile(
           task: task,
@@ -308,6 +405,114 @@ class _AlbumList extends StatelessWidget {
           failureText: failureText[task.id],
         );
       },
+    );
+  }
+}
+
+/// 「已保存的曲目」的节头：标题 + 首数 + 占用，尾上整节导出。
+class _SavedHeader extends StatelessWidget {
+  const _SavedHeader({
+    required this.count,
+    required this.bytes,
+    required this.onExport,
+  });
+
+  final int count;
+  final int bytes;
+  final VoidCallback onExport;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+      child: Row(
+        children: [
+          Icon(Icons.save_alt_outlined,
+              size: 20, color: YxColors.of(context).textSecondary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('已保存的曲目',
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600)),
+                Text(
+                  ['唱盘页下载', '$count 首', formatSize(bytes)].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: YxColors.of(context).textSecondary),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.drive_file_move_outlined, size: 20),
+            tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+            onPressed: onExport,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一首已保存的曲目。文件不在了（用户在文件管理器里删了、下载目录在没插的
+/// 盘上）要在行上说清楚：导出会失败，删除只销账。
+class _SavedTile extends StatelessWidget {
+  const _SavedTile({
+    required this.item,
+    required this.exists,
+    required this.onExport,
+    required this.onDelete,
+  });
+
+  final SavedDownload item;
+  final bool exists;
+  final VoidCallback onExport;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      dense: true,
+      leading: Icon(
+        exists ? Icons.music_note_outlined : Icons.help_outline,
+        size: 24,
+        color: exists
+            ? theme.colorScheme.onSurfaceVariant
+            : theme.colorScheme.error,
+      ),
+      title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [
+          if (item.artist.isNotEmpty) item.artist,
+          if (exists) formatSize(item.bytes) else '文件不在了',
+        ].join(' · '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: YxColors.of(context).textSecondary),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.drive_file_move_outlined, size: 20),
+            tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+            onPressed: onExport,
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline, size: 20),
+            // 和任务行的「删除记录（文件保留）」区分开：这个连文件删。
+            tooltip: '删除文件和记录',
+            onPressed: onDelete,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -380,8 +585,8 @@ class _AlbumHeader extends StatelessWidget {
   }
 }
 
-/// 空队列。「去发现页」这半句在移动端导航重构（M5 收尾）之前只能算提示
-/// 文案——桌面 rail 上发现页就在旁边。
+/// 空队列：既没有任务、也没有已保存的曲目。「去发现页」这半句在移动端
+/// 导航重构（M5 收尾）之前只能算提示文案——桌面 rail 上发现页就在旁边。
 class _EmptyView extends ConsumerWidget {
   const _EmptyView();
 
@@ -398,7 +603,7 @@ class _EmptyView extends ConsumerWidget {
           Text('没有下载任务', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           Text(
-            '去发现页搜一首歌，点下载就会出现在这里。',
+            '去发现页搜一首歌点下载，或在唱盘页下载远程曲目，都会出现在这里。',
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
