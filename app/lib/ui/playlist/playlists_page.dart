@@ -10,7 +10,11 @@ import '../theme/theme.dart';
 import 'playlist_detail_page.dart';
 
 class PlaylistsPage extends ConsumerWidget {
-  const PlaylistsPage({super.key});
+  const PlaylistsPage(
+      {super.key, this.selectedPlaylistId, this.onSelectPlaylist});
+
+  final String? selectedPlaylistId;
+  final ValueChanged<String?>? onSelectPlaylist;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -20,6 +24,10 @@ class PlaylistsPage extends ConsumerWidget {
       onRetry: () => ref.invalidate(playlistsProvider),
       data: (context) {
         final items = playlists.requireValue;
+        final select = onSelectPlaylist;
+        final selected = items
+            .where((playlist) => playlist.id == selectedPlaylistId)
+            .firstOrNull;
         return Column(
           children: [
             Padding(
@@ -34,15 +42,23 @@ class PlaylistsPage extends ConsumerWidget {
               ),
             ),
             Expanded(
-              child: items.isEmpty
-                  ? const _NoPlaylistsView()
-                  : ListView.builder(
-                      itemExtent: 56,
-                      padding: const EdgeInsets.only(bottom: 24),
-                      itemCount: items.length,
-                      itemBuilder: (context, i) =>
-                          _PlaylistTile(playlist: items[i]),
+              child: switch (selected) {
+                final playlist? when select != null => PlaylistDetailPage(
+                    key: ValueKey(playlist.id),
+                    playlist: playlist,
+                    onBack: () => select(null),
+                  ),
+                _ when items.isEmpty => const _NoPlaylistsView(),
+                _ => ListView.builder(
+                    itemExtent: 56,
+                    padding: const EdgeInsets.only(bottom: 24),
+                    itemCount: items.length,
+                    itemBuilder: (context, i) => _PlaylistTile(
+                      playlist: items[i],
+                      onOpen: select == null ? null : () => select(items[i].id),
                     ),
+                  ),
+              },
             ),
           ],
         );
@@ -69,9 +85,10 @@ Future<void> createPlaylistFromUi(BuildContext context, WidgetRef ref) async {
 }
 
 class _PlaylistTile extends ConsumerWidget {
-  const _PlaylistTile({required this.playlist});
+  const _PlaylistTile({required this.playlist, this.onOpen});
 
   final Playlist playlist;
+  final VoidCallback? onOpen;
 
   Future<void> _rename(BuildContext context, WidgetRef ref) async {
     final name = await promptPlaylistName(context,
@@ -125,9 +142,10 @@ class _PlaylistTile extends ConsumerWidget {
     return ListTile(
       leading: const Icon(Icons.queue_music),
       title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => PlaylistDetailPage(playlist: playlist),
-      )),
+      onTap: onOpen ??
+          () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => PlaylistDetailPage(playlist: playlist),
+              )),
       trailing: PopupMenuButton<String>(
         itemBuilder: (context) => const [
           PopupMenuItem(value: 'rename', child: Text('重命名')),

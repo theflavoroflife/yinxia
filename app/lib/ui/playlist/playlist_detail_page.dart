@@ -29,9 +29,10 @@ import '../common/views.dart';
 import '../theme/theme.dart';
 
 class PlaylistDetailPage extends ConsumerWidget {
-  const PlaylistDetailPage({super.key, required this.playlist});
+  const PlaylistDetailPage({super.key, required this.playlist, this.onBack});
 
   final Playlist playlist;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -43,67 +44,72 @@ class PlaylistDetailPage extends ConsumerWidget {
             roots.any(
                 (root) => root.id == row.track!.rootId && root.isRemote)) ??
         false;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(playlist.name),
-        actions: [
-          if (hasRemote || l2 != null)
-            _CarryButton(
-                playlistId: playlist.id,
-                l2: l2,
-                rows: trackRows.valueOrNull ?? const []),
-        ],
-      ),
-      body: AsyncSectionView(
-        async: trackRows,
-        onRetry: () {
-          ref.invalidate(playlistItemsProvider(playlist.id));
-          ref.invalidate(playlistTrackRowsProvider(playlist.id));
-        },
-        data: (context) {
-          final rows = trackRows.requireValue;
-          if (rows.isEmpty) return const _EmptyPlaylistView();
-          final playable = <Track>[];
-          final playableIndices = <String, int>{};
-          var totalMs = 0;
-          for (final row in rows) {
-            final track = row.track;
-            if (track == null) continue;
-            playableIndices[row.item.id] = playable.length;
-            playable.add(track);
-            totalMs += track.durationMs;
-          }
-          return Column(
-            children: [
-              TrackListHeader(
-                title: playlist.name,
-                icon: Icons.queue_music,
-                meta: '${rows.length} 首 · 共 ${formatDuration(totalMs)}',
-                actions: [
-                  PlayAllButton(
-                    onPressed: playable.isEmpty
-                        ? null
-                        : () => unawaited(playTrackList(ref, playable, 0)),
-                  ),
-                ],
-              ),
-              const TrackTableHeader(actionsWidth: trackActionWidth * 2),
-              Expanded(
-                child: _PlaylistReorderList(
-                  rows: rows,
-                  playlistId: playlist.id,
-                  onPlay: (itemId) => unawaited(
-                    playTrackList(ref, playable, playableIndices[itemId]!),
-                  ),
-                  onReorder: (oldIndex, newIndex) =>
-                      _onReorder(context, ref, rows, oldIndex, newIndex),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+    final back = onBack;
+    final toolbar = AppBar(
+      primary: back == null,
+      leading: back == null ? null : BackButton(onPressed: back),
+      title: back != null && trackRows.valueOrNull?.isNotEmpty == true
+          ? null
+          : Text(playlist.name),
+      actions: [
+        if (hasRemote || l2 != null)
+          _CarryButton(
+              playlistId: playlist.id,
+              l2: l2,
+              rows: trackRows.valueOrNull ?? const []),
+      ],
     );
+    final body = AsyncSectionView(
+      async: trackRows,
+      onRetry: () {
+        ref.invalidate(playlistItemsProvider(playlist.id));
+        ref.invalidate(playlistTrackRowsProvider(playlist.id));
+      },
+      data: (context) {
+        final rows = trackRows.requireValue;
+        if (rows.isEmpty) return const _EmptyPlaylistView();
+        final playable = <Track>[];
+        final playableIndices = <String, int>{};
+        var totalMs = 0;
+        for (final row in rows) {
+          final track = row.track;
+          if (track == null) continue;
+          playableIndices[row.item.id] = playable.length;
+          playable.add(track);
+          totalMs += track.durationMs;
+        }
+        return Column(
+          children: [
+            TrackListHeader(
+              title: playlist.name,
+              icon: Icons.queue_music,
+              meta: '${rows.length} 首 · 共 ${formatDuration(totalMs)}',
+              actions: [
+                PlayAllButton(
+                  onPressed: playable.isEmpty
+                      ? null
+                      : () => unawaited(playTrackList(ref, playable, 0)),
+                ),
+              ],
+            ),
+            const TrackTableHeader(actionsWidth: trackActionWidth * 2),
+            Expanded(
+              child: _PlaylistReorderList(
+                rows: rows,
+                playlistId: playlist.id,
+                onPlay: (itemId) => unawaited(
+                  playTrackList(ref, playable, playableIndices[itemId]!),
+                ),
+                onReorder: (oldIndex, newIndex) =>
+                    _onReorder(context, ref, rows, oldIndex, newIndex),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (back == null) return Scaffold(appBar: toolbar, body: body);
+    return Column(children: [toolbar, Expanded(child: body)]);
   }
 
   Future<void> _onReorder(
@@ -310,10 +316,9 @@ class _CarryButtonState extends ConsumerState<_CarryButton> {
 
   Future<void> _toggle() async {
     final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
     final config = ref.read(appConfigProvider);
-    final on = config.toggleCarryPlaylist(widget.playlistId);
-    await config.save();
-    setState(() => _carried = on);
+    final l2 = widget.l2;
     final roots = ref.read(libraryRootsProvider).valueOrNull ?? const [];
     final remoteIds = widget.rows
         .map((row) => row.track)
@@ -322,9 +327,13 @@ class _CarryButtonState extends ConsumerState<_CarryButton> {
             roots.any((root) => root.id == track.rootId && root.isRemote))
         .map((track) => track.id)
         .toList();
+    final on = config.toggleCarryPlaylist(widget.playlistId);
+    await config.save();
+    if (mounted) setState(() => _carried = on);
+    // 桌面上可以在下载期间换歌单，缓存任务继续由应用的容器管理。
     var skipped = 0;
     if (remoteIds.isNotEmpty && on) {
-      final cache = await ref.read(offlineCacheProvider.future);
+      final cache = await container.read(offlineCacheProvider.future);
       final results = await Future.wait(remoteIds.map((id) async {
         try {
           return await cache.download(id, pinned: true);
@@ -334,20 +343,22 @@ class _CarryButtonState extends ConsumerState<_CarryButton> {
       }));
       skipped = results.where((stored) => !stored).length;
     } else if (remoteIds.isNotEmpty) {
-      final cache = await ref.read(offlineCacheProvider.future);
+      final cache = await container.read(offlineCacheProvider.future);
       await cache.pin(remoteIds, false);
     }
-    if (remoteIds.isNotEmpty) ref.invalidate(cachedTrackIdsProvider);
-    if (widget.l2 case final l2?) {
+    if (remoteIds.isNotEmpty) container.invalidate(cachedTrackIdsProvider);
+    if (l2 != null) {
       final report = await l2.plan();
-      messenger.showSnackBar(SnackBar(content: Text(report.summary())));
-    } else {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(report.summary())));
+      }
+    } else if (messenger.mounted) {
       messenger.showSnackBar(
           SnackBar(content: Text(on ? '已开始缓存歌单中的远程歌曲' : '已取消钉住，缓存将按空间规则清理')));
-    }
-    if (on && skipped > 0 && widget.l2 == null) {
-      messenger.showSnackBar(
-          SnackBar(content: Text('$skipped 首未能缓存，检查网络和“仅 Wi-Fi 下载”设置')));
+      if (skipped > 0) {
+        messenger.showSnackBar(
+            SnackBar(content: Text('$skipped 首未能缓存，检查网络和“仅 Wi-Fi 下载”设置')));
+      }
     }
   }
 

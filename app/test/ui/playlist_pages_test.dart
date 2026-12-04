@@ -15,6 +15,10 @@ import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
 import 'package:yinxia/ui/common/track_table.dart';
+import 'package:yinxia/ui/playback/player_bar.dart';
+import 'package:yinxia/ui/playlist/playlist_detail_page.dart';
+import 'package:yinxia/ui/shell/sidebar.dart';
+import 'package:yinxia/ui/shell/top_bar.dart';
 
 import '../core_test_util.dart';
 import '../fake_player.dart';
@@ -25,7 +29,7 @@ void main() {
     // 桌面壳（≥900px）：我喜欢的/播放列表只在 rail 里进（移动端的完整
     // 导航是 M5 的事），所以这组用例全部跑宽布局。
     Future<void> pumpWideShell(WidgetTester tester, CoreFixture f) async {
-      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -121,10 +125,27 @@ void main() {
       // 「夜跑」两处：侧栏「歌单」组里直接列着它（2026-12-02 起），加上
       // 这一页的列表行。点的是列表里那一行（在侧栏之后）。
       expect(find.text('夜跑'), findsNWidgets(2));
+      final sidebar = find.byType(YxSidebar);
+      final topBar = find.byType(YxTopBar);
+      final playerBar = find.byType(PlayerBar);
+      final detail = find.byType(PlaylistDetailPage);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       await tester.tap(find.text('夜跑').last);
       await settle(tester);
 
-      // 详情页：刚加进去的那首在（标题回退到文件名）。
+      // 详情出现在「新建歌单」下方，仍在壳的顶栏与播放栏之间。
+      expect(navigator.canPop(), isFalse);
+      expect(
+          tester.getTopLeft(detail).dy,
+          greaterThanOrEqualTo(
+              tester.getBottomLeft(find.text('新建歌单').last).dy));
+      expect(tester.getRect(detail).left,
+          greaterThanOrEqualTo(tester.getRect(sidebar).right));
+      expect(tester.getTopLeft(detail).dy,
+          greaterThan(tester.getBottomLeft(topBar).dy));
+      expect(tester.getBottomLeft(detail).dy, tester.getTopLeft(playerBar).dy);
+      expect(tester.widget<YxSidebar>(sidebar).selectedPlaylistId, isNotNull);
+      // 刚加进去的那首在（标题回退到文件名）。
       expect(find.text('歌单还是空的'), findsNothing);
       expect(
         find.text('01').evaluate().isNotEmpty ||
@@ -136,6 +157,21 @@ void main() {
       await tester.tap(find.byIcon(Icons.close));
       await settle(tester);
       expect(find.text('歌单还是空的'), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await settle(tester);
+      expect(detail, findsNothing);
+      expect(tester.widget<YxSidebar>(sidebar).selectedPlaylistId, isNull);
+
+      // 从侧栏进入同一个歌单也留在壳内。
+      await tester.tap(find.descendant(of: sidebar, matching: find.text('夜跑')));
+      await settle(tester);
+      expect(detail, findsOneWidget);
+      expect(navigator.canPop(), isFalse);
+      await tester
+          .tap(find.descendant(of: sidebar, matching: find.text('播放列表')));
+      await settle(tester);
+      expect(detail, findsNothing);
 
       await f.finishInBody();
     });

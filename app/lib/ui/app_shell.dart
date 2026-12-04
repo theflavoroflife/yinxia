@@ -68,6 +68,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   YxSection _section = YxSection.songs;
+  String? _desktopPlaylistId;
 
   /// 窄屏底部 Tab（§7.1）：0 发现 / 1 音乐库 / 2 播放列表 / 3 我的。
   /// 默认打开音乐库（和桌面落在歌曲页一致）。
@@ -249,17 +250,20 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 侧栏点了某一项。「音乐库」记住上次的子标签，别的分区照切。
   void _select(YxSection s) => setState(() {
         _section = s;
+        _desktopPlaylistId = null;
         if (kLocalTabs.contains(s)) _librarySub = s;
+      });
+
+  void _selectPlaylist(String? id) => setState(() {
+        _section = YxSection.playlists;
+        _desktopPlaylistId = id;
       });
 
   /// 顶栏搜索框的文字变了：人不在音乐库就先切过去（搜索是搜音乐库的，
   /// 留在别的页面上看不到结果），查询本身防抖 300ms（和歌曲页窄屏同款）。
   void _onSearchChanged(String value) {
     if (_section != YxSection.songs || _librarySub != YxSection.songs) {
-      setState(() {
-        _section = YxSection.songs;
-        _librarySub = YxSection.songs;
-      });
+      _select(YxSection.songs);
     }
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 300), () {
@@ -294,7 +298,12 @@ class _AppShellState extends ConsumerState<AppShell> {
       return _withShortcuts(Scaffold(
         body: Row(
           children: [
-            YxSidebar(section: _section, onSelect: _select),
+            YxSidebar(
+              section: _section,
+              onSelect: _select,
+              selectedPlaylistId: _desktopPlaylistId,
+              onSelectPlaylist: _selectPlaylist,
+            ),
             const VerticalDivider(width: 1),
             Expanded(
               child: Column(
@@ -333,6 +342,15 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 其余是标题 + 内容。
   Widget _desktopPage() {
     if (kLocalTabs.contains(_section)) return _localPage();
+    if (_section == YxSection.playlists) {
+      return _titled(
+        _section,
+        page: PlaylistsPage(
+          selectedPlaylistId: _desktopPlaylistId,
+          onSelectPlaylist: _selectPlaylist,
+        ),
+      );
+    }
     if (_section == YxSection.settings) {
       return const SettingsPage(showHeading: true);
     }
@@ -451,11 +469,11 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   /// 顶栏（当前分区名）+ 分区内容。宽窄两个分支共用。
-  Widget _titled(YxSection s) {
+  Widget _titled(YxSection s, {Widget? page}) {
     return Column(
       children: [
         _heading(kSectionTitles[s]!),
-        Expanded(child: _page(s)),
+        Expanded(child: page ?? _page(s)),
       ],
     );
   }
@@ -567,10 +585,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _focusSearch() {
     if (MediaQuery.of(context).size.width >= 900) {
       if (!kLocalTabs.contains(_section) || _librarySub != YxSection.songs) {
-        setState(() {
-          _section = YxSection.songs;
-          _librarySub = YxSection.songs;
-        });
+        _select(YxSection.songs);
       }
       WidgetsBinding.instance.addPostFrameCallback(
           (_) => ref.read(topBarSearchFocusProvider).requestFocus());

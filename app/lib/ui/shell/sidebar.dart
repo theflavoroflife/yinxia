@@ -12,10 +12,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/models/playlist.dart';
 import '../../features/playlist/providers.dart';
 import '../common/views.dart';
-import '../playlist/playlist_detail_page.dart';
 import '../playlist/playlists_page.dart';
 import '../theme/theme.dart';
 import 'section.dart';
@@ -25,10 +23,14 @@ class YxSidebar extends ConsumerWidget {
     super.key,
     required this.section,
     required this.onSelect,
+    required this.selectedPlaylistId,
+    required this.onSelectPlaylist,
   });
 
   final YxSection section;
   final ValueChanged<YxSection> onSelect;
+  final String? selectedPlaylistId;
+  final ValueChanged<String> onSelectPlaylist;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -119,10 +121,17 @@ class YxSidebar extends ConsumerWidget {
                 _NavItem(
                   icon: Icons.queue_music,
                   label: kSectionTitles[YxSection.playlists]!,
-                  selected: section == YxSection.playlists,
+                  selected: section == YxSection.playlists &&
+                      selectedPlaylistId == null,
                   onTap: () => onSelect(YxSection.playlists),
                 ),
-                for (final p in playlists) _PlaylistItem(playlist: p),
+                for (final p in playlists)
+                  _NavItem(
+                    icon: Icons.queue_music_outlined,
+                    label: p.name,
+                    selected: selectedPlaylistId == p.id,
+                    onTap: () => onSelectPlaylist(p.id),
+                  ),
               ],
             ),
           ),
@@ -230,25 +239,6 @@ class _GroupTitle extends StatelessWidget {
           if (trailing != null) trailing!,
         ],
       ),
-    );
-  }
-}
-
-/// 侧栏里的一个歌单：点了推详情页（和「播放列表」页进的是同一个）。
-class _PlaylistItem extends StatelessWidget {
-  const _PlaylistItem({required this.playlist});
-
-  final Playlist playlist;
-
-  @override
-  Widget build(BuildContext context) {
-    return _NavItem(
-      icon: Icons.queue_music_outlined,
-      label: playlist.name,
-      selected: false,
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => PlaylistDetailPage(playlist: playlist),
-      )),
     );
   }
 }
