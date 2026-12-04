@@ -108,6 +108,12 @@ kotlin {
     }
 }
 
+dependencies {
+    // design.md §19.6：Android 上 Google Drive 的授权走 Google Play 服务的
+    // AuthorizationClient（GoogleAuthBridge.kt）。
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
+}
+
 flutter {
     source = "../.."
 }

@@ -8,6 +8,7 @@ class MainActivity : FlutterActivity() {
     private var storage: StorageBridge? = null
     private var media: MediaBridge? = null
     private var credentials: CredentialBridge? = null
+    private var googleAuth: GoogleAuthBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -15,6 +16,7 @@ class MainActivity : FlutterActivity() {
         storage = StorageBridge(this, messenger)
         media = MediaBridge(this, messenger)
         credentials = CredentialBridge(this, messenger)
+        googleAuth = GoogleAuthBridge(this, messenger)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -24,6 +26,8 @@ class MainActivity : FlutterActivity() {
         media = null
         credentials?.dispose()
         credentials = null
+        googleAuth?.dispose()
+        googleAuth = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -40,6 +44,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("FlutterActivity is a plain Activity; no ActivityResult API here")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (storage?.onActivityResult(requestCode, resultCode, data) == true) return
+        if (googleAuth?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 

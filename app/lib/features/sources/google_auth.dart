@@ -1,10 +1,14 @@
-// design.md §19.6：桌面 Google OAuth，使用系统浏览器、回环地址和 PKCE。
+// design.md §19.6：Google 授权的两个平台实现。桌面上是 GoogleDesktopAuth：
+// 系统浏览器、回环地址和 PKCE，拿 refresh token。Android 上是 GooglePlayAuth：
+// 访问令牌由 Google Play 服务的 AuthorizationClient 发（通道
+// yinxia/google_auth → GoogleAuthBridge.kt），没有 refresh token，过期后再要。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 
 import 'http_factory.dart';
 import 'storage_provider.dart';
@@ -15,6 +19,31 @@ typedef GoogleSession = ({
   String refreshToken,
   DateTime expires
 });
+
+/// Google Play 服务签发的访问令牌：只有 accessToken，没有 refresh token，
+/// 过期后再找系统要（design.md §19.6）。
+typedef GoogleAccessToken = ({String accessToken, DateTime expires});
+
+/// Android 上 Google 账号凭证的用户名占位。AccountRepository 靠它区分
+/// 「这台设备上已授权」和桌面那种存 client id / refresh token 的凭证。
+const googlePlayUser = 'google-play';
+
+/// 取 Google 访问令牌的来源。Android 由 GooglePlayAuth 实现；桌面那条路
+/// （refresh token 换访问令牌）留在 AccountRepository._googleProvider 里。
+abstract class GoogleTokenSource {
+  /// [forceRefresh] 为真表示 Drive 刚拒绝了手里的令牌（401），必须换一个；
+  /// [staleToken] 是手里那个（过期的或刚被拒的），实现可以拿它清掉本机缓存。
+  Future<GoogleAccessToken> token(
+      {required bool forceRefresh, String? staleToken});
+
+  /// 撤销本 App 对这个 Google 账号的授权。尽力而为：账号已不在设备上、
+  /// 没有 Google Play 服务都应当静默返回。
+  Future<void> revoke(String? account) async {}
+
+  /// 这台设备能不能走这条路（Android：有没有 Google Play 服务）。不能的话
+  /// 页面不显示 Google Drive 入口（design.md §19.6 的缺省策略）。
+  Future<bool> available() async => true;
+}
 
 GoogleClient googleDesktopClient(String json) {
   final document = jsonDecode(json);
@@ -198,6 +227,83 @@ class GoogleDesktopAuth {
           StorageErrorCode.offline, '连接 Google 授权服务超时');
     } finally {
       http.close(force: true);
+    }
+  }
+}
+
+/// Android：访问令牌由 Google Play 服务的 AuthorizationClient 签发
+/// （design.md §19.6）。通道 yinxia/google_auth → GoogleAuthBridge.kt。
+/// 代码里不带 client ID：Google Cloud 上登记的是「包名 com.yinxia.app +
+/// 签名 SHA-1」，对不上原生侧报 developer。
+class GooglePlayAuth implements GoogleTokenSource {
+  GooglePlayAuth({MethodChannel? channel})
+      : _channel = channel ?? const MethodChannel('yinxia/google_auth');
+
+  final MethodChannel _channel;
+
+  /// Google 的访问令牌约一小时有效；AuthorizationResult 不带有效期，按
+  /// 五十分钟算，宁可提前换新的。
+  static const tokenLifetime = Duration(minutes: 50);
+
+  @override
+  Future<GoogleAccessToken> token(
+      {required bool forceRefresh, String? staleToken}) async {
+    final Map<dynamic, dynamic>? result;
+    try {
+      result = await _channel.invokeMethod<Map<dynamic, dynamic>>('authorize', {
+        // 过期或被拒掉的旧令牌先让原生侧从 Google Play 服务的缓存里清掉，
+        // 否则 authorize() 可能把同一个令牌原样发回来。
+        if (staleToken != null) 'clearToken': staleToken,
+      });
+    } on PlatformException catch (e) {
+      throw StorageException(
+          switch (e.code) {
+            'network' => StorageErrorCode.offline,
+            'unavailable' => StorageErrorCode.unsupported,
+            _ => StorageErrorCode.authRequired,
+          },
+          switch (e.code) {
+            'cancelled' => '已取消 Google 授权',
+            'network' => '无法连接 Google Play 服务，请检查网络后重试',
+            'update' => 'Google Play 服务版本太旧，请先更新再连接 Google Drive',
+            'unavailable' => '这台设备没有 Google Play 服务，无法连接 Google Drive',
+            'developer' => '此安装包的包名或签名没有在 Google Cloud 注册，无法连接 Google Drive',
+            _ => 'Google 授权失败${e.message == null ? '' : '（${e.message}）'}',
+          });
+    } on MissingPluginException {
+      throw const StorageException(
+          StorageErrorCode.authRequired, 'Google Play 服务接口不可用');
+    }
+    final accessToken = result?['accessToken'] as String?;
+    if (accessToken == null || accessToken.isEmpty) {
+      throw const StorageException(
+          StorageErrorCode.protocol, 'Google Play 服务没有返回访问令牌');
+    }
+    return (
+      accessToken: accessToken,
+      expires: DateTime.now().add(tokenLifetime)
+    );
+  }
+
+  @override
+  Future<void> revoke(String? account) async {
+    try {
+      await _channel.invokeMethod<void>('revoke', {'account': account});
+    } on PlatformException {
+      // 撤销是尽力而为：账号已经从设备上删掉时会走到这里，本地记录照删。
+    } on MissingPluginException {
+      // 同上。
+    }
+  }
+
+  @override
+  Future<bool> available() async {
+    try {
+      return await _channel.invokeMethod<bool>('available') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
     }
   }
 }

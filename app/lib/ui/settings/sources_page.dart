@@ -1,4 +1,8 @@
 // design.md §19.15：连接音乐源、选目录加入曲库并管理远程扫描。
+// Google Drive 的入口 Windows 和 Android 都有：Windows 选 OAuth JSON 走浏览器
+// 授权，Android 由 Google Play 服务弹授权页（§19.6），页面按
+// AccountRepository.onDeviceGoogle 分叉；没有 Google Play 服务的机型不显示
+// 入口（googleDriveSupportedProvider）。
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -38,6 +42,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
+  /// Google Drive 的入口只在有授权实现、且这台设备能走通时露出：Windows
+  /// 恒可以；Android 要有 Google Play 服务（查完之前先不显示）。
+  bool _googleSupported() =>
+      ref.watch(googleDriveSupportedProvider).valueOrNull ?? Platform.isWindows;
+
   Future<void> _connect() async {
     final repo = ref.read(accountRepositoryProvider);
     final saved = await showDialog<bool>(
@@ -65,7 +74,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
 
     try {
-      if (account != null) {
+      if (repo.onDeviceGoogle) {
+        // Android：Google Play 服务弹账号选择和授权页，不用选 JSON 文件。
+        step = account == null ? 'Google 授权' : '重新授权';
+        _notice('请在弹出的 Google 窗口中完成授权');
+        await repo.connectGoogleOnDevice(reconnect: account);
+      } else if (account != null) {
         step = '重新授权';
         await repo.reconnectGoogle(account, openBrowser);
       } else {
@@ -92,7 +106,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       final message = switch (error) {
         StorageException() => error.message,
         FileSystemException() => '无法读取授权文件，请检查文件是否可访问',
-        MissingPluginException() => '$step失败（Windows 接口不可用）',
+        MissingPluginException() => '$step失败（系统接口不可用）',
         _ => '$step失败（${error.runtimeType}）',
       };
       if (mounted) setState(() => _googleError = message);
@@ -260,7 +274,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   spacing: 10,
                   runSpacing: 8,
                   children: [
-                    if (Platform.isWindows)
+                    if (_googleSupported())
                       FilledButton.icon(
                         onPressed: _googleBusy ? null : () => _connectGoogle(),
                         icon: const Icon(Icons.cloud_outlined, size: 18),
@@ -368,7 +382,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 }
               },
               itemBuilder: (_) => [
-                if (Platform.isWindows && google)
+                if (_googleSupported() && google)
                   const PopupMenuItem(value: 'reauth', child: Text('重新授权')),
                 const PopupMenuItem(value: 'remove', child: Text('移除账号')),
               ],

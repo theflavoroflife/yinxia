@@ -3314,7 +3314,7 @@ class StorageException implements Exception { final StorageErrorCode code; final
 | 存储 | 桌面（Windows） | Android |
 |---|---|---|
 | WebDAV | 表单：地址 + 用户名 + 密码；点「测试连接」做一次 `PROPFIND Depth:0` | 同左 |
-| Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | 注册 Android OAuth 客户端，通过 Google Play 服务的 `AuthorizationClient` 获取 Drive 访问令牌。访问令牌到期时再次请求授权。无 GMS 机型暂不提供 Drive 源，另行验证受支持的授权方式（§19.18）。 |
+| Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | 注册 Android OAuth 客户端，通过 Google Play 服务的 `AuthorizationClient` 获取 Drive 访问令牌。访问令牌到期时再次请求授权。无 GMS 机型暂不提供 Drive 源，另行验证受支持的授权方式（§19.18）。（2026-12-04 落地，通道契约和注册步骤见 §19.16「阶段 3 Android 授权」；无 GMS 机型不显示入口。） |
 | 百度网盘 | **设备码模式**：`GET https://openapi.baidu.com/oauth/2.0/device/code?response_type=device_code&client_id=<AppKey>&scope=basic,netdisk` → 显示 `user_code` 与 `verification_url`（可附二维码）→ 按 `interval` 轮询 `oauth/2.0/token?grant_type=device_token` | 同左 |
 
 - **令牌刷新**：`ensureAuthorized()` 在过期前 2 分钟刷新；刷新失败（refresh token 失效）→ 账号状态 `needs_auth`，该账号下的根显示「需要重新授权」，不删任何数据。
@@ -3687,6 +3687,18 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - Windows 下载与离线缓存的目录选择在 `ui/settings/settings_page.dart` 共用冲突检查。下载目录不能与缓存所选父目录或实际存放目录相同，恢复默认时也检查实际默认缓存路径。优先比较已保存的待重启配置，未自选时用默认目录；比较时规范化路径、解析已有目录的链接，并忽略 Windows 路径大小写。遇到冲突保留原设置并提示另选。设置页用例覆盖两种更改顺序和恢复默认。
 - 「音乐源」在 `SettingsPage` 的内容区内打开，桌面侧栏、顶栏和播放栏保持可见；返回后恢复设置列表的滚动位置。 `sources_page.dart` 分别显示存储账号和远程文件夹，按显示名、来源和曲目数展示。远程根的扫描与移除入口集中在此页，设置里的音乐目录只列本机文件夹。
 
+#### 阶段 3 Android 授权（2026-12-04，待注册客户端 + 真机）
+
+- Android 上「设置 → 音乐库 → 连接 Google Drive」落地，复用桌面的文件夹选择、分页扫描、媒体代理和离线缓存。`features/sources/google_auth.dart` 新增 `GoogleTokenSource`（`token({forceRefresh, staleToken})`、`revoke(account)`、`available()`）、`GoogleAccessToken` 和实现类 `GooglePlayAuth`（通道 `yinxia/google_auth`）。原生侧是 `android/app/src/main/kotlin/com/yinxia/yinxia/GoogleAuthBridge.kt`，用 `com.google.android.gms:play-services-auth:22.0.0` 的 `Identity.getAuthorizationClient(activity).authorize(AuthorizationRequest(drive.readonly))` 拿访问令牌；`MainActivity` 负责创建 / 释放并把 `onActivityResult` 转给它。
+- **代码里没有 client ID**。Google 按「包名 `com.yinxia.app` + 签名证书 SHA-1」认 App，所以用之前要在放桌面客户端的那个 Google Cloud 项目里再建一个 **Android 类型的 OAuth 客户端**（包名 `com.yinxia.app`，证书指纹填签名证书的 SHA-1；同意屏幕照旧包含 `drive.readonly` 和测试用户）。SHA-1 用 `keytool -list -v -keystore <keystore> -alias <alias>` 取：debug 包是 `%ANDROID_USER_HOME%\debug.keystore`（别名 `androiddebugkey`，口令 `android`），release 包是 `android/key.properties` 或 `YINXIA_KEYSTORE*` 指的那把钥匙。没注册、或签名和登记的对不上时，原生侧报 `developer`，页面提示「此安装包的包名或签名没有在 Google Cloud 注册」。
+- 通道契约：`available` → Boolean（有没有 Google Play 服务；没有的机型 Dart 侧不显示入口，版本太旧算有）；`authorize {clearToken?}` → `{accessToken}`，需要用户点同意时原生侧用 `startIntentSenderForResult`（请求码 `0x5903`）拉 Google 的界面，回来经 `MainActivity.onActivityResult` → `getAuthorizationResultFromIntent` 取结果；错误码 `cancelled` / `network` / `update` / `unavailable` / `developer` / `failed` / `busy`，Dart 侧映射成 `StorageException`（`network`→`offline`，`unavailable`→`unsupported`，其余→`authRequired`）。`revoke {account}` → null，失败也回 null。
+- `AccountRepository` 构造多了 `googlePlay` 和 `driveEndpoint`（测试指到回环假服务）；`AccountRepository.production` 在 Android 上传 `GooglePlayAuth()`，`providers.dart` 和 `main.dart` 都用它。`connectGoogleOnDevice({reconnect})`：要令牌 → 用它调 Drive `about` 认账号 → `account.upsert`（和桌面一样按邮箱去重、`useForSync=false`）→ 凭证只写占位 `(username: 'google-play', password: '{}')`，令牌不落盘。`providerFor` 看到占位凭证就用 `_googlePlayProvider`；桌面仓库碰到占位凭证（库从手机搬到了电脑）提示「在另一台设备上授权的，请重新授权」。重新授权换了账号同样报「请选择原来的 Google 账号」；`remove` 先 `revokeAccess` 再删本地记录，免得下次「连接」不声不响回到同一个账号。
+- 令牌缓存：`AuthorizationResult` 不带有效期，按 50 分钟算；到期前一分钟起再调 `authorize`（已授权过时不弹窗），并把旧令牌作为 `clearToken` 传下去先清 Google Play 服务的缓存；Drive 回 401 时 `forceRefresh: true` 走同一条路。同一时刻只发一次请求。
+- `sources_page.dart` 的「连接 Google Drive」和账号行「重新授权」按 `googleDriveSupportedProvider` 显示：Windows 恒显示；Android 等 `available` 查完，有 Google Play 服务才显示。页面按 `repo.onDeviceGoogle` 分叉，Android 不选 JSON、不开浏览器，提示「请在弹出的 Google 窗口中完成授权」。
+- 用例：`app/test/features/sources/google_play_auth_test.dart`（假通道：令牌 / 有效期、`clearToken`、错误码映射、通道缺失、`available`、`revoke`）和 `account_repository_google_play_test.dart`（真核心 + 假 `GoogleTokenSource` + 回环假 Drive：连接落账号与占位凭证、过期换令牌、401 强刷、换账号被拒、移除撤销、无 GMS、桌面仓库遇到占位凭证）。
+- 刻意没做：账号预选（`AuthorizationRequest.setAccount`）——多账号设备上重新授权靠邮箱校验拦住换账号；应用内代理设置仍留后续；`build_secrets.dart` 那套构建期密钥仍只给桌面客户端。
+- **待真机验收**（有 GMS 的设备，先按上面注册客户端）：首次授权弹账号选择与同意页；挂文件夹、扫描、播放；放一小时后再播（令牌过期自动续取，不弹窗）；「移除账号」后重新连接要再走一次同意页；重新授权时选另一个账号被拒；在系统设置的账号里撤销本应用访问后播放报待授权、「重新授权」能恢复；没有 GMS 的机型 / 模拟器不显示入口。
+
 ### 19.17 测试策略
 
 - **C++（core/tests）**：
@@ -3710,7 +3722,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 | # | 事项 | 怎么核 | 不成立时的退路 |
 |---|---|---|---|
 | 1 | Google：`drive.readonly`（受限作用域）的应用「正式版、未验证」时能否长期用、refresh token 是否不再 7 天过期 | 2026-12-03：测试项目 `yinxia`、已获授权的测试用户 已完成 OAuth；读取用户给出的单文件元数据成功，Range 分段读取返回 HTTP 206 / 1024 字节，即时 token refresh 成功。项目仍处于 Testing；正式版未验证行为和 7 天后 refresh token 是否失效仍未验证 | 改用 `drive.file` + Google Picker 让用户逐个授权文件夹（体验差）；或只把 Drive 当同步位置（`drive.appdata`，非受限） |
-| 2 | Android Google 授权及无 GMS 机型 | [Android 官方授权指南](https://developer.android.com/identity/authorization)推荐 `AuthorizationClient`，须在注册 Android OAuth 客户端后实测授权及令牌续取。[Google 回环迁移指南](https://developers.google.com/identity/protocols/oauth2/resources/loopback-migration)确认 Android 客户端已停用回环重定向。 | 无 GMS 机型暂不提供 Drive 源，待有受支持的替代流程再实测。 |
+| 2 | Android Google 授权及无 GMS 机型 | [Android 官方授权指南](https://developer.android.com/identity/authorization)推荐 `AuthorizationClient`，须在注册 Android OAuth 客户端后实测授权及令牌续取。[Google 回环迁移指南](https://developers.google.com/identity/protocols/oauth2/resources/loopback-migration)确认 Android 客户端已停用回环重定向。2026-12-04：代码已落地（§19.16「阶段 3 Android 授权」），**Android 客户端尚未注册、未上真机**。 | 无 GMS 机型不显示 Drive 入口，待有受支持的替代流程再实测。 |
 | 3 | 百度：设备码授权、`listall` / `filemetas` / dlink 的 UA 要求、上传路径限制、频控数值 | 对照开放平台文档 + 实测 | 百度只做「缓存下载」不做直接播放 |
 | 4 | vendored TagLib v2.3.2 的 `FileRef(IOStream*)` 读取稀疏探针 | 已查 `createFileFromStream` 的扩展名分派，并用 WAV 验证补齐探针缺口后能读到真实标签 | MP3 / FLAC / M4A 的真实库结果仍在阶段 1 验收 |
 | 5 | libmpv 在 Android 上访问 `http://127.0.0.1` | 模拟器实测 | 加 `network_security_config` 放行 127.0.0.1 |

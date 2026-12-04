@@ -1,5 +1,9 @@
-// design.md §19.4：账号查库、凭证访问和每个账号的连接池。
+// design.md §19.4：账号查库、凭证访问和每个账号的连接池。Google 账号有两条
+// 授权路：桌面是 OAuth JSON + refresh token（§19.6 桌面流程），Android 是
+// Google Play 服务现发访问令牌（§19.6 AuthorizationClient）——构造时传不传
+// googlePlay 决定走哪条，文件夹选择、扫描、媒体代理两边共用。
 import 'dart:convert';
+import 'dart:io';
 
 import '../../core/ffi/core_client.dart';
 import '../../core/ffi/core_methods.dart';
@@ -13,10 +17,32 @@ import 'storage_provider.dart';
 import 'webdav_provider.dart';
 
 class AccountRepository {
-  AccountRepository(this._core, this._credentials);
+  AccountRepository(this._core, this._credentials,
+      {GoogleTokenSource? googlePlay, Uri? driveEndpoint})
+      : _googlePlay = googlePlay,
+        _driveEndpoint = driveEndpoint;
+
+  /// 生产环境用的那一份：Android 上 Google 授权走 Google Play 服务，其他
+  /// 平台走桌面 OAuth。
+  factory AccountRepository.production(
+          CoreClient core, CredentialStore credentials) =>
+      AccountRepository(core, credentials,
+          googlePlay: Platform.isAndroid ? GooglePlayAuth() : null);
+
   final CoreClient _core;
   final CredentialStore _credentials;
+  final GoogleTokenSource? _googlePlay;
+
+  /// Drive 接口地址；测试指向本地 HttpServer，生产留空走 Google。
+  final Uri? _driveEndpoint;
   final _providers = <String, StorageProvider>{};
+
+  /// 这台设备上 Google 授权由 Google Play 服务完成（Android）。
+  bool get onDeviceGoogle => _googlePlay != null;
+
+  /// 能不能连 Google Drive：桌面恒可以；Android 要有 Google Play 服务。
+  Future<bool> googleDriveAvailable() async =>
+      await _googlePlay?.available() ?? true;
 
   Future<List<StorageAccount>> list() async {
     final data = await _core.call(CoreMethods.accountList);
@@ -123,10 +149,61 @@ class AccountRepository {
     return id;
   }
 
+  /// Android：向 Google Play 服务要一个访问令牌（原生侧弹账号选择和授权页），
+  /// 拿它问 Drive 是哪个账号，然后和桌面一样落账号。不需要 OAuth JSON。
+  /// [reconnect] 是「重新授权」的那个账号：换了账号会被拒绝，和桌面一致。
+  Future<String> connectGoogleOnDevice({StorageAccount? reconnect}) async {
+    final source = _googlePlay;
+    if (source == null) {
+      throw const StorageException(
+          StorageErrorCode.unsupported, '这台设备不支持 Google Play 服务授权');
+    }
+    final session = await source.token(forceRefresh: false);
+    final probe = GoogleDriveProvider(
+        ({required forceRefresh}) async => session.accessToken,
+        endpoint: _driveEndpoint);
+    final ({String email, String name}) identity;
+    try {
+      identity = await probe.account();
+    } finally {
+      probe.close();
+    }
+    if (reconnect != null && reconnect.identity != identity.email) {
+      throw const StorageException(
+          StorageErrorCode.authRequired, '请选择原来的 Google 账号');
+    }
+    final existing = (await list())
+        .where((a) => a.kind == 'gdrive' && a.identity == identity.email)
+        .firstOrNull;
+    final result = await _core.call(CoreMethods.accountUpsert, {
+      if (existing != null) 'id': existing.id,
+      'kind': 'gdrive',
+      'identity': identity.email,
+      'displayName': identity.name,
+      'useForSync': false,
+    });
+    final id = result['id'] as String;
+    try {
+      // 占位凭证：providerFor 靠它知道这个账号在本机授权过。令牌每次由
+      // Google Play 服务现取，不落盘。
+      await _credentials.write(id, (username: googlePlayUser, password: '{}'));
+    } catch (_) {
+      if (existing == null) {
+        await _core.call(CoreMethods.accountRemove, {'id': id});
+      }
+      throw const StorageException(
+          StorageErrorCode.authRequired, 'Google 授权已完成，但无法在本机保存授权记录');
+    }
+    _providers.remove(id)?.close();
+    _providers[id] = _googlePlayProvider(id, source, session: session);
+    return id;
+  }
+
   Future<void> reconnectGoogle(
       StorageAccount account, Future<void> Function(Uri) openBrowser) async {
     final credential = await _credentials.read(account.id);
-    if (credential == null) {
+    // 占位凭证（另一台设备上授权的）在这里没有 client id 可用。
+    if (credential == null || credential.username == googlePlayUser) {
       throw const StorageException(
           StorageErrorCode.authRequired, '请用桌面 OAuth JSON 重新连接');
     }
@@ -175,6 +252,31 @@ class AccountRepository {
     });
   }
 
+  /// Android 的 GoogleDriveProvider：令牌由 Google Play 服务现取，本地只
+  /// 缓存到过期前一分钟；过期或被 Drive 拒掉（forceRefresh）时带着旧令牌
+  /// 再要一个，同一时刻只发一次请求。
+  GoogleDriveProvider _googlePlayProvider(String id, GoogleTokenSource source,
+      {GoogleAccessToken? session}) {
+    Future<GoogleAccessToken>? pending;
+    return GoogleDriveProvider(({required forceRefresh}) async {
+      if (!forceRefresh &&
+          session != null &&
+          session!.expires
+              .isAfter(DateTime.now().add(const Duration(minutes: 1)))) {
+        return session!.accessToken;
+      }
+      final stale = session?.accessToken;
+      final flight = pending ??=
+          source.token(forceRefresh: forceRefresh, staleToken: stale);
+      try {
+        session = await flight;
+        return session!.accessToken;
+      } finally {
+        if (identical(pending, flight)) pending = null;
+      }
+    }, endpoint: _driveEndpoint);
+  }
+
   Future<StorageProvider> providerFor(String id) async {
     if (_providers[id] case final provider?) return provider;
     final account = (await list()).where((a) => a.id == id).firstOrNull;
@@ -183,6 +285,16 @@ class AccountRepository {
       throw const StorageException(StorageErrorCode.authRequired, '音乐源需要在本机授权');
     }
     if (account.kind == 'gdrive') {
+      final play = _googlePlay;
+      // 占位凭证只配 Google Play 服务。换过设备的库（手机上授权的账号搬到
+      // 电脑上）两边对不上，让用户重新授权，别拿桌面 OAuth 去解 '{}'。
+      if (credential.username == googlePlayUser) {
+        if (play == null) {
+          throw const StorageException(
+              StorageErrorCode.authRequired, '这个 Google 账号是在另一台设备上授权的，请重新授权');
+        }
+        return _providers.putIfAbsent(id, () => _googlePlayProvider(id, play));
+      }
       final client = _googleClient(credential);
       final saved = jsonDecode(credential.password) as Map<String, dynamic>;
       return _providers.putIfAbsent(
@@ -231,6 +343,12 @@ class AccountRepository {
   }
 
   Future<void> remove(String id) async {
+    // Android：Google Play 服务那边的授权也撤掉，否则下次点「连接」会不声不响
+    // 地回到同一个账号。尽力而为，失败不影响下面的本地删除。
+    final account = (await list()).where((a) => a.id == id).firstOrNull;
+    if (account != null && account.kind == 'gdrive') {
+      await _googlePlay?.revoke(account.identity);
+    }
     await _credentials.delete(id);
     _providers.remove(id)?.close();
     await _core.call(CoreMethods.accountRemove, {'id': id});

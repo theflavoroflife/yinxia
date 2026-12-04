@@ -81,8 +81,8 @@ Future<void> main() async {
   // 核心起来之后的几步各管各的：哪一步失败都不该把已经好好的核心判成
   // 「没起来」（那样错误页一挂，核心还泄漏着）。
   if (core != null && appConfig != null) {
-    final accounts =
-        storageAccounts = AccountRepository(core, SecureCredentialStore());
+    final accounts = storageAccounts =
+        AccountRepository.production(core, SecureCredentialStore());
     try {
       // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
       // 文档头）：核心在收到它之前不让队列跑。目录/并发度来自 config.json
