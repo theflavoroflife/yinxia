@@ -1,6 +1,12 @@
-// design.md §19.5.2：Drive v3 目录分页和按文件 ID 流式读取。
+// design.md §19.5.2：Drive v3 目录分页和按文件 ID 流式读取；§19.14 落地注：
+// 应用专用隐藏目录（appDataFolder）里的读写，投递箱同步靠它。
+//
+// 路径的约定分两种：音乐文件夹那边第一段是文件夹 id（`<folderId>/<名字>/…`），
+// 只读；`appDataFolder/<名字>/…` 是应用数据目录，按名字一层层找 / 建，可以写。
+// 两种都是「相对账号根」的正斜杠路径（StorageProvider 的约定）。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'http_factory.dart';
@@ -25,33 +31,64 @@ String googleDriveFolderId(String input) {
 }
 
 class GoogleDriveProvider extends StorageProvider {
-  GoogleDriveProvider(this._token, {HttpClient? client, Uri? endpoint})
+  GoogleDriveProvider(this._token,
+      {HttpClient? client,
+      Uri? endpoint,
+      Uri? uploadEndpoint,
+      bool canWrite = true})
       : _client = client ??
             storageHttpClient(findProxy: HttpClient.findProxyFromEnvironment),
-        _endpoint = endpoint ?? Uri.https('www.googleapis.com', '/drive/v3');
+        _endpoint = endpoint ?? Uri.https('www.googleapis.com', '/drive/v3'),
+        _uploadEndpoint = uploadEndpoint ??
+            Uri.https('www.googleapis.com', '/upload/drive/v3'),
+        _canWrite = canWrite;
 
   final Future<String> Function({required bool forceRefresh}) _token;
   final HttpClient _client;
   final Uri _endpoint;
+
+  /// 上传走另一个主机路径（/upload/drive/v3）。
+  final Uri _uploadEndpoint;
+  final bool _canWrite;
   final _limiter = StorageRateLimiter(8);
   static const _timeout = Duration(seconds: 20);
   static const _folder = 'application/vnd.google-apps.folder';
   static const _fields = 'id,name,mimeType,size,modifiedTime,trashed';
   static final _id = RegExp(r'^[A-Za-z0-9_-]+$');
+  static final _random = Random.secure();
+
+  /// 应用专用隐藏目录在路径里的写法：`appDataFolder/<名字>/…`。没有哪个文件
+  /// 的 id 叫这个，所以和「第一段是文件夹 id」的写法不会撞。
+  static const appData = 'appDataFolder';
+
+  /// 查过 / 建过的文件夹 id，按路径记。整理一轮里同一条路径要写好几次，
+  /// 不用每次逐层去问。
+  final _folders = <String, String>{};
 
   @override
   String get kind => 'gdrive';
 
   @override
-  StorageCaps get caps => const StorageCaps(
-      canWrite: false, rangeRead: true, maxConcurrent: 4, requestsPerSec: 8);
+  StorageCaps get caps => StorageCaps(
+      canWrite: _canWrite,
+      rangeRead: true,
+      maxConcurrent: 4,
+      requestsPerSec: 8);
+
+  /// [canWrite] 为假只可能是桌面上升级前连的账号：refresh token 只带授权
+  /// 当时点头的 drive.readonly，要重新授权一次。
+  @override
+  StorageException? get writeBlocked => _canWrite
+      ? null
+      : const StorageException(StorageErrorCode.authRequired,
+          'Google Drive 需要重新授权一次才能存同步数据：到「音乐源」里点「重新授权」');
 
   @override
   Future<void> ensureAuthorized() async => _token(forceRefresh: false);
 
   Future<({String email, String name})> account() async {
-    final json =
-        await _json('about', {'fields': 'user(emailAddress,displayName)'});
+    final json = await _json(
+        'GET', 'about', {'fields': 'user(emailAddress,displayName)'});
     final user = json['user'];
     final email = user is Map ? user['emailAddress'] : null;
     if (email is! String || email.isEmpty) {
@@ -67,7 +104,7 @@ class GoogleDriveProvider extends StorageProvider {
 
   Future<RemoteEntry> folder(String id) async {
     const fields = '$_fields,shortcutDetails(targetId,targetMimeType)';
-    final item = await _json('files/${_checkId(id)}', {
+    final item = await _json('GET', 'files/${_checkId(id)}', {
       'fields': fields,
       'supportsAllDrives': 'true',
     });
@@ -77,7 +114,7 @@ class GoogleDriveProvider extends StorageProvider {
           ? shortcut['targetId']
           : null;
       if (item['trashed'] != true && target is String && target != id) {
-        final actual = await _json('files/${_checkId(target)}', {
+        final actual = await _json('GET', 'files/${_checkId(target)}', {
           'fields': _fields,
           'supportsAllDrives': 'true',
         });
@@ -93,6 +130,9 @@ class GoogleDriveProvider extends StorageProvider {
 
   @override
   Future<List<RemoteEntry>> list(String dir, {String? dirLocator}) async {
+    if (_inAppData(dir)) {
+      return _withFolders(() => _listAppData(dir, dirLocator));
+    }
     final id =
         dirLocator ?? (dir.isEmpty ? 'root' : (await stat(dir))?.locator);
     if (id == null) return [];
@@ -100,7 +140,7 @@ class GoogleDriveProvider extends StorageProvider {
     final tokens = <String>{};
     String? page;
     do {
-      final data = await _json('files', {
+      final data = await _json('GET', 'files', {
         'q': "'${_checkId(id)}' in parents and trashed=false",
         'spaces': 'drive',
         'supportsAllDrives': 'true',
@@ -163,13 +203,19 @@ class GoogleDriveProvider extends StorageProvider {
           locator: _checkId(file['id'] as String),
           isDir: file['mimeType'] == _folder,
           size: int.tryParse(file['size']?.toString() ?? '') ?? 0,
-          mtimeSec: (DateTime.tryParse(file['modifiedTime'] as String? ?? '')
-                      ?.millisecondsSinceEpoch ??
-                  0) ~/
-              1000);
+          mtimeSec: _modified(file) ~/ 1000);
+
+  static int _modified(Map<String, dynamic> file) =>
+      DateTime.tryParse(file['modifiedTime'] as String? ?? '')
+          ?.millisecondsSinceEpoch ??
+      0;
+
+  static bool _inAppData(String path) =>
+      path == appData || path.startsWith('$appData/');
 
   @override
   Future<RemoteEntry?> stat(String path) async {
+    if (_inAppData(path)) return _withFolders(() => _statAppData(path));
     if (path.isEmpty) return folder('root');
     final parts = path.split('/');
     var dir = parts.first;
@@ -195,9 +241,10 @@ class GoogleDriveProvider extends StorageProvider {
           StorageErrorCode.notFound, '找不到 Google Drive 文件');
     }
     final range = start != null || endInclusive != null;
-    final response = await _get(
-        'files/${_checkId(id)}', {'alt': 'media', 'supportsAllDrives': 'true'},
-        range: range ? 'bytes=${start ?? 0}-${endInclusive ?? ''}' : null);
+    final response = await _send('GET', 'files/${_checkId(id)}',
+        {'alt': 'media', 'supportsAllDrives': 'true'},
+        range: range ? 'bytes=${start ?? 0}-${endInclusive ?? ''}' : null,
+        ok: const {200, 206});
     final first = start ?? 0;
     final last = endInclusive ?? file.size - 1;
     final expected = range ? last - first + 1 : file.size;
@@ -217,29 +264,289 @@ class GoogleDriveProvider extends StorageProvider {
         contentType: response.headers.contentType?.mimeType);
   }
 
-  Future<Map<String, dynamic>> _json(
-      String path, Map<String, String> query) async {
-    final response = await _get(path, query);
-    final body =
-        await response.timeout(_timeout).transform(utf8.decoder).join();
-    return jsonDecode(body) as Map<String, dynamic>;
+  // —— 应用数据目录（投递箱同步，§19.14 落地注）——
+
+  /// [dirLocator] 给了就用它（列目录拿到的文件夹 id），不然按名字一层层找；
+  /// 哪一层没有就当目录不存在。
+  Future<List<RemoteEntry>> _listAppData(String dir, String? dirLocator) async {
+    final parent = dirLocator ?? await _folderId(dir);
+    if (parent == null) {
+      throw const StorageException(
+          StorageErrorCode.notFound, 'Google Drive 上没有这个目录');
+    }
+    final files = await _dedupe(await _children(parent));
+    return [
+      for (final file in files)
+        _entry(file,
+            '${dir.isEmpty ? '' : '$dir/'}${_segment(file, duplicate: false)}'),
+    ];
   }
 
-  Future<HttpClientResponse> _get(String path, Map<String, String> query,
-          {String? range}) =>
+  Future<RemoteEntry?> _statAppData(String path) async {
+    if (path == appData) {
+      return RemoteEntry(path,
+          size: 0, mtimeSec: 0, isDir: true, label: appData, locator: appData);
+    }
+    final slash = path.lastIndexOf('/');
+    final parent = await _folderId(path.substring(0, slash));
+    if (parent == null) return null;
+    final hits = await _children(parent, name: path.substring(slash + 1));
+    if (hits.isEmpty) return null;
+    hits.sort((a, b) => _modified(b).compareTo(_modified(a)));
+    return _entry(hits.first, path);
+  }
+
+  /// `appDataFolder/a/b` → 文件夹 id；中途哪一层没有就 null。查到的每一层
+  /// 都记进 [_folders]。
+  Future<String?> _folderId(String path) async {
+    final cached = _folders[path];
+    if (cached != null) return cached;
+    final parts = path.split('/');
+    var parent = appData;
+    var at = appData;
+    for (var i = 1; i < parts.length; i++) {
+      at = '$at/${parts[i]}';
+      final id = _folders[at] ?? await _childFolder(parent, parts[i]);
+      if (id == null) return null;
+      _folders[at] = id;
+      parent = id;
+    }
+    return parent;
+  }
+
+  Future<String> _ensureFolder(String path) async {
+    final existing = await _folderId(path);
+    if (existing != null) return existing;
+    final slash = path.lastIndexOf('/');
+    final parent = await _ensureFolder(path.substring(0, slash));
+    final created = await _createFolder(parent, path.substring(slash + 1));
+    _folders[path] = created;
+    return created;
+  }
+
+  Future<String?> _childFolder(String parent, String name) async {
+    final hits = await _children(parent, name: name);
+    return hits
+        .where((f) => f['mimeType'] == _folder)
+        .map((f) => f['id'] as String)
+        .firstOrNull;
+  }
+
+  /// 列（或按名字查）一个文件夹下的东西，分页走完。只在应用数据目录里用。
+  Future<List<Map<String, dynamic>>> _children(String parent,
+      {String? name}) async {
+    final out = <Map<String, dynamic>>[];
+    final tokens = <String>{};
+    String? page;
+    do {
+      final data = await _json('GET', 'files', {
+        'q': [
+          if (name != null) 'name = ${_quote(name)} and ',
+          "'$parent' in parents and trashed=false",
+        ].join(),
+        'spaces': appData,
+        'fields': 'nextPageToken,incompleteSearch,files($_fields)',
+        'pageSize': '1000',
+        if (page != null) 'pageToken': page,
+      });
+      if (data['incompleteSearch'] == true || data['files'] is! List) {
+        throw const StorageException(
+            StorageErrorCode.protocol, 'Google Drive 目录返回不完整');
+      }
+      out.addAll((data['files'] as List).cast<Map<String, dynamic>>());
+      page = data['nextPageToken'] as String?;
+      if (page != null && !tokens.add(page)) {
+        throw const StorageException(
+            StorageErrorCode.protocol, 'Google Drive 目录分页重复');
+      }
+    } while (page != null);
+    return out;
+  }
+
+  /// 同名的文件只留 modifiedTime 最新的一份，其余删掉（两台设备同时建、或
+  /// 写到一半断线留下的）。删不掉不影响这次的结果。
+  Future<List<Map<String, dynamic>>> _dedupe(
+      List<Map<String, dynamic>> files) async {
+    final newest = <String, Map<String, dynamic>>{};
+    final kept = <Map<String, dynamic>>[];
+    for (final file in files) {
+      if (file['mimeType'] == _folder) {
+        kept.add(file);
+        continue;
+      }
+      final name = file['name'] as String;
+      final seen = newest[name];
+      if (seen == null) {
+        newest[name] = file;
+        kept.add(file);
+      } else if (_modified(file) > _modified(seen)) {
+        kept.remove(seen);
+        newest[name] = file;
+        kept.add(file);
+        await _tryDelete(seen['id'] as String);
+      } else {
+        await _tryDelete(file['id'] as String);
+      }
+    }
+    return kept;
+  }
+
+  /// 记住的文件夹 id 可能已经不在了（用户在 Google Drive 里清过应用数据）：
+  /// 带缓存的那次请求报 notFound 就把缓存清掉重来一遍。
+  Future<T> _withFolders<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on StorageException catch (e) {
+      if (e.code != StorageErrorCode.notFound || _folders.isEmpty) rethrow;
+      _folders.clear();
+      return action();
+    }
+  }
+
+  /// 写操作只认应用数据目录里的路径；音乐文件夹那一侧只读。
+  void _checkWritable(String path) {
+    if (!_inAppData(path)) {
+      throw const StorageException(StorageErrorCode.unsupported,
+          'Google Drive 的音乐文件夹是只读的，同步数据只放在应用数据目录');
+    }
+    if (!_canWrite) throw writeBlocked!;
+  }
+
+  @override
+  Future<void> mkdirs(String dir) async {
+    _checkWritable(dir);
+    await _withFolders(() => _ensureFolder(dir));
+  }
+
+  @override
+  Future<void> writeFile(String path, Uint8List data) async {
+    _checkWritable(path);
+    await _withFolders(() async {
+      final slash = path.lastIndexOf('/');
+      final parent = await _ensureFolder(path.substring(0, slash));
+      final name = path.substring(slash + 1);
+      final existing = (await _children(parent, name: name))
+          .where((f) => f['mimeType'] != _folder)
+          .toList()
+        ..sort((a, b) => _modified(b).compareTo(_modified(a)));
+      final newest = existing.firstOrNull;
+      // 有同名的就是覆盖（改最新那份），没有才新建；多出来的同名删掉。
+      if (newest == null) {
+        await _createFile(parent, name, data);
+      } else {
+        await _media('PATCH', newest['id'] as String, data);
+      }
+      for (final dup in existing.skip(1)) {
+        await _tryDelete(dup['id'] as String);
+      }
+    });
+  }
+
+  @override
+  Future<void> delete(String path) async {
+    _checkWritable(path);
+    await _withFolders(() async {
+      final entry = await _statAppData(path);
+      if (entry == null) {
+        throw const StorageException(
+            StorageErrorCode.notFound, 'Google Drive 上没有这个文件');
+      }
+      await _json('DELETE', 'files/${entry.locator!}', const {},
+          ok: const {200, 204});
+    });
+  }
+
+  Future<String> _createFolder(String parent, String name) async {
+    final data = await _json('POST', 'files', const {},
+        body: utf8.encode(jsonEncode({
+          'name': name,
+          'mimeType': _folder,
+          'parents': [parent]
+        })),
+        contentType: 'application/json; charset=UTF-8',
+        ok: const {200, 201});
+    return data['id'] as String;
+  }
+
+  /// 新建文件：元数据和内容一个请求（multipart/related）发上去。
+  Future<void> _createFile(String parent, String name, List<int> data) async {
+    final boundary =
+        'yinxia-${base64Url.encode(List.generate(12, (_) => _random.nextInt(256))).replaceAll('=', '')}';
+    final body = BytesBuilder(copy: false)
+      ..add(utf8.encode(
+          '--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'))
+      ..add(utf8.encode(jsonEncode({
+        'name': name,
+        'parents': [parent]
+      })))
+      ..add(utf8.encode(
+          '\r\n--$boundary\r\nContent-Type: application/octet-stream\r\n\r\n'))
+      ..add(data)
+      ..add(utf8.encode('\r\n--$boundary--\r\n'));
+    await _json('POST', 'files', const {'uploadType': 'multipart'},
+        body: body.takeBytes(),
+        contentType: 'multipart/related; boundary=$boundary',
+        upload: true,
+        ok: const {200, 201});
+  }
+
+  /// 覆盖已有文件的内容（uploadType=media）。
+  Future<void> _media(String method, String id, List<int> data) =>
+      _json(method, 'files/${_checkId(id)}', const {'uploadType': 'media'},
+          body: data, upload: true);
+
+  Future<void> _tryDelete(String id) async {
+    try {
+      await _json('DELETE', 'files/${_checkId(id)}', const {},
+          ok: const {200, 204});
+    } on StorageException {
+      // 删不掉（网络、权限）不影响这一次；下次列目录还会再试。
+    }
+  }
+
+  // —— HTTP ——
+
+  Future<Map<String, dynamic>> _json(
+      String method, String path, Map<String, String> query,
+      {List<int>? body,
+      String? contentType,
+      bool upload = false,
+      Set<int> ok = const {200}}) async {
+    final response = await _send(method, path, query,
+        body: body, contentType: contentType, upload: upload, ok: ok);
+    final text =
+        await response.timeout(_timeout).transform(utf8.decoder).join();
+    return text.isEmpty ? const {} : jsonDecode(text) as Map<String, dynamic>;
+  }
+
+  Future<HttpClientResponse> _send(
+          String method, String path, Map<String, String> query,
+          {List<int>? body,
+          String? contentType,
+          String? range,
+          bool upload = false,
+          Set<int> ok = const {200}}) =>
       _limiter.run(() async {
-        final uri = _endpoint.replace(
-            path: '${_endpoint.path}/$path', queryParameters: query);
+        final base = upload ? _uploadEndpoint : _endpoint;
+        final uri =
+            base.replace(path: '${base.path}/$path', queryParameters: query);
         try {
           for (final refresh in [false, true]) {
             final token = await _token(forceRefresh: refresh);
-            final request = await _client.getUrl(uri).timeout(_timeout);
+            final request =
+                await _client.openUrl(method, uri).timeout(_timeout);
             request.followRedirects = false;
             request.headers
                 .set(HttpHeaders.authorizationHeader, 'Bearer $token');
             request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
             if (range != null) {
               request.headers.set(HttpHeaders.rangeHeader, range);
+            }
+            if (body != null) {
+              request.headers.set(HttpHeaders.contentTypeHeader,
+                  contentType ?? 'application/octet-stream');
+              request.contentLength = body.length;
+              request.add(body);
             }
             final response =
                 await request.close().timeout(_timeout, onTimeout: () {
@@ -248,18 +555,10 @@ class GoogleDriveProvider extends StorageProvider {
                   StorageErrorCode.offline, '连接 Google Drive 超时');
             });
             final status = response.statusCode;
-            if (status == 200 || status == 206) return response;
-            await response.listen(null).cancel();
+            if (ok.contains(status)) return response;
+            final reason = await _errorReason(response);
             if (status == 401 && !refresh) continue;
-            throw StorageException(
-                switch (status) {
-                  401 => StorageErrorCode.authRequired,
-                  404 => StorageErrorCode.notFound,
-                  429 => StorageErrorCode.rateLimited,
-                  >= 500 => StorageErrorCode.offline,
-                  _ => StorageErrorCode.protocol,
-                },
-                'Google Drive 请求失败（HTTP $status）');
+            throw _failure(status, reason);
           }
           throw StateError('Google Drive 请求未完成');
         } on SocketException {
@@ -274,6 +573,54 @@ class GoogleDriveProvider extends StorageProvider {
         }
       });
 
+  /// 把错误正文读完（连接好复用），顺手取出 Google 给的 reason。
+  static Future<String?> _errorReason(HttpClientResponse response) async {
+    try {
+      final text =
+          await response.timeout(_timeout).transform(utf8.decoder).join();
+      final error = jsonDecode(text);
+      final errors = error is Map && error['error'] is Map
+          ? (error['error'] as Map)['errors']
+          : null;
+      final first = errors is List && errors.isNotEmpty ? errors.first : null;
+      return first is Map && first['reason'] is String
+          ? first['reason'] as String
+          : null;
+    } on Object {
+      // 正文不是 JSON、或者读一半断了：只按状态码报。
+      return null;
+    }
+  }
+
+  static StorageException _failure(int status, String? reason) =>
+      StorageException(
+          switch (status) {
+            401 => StorageErrorCode.authRequired,
+            403 => switch (reason) {
+                'storageQuotaExceeded' ||
+                'downloadQuotaExceeded' =>
+                  StorageErrorCode.quota,
+                'userRateLimitExceeded' ||
+                'rateLimitExceeded' =>
+                  StorageErrorCode.rateLimited,
+                _ => StorageErrorCode.authRequired,
+              },
+            404 => StorageErrorCode.notFound,
+            409 || 412 => StorageErrorCode.conflict,
+            429 => StorageErrorCode.rateLimited,
+            >= 500 => StorageErrorCode.offline,
+            _ => StorageErrorCode.protocol,
+          },
+          switch (status) {
+            401 => 'Google Drive 登录已失效，请重新授权',
+            403 when reason == 'storageQuotaExceeded' => 'Google Drive 空间不够',
+            403 => 'Google Drive 拒绝了请求（没有权限；老账号请到「音乐源」里重新授权一次）',
+            _ => 'Google Drive 请求失败（HTTP $status）',
+          });
+
+  static String _quote(String value) =>
+      "'${value.replaceAll(r'\', r'\\').replaceAll("'", r"\'")}'";
+
   static String _checkId(String id) {
     if (!_id.hasMatch(id)) {
       throw const StorageException(
@@ -282,14 +629,6 @@ class GoogleDriveProvider extends StorageProvider {
     return id;
   }
 
-  @override
-  Future<void> writeFile(String path, Uint8List data) async => _readOnly();
-  @override
-  Future<void> delete(String path) async => _readOnly();
-  @override
-  Future<void> mkdirs(String dir) async => _readOnly();
-  Never _readOnly() => throw const StorageException(
-      StorageErrorCode.unsupported, 'Google Drive 音乐源为只读');
   @override
   void close() => _client.close(force: true);
 }

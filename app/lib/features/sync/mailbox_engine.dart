@@ -260,8 +260,10 @@ class MailboxEngine implements SyncRunner {
           StorageErrorCode.authRequired, '这个账号需要先在本机授权');
     }
     if (!provider.caps.canWrite) {
-      throw const StorageException(
-          StorageErrorCode.unsupported, '这个网盘还不能写入，暂时不能当同步位置');
+      // 老账号的 Google Drive 会说明「要重新授权」；别的网盘是本来就不能写。
+      throw provider.writeBlocked ??
+          const StorageException(
+              StorageErrorCode.unsupported, '这个网盘还不能写入，暂时不能当同步位置');
     }
     var me = deviceId;
     String dirOf(String device) => MailboxLayout.deviceDir(

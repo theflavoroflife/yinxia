@@ -22,7 +22,7 @@ void main() {
         'dav/sync');
     expect(MailboxLayout.syncHome({'syncHome': ''}, 'webdav'), '.yinxia-sync');
     expect(MailboxLayout.syncHome({'syncHome': 'elsewhere'}, 'gdrive'),
-        MailboxLayout.googleSyncHome);
+        'appDataFolder/yinxia-sync');
   });
 
   test('认得出分段和快照，别的一律不当', () {

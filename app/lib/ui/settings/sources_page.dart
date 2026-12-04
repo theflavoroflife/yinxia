@@ -407,16 +407,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
               itemBuilder: (_) => [
                 if (_googleSupported() && google)
                   const PopupMenuItem(value: 'reauth', child: Text('重新授权')),
-                // 「用作同步位置」（design.md §19.14）：只读的网盘（Google Drive
-                // 只申请了 drive.readonly）先不能选。
+                // 「用作同步位置」（design.md §19.14）。Google Drive 的同步数据
+                // 放在应用数据目录里，升级前连的账号要重新授权一次才有写权限
+                // ——向导里会说明。
                 PopupMenuItem(
                   value: 'sync',
-                  enabled: !google,
-                  child: Text(google
-                      ? '用作同步位置（这个网盘还不能写入）'
-                      : account.useForSync
-                          ? '不再用作同步位置'
-                          : '用作同步位置'),
+                  child: Text(account.useForSync ? '不再用作同步位置' : '用作同步位置'),
                 ),
                 const PopupMenuItem(value: 'remove', child: Text('移除账号')),
               ],

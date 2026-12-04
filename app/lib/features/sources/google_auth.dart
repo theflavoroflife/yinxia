@@ -28,6 +28,15 @@ typedef GoogleAccessToken = ({String accessToken, DateTime expires});
 /// 「这台设备上已授权」和桌面那种存 client id / refresh token 的凭证。
 const googlePlayUser = 'google-play';
 
+/// 桌面授权申请的 scope：只读用户挑的音乐文件夹 + 应用专用隐藏目录里读写
+/// （投递箱同步，design.md §19.14 落地注）。refresh token 只带授权当时点头
+/// 同意的那几项，所以 AccountRepository 把它存进凭证，升级前连的账号要重新
+/// 授权一次才有第二项。
+const googleDriveScopes = [
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/drive.appdata',
+];
+
 /// 取 Google 访问令牌的来源。Android 由 GooglePlayAuth 实现；桌面那条路
 /// （refresh token 换访问令牌）留在 AccountRepository._googleProvider 里。
 abstract class GoogleTokenSource {
@@ -119,7 +128,7 @@ class GoogleDesktopAuth {
               'client_id': client.id,
               'redirect_uri': redirect,
               'response_type': 'code',
-              'scope': 'https://www.googleapis.com/auth/drive.readonly',
+              'scope': googleDriveScopes.join(' '),
               'access_type': 'offline',
               'prompt': 'consent',
               'state': state,

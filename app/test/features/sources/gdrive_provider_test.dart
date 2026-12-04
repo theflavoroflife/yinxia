@@ -1,6 +1,7 @@
 // design.md §19.17：以回环假服务验证 Drive 分页、授权和区间播放链路。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ import 'package:yinxia/features/sources/remote_scanner.dart';
 import 'package:yinxia/features/sources/storage_provider.dart';
 
 import '../../core_test_util.dart';
+import 'fake_drive_server.dart';
 
 void main() {
   test('Drive 文件夹链接只接受 Google Drive 的文件夹路径', () {
@@ -91,6 +93,10 @@ void main() {
       expect(query['code_challenge_method'], 'S256');
       expect(query['code_challenge'], hasLength(43));
       expect(query['access_type'], 'offline');
+      // 投递箱同步要把加密段写进应用数据目录：除了只读，还要 drive.appdata
+      // （design.md §19.14 落地注）。
+      expect(query['scope'],
+          'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata');
       final redirect = Uri.parse(query['redirect_uri']!);
       expect(redirect.host, '127.0.0.1');
       Future<int> deny(String state) async {
@@ -155,6 +161,139 @@ void main() {
     expect(entries.map((file) => file.name), ['同名.mp3', '同名.mp3']);
     expect(await provider.readRange(entries.last, 1, 2), [22, 33]);
     expect(refreshes, 1);
+  });
+
+  // 应用数据目录里的读写（design.md §19.14 落地注）：投递箱同步全靠这几条。
+  const appData = GoogleDriveProvider.appData;
+
+  test('Drive 应用数据目录：按名字建目录、新建走 multipart、同名再写改成覆盖', () async {
+    final drive = await FakeDriveServer.start();
+    addTearDown(drive.close);
+    final provider = GoogleDriveProvider(
+        ({required forceRefresh}) async => 'token',
+        endpoint: drive.endpoint,
+        uploadEndpoint: drive.uploadEndpoint);
+    addTearDown(provider.close);
+    expect(provider.caps.canWrite, isTrue);
+
+    await provider.mkdirs('$appData/yinxia-sync/v1/lib-a/devices/dev-1');
+    expect(drive.names('$appData/yinxia-sync/v1/lib-a'), ['devices']);
+    // 再 mkdirs 不重复建（目录 id 记住了，也不再逐层去问）。
+    final asked = drive.requests.length;
+    await provider.mkdirs('$appData/yinxia-sync/v1/lib-a/devices/dev-1');
+    expect(drive.requests.skip(asked), isEmpty);
+
+    final json = Uint8List.fromList(utf8.encode('{"format":"yinxia-sync"}'));
+    await provider.writeFile('$appData/yinxia-sync/v1/library.json', json);
+    expect(
+        drive.requests.any((r) =>
+            r.startsWith('POST /upload/drive/v3/files?uploadType=multipart')),
+        isTrue);
+    expect(drive.names('$appData/yinxia-sync/v1'), ['lib-a', 'library.json']);
+    final listed = await provider.list('$appData/yinxia-sync/v1');
+    expect(listed.map((e) => e.name), ['lib-a', 'library.json']);
+    expect(listed.first.isDir, isTrue);
+    final file = listed.last;
+    expect(file.path, '$appData/yinxia-sync/v1/library.json');
+    expect(file.isDir, isFalse);
+    expect(utf8.decode(await provider.readRange(file, 0, file.size)),
+        '{"format":"yinxia-sync"}');
+
+    // 同名再写：不新建，覆盖原来那一份（PATCH upload … uploadType=media）。
+    final before = drive.requests.length;
+    await provider.writeFile('$appData/yinxia-sync/v1/library.json',
+        Uint8List.fromList(utf8.encode('{}')));
+    expect(
+        drive.requests
+            .skip(before)
+            .any((r) => r.startsWith('PATCH /upload/drive/v3/files/')),
+        isTrue);
+    expect(drive.names('$appData/yinxia-sync/v1'), ['lib-a', 'library.json']);
+    final again =
+        (await provider.stat('$appData/yinxia-sync/v1/library.json'))!;
+    expect(again.locator, file.locator);
+    expect(again.size, 2);
+    expect(utf8.decode(drive.bytes('$appData/yinxia-sync/v1/library.json')!),
+        '{}');
+
+    // stat：目录、没有的东西；列不存在的目录是 notFound（listMailboxDir 当空的）。
+    expect(
+        (await provider.stat('$appData/yinxia-sync/v1/lib-a'))!.isDir, isTrue);
+    expect(await provider.stat('$appData/yinxia-sync/v1/nope'), isNull);
+    await expectLater(
+        provider.list('$appData/yinxia-sync/v1/missing'),
+        throwsA(isA<StorageException>()
+            .having((e) => e.code, 'code', StorageErrorCode.notFound)));
+
+    // 删除；再删一次是 notFound。
+    await provider.delete('$appData/yinxia-sync/v1/library.json');
+    expect(drive.names('$appData/yinxia-sync/v1'), ['lib-a']);
+    await expectLater(
+        provider.delete('$appData/yinxia-sync/v1/library.json'),
+        throwsA(isA<StorageException>()
+            .having((e) => e.code, 'code', StorageErrorCode.notFound)));
+  });
+
+  test('Drive 列目录时同名多份只留最新的；写入报 403 配额 → quota', () async {
+    final drive = await FakeDriveServer.start();
+    addTearDown(drive.close);
+    final provider = GoogleDriveProvider(
+        ({required forceRefresh}) async => 'token',
+        endpoint: drive.endpoint,
+        uploadEndpoint: drive.uploadEndpoint);
+    addTearDown(provider.close);
+
+    // 两台设备同时建出来的两份 library.json：旧的那份列的时候就被删掉。
+    drive.put('$appData/yinxia-sync/library.json', 'newer');
+    drive.put('$appData/yinxia-sync/library.json', 'older', older: true);
+    final listed = await provider.list('$appData/yinxia-sync');
+    expect(listed.map((e) => e.name), ['library.json']);
+    expect(utf8.decode(drive.bytes('$appData/yinxia-sync/library.json')!),
+        'newer');
+    expect(drive.names('$appData/yinxia-sync'), ['library.json']);
+
+    // 空间不够：Google 回 403 + storageQuotaExceeded。
+    drive.failWritesFrom = drive.writes + 1;
+    await expectLater(
+        provider.writeFile('$appData/yinxia-sync/seg.yxs', Uint8List(4)),
+        throwsA(isA<StorageException>()
+            .having((e) => e.code, 'code', StorageErrorCode.quota)));
+  });
+
+  test('Drive 音乐文件夹那一侧仍然只读；老凭证没有 appdata 时提示重新授权', () async {
+    final drive = await FakeDriveServer.start();
+    addTearDown(drive.close);
+    final provider = GoogleDriveProvider(
+        ({required forceRefresh}) async => 'token',
+        endpoint: drive.endpoint,
+        uploadEndpoint: drive.uploadEndpoint);
+    addTearDown(provider.close);
+    for (final action in [
+      () => provider.writeFile('folder-id/a.yxs', Uint8List(1)),
+      () => provider.mkdirs('folder-id/sub'),
+      () => provider.delete('folder-id/a.yxs'),
+    ]) {
+      await expectLater(
+          action(),
+          throwsA(isA<StorageException>()
+              .having((e) => e.code, 'code', StorageErrorCode.unsupported)));
+    }
+    expect(drive.requests, isEmpty, reason: '只读的路径不发请求');
+
+    // 桌面上早先的授权只有 drive.readonly：能读、不能写，原因说清楚。
+    final old = GoogleDriveProvider(({required forceRefresh}) async => 'token',
+        endpoint: drive.endpoint,
+        uploadEndpoint: drive.uploadEndpoint,
+        canWrite: false);
+    addTearDown(old.close);
+    expect(old.caps.canWrite, isFalse);
+    expect(old.writeBlocked?.message, contains('重新授权'));
+    expect(await old.stat('$appData/nothing/here'), isNull);
+    await expectLater(
+        old.writeFile('$appData/yinxia-sync/library.json', Uint8List(1)),
+        throwsA(isA<StorageException>()
+            .having((e) => e.code, 'code', StorageErrorCode.authRequired)
+            .having((e) => e.message, 'message', contains('重新授权'))));
   });
 
   test('Drive 递归扫描中文子目录中的 MP3 并保留文件 ID', () async {

@@ -3328,7 +3328,16 @@ class StorageException implements Exception { final StorageErrorCode code; final
 - **list**：`GET /drive/v3/files?q='<folderId>' in parents and trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum)&pageSize=1000`；文件夹 `mimeType = application/vnd.google-apps.folder`；Google 文档类（`application/vnd.google-apps.*`）跳过。
 - **openRead**：`GET /drive/v3/files/<id>?alt=media` + `Range`，`Authorization: Bearer`。
 - **投递箱**：`spaces=appDataFolder`，父目录 `appDataFolder`；按名字建子文件夹模拟路径。`writeFile` = 先按 (父 id, 名字) 查，有则 `PATCH upload/drive/v3/files/<id>?uploadType=media` 覆盖，无则 `POST ...?uploadType=multipart` 新建；list 时同名多份 → 保留 `modifiedTime` 最新的，其余删掉。
-- **增量**：v1 每次扫描都重新 walk（按 size+mtime 比对，代价是每个文件夹一次 list）；`changes.getStartPageToken` / `changes.list` 留作优化，不在 v1 范围。
+- **落地注（2026-12-04 夜，Drive 当同步位置）**：
+  - **路径约定**：音乐文件夹那边照旧是 `<folderId>/<名字>/…`（第一段是文件夹 id，只读）；`appDataFolder/<名字>/…` 表示应用数据目录，按名字一层层找 / 建，可以写。投递箱在 Drive 上的 `syncHome` 因此是 `appDataFolder/yinxia-sync`（`MailboxLayout.googleSyncHome`），引擎、创建 / 加入、向导都不用知道 Drive 的存在。没有哪个文件的 id 叫 `appDataFolder`，两种写法不会撞。
+  - **列目录**：`GET files?q=['name = '<名字>' and ]'<父>' in parents and trashed=false&spaces=appDataFolder&fields=…&pageSize=1000`，分页走完；父目录是 `'appDataFolder'` 这个字面量（Google 认的别名）或某一层的文件夹 id。列出来的同名文件只留 `modifiedTime` 最新的一份，其余 `DELETE files/<id>`（删不掉不影响这次结果）。列一个不存在的目录抛 `notFound`（`listMailboxDir` 当空的），`stat` 找不到回 null。
+  - **写**：`mkdirs` 逐层 `_ensureFolder`（先 `GET files?q=name = … and '<父>' in parents`，没有就 `POST files`，JSON `{name, mimeType: folder, parents: [父]}`）；`writeFile` = 建好父目录 → 按名字查 → 没有就 `POST /upload/drive/v3/files?uploadType=multipart`（`multipart/related`，第一段 JSON 元数据 `{name, parents}`、第二段 `application/octet-stream` 内容；一次请求，不先建空文件），有就 `PATCH /upload/drive/v3/files/<id>?uploadType=media` 覆盖最新那份，多出来的同名删掉；`delete` = `DELETE files/<id>`（应用数据目录里的文件不走回收站）。上传地址是另一个 base（`/upload/drive/v3`），构造时可注入 `uploadEndpoint` 给用例。
+  - **文件夹 id 缓存**：查过 / 建过的每一层按路径记在 `_folders` 里（一轮里同一条路径要写好几次，不用每次逐层问）。用户在 Google Drive 里清过应用数据后缓存的 id 会 404：`_withFolders` 碰到 `notFound` 且缓存非空就清掉重来一遍（只重试一次）。
+  - **错误**：401 先换一次令牌；403 看 `error.errors[0].reason`——`storageQuotaExceeded` → `quota`「Google Drive 空间不够」，`*RateLimit*` → `rateLimited`，别的 → `authRequired`「拒绝了请求（没有权限；老账号请到「音乐源」里重新授权一次）」；404 → `notFound`；409 / 412 → `conflict`；429 → `rateLimited`；5xx → `offline`。401 的文案改成「Google Drive 登录已失效，请重新授权」。
+  - **能不能写**：`GoogleDriveProvider(token, canWrite: …)`，`caps.canWrite` 跟着它。桌面授权申请的 scope 是 `googleDriveScopes`（`drive.readonly` + `drive.appdata`，`google_auth.dart`），`connectGoogle` 把它连同 refresh token 一起存进凭证（`{'secret','refresh','scopes'}`）；**升级前连的账号凭证里没有 `scopes`**，refresh token 只带当时点头的 `drive.readonly`，`providerFor` 给它的 `canWrite` 是 false，`writeBlocked` 说明「需要重新授权一次才能存同步数据」——引擎那一轮报 `authRequired`（这句话），向导里灰着并显示它；到「音乐源」点「重新授权」即可（桌面那条路每次都 `prompt=consent`）。Android 那边 `GoogleAuthBridge.kt` 的 `AuthorizationRequest` 同时申请这两个 scope，Google Play 服务自己处理增量授权，所以没有这个标记。音乐文件夹那一侧的写操作一律 `unsupported`（不发请求）。
+  - **默认值**：连 Google Drive 时 `useForSync` 和 WebDAV 一样缺省 true（原来固定 false）；音乐源页 ⋯ 里的「用作同步位置」对所有账号都能点。
+  - **没验证的**：没对真的 Google Drive 跑过（用例是回环假服务 `test/features/sources/fake_drive_server.dart`）；Google Play 服务对增量 scope 的实际表现；`drive.appdata` 的 7 天 refresh token 问题（§19.18 表第 1 行）不因加 scope 而变化。
+  - **用例**：`gdrive_provider_test.dart`（应用数据目录的建目录 / multipart 新建 / 覆盖 / 列目录去重 / stat / 删除、只读那一侧、老凭证的 `writeBlocked`、403 配额、桌面授权申请两个 scope）、`account_repository_google_play_test.dart`（凭证里有无 `scopes` → `canWrite`）、`mailbox_engine_test.dart`（引擎对着真的 `GoogleDriveProvider` + 假 Drive 跑两台设备）。
 - **国内**：走代理（`useProxy` 缺省 true）。
 
 #### 19.5.3 百度网盘（`baidu_provider.dart`）
@@ -3563,7 +3572,7 @@ loop:
 
 **落地注（2026-12-04，Dart 的发布流程：`mailbox_engine.dart` 的 `_publish`）**
 
-- 一个「同步位置」= `SyncLocation {id = accountId, displayName, kind, config, provider}`（`mailbox_locations.dart`），`AccountSyncLocations.locations()` 把 `useForSync = 1` 的账号按**账号列表的顺序**列出来（这个顺序就是拉取时找对端的优先级；`providerFor` 失败的位置 `provider = null`，本轮记一条 `authRequired`「这个账号需要先在本机授权」，不拖累别的位置）。`provider.caps.canWrite == false` 的位置（现在是 Google Drive，只申请了 `drive.readonly`）报 `unsupported`「这个网盘还不能写入，暂时不能当同步位置」——**Drive 要等 appDataFolder 写支持落地后才能当同步位置**，第 6 步的向导里把它灰掉并说明原因。
+- 一个「同步位置」= `SyncLocation {id = accountId, displayName, kind, config, provider}`（`mailbox_locations.dart`），`AccountSyncLocations.locations()` 把 `useForSync = 1` 的账号按**账号列表的顺序**列出来（这个顺序就是拉取时找对端的优先级；`providerFor` 失败的位置 `provider = null`，本轮记一条 `authRequired`「这个账号需要先在本机授权」，不拖累别的位置）。`provider.caps.canWrite == false` 的位置报 `unsupported`「这个网盘还不能写入，暂时不能当同步位置」；网盘自己给了原因（`provider.writeBlocked`，比如升级前连的 Google Drive「需要重新授权一次才能存同步数据」，§19.5.2 落地注）就用它那句话和它的 code（`authRequired`）。第 6 步的向导里把这类位置灰掉，副标题显示同一句话。
 - 库被还原的判定有两条，满足任一就 `rotateDeviceId`：① `cur.seq > cur.latestSeq`（进度在、本机 change_log 倒退了）；② `cur.seq == 0` 且自己目录里已有分段的 `to > cur.latestSeq`（账号删了又加、进度丢了，目录里留着旧身份发的更新的东西——此时按 ① 比不出来，因为进度是 0）。换完重新取进度、重列目录。旧目录**不删不改**，拉取时按 `retiredDeviceIds` 跳过。
 - 第一次往一个位置发布（`cur.seq == 0`）：`logRows > 2000` **或目录里已经有文件** → 先发一份快照（`upTo = latestSeq`）、进度直接设到 `upTo`。后一条覆盖「账号删了又加」的情况——目录里有旧分段但进度丢了，不补快照的话新分段会从 1 起和旧文件撞名。
 - 分段循环按上面伪代码；`seg.count < 500` 就不再 build（省一次 FFI）。`build` 的结果 `count == 0` 也退出。
@@ -3766,7 +3775,7 @@ retryPending()
 - `core_methods.dart`：上表阶段 4 的 16 个方法和 `playlist.setLocalOnly` 都有了常量并进了 `kAllMethods`（现在 dispatch 表和 Dart 名单又是一一对应的）。封在 `features/sync/data/mailbox_repository.dart`（`MailboxRepository`：建库 / 解锁 / 交密钥、build / snapshot / ingest、sealMeta / openMeta、pubCursor 三个、peers 三个、rotateDeviceId、retryPending），和 yinxiad 模式用的 `SyncRepository` 分开；二进制过 FFI 的 base64 在这里原样透传，解 / 编在引擎读写文件时做。
 - `core/models/sync.dart`：`SyncStatus` 多了 `hasKey / libraryId / retiredDeviceIds`；新增 `MailboxSegment`、`MailboxSnapshot`、`MailboxIngestReport`（继承 `SyncApplyReport`，多 `from / to / rows / skipped`——文件里的行数在 FFI 里叫 `total`，Dart 侧改叫 `rows`，免得盖掉父类的 `total` getter）、`SyncPubCursor`、`SyncPeer`。`Playlist.localOnly`；`PlaylistRepository.create(name, localOnly:)` 和 `setLocalOnly(id, value) → 新 id`（换 id 的规矩见 §19.11）。
 - `config/app_config.dart`：`syncMode`（线上值 `sync.mode` = `off / mailbox / yinxiad`；老配置没这个键时配对过 yinxiad 的取 `yinxiad`，其余 `off`）、`syncShareHistory`（缺省 true）、`syncAutoSyncMinutes` 网盘模式缺省 5、夹 2–1440，服务器模式沿用缺省 15、下限 5。
-- `features/sync/mailbox_layout.dart`：路径和文件名的拼 / 认（`syncHome` / `libraryDir` / `deviceDir`、`parseSegment` / `parseSnapshot` / `nameOf`），没有任何依赖。WebDAV 的 `syncHome` 可由 `accounts.config.syncHome` 改，缺省 `.yinxia-sync`；Drive 固定 `yinxia-sync`（appDataFolder 下）。
+- `features/sync/mailbox_layout.dart`：路径和文件名的拼 / 认（`syncHome` / `libraryDir` / `deviceDir`、`parseSegment` / `parseSnapshot` / `nameOf`），没有任何依赖。WebDAV 的 `syncHome` 可由 `accounts.config.syncHome` 改，缺省 `.yinxia-sync`；Drive 固定 `appDataFolder/yinxia-sync`（`MailboxLayout.googleSyncHome`，第一段是应用数据目录的标记，`gdrive_provider` 按名字一层层找 / 建，§19.5.2 落地注）。
 - 用例：`test/features/sync/mailbox_layout_test.dart`（4 条）、`test/features/sync/mailbox_repository_test.dart`（两个真核心经 build → ingest 同步收藏和歌单、发布进度与换设备 id、对端台账与元信息文件、仅本机换 id，4 条）、`app_config_test.dart` 多一条同步模式的缺省与回退。
 
 ### 19.13 Dart 文件清单
@@ -3824,14 +3833,14 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - 黄色状态：`engine.unreachable`（所有位置连续 3 轮连不上，§19.10.10）→ `Card` 底色 `YxColors.of(context).warning` 14% 透明 + 一行「所有同步位置都连不上好几轮了…」。`warning` 是这次加进 `YxPalette` 的令牌（亮 `#FFC53D` / 暗 `#E09A1B`）。
   - 设备列表（`mailboxPeersProvider`）：名字 / 「平台 · 上次出现 …」；隐藏的（`hidden`）默认不显示，「显示已隐藏的设备（N）」展开；每行尾部有「不再显示这台设备」/「取消隐藏」（`sync.peers.hide`）。平台名 windows / android / linux / macos / ios 映射成中文。
   - 「高级（自建 yinxiad 服务器）」是一个 `ExpansionTile`，里面就是原来的配对 UI（§6.7 落地注那一套，文案没动）；已配对或在 yinxiad 模式时缺省展开，副标题显示「已配对 · 上次同步 … 证书指纹 …」。**注意**：`ExpansionTile` 要带自己的 `PageStorageKey`，并且它的内容包在一层独立的 `PageStorage` 里——Expansible 会把「展没展开」按 key 链写进页存储，而设置页的 ListView 本身带 `PageStorageKey('settings-overview')`，不隔开的话展开一次之后卡里每个输入框都会把这个 bool 当滚动位置读出来直接崩（settings_page_test 的配对用例抓到的，`type 'bool' is not a subtype of type 'double?'`）。
-- **向导**（`ui/settings/sync_wizard.dart`，`showDialog<SyncWizardResult>`）：第一步列出**全部**存储账号（`mailboxLocationsProvider.locations(includeUnused: true)`），没勾「用作同步位置」的也列；能写的缺省勾上（先按账号上已有的标记，一个都没有就全勾）；只读的（Google Drive）和没在本机授权的灰着不能选，副标题说明原因。一个账号都没有 → 文案 + 「去连接存储账号」，`SyncWizardResult.openSources` 让设置页切到音乐源页。
+- **向导**（`ui/settings/sync_wizard.dart`，`showDialog<SyncWizardResult>`）：第一步列出**全部**存储账号（`mailboxLocationsProvider.locations(includeUnused: true)`），没勾「用作同步位置」的也列；能写的缺省勾上（先按账号上有的标记，一个都没有就全勾）；不能写的（`provider.writeBlocked?.message`，比如升级前连的 Google Drive「需要重新授权」）和没在本机授权的灰着不能选，副标题说明原因。一个账号都没有 → 文案 + 「去连接存储账号」，`SyncWizardResult.openSources` 让设置页切到音乐源页。
   - 「下一步」先逐个探所选位置上的 `library.json`（`MailboxSetupApi.libraryJsonAt`，连不上的这一次挡住不让往下走，下次点「下一步」会重试）：没有一处有、本机也没加入过 → **创建**（口令 ≥ 8 位、输两遍；位置上已有别人的库 / 「重新创建」时要勾「我知道会覆盖…」）；只有一套别人的库 → **加入**（输它的口令，`join` 返回 false 显示「口令不对」；本机已在另一个库里时给一行警告，可以点「改为创建新的同步库」）；不止一套 → 挡住提示只留一套；位置上都没有但本机已加入 → **直接铺过去**（`propagateLibraryJson`，不问口令）。`recreate: true`（设置卡「重新创建同步库」）跳过探测直接走创建 + 覆盖确认。
   - 做成之后把勾选写回账号（`syncLocationToggleProvider` → `AccountRepository.setUseForSync`，只动和现在不一样的），弹出 `SyncWizardResult(done: true, note: 没铺上的位置…)`；设置卡收到后重建 provider、提示「同步已启用，5 秒后做第一轮同步」。
   - `MailboxSetup` 为此抽了接口 `MailboxSetupApi`，多了 `libraryJsonAt` 和 `propagateLibraryJson`（位置上已是另一个库的、连不上的，原样返回不碰）。`SyncLocation` 多了 `useForSync`（缺省 true）和 `writable`；`SyncLocationSource.locations({includeUnused})`。
-- **音乐源页**：账号行的 ⋯ 菜单多一项「用作同步位置」/「不再用作同步位置」（`sources_page.dart`，Google 账号灰着并说明「这个网盘还不能写入」）。改完同样重建引擎 / 设备列表 / 调度器，勾上时 `bump` 一下触发器。
+- **音乐源页**：账号行的 ⋯ 菜单多一项「用作同步位置」/「不再用作同步位置」（`sources_page.dart`；所有账号都能勾，Google Drive 从 2026-12-04 夜起也能当同步位置，§19.5.2 落地注）。改完同样重建引擎 / 设备列表 / 调度器，勾上时 `bump` 一下触发器。
 - **歌单「仅本机」**：`syncMode != off` 时才有入口——新建对话框多一个「仅本机（不同步到其他设备）」复选框（`promptNewPlaylist(offerLocalOnly: syncOn)`）；列表行 ⋯ 菜单和详情页顶栏 ⋯ 多「设为仅本机」（确认：「其他设备上的「X」会保留，但从此不再同步」）/「开始同步」。`setPlaylistLocalOnlyFromUi` 封装了 `playlist.setLocalOnly`：**从仅本机改回同步时核心会换一个新 id**，它顺手把 `syncCarryPlaylists` 里的旧 id 换成新的；`PlaylistDetailPage.onReplaced` 把新 id 交回 `AppShell`（桌面端详情内嵌时靠它继续停在这个歌单），push 路由的分支自己 `pushReplacement`。侧栏「歌单」组和列表行对仅本机歌单显示 `Icons.phonelink_lock_outlined`（tooltip「仅本机，不同步」），详情头部的 meta 是「仅本机 · N 首 · …」。
 - **调度器顺手修的一处**：`SyncScheduler.start(initialDelay)` 那 5 秒的一次性定时器以前 `stop()` 不取消（到期后看 `isRunning` 再决定，功能上没事），现在记成 `_initial` 一起取消。
-- **刻意没做**：「清理旧同步数据」按钮（`leave()` 之后本机在各位置上的目录还在，等真机验收时再看要不要）；「<设备> 只用了 <位置>」的提示（`sync.peers.list` 不带「它出现在哪些位置」，要加字段）；Google Drive 当同步位置（只有 `drive.readonly`，向导里灰着）；从「加入歌单…」对话框里就地新建的那个入口没加「仅本机」复选框（按同步歌单建，要仅本机去歌单页菜单改）。
+- **刻意没做**：「清理旧同步数据」按钮（`leave()` 之后本机在各位置上的目录还在，等真机验收时再看要不要）；「<设备> 只用了 <位置>」的提示（`sync.peers.list` 不带「它出现在哪些位置」，要加字段）；从「加入歌单…」对话框里就地新建的那个入口没加「仅本机」复选框（按同步歌单建，要仅本机去歌单页菜单改）。
 
 ### 19.15 与现有代码的关系
 
@@ -3881,7 +3890,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 - 「设置 → 音乐源 → 连接 Google Drive」选择 Google Cloud 导出的桌面 OAuth JSON。 `google_auth.dart` 用 Windows 默认浏览器、IPv4 回环回调、随机 state 和 PKCE S256 换取令牌。SQLite 存账号邮箱与显示名，OAuth 客户端信息及 refresh token 保存在 Windows 凭证管理器。访问令牌只驻留内存，即将过期时刷新，HTTP 401 后刷新并重试一次。账号行提供重新授权入口。
 - `gdrive_provider.dart` 通过 Drive v3 分页浏览「我的云端硬盘」，用文件夹 ID 建根（缺省优先级 30），同一目录同名项生成独立路径并保留原显示名。扫描把文件 ID 存入 `tracks.locator`，播放和探针用 ID 走 `files.get?alt=media`。区间请求必须收到与曲库大小吻合的 HTTP 206，文件变更后可重扫。已接入原有本机媒体代理和离线缓存。
-- Windows 首版采用用户导入的客户端，网络使用 Dart 支持的代理环境变量。Android Google Play 服务授权、应用内代理设置、CI 内置客户端、共享云端硬盘、快捷方式和投递箱留后续。授权范围只请求 `drive.readonly`，不请求应用数据目录权限。
+- Windows 首版采用用户导入的客户端，网络使用 Dart 支持的代理环境变量。Android Google Play 服务授权、应用内代理设置、CI 内置客户端、共享云端硬盘、快捷方式和投递箱留后续。授权范围当时只请求 `drive.readonly`；2026-12-04 夜起为了当同步位置同时申请 `drive.appdata`（§19.5.2 落地注），升级前连的账号要重新授权一次。
 - Windows 通过 `desktop_host.cpp` 的 `openGoogleAuthorization` 调用系统默认浏览器；系统返回打开失败时显示错误码。音乐源页保留授权失败提示，可区分回调端口、Google 网络或 TLS 请求和 Windows 凭证保存失败。提示不含 OAuth URL、令牌或客户端密钥。
 - OAuth 客户端单独启用 HTTP 响应解压，令牌 POST 携带准确的 Content-Length；换码测试从真实回环回调开始，由假令牌端点校验 PKCE 和表单参数，并返回 gzip JSON。音频 Range 请求继续按原字节处理。
 - 音乐源选目录窗口区分「添加整个 My Drive」和「添加当前文件夹」。扫描结果留在页面，显示扫描的根、找到的音频数，或在零匹配时显示访问到的子目录和文件数。Drive 回归用例覆盖 `musice/王菲/歌.mp3` 递归入库及文件 ID 保存。
@@ -3915,7 +3924,9 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 5. **Dart 常量 / 模型 / 配置 / 引擎与触发** ✅（两个提交）：`core_methods.dart` 常量、`core/models/sync.dart` 模型、配置键 `sync.mode` / `sync.shareHistory`（§19.12 落地注）；`mailbox_layout.dart`、`mailbox_engine.dart`、`mailbox_locations.dart`、`mailbox_files.dart`、`mailbox_setup.dart`、`sync_trigger.dart`，调度器按模式选引擎（§19.10.10 落地注）。用例 `mailbox_engine_test.dart` 等。
 6. **界面** ✅：同步向导（`ui/settings/sync_wizard.dart`）、设置页同步卡改版（模式三选一、位置状态、设备列表、黄色状态）、音乐源页「用作同步位置」、歌单「仅本机」的入口和标识（§19.14 落地注）。
 
-代码侧到此全部落地：`ctest` 638 条、`flutter test` 654 条全过。**下面表里阶段 4 的完成标准（两台设备 + 两个同步位置那一串）还没有真机验过**，已列进 handoff.md「待人工验收」；在验过之前不要把阶段 4 标成「已验收」。**Google Drive 目前不能当同步位置**（只申请了 `drive.readonly`，引擎对它报 `unsupported`，向导里灰着），等 appDataFolder 写支持落地后再放开——所以验收先用两个 WebDAV 位置。
+7. **Google Drive 当同步位置** ✅（2026-12-04 夜）：`gdrive_provider.dart` 加应用数据目录（`appDataFolder/…`）的列 / 建 / 写 / 删，桌面授权和 Android `AuthorizationRequest` 都加 `drive.appdata`，升级前连的账号提示重新授权（§19.5.2 落地注）。
+
+代码侧到此全部落地：`ctest` 638 条、`flutter test` 659 条全过。**下面表里阶段 4 的完成标准（两台设备 + 两个同步位置那一串）还没有真机验过**，已列进 handoff.md「待人工验收」；在验过之前不要把阶段 4 标成「已验收」。Google Drive 当同步位置的代码已落地，但**没对真的 Google Drive 写过一个字节**（用例是回环假服务）——验收可以先用两个 WebDAV 位置，Drive 位置单独验一次。
 
 ### 19.17 测试策略
 

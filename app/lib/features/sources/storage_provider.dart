@@ -64,6 +64,11 @@ class StorageException implements Exception {
 abstract class StorageProvider {
   String get kind;
   StorageCaps get caps;
+
+  /// [StorageCaps.canWrite] 为假时抛给调用方的那个异常（说清楚为什么、怎么
+  /// 办）；null 表示这个网盘本来就只读，调用方用自己的套话。
+  StorageException? get writeBlocked => null;
+
   Future<void> ensureAuthorized();
   Future<List<RemoteEntry>> list(String dir, {String? dirLocator});
   Future<RemoteEntry?> stat(String path);

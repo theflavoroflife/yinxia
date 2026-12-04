@@ -95,7 +95,7 @@ class GoogleAuthBridge(private val activity: Activity, messenger: BinaryMessenge
         pendingAuthorize = result
         val client = Identity.getAuthorizationClient(activity)
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(DRIVE_READONLY_SCOPE)))
+            .setRequestedScopes(listOf(Scope(DRIVE_READONLY_SCOPE), Scope(DRIVE_APPDATA_SCOPE)))
             .build()
         val ask = Runnable {
             // 监听器缺省在主线程跑：MethodChannel.Result 只能在主线程回。
@@ -192,6 +192,9 @@ class GoogleAuthBridge(private val activity: Activity, messenger: BinaryMessenge
         // StorageBridge 占着 0x5901 / 0x5902。
         private const val REQUEST_AUTHORIZE = 0x5903
         private const val DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+        // 投递箱同步往应用数据目录写（design.md §19.14 落地注）；和 Dart 侧
+        // googleDriveScopes 保持一致。
+        private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
 
         /** ApiException 状态码 → 通道错误码（Dart 侧 GooglePlayAuth 按它挑文案）。 */
         fun errorCode(status: Int): String = when (status) {

@@ -131,7 +131,7 @@ class AccountRepository {
       'kind': 'gdrive',
       'identity': identity.email,
       'displayName': identity.name,
-      'useForSync': false,
+      'useForSync': existing?.useForSync ?? true,
     });
     final id = result['id'] as String;
     try {
@@ -180,7 +180,7 @@ class AccountRepository {
       'kind': 'gdrive',
       'identity': identity.email,
       'displayName': identity.name,
-      'useForSync': false,
+      'useForSync': existing?.useForSync ?? true,
     });
     final id = result['id'] as String;
     try {
@@ -216,21 +216,33 @@ class AccountRepository {
     return (id: credential.username, secret: saved['secret'] as String);
   }
 
-  Future<void> _saveGoogle(String id, GoogleClient client, String refresh) =>
+  /// 凭证里连授权时的 scope 一起记：refresh token 只带那几项，以后要靠它判断
+  /// 这个账号能不能写应用数据目录（投递箱同步）。
+  Future<void> _saveGoogle(String id, GoogleClient client, String refresh,
+          {List<String> scopes = googleDriveScopes}) =>
       _credentials.write(id, (
         username: client.id,
-        password: jsonEncode({'secret': client.secret, 'refresh': refresh}),
+        password: jsonEncode({
+          'secret': client.secret,
+          'refresh': refresh,
+          'scopes': scopes,
+        }),
       ));
+
+  /// 升级前存的凭证没有 `scopes`：那时只申请了 drive.readonly。
+  static bool _canWriteAppData(Map<String, dynamic> saved) =>
+      (saved['scopes'] as List?)?.contains(googleDriveScopes.last) ?? false;
 
   GoogleDriveProvider _googleProvider(
       String id, GoogleClient client, String refresh,
-      {GoogleSession? session}) {
+      {GoogleSession? session, bool canWrite = true}) {
     final auth = GoogleDesktopAuth(client);
     Future<GoogleSession>? pending;
     Future<GoogleSession> renew() async {
       final token = await auth.refresh(refresh);
       if (token.refreshToken != refresh) {
-        await _saveGoogle(id, client, token.refreshToken);
+        await _saveGoogle(id, client, token.refreshToken,
+            scopes: canWrite ? googleDriveScopes : const []);
         refresh = token.refreshToken;
       }
       return session = token;
@@ -249,7 +261,7 @@ class AccountRepository {
       } finally {
         if (identical(pending, flight)) pending = null;
       }
-    });
+    }, canWrite: canWrite);
   }
 
   /// Android 的 GoogleDriveProvider：令牌由 Google Play 服务现取，本地只
@@ -298,7 +310,9 @@ class AccountRepository {
       final client = _googleClient(credential);
       final saved = jsonDecode(credential.password) as Map<String, dynamic>;
       return _providers.putIfAbsent(
-          id, () => _googleProvider(id, client, saved['refresh'] as String));
+          id,
+          () => _googleProvider(id, client, saved['refresh'] as String,
+              canWrite: _canWriteAppData(saved)));
     }
     if (account.kind != 'webdav') {
       throw const StorageException(StorageErrorCode.unsupported, '不支持该音乐源');

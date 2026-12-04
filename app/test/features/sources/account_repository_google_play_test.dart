@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/core/ffi/core_methods.dart';
 import 'package:yinxia/features/sources/account_repository.dart';
 import 'package:yinxia/features/sources/credential_store.dart';
 import 'package:yinxia/features/sources/gdrive_provider.dart';
@@ -183,6 +184,43 @@ void main() {
           await AccountRepository(fixture.core, MemoryCredentialStore())
               .googleDriveAvailable(),
           isTrue);
+    });
+
+    test('桌面凭证：带 appdata 标记的能写，老的（只申请过只读）要重新授权', () async {
+      final store = MemoryCredentialStore();
+      final accounts =
+          AccountRepository(fixture.core, store, driveEndpoint: drive.endpoint);
+      // 一个账号一份凭证（providerFor 按账号缓存连接，所以两个账号分开建）。
+      Future<StorageProvider> providerFor(String email, String password) async {
+        final result = await fixture.core.call(CoreMethods.accountUpsert, {
+          'kind': 'gdrive',
+          'identity': email,
+          'displayName': email,
+        });
+        final id = result['id'] as String;
+        await store.write(id, (
+          username: 'legacy.apps.googleusercontent.com',
+          password: password
+        ));
+        return accounts.providerFor(id);
+      }
+
+      // 升级前连的账号：refresh token 只带 drive.readonly。
+      final legacy = await providerFor(
+              'legacy@gmail.com', jsonEncode({'secret': 's', 'refresh': 'r'}))
+          as GoogleDriveProvider;
+      expect(legacy.caps.canWrite, isFalse);
+      expect(legacy.writeBlocked?.message, contains('重新授权'));
+      // connectGoogle 现在把申请到的 scope 一起存进凭证。
+      final fresh = await providerFor(
+          'fresh@gmail.com',
+          jsonEncode({
+            'secret': 's',
+            'refresh': 'r',
+            'scopes': googleDriveScopes,
+          })) as GoogleDriveProvider;
+      expect(fresh.caps.canWrite, isTrue);
+      expect(fresh.writeBlocked, isNull);
     });
 
     test('桌面仓库碰到手机上授权的占位凭证，要求重新授权', () async {

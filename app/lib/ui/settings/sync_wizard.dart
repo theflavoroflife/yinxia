@@ -414,8 +414,8 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
                   for (final loc in locations)
                     CheckboxListTile(
                       value: _selected.contains(loc.id),
-                      // 只读的网盘（Google Drive）暂时不能当同步位置；没在本机
-                      // 授权的也先勾不了。
+                      // 不能写的网盘（比如升级前连的 Google Drive，要重新授权）
+                      // 先勾不了；没在本机授权的也先勾不了。
                       onChanged:
                           loc.writable ? (value) => _toggle(loc, value) : null,
                       controlAffinity: ListTileControlAffinity.leading,
@@ -438,7 +438,8 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
                           if (!loc.writable)
                             loc.provider == null
                                 ? '需要先在本机授权'
-                                : '这个网盘还不能写入，暂时不能当同步位置'
+                                : (loc.provider!.writeBlocked?.message ??
+                                    '这个网盘还不能写入，暂时不能当同步位置')
                           else if (_probeErrors.containsKey(loc.id))
                             '连不上：${_probeErrors[loc.id]}'
                           else if (_probed[loc.id] != null)

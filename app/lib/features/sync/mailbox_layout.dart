@@ -20,8 +20,10 @@ class MailboxLayout {
   /// WebDAV 账号没配 `syncHome` 时的缺省值（相对 baseUrl）。
   static const defaultSyncHome = '.yinxia-sync';
 
-  /// Google Drive 的同步位置：应用专用隐藏目录 appDataFolder 下的这一层。
-  static const googleSyncHome = 'yinxia-sync';
+  /// Google Drive 的同步位置：应用专用隐藏目录 appDataFolder 下的这一层。第一段
+  /// `appDataFolder` 是 GoogleDriveProvider 认的「应用数据目录」标记（那边的
+  /// 路径第一段本来是文件夹 id），不是用户能改的。
+  static const googleSyncHome = 'appDataFolder/yinxia-sync';
 
   static const deviceMeta = 'device.yxs';
   static const cursorsMeta = 'cursors.yxs';

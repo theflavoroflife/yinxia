@@ -16,9 +16,11 @@ import 'package:yinxia/features/sync/data/mailbox_repository.dart';
 import 'package:yinxia/features/sync/mailbox_engine.dart';
 import 'package:yinxia/features/sync/mailbox_layout.dart';
 import 'package:yinxia/features/sync/mailbox_locations.dart';
+import 'package:yinxia/features/sources/gdrive_provider.dart';
 import 'package:yinxia/features/sync/mailbox_setup.dart';
 
 import '../../core_test_util.dart';
+import '../sources/fake_drive_server.dart';
 import '../sources/fake_storage_provider.dart';
 
 const _passphrase = 'correct horse battery staple';
@@ -282,6 +284,48 @@ void main() {
       expect(again.deviceId, isNot(rotated.deviceId));
       expect(again.retiredDeviceIds, [devA, rotated.deviceId]);
       expect((await a.repo.pubCursor('acct-nas')).seq, lessThan(999999));
+    });
+
+    test('Google Drive 位置：同步数据落在 appDataFolder/yinxia-sync 下，两台设备照常同步',
+        () async {
+      // 引擎眼里 Drive 和 WebDAV 没区别，只是路径的第一段换成了 appDataFolder；
+      // 这里对着真的 GoogleDriveProvider + 假 Drive 接口跑一遍（§19.14 落地注）。
+      final drive = await FakeDriveServer.start();
+      addTearDown(drive.close);
+      final provider = GoogleDriveProvider(
+          ({required forceRefresh}) async => 'token',
+          endpoint: drive.endpoint,
+          uploadEndpoint: drive.uploadEndpoint);
+      addTearDown(provider.close);
+      final loc = SyncLocation(
+          id: 'acct-drive',
+          displayName: 'Drive',
+          kind: 'gdrive',
+          config: const {},
+          provider: provider);
+      expect(loc.home, 'appDataFolder/yinxia-sync');
+
+      final a = await _Device.open();
+      final libraryId = await a.setup.create(_passphrase, [loc]);
+      expect(
+          utf8.decode(
+              drive.bytes('appDataFolder/yinxia-sync/v1/library.json')!),
+          contains(libraryId));
+      await a.playlists.setFavorite(a.song, true);
+      expect((await a.engine([loc]).syncOnce()).pushed, 1);
+      final devA = (await a.repo.status()).deviceId;
+      final dirA = 'appDataFolder/yinxia-sync/v1/lib-$libraryId/devices/$devA';
+      expect(drive.names(dirA), contains('device.yxs'));
+      expect(
+          drive.names(dirA)!.where((n) => n.startsWith('seg-')), hasLength(1));
+
+      final b = await _Device.open();
+      expect(await b.setup.join(_passphrase, [loc]), isTrue);
+      expect((await b.engine([loc]).syncOnce()).applied, 1);
+      expect((await b.playlists.favorites()).items.map((f) => f.trackId),
+          [b.song]);
+      // 音乐文件夹那一侧一个请求都没发。
+      expect(drive.requests.where((r) => r.contains('spaces=drive')), isEmpty);
     });
 
     test('没加入同步库时一轮直接报没设置；同步模式关闭时引擎照常能跑', () async {
