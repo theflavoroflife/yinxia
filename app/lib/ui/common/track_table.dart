@@ -6,8 +6,10 @@
 // 各页只管给数据和行尾放什么。歌曲页自己那张表多一列「格式」、表头可排序，
 // 也走这两个 widget。
 //
-// 不做逐行动画（悬停时淡入红心之类）：列表里挂 Ticker 会让用例里的
-// pumpAndSettle 停不下来（§15.7）；悬停靠 InkWell 的 hoverColor 就够。
+// 窄窗口（< [trackTableMinWidth]，手机竖屏）下同一套数据换紧凑布局（网易云
+// 手机端的那一行）：44px 小封面 + 标题 / 一行小字（来源 · 艺术家 · 时长，末尾
+// 一格的文字也并进来）+ 行尾按钮；序号、艺术家 / 专辑两列和时长格都不单独
+// 占位，表头不画。各页不用自己判断宽度。
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +33,14 @@ const trackActionWidth = 40.0;
 /// 行高（ListView 的 itemExtent）。
 const trackRowExtent = 56.0;
 
+/// 曲目表（表头 + 多列的行）的最小窗口宽度，按窗口宽度算（和壳的分档、
+/// 歌曲页的排序菜单同一把尺）。更窄时 [TrackRow] 换紧凑布局、
+/// [TrackTableHeader] 不画：多列在 360 宽上每列只剩几十像素，行尾还会溢出。
+const trackTableMinWidth = 720.0;
+
+/// 紧凑行里小封面的边长。
+const _compactCoverSize = 44.0;
+
 /// 表头。[sort] / [onSort] 给了就是可排序的（歌曲页）；[tailLabel] 是时长
 /// 后面那一格的标题（歌曲页的「格式」、最近播放的「播放时间」）；
 /// [actionsWidth] 是行尾按钮区总宽，表头空着占位。
@@ -52,6 +62,10 @@ class TrackTableHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 窄窗口没有列可对齐（行是紧凑布局），表头整条不画。
+    if (MediaQuery.of(context).size.width < trackTableMinWidth) {
+      return const SizedBox.shrink();
+    }
     final colors = YxColors.of(context);
     final base = Theme.of(context)
         .textTheme
@@ -134,8 +148,10 @@ class TrackTableHeader extends StatelessWidget {
 }
 
 /// 一行。[index] 是序号（从 0 起）；[subtitle] 是标题下的小字（专辑详情里
-/// 特征曲的艺术家）；[tail] 是时长后面那一格（自己包好宽度）；[actions] 是
-/// 行尾的按钮，各占 [trackActionWidth]。点行做什么由 [onTap] 决定。
+/// 特征曲的艺术家）；[tailText] 是时长后面那一格的文字（歌曲页的「格式」、
+/// 最近播放的「上次播放」），宽 [tailWidth]；[actions] 是行尾的按钮，各占
+/// [trackActionWidth]。点行做什么由 [onTap] 决定。窗口窄于 [trackTableMinWidth]
+/// 时是紧凑布局（见文件头）。
 class TrackRow extends ConsumerWidget {
   const TrackRow({
     super.key,
@@ -143,7 +159,8 @@ class TrackRow extends ConsumerWidget {
     required this.index,
     required this.onTap,
     this.subtitle,
-    this.tail,
+    this.tailText,
+    this.tailWidth = trackActionWidth,
     this.actions = const [],
   });
 
@@ -151,7 +168,8 @@ class TrackRow extends ConsumerWidget {
   final int index;
   final VoidCallback onTap;
   final String? subtitle;
-  final Widget? tail;
+  final String? tailText;
+  final double tailWidth;
   final List<Widget> actions;
 
   @override
@@ -163,13 +181,77 @@ class TrackRow extends ConsumerWidget {
             nowPlayingProvider.select((v) => v.valueOrNull?.id == track.id)) ==
         true;
     final source = trackSourceCaption(ref, track);
-    final caption = [source, if (subtitle != null) subtitle!]
-        .where((value) => value.isNotEmpty)
-        .join(' · ');
+    final titleStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: playing ? colors.primary : null,
+      fontWeight: playing ? FontWeight.w500 : FontWeight.w400,
+    );
     final secondary =
         theme.textTheme.bodyMedium?.copyWith(color: colors.textSecondary);
     final tertiary =
         theme.textTheme.bodyMedium?.copyWith(color: colors.textTertiary);
+    final captionStyle =
+        theme.textTheme.bodySmall?.copyWith(color: colors.textSecondary);
+
+    // 点得着的壳：两种布局共用。
+    Widget shell(Widget child) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              hoverColor: colors.hover,
+              highlightColor: colors.hover,
+              onTap: onTap,
+              child: SizedBox(height: trackRowExtent - 6, child: child),
+            ),
+          ),
+        );
+
+    if (MediaQuery.of(context).size.width < trackTableMinWidth) {
+      // 紧凑行：小封面 + 标题 / 一行小字 + 行尾按钮。小字把多列布局里
+      // 分开的信息（来源、艺术家、时长、末尾一格）并成一句；专辑名不进
+      // 来——多数时候比艺术家还长，一行放不下。
+      final caption = [
+        source,
+        if (subtitle != null) subtitle!,
+        track.displayArtist,
+        formatDuration(track.durationMs),
+        if (tailText != null) tailText!,
+      ].where((value) => value.isNotEmpty).join(' · ');
+      return shell(Row(
+        children: [
+          TrackCover(trackId: track.id, size: _compactCoverSize),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  track.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: titleStyle,
+                ),
+                if (caption.isNotEmpty)
+                  Text(
+                    caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: captionStyle,
+                  ),
+              ],
+            ),
+          ),
+          for (final action in actions)
+            SizedBox(width: trackActionWidth, child: Center(child: action)),
+        ],
+      ));
+    }
+
+    final caption = [source, if (subtitle != null) subtitle!]
+        .where((value) => value.isNotEmpty)
+        .join(' · ');
 
     Widget cell(String text, {int flex = 1}) => Expanded(
           flex: flex,
@@ -180,83 +262,71 @@ class TrackRow extends ConsumerWidget {
           ),
         );
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          hoverColor: colors.hover,
-          highlightColor: colors.hover,
-          onTap: onTap,
-          child: SizedBox(
-            height: trackRowExtent - 6,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: trackIndexWidth,
-                  child: Center(
-                    child: playing
-                        ? const PlayingBars(size: 14)
-                        : Text('${index + 1}', style: tertiary),
-                  ),
-                ),
-                Expanded(
-                  flex: 3,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 8),
-                      TrackCover(trackId: track.id, size: 40),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                color: playing ? colors.primary : null,
-                                fontWeight:
-                                    playing ? FontWeight.w500 : FontWeight.w400,
-                              ),
-                            ),
-                            if (caption.isNotEmpty)
-                              Text(
-                                caption,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: colors.textSecondary),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                cell(track.displayArtist, flex: 2),
-                cell(track.album, flex: 2),
-                SizedBox(
-                  width: trackDurationWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child:
-                        Text(formatDuration(track.durationMs), style: tertiary),
-                  ),
-                ),
-                if (tail != null) tail!,
-                for (final action in actions)
-                  SizedBox(
-                      width: trackActionWidth, child: Center(child: action)),
-              ],
-            ),
+    return shell(Row(
+      children: [
+        SizedBox(
+          width: trackIndexWidth,
+          child: Center(
+            child: playing
+                ? const PlayingBars(size: 14)
+                : Text('${index + 1}', style: tertiary),
           ),
         ),
-      ),
-    );
+        Expanded(
+          flex: 3,
+          child: Row(
+            children: [
+              const SizedBox(width: 8),
+              TrackCover(trackId: track.id, size: 40),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
+                    if (caption.isNotEmpty)
+                      Text(
+                        caption,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: captionStyle,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        cell(track.displayArtist, flex: 2),
+        cell(track.album, flex: 2),
+        SizedBox(
+          width: trackDurationWidth,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(formatDuration(track.durationMs), style: tertiary),
+          ),
+        ),
+        if (tailText != null)
+          SizedBox(
+            width: tailWidth,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(tailText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: tertiary),
+            ),
+          ),
+        for (final action in actions)
+          SizedBox(width: trackActionWidth, child: Center(child: action)),
+      ],
+    ));
   }
 }
 
@@ -363,7 +433,12 @@ class TrackListHeader extends StatelessWidget {
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: colors.textSecondary)),
         const SizedBox(height: 18),
-        Row(children: actions),
+        // 窄屏宽度不够一排时换行（最近播放的「播放全部」+「清空」在 320 宽
+        // 上挤不进一行）。
+        if (wide)
+          Row(children: actions)
+        else
+          Wrap(spacing: 12, runSpacing: 8, children: actions),
       ],
     );
 

@@ -1,11 +1,12 @@
 // §7.2 的「歌曲」页（宽屏是「音乐库」的「歌曲」标签）：表格式（序号 / 标题
 // 带小封面 / 艺术家 / 专辑 / 时长 / 格式 / 红心 / ⋯），表头点击排序（同列再点
 // 切升降序），滚动到底自动补页。行和表头是共用的 track_table.dart（2026-12-02
-// 起各页的曲目列表同一个样子，design.md §7.3 落地注）。多选批量操作留后续。
+// 起各页的曲目列表同一个样子，design.md §7.3 落地注；窄窗口下那一行自己
+// 换紧凑布局，表头不画）。多选批量操作留后续。
 //
 // 搜索框三档：宽屏（≥900）在壳的顶栏里（shell/top_bar.dart），这一页不画；
-// 中间档在表头上方；窄屏两行式时和排序菜单同一行。三档写的是同一个
-// trackQueryProvider.search。
+// 中间档在表头上方；窄屏紧凑行时和排序菜单同一行（没有列可点，排序走菜单）。
+// 三档写的是同一个 trackQueryProvider.search。
 //
 // 空状态走 §7.4：一个根目录都没有时给插画 + 「添加音乐文件夹」，点了
 // 直接弹系统目录选择框，加完立刻开扫描（进度在侧边栏底部）。
@@ -22,7 +23,6 @@ import '../../../playback/player_providers.dart';
 import '../common/actions.dart';
 import '../common/search_focus.dart';
 import '../common/track_cells.dart';
-import '../common/track_cover.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -67,7 +67,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     }
 
     final width = MediaQuery.of(context).size.width;
-    final narrow = width < songsTableMinWidth;
+    final narrow = width < trackTableMinWidth;
     // 宽屏搜索框在壳的顶栏里，这里不再画。
     final ownSearch = width < _shellTopBarWidth;
     return Column(
@@ -77,7 +77,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
             controller: _search,
             focusNode: ref.watch(searchFocusProvider),
             onChanged: _onSearchChanged,
-            // 窄屏两行式没有列可对齐，表头换成搜索框旁的排序菜单。
+            // 窄屏是紧凑行、没有列可点，排序换成搜索框旁的菜单。
             trailing: narrow ? _SortMenu(sort: query.sort) : null,
           ),
         if (!narrow)
@@ -159,9 +159,6 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
-/// 表格（表头 + 一行一档）的最小宽度；更窄用两行式 + 排序菜单。
-const songsTableMinWidth = 720.0;
-
 /// 「格式」那一列的宽度。
 const _formatWidth = 60.0;
 
@@ -242,7 +239,6 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= songsTableMinWidth;
     return Scrollbar(
       controller: _scroll,
       child: ListView.builder(
@@ -267,72 +263,21 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
             );
           }
           final track = widget.items[i];
-          return wide
-              ? TrackRow(
-                  track: track,
-                  index: i,
-                  tail: SizedBox(
-                    width: _formatWidth,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        (track.format ?? '').toUpperCase(),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: YxColors.of(context).textTertiary),
-                      ),
-                    ),
-                  ),
-                  actions: [
-                    FavoriteButton(trackId: track.id),
-                    TrackRowMenu(track: track),
-                  ],
-                  // 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
-                  onTap: () => unawaited(playTrackList(ref, widget.items, i)),
-                )
-              : _TrackTile(track: track, view: widget.items, index: i);
+          // 窄窗口下这一行自己换成紧凑布局（格式并进小字里）。
+          return TrackRow(
+            track: track,
+            index: i,
+            tailText: (track.format ?? '').toUpperCase(),
+            tailWidth: _formatWidth,
+            actions: [
+              FavoriteButton(trackId: track.id),
+              TrackRowMenu(track: track),
+            ],
+            // 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
+            onTap: () => unawaited(playTrackList(ref, widget.items, i)),
+          );
         },
       ),
-    );
-  }
-}
-
-/// 窄屏两行式（§7.3 行高 56）。点行播放同上。
-class _TrackTile extends ConsumerWidget {
-  const _TrackTile(
-      {required this.track, required this.index, required this.view});
-
-  final Track track;
-  final int index;
-  final List<Track> view;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    return ListTile(
-      dense: true,
-      leading: TrackCover(trackId: track.id, size: 44),
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        // 没标签的歌艺术家是空的：别留个孤零零的「 · 0:20」。
-        [
-          trackSourceCaption(ref, track),
-          track.displayArtist,
-          formatDuration(track.durationMs)
-        ].where((s) => s.isNotEmpty).join(' · '),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: YxColors.of(context).textSecondary),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FavoriteButton(trackId: track.id),
-          SizedBox(
-              width: trackActionWidth + 8, child: TrackRowMenu(track: track)),
-        ],
-      ),
-      onTap: () => unawaited(playTrackList(ref, view, index)),
     );
   }
 }

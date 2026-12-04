@@ -2,10 +2,13 @@
 // 播放列表 → 详情 → 移除。和 songs_page_test 一样对着**真的**
 // libyinxia_core.dll 跑（不 fake 核心，理由见那个文件的头部注释）。
 //
-// 拖拽排序不在 widget 层测：ReorderableListView 的手势模拟出了名的脆，
+// 拖拽排序这里不测手势：ReorderableListView 的手势模拟脆，按住显式手柄
+// 拖一次的用例在 app_shell_mobile_test（360 宽，2026-12-04 起）；
 // moveItem 的 before/after 语义在 repositories_test 的
 // 「playlists round-trip through create, add, move and remove」里
 // 已经按数据层验过；这里只管 UI 的接线。
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/playback/data/playback_repository.dart';
+import 'package:yinxia/features/playlist/data/playlist_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
 import 'package:yinxia/ui/common/track_table.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
@@ -191,6 +195,37 @@ void main() {
           .tap(find.descendant(of: sidebar, matching: find.text('播放列表')));
       await settle(tester);
       expect(detail, findsNothing);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('桌面端歌单详情：✕ 不被框架默认的拖拽手柄盖住，整行长按仍可拖', (tester) async {
+      // 用例缺省按 Android 跑（FLUTTER_TEST 下 defaultTargetPlatform 是
+      // android），框架的默认手柄只在桌面分支往行尾叠图标，这里切到
+      // Windows 才测得到那一支。
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      final f = await scannedFixture(tester);
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      final playlists = PlaylistRepository(f.core);
+      final id = await playlists.create('夜跑');
+      await playlists.addItems(id, [for (final t in items) t.id]);
+      await pumpWideShell(tester, f);
+
+      await tester.tap(find.text('播放列表'));
+      await settle(tester);
+      await tester.tap(find.text('夜跑').last);
+      await settle(tester);
+
+      // 两行各一个显式手柄；框架叠在行尾、盖住 ✕ 右半的那个没有了。
+      // 整行长按拖拽（手机上的主要方式）是自己包的，照旧在。
+      expect(find.byIcon(Icons.drag_handle), findsNWidgets(2));
+      expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
+      expect(
+          find.byType(ReorderableDelayedDragStartListener), findsNWidgets(2));
+      expect(find.byTooltip('从歌单移除'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
 
       await f.finishInBody();
     });

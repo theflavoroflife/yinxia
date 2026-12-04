@@ -4,7 +4,8 @@
 //
 // 2026-12-02 起和别的曲目列表同一个样子（design.md §7.3 落地注）：头部 +
 // 「▶ 播放全部」+「清空最近播放」，下面是共用的曲目表（track_table.dart），
-// 行尾那一格是上次播放的时间。页面自带头部，壳不再给它加标题。
+// 行尾那一格是上次播放的时间（窄窗口是紧凑行，时间并进标题下的小字）。
+// 页面自带头部，壳不再给它加标题。
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,17 +64,8 @@ class RecentPage extends ConsumerWidget {
                 itemBuilder: (context, i) => TrackRow(
                   track: items[i].track,
                   index: i,
-                  tail: SizedBox(
-                    width: _playedAtWidth,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        formatPlayedAt(items[i].playedAt),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: YxColors.of(context).textTertiary),
-                      ),
-                    ),
-                  ),
+                  tailText: formatPlayedAt(items[i].playedAt),
+                  tailWidth: _playedAtWidth,
                   // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
                   onTap: () => unawaited(playTrackList(ref, view, i)),
                 ),

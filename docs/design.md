@@ -1093,8 +1093,9 @@ abstract class MusicSource {
 > 各 40）。歌曲页多「格式」列和红心 + ⋯；我喜欢的同款（红心即取消收藏）；最近
 > 播放末尾是上次播放时间、没有行尾按钮；歌单详情是拖拽手柄 + ✕
 > （`ReorderableListView.builder` 的 `itemExtent` = `trackRowExtent`）；专辑 / 艺术家
-> 详情没有行尾按钮（操作在 AppBar 上，特征曲的艺术家放标题下的小字）。窄屏的
-> 歌曲页还是两行式 `ListTile`（带 44px 小封面）。`FavoriteButton` / `TrackRowMenu` /
+> 详情没有行尾按钮（操作在 AppBar 上，特征曲的艺术家放标题下的小字）。窄屏
+> 原先歌曲页自己还有一套两行式 `ListTile`，2026-12-04 起也统一成紧凑行（下一条
+> 落地注）。`FavoriteButton` / `TrackRowMenu` /
 > `PlayingBars` 在 `ui/common/track_cells.dart`，小封面是
 > `ui/common/track_cover.dart` 的 `TrackCover`。`TrackListHeader`（160px 的渐变块 +
 > 图标当封面、标题、一行小字、一排操作）+ `PlayAllButton`（渐变红药丸）给了
@@ -1102,6 +1103,35 @@ abstract class MusicSource {
 > 卡片底了：封面圆角 10 带阴影，下面专辑名（14 / 500）和「艺术家 · N 首」，鼠标移
 > 上去右下角浮出主色的播放按钮。发现页的风格标签是描边药丸（选中主色）。手机那套
 > 布局没改结构，只跟着换了色。
+
+> **落地注（2026-12-04，手机宽度下的紧凑行）**：`TrackRow` 原来只有多列布局，在
+> 360 逻辑宽的安卓上每列只剩几十像素、行尾按钮溢出 1.7px。现在共用曲目行自己在
+> 手机宽度下换紧凑布局，规则都在 `ui/common/track_table.dart`：
+>
+> - 分档按**窗口宽度**算（`MediaQuery.size.width < trackTableMinWidth`，720；和壳的
+>   `<900` 手机分档、歌曲页的排序菜单同一把尺），不看行自己的宽度——用到这一行的
+>   六个页面都是整页宽，各处分档一致比局部自适应重要。
+> - 紧凑行（仍是 56 高）：44px 小封面 + 标题 / 一行小字 + 行尾按钮各 40 宽。小字把
+>   多列布局里分开的信息并成一句 `来源 · [subtitle] · 艺术家 · 时长 · [tailText]`
+>   （空项跳过）；专辑名不进来（多数时候比艺术家还长）。序号、艺术家 / 专辑两列、
+>   时长格都不单独占位。`TrackRow` 的 `tail`（Widget）换成了 `tailText`（String）
+>   + `tailWidth`：多列布局里是末尾一格，紧凑行里并进小字——歌曲页给「格式」、最近
+>   播放给「上次播放」。歌曲页自己的 `_TrackTile` 删了。
+> - `TrackTableHeader` 窄窗口直接 `SizedBox.shrink()`（widget 还在，大小为零），各页
+>   不用自己判断；歌曲页原来自己判的 `if (!narrow)` 还留着，它要同时切排序菜单。
+> - `TrackListHeader` 的一排操作窄窗口用 `Wrap`：「播放全部」+「清空最近播放」在 320
+>   宽挤不进一行，之前溢出 11px。
+> - 歌单详情：显式拖拽手柄的监听器撑满行尾那一格（40×50），原来只有 18px 的图标本身
+>   可点，手机上点不中；`ReorderableListView.buildDefaultDragHandles` 关掉、整行的
+>   `ReorderableDelayedDragStartListener` 自己包——框架在桌面分支会往每行行尾叠一个
+>   24px 的拖拽图标，正好盖住 ✕ 的右半（点那里变成拖拽而不是移除）。
+> - 刻意没做：系统大字体（`textScaleFactor` 大时标题 + 小字两行会超过 50px 的行内
+>   高度，老的两行式一样，要先在真机上看症状再定是按比例放大行高还是小字省略）、
+>   深浅主题下的真机观感、系统导航手势区——都在 handoff 的待真机验收里。
+> - 用例：`test/ui/track_table_test.dart`（360 / 320 / 1280 三档的行和表头，不碰核心）；
+>   `test/ui/app_shell_mobile_test.dart` 后半组（360 宽走真实导航：歌单详情的移除 +
+>   按住手柄拖拽排序、我喜欢的 / 最近播放、专辑详情；320 宽最近播放头部换行）；
+>   `test/ui/playlist_pages_test.dart` 里切到 Windows 平台的那条看 ✕ 没被盖。
 
 ### 7.3 视觉规范
 

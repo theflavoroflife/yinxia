@@ -178,30 +178,43 @@ class _PlaylistReorderList extends ConsumerWidget {
       itemExtent: trackRowExtent,
       padding: const EdgeInsets.only(bottom: 24),
       proxyDecorator: _dragProxy,
+      // 框架的默认手柄关掉自己来：桌面端它会在每行行尾叠一个 24px 的拖拽
+      // 图标，正好盖在 ✕ 的右半上（点那里变成拖拽而不是移除）；手机端是
+      // 整行长按，这个下面自己包。
+      buildDefaultDragHandles: false,
       itemBuilder: (context, i) {
         final (:item, :track) = rows[i];
         if (track == null) {
           return _OnlineRow(key: ValueKey(item.id), index: i);
         }
-        return TrackRow(
+        return ReorderableDelayedDragStartListener(
           key: ValueKey(item.id),
-          track: track,
           index: i,
-          actions: [
-            // ReorderableListView 自带长按整行拖拽，这是显式手柄。
-            ReorderableDragStartListener(
-              index: i,
-              child: Icon(Icons.drag_handle,
-                  size: 18, color: YxColors.of(context).textTertiary),
-            ),
-            IconButton(
-              icon: const Icon(Icons.close, size: 20),
-              tooltip: '从歌单移除',
-              onPressed: () => _removeItem(context, ref, item),
-            ),
-          ],
-          // 库内曲目按视图顺序入队，从该行开始（§6.3）。
-          onTap: () => onPlay(item.id),
+          // 长按整行拖拽（手机上的主要方式）；轻点仍是播放。
+          child: TrackRow(
+            track: track,
+            index: i,
+            actions: [
+              // 显式手柄。监听器撑满行尾那一格（40×50）：18px 的图标本身
+              // 在手机上太难点中。
+              SizedBox.expand(
+                child: ReorderableDragStartListener(
+                  index: i,
+                  child: Center(
+                    child: Icon(Icons.drag_handle,
+                        size: 18, color: YxColors.of(context).textTertiary),
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close, size: 20),
+                tooltip: '从歌单移除',
+                onPressed: () => _removeItem(context, ref, item),
+              ),
+            ],
+            // 库内曲目按视图顺序入队，从该行开始（§6.3）。
+            onTap: () => onPlay(item.id),
+          ),
         );
       },
     );
