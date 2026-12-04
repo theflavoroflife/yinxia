@@ -98,7 +98,7 @@ class PlayerService extends ChangeNotifier {
   int _durationMs = 0;
   int get durationMs => _durationMs;
 
-  /// 线性 0..1（§6.3：存储线性，播放器侧做 v²）。初始 1.0 是「还没从
+  /// 滑块位置 0..1（§6.3）。初始 1.0 是「还没从
   /// config 读进来」的占位——provider 构造时立刻 setVolume。
   double _volume = 1.0;
   double get volume => _volume;
@@ -270,7 +270,7 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
-  /// 线性音量，播放器侧做 v² 感知映射（§6.3）。
+  /// 用户设定的滑块位置，保持 0..1（§6.3）。
   Future<void> setVolume(double value) async {
     if (_stopped) return;
     _volume = value < 0 ? 0 : (value > 1 ? 1 : value);
@@ -278,8 +278,8 @@ class PlayerService extends ChangeNotifier {
     await _applyVolume();
   }
 
-  /// 用户音量 × 斜率，v² 映射在后端音量上（§6.3）。
-  Future<void> _applyVolume() => _backend.setVolume(_volume * _volume * _ramp);
+  /// mpv 已有音量曲线，这里只叠加淡入淡出的倍率（§6.3）。
+  Future<void> _applyVolume() => _backend.setVolume(_volume * _ramp);
 
   /// 淡入淡出开关（FR-5.7）。播放中开启时不重置当前音量。
   Future<void> setFade(bool value) async {

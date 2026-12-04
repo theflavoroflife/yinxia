@@ -467,14 +467,17 @@ void main() {
     expect(sessions, isNot(contains(('a', 0))));
   });
 
-  test('音量：存线性值，播放器侧做 v² 感知映射', () async {
-    await service.setVolume(0.5);
-    expect(service.volume, 0.5);
-    expect(backend.lastVolumeLinear, closeTo(0.25, 1e-9));
-
-    await service.setVolume(2); // 越界钳制。
-    expect(service.volume, 1.0);
-    expect(backend.lastVolumeLinear, 1.0);
+  test('音量：中低档直接传给后端，越界钳到静音和满音量', () async {
+    for (final (input, expected) in [
+      (-1.0, 0.0),
+      (0.25, 0.25),
+      (0.5, 0.5),
+      (2.0, 1.0)
+    ]) {
+      await service.setVolume(input);
+      expect(service.volume, expected);
+      expect(backend.lastVolumeLinear, expected);
+    }
   });
 
   test('倍速：转给后端，夹在 0.5–2.0（FR-5.3）', () async {
@@ -506,12 +509,12 @@ void main() {
 // ---- 淡入淡出（FR-5.7）：音量斜坡，用户音量不变 ----
 
   group('淡入淡出', () {
-    test('缺省关：后端音量就是用户音量的 v²，没有斜坡', () async {
+    test('缺省关：开播前后都直接使用用户音量', () async {
       await service.setVolume(0.5); // provider 构造时就会接上用户音量
       await startPlaying(['a']);
-      expect(backend.lastVolumeLinear, 0.25);
+      expect(backend.lastVolumeLinear, 0.5);
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(backend.lastVolumeLinear, 0.25);
+      expect(backend.lastVolumeLinear, 0.5);
     });
 
     test('开着：开始出声时从 0 淡入，600ms 后到满；用户音量不动', () async {
@@ -538,11 +541,12 @@ void main() {
       await service.setFade(true);
       await startPlaying(['a', 'b']);
       await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(backend.lastVolumeLinear, 0.5);
 
       final paused = service.toggle();
       await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(backend.volumesAtPause, isEmpty);
-      expect(backend.lastVolumeLinear!, inExclusiveRange(0.0, 0.25));
+      expect(backend.lastVolumeLinear!, inExclusiveRange(0.0, 0.5));
       await paused;
       await pumpEventQueue();
       expect(backend.volumesAtPause, [0.0]);

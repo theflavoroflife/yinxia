@@ -22,8 +22,7 @@ const kEqGainLimit = 12.0;
 ///  · `open` 是异步的——文件拉不开、解码不了这类失败**优先走 [errors]
 ///    流**（media_kit 把 open 的失败也发在 stream.error 上），open 自身
 ///    的 Future 只承载「请求已提交」；
-///  · 音量在这层是**线性 0..1**，感知映射（v²）由 PlayerService 做，
-///    因为持久化存的是线性值（§6.3），映射是播放器侧的事；
+///  · 音量接收 0..1 的控制值，后端负责换算到自己的量程（§6.3）；
 ///  · 所有流都是 broadcast：谁订阅谁收，先后顺序由订阅方保证。
 abstract class AudioBackend {
   /// 打开并（autoPlay 时）开始播放。URI 兼容 http(s)——试听（§6.4）与
@@ -36,9 +35,8 @@ abstract class AudioBackend {
   /// 跳到位置（毫秒）。
   Future<void> seek(int positionMs);
 
-  /// 0..1 的增益（PlayerService 已做过 v² 映射）。各后端自己换算到
-  /// 底层的量程。
-  Future<void> setVolume(double linear);
+  /// 0..1 的音量控制值，包含淡入淡出倍率。
+  Future<void> setVolume(double level);
 
   /// 播放速度（1.0 = 原速，FR-5.3）。变速不变调；换曲后沿用。
   Future<void> setRate(double rate);
@@ -118,10 +116,9 @@ class MediaKitAudioBackend implements AudioBackend {
   static const _loadTimeout = Duration(seconds: 5);
 
   @override
-  Future<void> setVolume(double linear) =>
-      // mpv 的 volume 属性是 0..100（media_kit 原样透传），直接给 0..1
-      // 就是「几乎静音」。
-      _player.setVolume(linear * 100);
+  Future<void> setVolume(double level) =>
+      // media_kit 原样传给 mpv，mpv 将 0..100 的控制值按三次曲线换算成增益。
+      _player.setVolume(level * 100);
 
   @override
   Future<void> setRate(double rate) =>

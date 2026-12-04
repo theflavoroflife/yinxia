@@ -79,7 +79,7 @@ class AppConfig {
 
   set theme(AppThemeMode value) => _json['theme'] = value.name;
 
-  // —— 音量（§6.3：0..1 线性存储，v² 映射在 PlayerService） ——
+  // —— 音量（§6.3：保存 0..1 的滑块位置） ——
 
   double get volume {
     final v = _json['volume'];

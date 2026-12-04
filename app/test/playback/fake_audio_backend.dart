@@ -27,7 +27,7 @@ class FakeAudioBackend implements AudioBackend {
   /// seek 过的位置，按顺序。
   final seeks = <int>[];
 
-  /// 最近一次收到的（已做 v² 映射的）线性音量。
+  /// 最近一次收到的 0..1 音量控制值，包含淡入淡出倍率。
   double? lastVolumeLinear;
   final volumesAtOpen = <double?>[];
   final volumesAtPlay = <double?>[];
