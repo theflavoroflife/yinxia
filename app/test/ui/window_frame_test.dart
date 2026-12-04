@@ -12,11 +12,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart' show appConfigProvider;
 import 'package:yinxia/platform/desktop_host.dart';
+import 'package:yinxia/ui/playback/player_bar.dart' show openPlayerPage;
 import 'package:yinxia/ui/shell/top_bar.dart';
 import 'package:yinxia/ui/shell/window_frame.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 
 import '../fake_desktop_host.dart';
+import '../fake_player.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -312,5 +314,65 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(host.count('setCaptionRegions'), 0);
     });
+  });
+
+  testWidgets('播放页标题可以拖动，页面按钮和弹出菜单仍可点击', (tester) async {
+    final host = FakeDesktopHost();
+    addTearDown(host.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        ...fakePlayerOverrides(),
+        desktopHostProvider.overrideWithValue(host),
+        windowFrameProvider.overrideWith((ref) => true),
+      ],
+      child: Consumer(builder: (context, ref, _) {
+        return MaterialApp(
+          navigatorObservers: [RouteDepthObserver(ref)],
+          builder: (context, child) => CaptionStripGuard(child: child!),
+          home: Builder(builder: (context) {
+            return Scaffold(
+              body: Stack(children: [
+                Positioned(
+                  left: 330,
+                  top: 0,
+                  child: ExcludeFromCaption(
+                    regions: ref.read(captionRegionsProvider),
+                    child: const SizedBox(width: 140, height: 56),
+                  ),
+                ),
+                Center(
+                  child: TextButton(
+                    onPressed: () => openPlayerPage(context),
+                    child: const Text('打开播放页'),
+                  ),
+                ),
+              ]),
+            );
+          }),
+        );
+      }),
+    ));
+    await tester.pumpAndSettle();
+    bool clickable(Offset point) => host.captionRegions
+        .any((r) => Rect.fromLTRB(r[0], r[1], r[2], r[3]).contains(point));
+    const titleSpace = Offset(400, 28);
+    expect(clickable(titleSpace), isTrue);
+
+    await tester.tap(find.text('打开播放页'));
+    await tester.pumpAndSettle();
+    expect(clickable(titleSpace), isFalse);
+    expect(clickable(tester.getCenter(find.byTooltip('收起播放页'))), isTrue);
+    expect(clickable(tester.getCenter(find.text('1.0×'))), isTrue);
+
+    await tester.tap(find.text('1.0×'));
+    await tester.pumpAndSettle();
+    expect(clickable(titleSpace), isTrue);
+    await tester.tapAt(const Offset(12, 200));
+    await tester.pumpAndSettle();
+    expect(clickable(titleSpace), isFalse);
+
+    await tester.tap(find.byTooltip('收起播放页'));
+    await tester.pumpAndSettle();
+    expect(clickable(titleSpace), isTrue);
   });
 }

@@ -206,6 +206,15 @@ abstract final class YxColors {
       Theme.of(context).extension<YxPalette>() ?? YxPalette.dark;
 }
 
+/// 播放页的唱片材质。浅色主题里唱片也保留深色纹理。
+abstract final class YxVinyl {
+  static const shell = Color(0xFF191A22);
+  static const edge = Color(0xFF363743);
+  static const shadow = Color(0x4D080810);
+  static const groove = Color(0x665A5C70);
+  static const reflection = Color(0x325F657F);
+}
+
 /// §7.3 的圆角：卡片 / 封面 10，控件 8，小封面 6，药丸。
 abstract final class YxRadii {
   static const card = Radius.circular(10);
@@ -234,6 +243,15 @@ ThemeData buildYxDarkTheme() => buildYxTheme(YxPalette.dark);
 
 /// 浅色主题（P2，2026-12-01）。
 ThemeData buildYxLightTheme() => buildYxTheme(YxPalette.light);
+
+/// 宽屏播放详情给歌词留出更易读的字号；其他页面沿用各自的正文尺寸。
+ThemeData buildPlayerLyricsTheme(ThemeData theme) => theme.copyWith(
+      textTheme: theme.textTheme.copyWith(
+        bodyLarge: theme.textTheme.bodyLarge?.copyWith(fontSize: 18),
+        bodyMedium: theme.textTheme.bodyMedium?.copyWith(fontSize: 15),
+        bodySmall: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
+      ),
+    );
 
 ThemeData buildYxTheme(YxPalette p) {
   final dark = p.background.computeLuminance() < 0.5;
@@ -370,10 +388,8 @@ ThemeData buildYxTheme(YxPalette p) {
       isDense: true,
       // 前后缀图标默认各占 48 见方，带放大镜的搜索框会被撑成一方块；
       // 收到 36，整框 36 高。
-      prefixIconConstraints:
-          const BoxConstraints(minWidth: 44, minHeight: 36),
-      suffixIconConstraints:
-          const BoxConstraints(minWidth: 36, minHeight: 36),
+      prefixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 36),
+      suffixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: ButtonStyle(

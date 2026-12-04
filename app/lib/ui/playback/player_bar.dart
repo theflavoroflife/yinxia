@@ -23,6 +23,7 @@ import '../../playback/playback_queue.dart';
 import '../common/isolated_semantics.dart';
 import '../common/track_cells.dart';
 import '../common/track_cover.dart';
+import '../shell/window_frame.dart' show playerCaptionRouteName;
 import '../theme/theme.dart';
 import 'floating_lyrics_actions.dart' show toggleFloatingLyrics;
 import 'player_page.dart';
@@ -58,13 +59,11 @@ class PlayerBar extends ConsumerWidget {
               const SizedBox(width: 8),
               // 封面：试听没有 Track（在线曲不进库），给占位图标。
               // 点封面/标题进全屏播放页（§7.1 播放页，MiniPlayer 的展开）。
-              InkWell(
-                borderRadius: BorderRadius.circular(6),
-                onTap: service.currentId == null
-                    ? null
-                    : () => openPlayerPage(context),
-                child: TrackCover(
-                    trackId: track?.id, size: 48, radius: YxRadii.coverSmall),
+              _PlayerCoverButton(
+                enabled: service.currentId != null,
+                trackId: track?.id,
+                size: 48,
+                radius: YxRadii.coverSmall,
               ),
               const SizedBox(width: 12),
               // 歌名/歌手 + 进度。进度占满剩余宽度（§7.1「──进度──」）。
@@ -174,9 +173,50 @@ const compactPlayerBarWidth = 600.0;
 const widePlayerBarWidth = 1100.0;
 
 void openPlayerPage(BuildContext context) {
-  Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => const PlayerPage(),
+  final reduceMotion = MediaQuery.disableAnimationsOf(context);
+  Navigator.of(context).push(PageRouteBuilder<void>(
+    settings: const RouteSettings(name: playerCaptionRouteName),
+    transitionDuration:
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 280),
+    reverseTransitionDuration:
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
+    pageBuilder: (_, __, ___) => const PlayerPage(),
+    transitionsBuilder: (_, animation, __, child) => SlideTransition(
+      position: animation.drive(Tween(
+        begin: const Offset(0, 1),
+        end: Offset.zero,
+      ).chain(CurveTween(curve: Curves.easeOutCubic))),
+      child: child,
+    ),
   ));
+}
+
+class _PlayerCoverButton extends StatelessWidget {
+  const _PlayerCoverButton({
+    required this.enabled,
+    required this.trackId,
+    required this.size,
+    required this.radius,
+  });
+
+  final bool enabled;
+  final String? trackId;
+  final double size;
+  final Radius radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = TrackCover(trackId: trackId, size: size, radius: radius);
+    if (!enabled) return cover;
+    return Tooltip(
+      message: '展开播放页',
+      child: InkWell(
+        borderRadius: BorderRadius.all(radius),
+        onTap: () => openPlayerPage(context),
+        child: cover,
+      ),
+    );
+  }
 }
 
 /// 播放栏的底：卡片色 + 顶上一条分隔线。三档共用。
@@ -237,12 +277,11 @@ class _WidePlayerBar extends ConsumerWidget {
               child: Row(
                 children: [
                   // 封面贴边、和栏等高：点它进全屏播放页。
-                  InkWell(
-                    onTap: idle ? null : () => openPlayerPage(context),
-                    child: TrackCover(
-                        trackId: track?.id,
-                        size: YxShell.playerBarHeight,
-                        radius: Radius.zero),
+                  _PlayerCoverButton(
+                    enabled: !idle,
+                    trackId: trackId,
+                    size: YxShell.playerBarHeight,
+                    radius: Radius.zero,
                   ),
                   Expanded(
                     child: InkWell(

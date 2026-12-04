@@ -4,14 +4,24 @@
 //
 // 假后端的事件是纯 Dart 流（微任务投递），tester.pump 就能收到——
 // §15.7 陷阱 3 只发生在 NativeCallable 的原生端口事件上，这里没有。
+import 'dart:io';
+
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/core/models/library.dart';
+import 'package:yinxia/core/models/track.dart';
+import 'package:yinxia/features/downloads/library_track_download.dart';
+import 'package:yinxia/features/downloads/providers.dart';
+import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/features/playlist/data/playlist_repository.dart';
+import 'package:yinxia/features/playlist/providers.dart';
 import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/playback/playback_queue.dart';
+import 'package:yinxia/playback/player_providers.dart';
 import 'package:yinxia/playback/player_service.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
 import 'package:yinxia/ui/playback/player_page.dart';
@@ -19,15 +29,49 @@ import 'package:yinxia/ui/playback/player_page.dart';
 import '../fake_desktop_host.dart';
 import '../fake_player.dart';
 
+class _Favorites extends Fake implements PlaylistRepository {
+  final ids = <String>{};
+
+  @override
+  Future<bool> setFavorite(String trackId, bool value) async {
+    if (value) {
+      ids.add(trackId);
+    } else {
+      ids.remove(trackId);
+    }
+    return value;
+  }
+}
+
+class _TrackDownload extends Fake implements LibraryTrackDownload {
+  String? trackId;
+
+  @override
+  Future<File> save(Track track, LibraryRoot root) async {
+    trackId = track.id;
+    return File('downloads/歌曲.mp3');
+  }
+}
+
 void main() {
   /// 曲目都在库里（id → 路径），播放链能真正走通。
   FakePlayer playablePlayer() => FakePlayer(paths: (id) => '/music/$id.mp3');
 
-  Future<void> pumpBar(WidgetTester tester, FakePlayer player) async {
+  Future<void> pumpBar(WidgetTester tester, FakePlayer player,
+      {bool reduceMotion = false}) async {
     await tester.pumpWidget(ProviderScope(
       overrides: player.overrides,
       // 800×600 的默认测试画布：窄屏形态（音量条藏起，走系统音量键）。
-      child: const MaterialApp(home: Scaffold(body: PlayerBar())),
+      child: MaterialApp(
+        builder: reduceMotion
+            ? (context, child) => MediaQuery(
+                  data:
+                      MediaQuery.of(context).copyWith(disableAnimations: true),
+                  child: child!,
+                )
+            : null,
+        home: const Scaffold(body: PlayerBar()),
+      ),
     ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -135,7 +179,7 @@ void main() {
     expect(player.service.currentId, 'c');
   });
 
-  testWidgets('点封面进全屏播放页（§7.1 播放页）', (tester) async {
+  testWidgets('点封面时唱盘页从底部升起，Esc 收起时向下滑', (tester) async {
     final player = playablePlayer();
     await pumpBar(tester, player);
     await player.service.playQueue(['a']);
@@ -144,13 +188,23 @@ void main() {
     // 封面占位图标（Track 查不到 → coverId null → 音符占位）。
     await tester.tap(find.byIcon(Icons.music_note).first);
     await tester.pump();
+    final title = find.text('正在播放');
+    await tester.pump(const Duration(milliseconds: 24));
+    final start = tester.getCenter(title);
     await tester.pump(const Duration(milliseconds: 100));
+    final opening = tester.getCenter(title);
+    await tester.pump(const Duration(milliseconds: 200));
+    final shown = tester.getCenter(title);
+    expect(opening.dx, shown.dx);
+    expect(opening.dy, allOf(lessThan(start.dy), greaterThan(shown.dy)));
 
     expect(find.byType(PlayerPage), findsOneWidget);
     expect(find.text('正在播放'), findsOneWidget);
-    // 'a' 两处：页面大标题（Track 查不到回退到 id）+ 栏上小标题
-    // （路由盖上来但树里还在）。
-    expect(find.text('a'), findsNWidgets(2));
+    // 曲目资料查不到时，唱盘页标题回退到 id。
+    expect(
+      find.descendant(of: find.byType(PlayerPage), matching: find.text('a')),
+      findsOneWidget,
+    );
     // 歌词区：测试里没有核心，lyrics.get 失败按「暂无歌词」显示。
     expect(find.text('暂无歌词'), findsOneWidget);
 
@@ -160,6 +214,10 @@ void main() {
     // 事件到不了页面里的 CallbackShortcuts，那就等于没有）。
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    final closing = tester.getCenter(title);
+    expect(closing.dx, shown.dx);
+    expect(closing.dy, allOf(greaterThan(shown.dy), lessThan(start.dy)));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
       EnginePhase.sendSemanticsUpdate,
@@ -168,6 +226,78 @@ void main() {
     expect(find.byType(PlayerPage), findsNothing);
     // 播放栏还在（MiniPlayer 常驻），标题回退 id 的 'a' 又可见。
     expect(find.text('a'), findsOneWidget);
+  });
+
+  testWidgets('开启减少动态效果时唱盘页直接显示和关闭', (tester) async {
+    final player = playablePlayer();
+    await pumpBar(tester, player, reduceMotion: true);
+    await player.service.playQueue(['a']);
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.music_note).first);
+    await tester.pump();
+    expect(tester.getCenter(find.text('正在播放')).dy, lessThan(56));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(PlayerPage), findsNothing);
+  });
+
+  testWidgets('唱盘页可以喜欢、取消喜欢并下载当前远程曲目', (tester) async {
+    final player = playablePlayer();
+    final favorites = _Favorites();
+    final download = _TrackDownload();
+    final track = Track.fromJson({'id': 'a', 'rootId': 'drive', 'title': '歌曲'});
+    const root = LibraryRoot(
+        id: 'drive',
+        path: '',
+        enabled: true,
+        addedAt: 0,
+        trackCount: 1,
+        kind: 'gdrive');
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        ...player.overrides,
+        nowPlayingProvider.overrideWith((ref) async => track),
+        libraryRootsProvider.overrideWith((ref) async => [root]),
+        favoriteIdsProvider.overrideWith((ref) async => {...favorites.ids}),
+        playlistRepositoryProvider.overrideWithValue(favorites),
+        libraryTrackDownloadProvider.overrideWithValue(download),
+      ],
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await player.service.playQueue(['a']);
+    await player.service.toggle();
+    await tester.pumpAndSettle();
+
+    double buttonY(String label) => tester.getCenter(find.byTooltip(label)).dy;
+    void expectActionsBesideQueue() {
+      final queueY = buttonY('播放队列');
+      expect(buttonY('收藏'), closeTo(queueY, 1));
+      expect(buttonY('下载'), closeTo(queueY, 1));
+    }
+
+    expectActionsBesideQueue();
+    expect(buttonY('播放'), closeTo(buttonY('播放队列'), 1));
+
+    await tester.tap(find.byTooltip('收藏'));
+    await tester.pumpAndSettle();
+    expect(favorites.ids, {'a'});
+    await tester.tap(find.byTooltip('取消收藏'));
+    await tester.pumpAndSettle();
+    expect(favorites.ids, isEmpty);
+
+    await tester.tap(find.byTooltip('下载'));
+    await tester.pumpAndSettle();
+    expect(download.trackId, 'a');
+    expect(find.textContaining('已下载：'), findsOneWidget);
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 650);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    expectActionsBesideQueue();
+    expect(buttonY('播放队列'), greaterThan(buttonY('播放')));
   });
 
   testWidgets('倍速：播放页标题栏选 1.5×，播放器和 config 都跟上（FR-5.3）', (tester) async {

@@ -31,6 +31,7 @@
 
 - Windows 窗口恢复：最小化后自动刷新自绘边框。自绘和系统标题栏的窗口脚本均通过，用户确认新版最小化再恢复可以正常操作（design.md §7.1）。
 - 普通下载与离线缓存分开。Windows 设置页可选择普通下载目录，重启生效；缓存仍在应用数据 `cache/audio`，默认播放时后台缓存，再次播放优先读本机。下载路径通过 UTF-8 在 Dart 和核心之间传递。
+- 2026-12-04 提交前复验：`ctest` 605 条全过，`flutter analyze` 无 issue，`flutter test` 579 条全过（另有 1 条原生 mpv 回归 `audio_backend_test` 缺省跳过，设 `YINXIA_MPV_TEST_LIB` 指向随包 `libmpv-2.dll` 后单独跑过，通过）。这一轮拆成五个提交：`fix(playback)` 关闭 libmpv 的字幕自动探测、`fix(core)` 下载路径按 UTF-8 传、`feat(sources)` 下载 / 缓存目录与曲库曲目下载、`feat(ui)` 唱盘播放页、`chore(app)` Windows 图标。这次只跑了上面三项，Windows / Android 整包构建和各项人工验收照旧待办。
 
 ## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
 

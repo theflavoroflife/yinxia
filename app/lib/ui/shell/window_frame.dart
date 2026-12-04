@@ -30,6 +30,10 @@ final windowFrameProvider = StateProvider<bool>(
 /// 窗口此刻是不是最大化（决定中间那个按钮画「最大化」还是「还原」）。
 final windowMaximizedProvider = StateProvider<bool>((ref) => false);
 
+const playerCaptionRouteName = '/player';
+
+enum CaptionScope { shell, player, overlay }
+
 /// 顶栏上「不能拖动窗口」的区域登记处。每个 [ExcludeFromCaption] 量完自己的
 /// 位置登记进来；合计变了才往原生发一次。
 class CaptionRegions {
@@ -39,17 +43,26 @@ class CaptionRegions {
   /// 左上角）。
   final void Function(List<Rect> rects) send;
 
-  final _rects = <Object, Rect>{};
+  final _rects = <Object, ({Rect rect, CaptionScope scope})>{};
   List<Rect> _sent = const [];
+  CaptionScope _active = CaptionScope.shell;
 
-  void set(Object owner, Rect? rect) {
+  void set(Object owner, Rect? rect,
+      {CaptionScope scope = CaptionScope.shell}) {
     if (rect == null) {
       if (!_rects.containsKey(owner)) return;
       _rects.remove(owner);
     } else {
-      if (_rects[owner] == rect) return;
-      _rects[owner] = rect;
+      final region = (rect: rect, scope: scope);
+      if (_rects[owner] == region) return;
+      _rects[owner] = region;
     }
+    _flush();
+  }
+
+  void activate(CaptionScope scope) {
+    if (_active == scope) return;
+    _active = scope;
     _flush();
   }
 
@@ -61,7 +74,11 @@ class CaptionRegions {
   }
 
   void _flush() {
-    final rects = _rects.values.toList();
+    final rects = [
+      for (final region in _rects.values)
+        if (region.scope == _active || region.scope == CaptionScope.overlay)
+          region.rect,
+    ];
     var same = rects.length == _sent.length;
     for (var i = 0; same && i < rects.length; i++) {
       same = rects[i] == _sent[i];
@@ -79,10 +96,12 @@ class ExcludeFromCaption extends StatefulWidget {
     super.key,
     required this.regions,
     required this.child,
+    this.scope = CaptionScope.shell,
   });
 
   final CaptionRegions regions;
   final Widget child;
+  final CaptionScope scope;
 
   @override
   State<ExcludeFromCaption> createState() => _ExcludeFromCaptionState();
@@ -102,14 +121,21 @@ class _ExcludeFromCaptionState extends State<ExcludeFromCaption> {
     // 位置要等这一帧排完才知道；窗口拖到别的 DPI 的屏幕上、改字号都会
     // 重新走一遍 build，所以每次 build 都重量一次（合计没变就不发）。
     WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
-    return KeyedSubtree(key: _key, child: widget.child);
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(key: _key, child: widget.child),
+    );
   }
 
   void _measure() {
     if (!mounted) return;
     final box = _key.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize || !box.attached) return;
-    widget.regions.set(this, box.localToGlobal(Offset.zero) & box.size);
+    widget.regions.set(this, box.localToGlobal(Offset.zero) & box.size,
+        scope: widget.scope);
   }
 }
 
@@ -302,6 +328,7 @@ final captionRegionsProvider = Provider<CaptionRegions>((ref) {
 /// 根导航器上比首页多压了几层路由：播放页、专辑 / 歌单详情、对话框、弹出菜单
 /// 都算。由 [RouteDepthObserver] 维护，给 [CaptionStripGuard] 用。
 final routeDepthProvider = StateProvider<int>((ref) => 0);
+final _playerCaptionActiveProvider = StateProvider<bool>((ref) => false);
 
 /// 挂在 `MaterialApp.navigatorObservers` 上，数根导航器上压了几层路由。
 class RouteDepthObserver extends NavigatorObserver {
@@ -312,6 +339,17 @@ class RouteDepthObserver extends NavigatorObserver {
   void _bump(int delta) {
     final depth = ref.read(routeDepthProvider.notifier);
     depth.state = (depth.state + delta).clamp(0, 1000);
+  }
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    final player = topRoute.settings.name == playerCaptionRouteName;
+    final active = ref.read(_playerCaptionActiveProvider.notifier);
+    if (active.state == player) return;
+    active.state = player;
+    ref.read(captionRegionsProvider).activate(
+          player ? CaptionScope.player : CaptionScope.shell,
+        );
   }
 
   @override
@@ -333,11 +371,8 @@ class RouteDepthObserver extends NavigatorObserver {
 
 /// 上面盖着别的页面时，把顶栏那一条整条登记成「留给自己点」。
 ///
-/// 播放页、专辑详情这些页面是整页盖在壳上面的，它们自己的顶栏（返回按钮、
-/// 标题、右上角的按钮）正好落在自绘标题栏「拖动窗口」的那一条里。壳的顶栏
-/// 登记过自己的按钮，这些页面却不知道有这回事——不处理的话，点它们的返回
-/// 按钮会被当成拖窗口，按钮收不到点击。所以只要导航器上多压了东西，就把整条
-/// 让出来；代价是这时候拖不动窗口，退回首页（或者关掉对话框）就恢复。
+/// 专辑等详情页、弹窗和菜单的控件需要整条顶栏可点。播放页登记了自己的
+/// 按钮，只在它位于最上层时把标题和空白留给拖动。弹窗关闭后恢复播放页规则。
 class CaptionStripGuard extends ConsumerWidget {
   const CaptionStripGuard({super.key, required this.child});
 
@@ -348,7 +383,9 @@ class CaptionStripGuard extends ConsumerWidget {
     // 只在真的盖着东西时才去读 windowFrameProvider：它要读配置，而启动失败的
     // 错误页是没有配置可读的。
     final covered = ref.watch(routeDepthProvider) > 0;
-    final frame = covered && ref.watch(windowFrameProvider);
+    final frame = covered &&
+        !ref.watch(_playerCaptionActiveProvider) &&
+        ref.watch(windowFrameProvider);
     return Stack(
       children: [
         child,
@@ -360,6 +397,7 @@ class CaptionStripGuard extends ConsumerWidget {
             height: YxShell.topBarHeight,
             child: ExcludeFromCaption(
               regions: ref.watch(captionRegionsProvider),
+              scope: CaptionScope.overlay,
               child: const IgnorePointer(child: SizedBox.expand()),
             ),
           ),
