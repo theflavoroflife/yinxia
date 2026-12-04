@@ -11,6 +11,7 @@ import 'package:yinxia/features/sources/credential_store.dart';
 import 'package:yinxia/features/sources/offline_cache.dart';
 import 'package:yinxia/features/sources/remote_scanner.dart';
 import 'package:yinxia/features/sources/storage_provider.dart';
+import 'package:yinxia/features/sources/track_resolver.dart';
 
 import '../../core_test_util.dart';
 
@@ -34,6 +35,65 @@ void main() {
     expect((await cache.stats()).count, 0);
   }, skip: coreLibraryAvailable ? null : kNoCoreLibraryReason);
 
+  test('切换缓存目录后重新缓存，原文件和普通下载保留', () async {
+    final fixture = await CoreFixture.open();
+    final provider = _MemoryStorage(_audioBytes());
+    final setup = await _setupRemoteTrack(fixture, provider);
+    final original = _cache(fixture, setup.library, setup.accounts, provider);
+    expect(await original.download(setup.track.id), isTrue);
+    final originalFile = (await original.cachedFile(setup.track))!;
+
+    final parent = Directory(fixture.sub('自选缓存位置'))..createSync();
+    final permanent =
+        File('${parent.path}/${originalFile.uri.pathSegments.last}')
+          ..writeAsStringSync('普通下载');
+    final selected = _cache(fixture, setup.library, setup.accounts, provider,
+        parentDirectory: parent.path);
+    await selected.reconcile();
+    expect(selected.directoryPath, OfflineCache.customDirectory(parent.path));
+    expect(await selected.cachedFile(setup.track), isNull);
+    expect(await originalFile.exists(), isTrue);
+
+    expect(await selected.download(setup.track.id), isTrue);
+    final selectedFile = (await selected.cachedFile(setup.track))!;
+    expect(selectedFile.parent.path, selected.directoryPath);
+    expect(await selectedFile.readAsBytes(), provider.bytes);
+    expect(provider.fullReads, 2);
+    await selected.remove(setup.track.id);
+    expect(await selectedFile.exists(), isFalse);
+    expect(await originalFile.exists(), isTrue);
+    expect(await permanent.readAsString(), '普通下载');
+  }, skip: coreLibraryAvailable ? null : kNoCoreLibraryReason);
+
+  test('远程歌曲自动缓存后下次播放走本机，删除缓存不删除下载目录文件', () async {
+    final fixture = await CoreFixture.open();
+    final provider = _MemoryStorage(_audioBytes());
+    final setup = await _setupRemoteTrack(fixture, provider);
+    final target = Directory(fixture.sub('普通下载'))..createSync();
+    final permanent = File('${target.path}/保留.txt')..writeAsStringSync('保留');
+    await fixture.core
+        .call(CoreMethods.downloadConfigure, {'dir': target.path});
+    final cache = _cache(fixture, setup.library, setup.accounts, provider);
+    final resolver = TrackResolver(
+        setup.library, setup.accounts, Future.value(cache),
+        autoCacheOnPlay: () => true);
+    addTearDown(resolver.close);
+
+    expect(await resolver.resolve(setup.track.id),
+        startsWith('http://127.0.0.1:'));
+    expect(await cache.download(setup.track.id), isTrue);
+    final stored = await cache.cachedFile(setup.track);
+    expect(stored, isNotNull);
+    expect(stored!.parent.path, cache.directoryPath);
+    expect(cache.directoryPath, isNot(startsWith(target.path)));
+    expect(await resolver.resolve(setup.track.id), stored.path);
+    expect(provider.fullReads, 1);
+
+    await cache.remove(setup.track.id);
+    expect(await stored.exists(), isFalse);
+    expect(await permanent.readAsString(), '保留');
+  }, skip: coreLibraryAvailable ? null : kNoCoreLibraryReason);
+
   test('远程缓存长度不符时删除临时文件且不登记索引', () async {
     final fixture = await CoreFixture.open();
     final provider = _MemoryStorage(_audioBytes());
@@ -50,12 +110,14 @@ void main() {
 }
 
 OfflineCache _cache(CoreFixture fixture, LibraryRepository library,
-        AccountRepository accounts, _MemoryStorage provider) =>
+        AccountRepository accounts, _MemoryStorage provider,
+        {String parentDirectory = ''}) =>
     OfflineCache(
       core: fixture.core,
       library: library,
       accounts: accounts,
       dataDir: fixture.dir.path,
+      parentDirectory: parentDirectory,
       maxBytes: 1024 * 1024,
       wifiOnly: false,
       isMetered: () async => false,

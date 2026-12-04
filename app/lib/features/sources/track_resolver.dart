@@ -12,14 +12,14 @@ import 'storage_provider.dart';
 
 class TrackResolver {
   TrackResolver(this._library, this._accounts, this._cache,
-      {this.autoCacheOnPlay = false, this.onCacheChanged}) {
+      {this.autoCacheOnPlay, this.onCacheChanged}) {
     _proxy = MediaProxy(_lookup);
   }
 
   final LibraryRepository _library;
   final AccountRepository _accounts;
   final Future<OfflineCache> _cache;
-  final bool autoCacheOnPlay;
+  final bool Function()? autoCacheOnPlay;
   final void Function()? onCacheChanged;
   late final MediaProxy _proxy;
 
@@ -28,9 +28,9 @@ class TrackResolver {
       final track = await _library.getTrack(id);
       final roots = await _library.roots();
       final choices = await _library.alternates(id);
+      final cache = await _availableCache();
       for (final candidate in choices.isEmpty ? [track] : choices) {
-        final cache = await _cache;
-        final cached = await cache.cachedFile(candidate);
+        final cached = await _cachedFile(cache, candidate);
         if (cached != null) return cached.path;
         final root = roots.where((r) => r.id == candidate.rootId).firstOrNull;
         if (root == null || !root.enabled) continue;
@@ -40,7 +40,7 @@ class TrackResolver {
           continue;
         }
         if (root.state != 'ready' || root.accountId == null) continue;
-        if (autoCacheOnPlay) {
+        if (cache != null && (autoCacheOnPlay?.call() ?? false)) {
           unawaited(cache.download(candidate.id).then((stored) {
             if (stored) onCacheChanged?.call();
           }).catchError((_) {}));
@@ -49,6 +49,23 @@ class TrackResolver {
       }
       return null;
     } on Object {
+      return null;
+    }
+  }
+
+  Future<OfflineCache?> _availableCache() async {
+    try {
+      return await _cache;
+    } on Object {
+      // 缓存盘没挂载时，曲目仍可从本地音乐源或远程源播放。
+      return null;
+    }
+  }
+
+  Future<File?> _cachedFile(OfflineCache? cache, Track track) async {
+    try {
+      return await cache?.cachedFile(track);
+    } on FileSystemException {
       return null;
     }
   }

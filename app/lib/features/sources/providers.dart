@@ -30,17 +30,29 @@ final remoteScannerProvider = FutureProvider((ref) async {
   return RemoteScanner(core, info['dataDir'] as String);
 });
 
+/// 当前会话的缓存父目录。保存新设置后等重启再切换文件与索引。
+final activeOfflineCacheDirProvider = Provider<String>(
+  (ref) => ref.watch(appConfigProvider).offlineCacheDir,
+);
+
 final offlineCacheProvider = FutureProvider<OfflineCache>((ref) async {
-  final info = await ref.watch(appInfoProvider.future);
+  final info = ref.watch(appInfoProvider.future);
   final config = ref.watch(appConfigProvider);
+  final core = ref.watch(coreClientProvider);
+  final library = ref.watch(libraryRepositoryProvider);
+  final accounts = ref.watch(accountRepositoryProvider);
+  final isMetered = ref.read(meteredNetworkProvider);
+  final parentDirectory = ref.watch(activeOfflineCacheDirProvider);
+  final dataDir = (await info)['dataDir'] as String;
   final cache = OfflineCache(
-    core: ref.watch(coreClientProvider),
-    library: ref.watch(libraryRepositoryProvider),
-    accounts: ref.watch(accountRepositoryProvider),
-    dataDir: info['dataDir'] as String,
+    core: core,
+    library: library,
+    accounts: accounts,
+    dataDir: dataDir,
+    parentDirectory: parentDirectory,
     maxBytes: config.cacheMaxBytes,
     wifiOnly: config.downloadWifiOnly,
-    isMetered: ref.read(meteredNetworkProvider),
+    isMetered: isMetered,
   );
   await cache.reconcile();
   return cache;
@@ -64,11 +76,11 @@ final trackResolverProvider = Provider<TrackResolver>((ref) {
       ref.watch(libraryRepositoryProvider),
       ref.watch(accountRepositoryProvider),
       ref.watch(offlineCacheProvider.future),
-      autoCacheOnPlay: ref.watch(appConfigProvider).cacheAutoOnPlay,
+      autoCacheOnPlay: () => ref.read(appConfigProvider).cacheAutoOnPlay,
       onCacheChanged: () {
-    ref.invalidate(cachedTrackIdsProvider);
-    ref.invalidate(offlineCacheStatsProvider);
-  });
+        ref.invalidate(cachedTrackIdsProvider);
+        ref.invalidate(offlineCacheStatsProvider);
+      });
   ref.onDispose(() => unawaited(resolver.close()));
   return resolver;
 });

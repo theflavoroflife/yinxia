@@ -15,9 +15,12 @@ import '../../features/sources/google_auth.dart';
 import '../../features/sources/providers.dart';
 import '../../features/sources/storage_provider.dart';
 import '../common/views.dart';
+import '../theme/theme.dart';
 
 class SourcesPage extends ConsumerStatefulWidget {
-  const SourcesPage({super.key});
+  const SourcesPage({super.key, required this.onBack});
+
+  final VoidCallback onBack;
   @override
   ConsumerState<SourcesPage> createState() => _SourcesPageState();
 }
@@ -188,100 +191,328 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
+  Future<void> _removeFolder(LibraryRoot root) async {
+    final name = _folderName(root);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('移除「$name」？'),
+        content: Text('将此文件夹及其中的 ${root.trackCount} 首曲目移出音乐库。云端文件仍会保留。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('移除文件夹')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ref
+          .read(libraryRepositoryProvider)
+          .removeRoot(root.id, deleteTracks: true);
+      if (mounted) ref.invalidate(libraryRootsProvider);
+    } on Object catch (error) {
+      _notice('移除文件夹失败：$error');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(storageAccountsProvider);
     final roots = ref.watch(libraryRootsProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('音乐源')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+    final colors = YxColors.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final linked = accounts.valueOrNull ?? const <StorageAccount>[];
+    final remote = (roots.valueOrNull ?? const <LibraryRoot>[])
+        .where((root) => root.isRemote)
+        .toList(growable: false);
+    final accountById = {for (final account in linked) account.id: account};
+    return ListView(
+      key: const PageStorageKey('settings-music-sources'),
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+      children: [
         Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton.icon(
-            onPressed: _connect,
-            icon: const Icon(Icons.add),
-            label: const Text('连接 WebDAV'),
-          ),
-        ),
-        if (Platform.isWindows)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              onPressed: _googleBusy ? null : () => _connectGoogle(),
-              icon: const Icon(Icons.cloud_outlined),
-              label: Text(_googleBusy ? '等待 Google 授权…' : '连接 Google Drive'),
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: '返回设置',
+                      onPressed: widget.onBack,
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('音乐源', style: textTheme.titleLarge)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text('连接云盘或 NAS，把远程文件夹里的歌曲加入音乐库。',
+                    style: textTheme.bodyMedium
+                        ?.copyWith(color: colors.textSecondary)),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    if (Platform.isWindows)
+                      FilledButton.icon(
+                        onPressed: _googleBusy ? null : () => _connectGoogle(),
+                        icon: const Icon(Icons.cloud_outlined, size: 18),
+                        label: Text(
+                            _googleBusy ? '等待 Google 授权…' : '连接 Google Drive'),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: _connect,
+                      icon: const Icon(Icons.dns_outlined, size: 18),
+                      label: const Text('连接 WebDAV'),
+                    ),
+                  ],
+                ),
+                if (_googleError case final message?)
+                  _SourceNotice(message: message, error: true),
+                const SizedBox(height: 24),
+                _SourceSection(
+                  title: '存储账号',
+                  child: AsyncSectionView(
+                    async: accounts,
+                    onRetry: () => ref.invalidate(storageAccountsProvider),
+                    data: (_) => linked.isEmpty
+                        ? const _SourceEmpty(
+                            icon: Icons.cloud_outlined,
+                            message: '还没有连接存储账号。',
+                          )
+                        : Column(children: [
+                            for (var i = 0; i < linked.length; i++) ...[
+                              if (i > 0) const Divider(height: 1),
+                              _accountRow(linked[i]),
+                            ],
+                          ]),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                _SourceSection(
+                  title: '远程文件夹',
+                  child: AsyncSectionView(
+                    async: roots,
+                    onRetry: () => ref.invalidate(libraryRootsProvider),
+                    data: (_) => remote.isEmpty
+                        ? const _SourceEmpty(
+                            icon: Icons.folder_outlined,
+                            message: '连接账号后，点「添加文件夹」选择要扫描的目录。',
+                          )
+                        : Column(children: [
+                            for (var i = 0; i < remote.length; i++) ...[
+                              if (i > 0) const Divider(height: 1),
+                              _folderRow(
+                                  remote[i], accountById[remote[i].accountId]),
+                            ],
+                          ]),
+                  ),
+                ),
+                if (_scanMessage case final message?)
+                  _SourceNotice(message: message),
+              ],
             ),
           ),
-        if (_googleError case final message?)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: SelectableText(message),
-          ),
-        AsyncSectionView(
-          async: accounts,
-          onRetry: () => ref.invalidate(storageAccountsProvider),
-          data: (_) => Column(children: [
-            for (final account in accounts.requireValue)
-              ListTile(
-                title: Text(account.displayName),
-                subtitle: Text(account.kind == 'gdrive'
-                    ? account.identity
-                    : account.config['baseUrl'] as String? ?? account.kind),
-                trailing: Wrap(children: [
-                  if (Platform.isWindows && account.kind == 'gdrive')
-                    IconButton(
-                        tooltip: '重新授权 Google Drive',
-                        onPressed: _googleBusy || _scanning != null
-                            ? null
-                            : () => _connectGoogle(account),
-                        icon: const Icon(Icons.login)),
-                  IconButton(
-                      tooltip: '添加远程文件夹',
-                      onPressed:
-                          _scanning == null ? () => _addFolder(account) : null,
-                      icon: const Icon(Icons.create_new_folder_outlined)),
-                  IconButton(
-                      tooltip: '移除账号',
-                      onPressed:
-                          _scanning == null ? () => _remove(account) : null,
-                      icon: const Icon(Icons.link_off)),
-                ]),
-              ),
-          ]),
         ),
-        const Divider(),
-        if (_scanMessage case final message?)
+      ],
+    );
+  }
+
+  Widget _accountRow(StorageAccount account) {
+    final google = account.kind == 'gdrive';
+    final endpoint =
+        google ? account.identity : account.config['baseUrl'] as String? ?? '';
+    final enabled = _scanning == null && !_googleBusy;
+    return LayoutBuilder(builder: (context, constraints) {
+      final add = enabled ? () => _addFolder(account) : null;
+      return ListTile(
+        leading: _SourceIcon(
+            icon: google ? Icons.cloud_outlined : Icons.dns_outlined),
+        title: Text(account.displayName,
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(
+            [_sourceLabel(account.kind), if (endpoint.isNotEmpty) endpoint]
+                .join(' · '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (constraints.maxWidth >= 530)
+              OutlinedButton.icon(
+                onPressed: add,
+                icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                label: const Text('添加文件夹'),
+              )
+            else
+              IconButton(
+                tooltip: '添加文件夹',
+                onPressed: add,
+                icon: const Icon(Icons.create_new_folder_outlined),
+              ),
+            PopupMenuButton<String>(
+              tooltip: '账号操作',
+              enabled: enabled,
+              onSelected: (value) {
+                if (value == 'reauth') {
+                  _connectGoogle(account);
+                } else if (value == 'remove') {
+                  _remove(account);
+                }
+              },
+              itemBuilder: (_) => [
+                if (Platform.isWindows && google)
+                  const PopupMenuItem(value: 'reauth', child: Text('重新授权')),
+                const PopupMenuItem(value: 'remove', child: Text('移除账号')),
+              ],
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  Widget _folderRow(LibraryRoot root, StorageAccount? account) {
+    final scanning = _scanning == root.id;
+    final status = switch (root.state) {
+      'needs_auth' => '待授权',
+      'removed_elsewhere' => '来源已移除',
+      _ when !root.enabled => '已停用',
+      _ when scanning => '正在扫描',
+      _ when root.lastScanAt == 0 => '尚未扫描',
+      _ => null,
+    };
+    return ListTile(
+      leading: const _SourceIcon(icon: Icons.folder_outlined),
+      title:
+          Text(_folderName(root), maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+          [
+            _sourceLabel(root.kind),
+            if (account != null) account.displayName,
+            '${root.trackCount} 首',
+            if (status != null) status,
+          ].join(' · '),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: scanning ? '取消扫描' : '重新扫描',
+            icon: Icon(scanning ? Icons.stop_circle_outlined : Icons.refresh),
+            onPressed: scanning
+                ? () => ref.read(libraryRepositoryProvider).cancelScan()
+                : _scanning == null && root.state == 'ready' && root.enabled
+                    ? () => _scan(root)
+                    : null,
+          ),
+          PopupMenuButton<String>(
+            tooltip: '文件夹操作',
+            enabled: _scanning == null,
+            onSelected: (_) => _removeFolder(root),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'remove', child: Text('移除文件夹')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _sourceLabel(String kind) => switch (kind) {
+      'gdrive' => 'Google Drive',
+      'webdav' => 'WebDAV',
+      'baidu' => '百度网盘',
+      _ => '远程音乐源',
+    };
+
+String _folderName(LibraryRoot root) {
+  final name = root.displayName;
+  if (name != null && name.isNotEmpty) return name;
+  final locator = root.locator;
+  return root.kind == 'webdav' && locator != null && locator.isNotEmpty
+      ? locator.split('/').last
+      : _sourceLabel(root.kind);
+}
+
+class _SourceSection extends StatelessWidget {
+  const _SourceSection({required this.title, required this.child});
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: SelectableText(message),
+            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
           ),
-        AsyncSectionView(
-          async: roots,
-          onRetry: () => ref.invalidate(libraryRootsProvider),
-          data: (_) => Column(children: [
-            for (final root
-                in roots.requireValue.where((root) => root.isRemote))
-              ListTile(
-                title: Text(root.displayName ?? root.path),
-                subtitle: Text(root.state == 'needs_auth'
-                    ? '待授权 · ${root.trackCount} 首'
-                    : '${root.trackCount} 首'),
-                trailing: _scanning == root.id
-                    ? IconButton(
-                        tooltip: '取消扫描',
-                        icon: const Icon(Icons.stop_circle_outlined),
-                        onPressed: () =>
-                            ref.read(libraryRepositoryProvider).cancelScan())
-                    : IconButton(
-                        tooltip: '重新扫描',
-                        icon: const Icon(Icons.refresh),
-                        onPressed: _scanning == null && root.state == 'ready'
-                            ? () => _scan(root)
-                            : null),
-              ),
-          ]),
-        ),
-      ]),
+          Card(margin: EdgeInsets.zero, child: child),
+        ],
+      );
+}
+
+class _SourceIcon extends StatelessWidget {
+  const _SourceIcon({required this.icon});
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.fill,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: SizedBox.square(
+        dimension: 38,
+        child: Icon(icon, color: colors.textSecondary, size: 20),
+      ),
+    );
+  }
+}
+
+class _SourceEmpty extends StatelessWidget {
+  const _SourceEmpty({required this.icon, required this.message});
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+        leading: _SourceIcon(icon: icon),
+        title: Text(message),
+      );
+}
+
+class _SourceNotice extends StatelessWidget {
+  const _SourceNotice({required this.message, this.error = false});
+  final String message;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(error ? Icons.error_outline : Icons.info_outline,
+              size: 18, color: error ? colors.danger : colors.textSecondary),
+          const SizedBox(width: 8),
+          Expanded(child: SelectableText(message)),
+        ],
+      ),
     );
   }
 }

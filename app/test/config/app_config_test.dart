@@ -55,6 +55,7 @@ void main() {
     expect(config.lastPositionMs, 0);
     expect(config.scanOnStart, isTrue);
     expect(config.downloadDir, '');
+    expect(config.offlineCacheDir, '');
     expect(config.downloadConcurrency, isNull);
     expect(config.downloadQualityTier, 'losslessFirst');
     expect(config.transcodeFfmpeg, '');
@@ -63,9 +64,25 @@ void main() {
     expect(config.transcodeJobs, 4);
     expect(config.jamendoClientId, '');
     expect(config.mergeDuplicateTracks, isTrue);
-    expect(config.cacheAutoOnPlay, isFalse);
+    expect(config.cacheAutoOnPlay, isTrue);
     expect(config.cacheMaxBytes,
         Platform.isAndroid ? 2 * 1024 * 1024 * 1024 : 8 * 1024 * 1024 * 1024);
+  });
+
+  test('离线缓存目录和下载目录分别保存，恢复默认不改下载目录', () async {
+    final config = await AppConfig.load(dir.path);
+    config.downloadDir = '${dir.path}/下载';
+    config.offlineCacheDir = '${dir.path}/离线音乐';
+    await config.save();
+
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.offlineCacheDir, config.offlineCacheDir);
+    expect(reloaded.downloadDir, config.downloadDir);
+    reloaded.offlineCacheDir = '';
+    await reloaded.save();
+    final reset = await AppConfig.load(dir.path);
+    expect(reset.offlineCacheDir, isEmpty);
+    expect(reset.downloadDir, config.downloadDir);
   });
 
   test('坏 JSON：默认值照跑（配置坏了不挡启动）', () async {

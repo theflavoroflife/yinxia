@@ -392,6 +392,14 @@ class AppConfig {
   set mergeDuplicateTracks(bool value) =>
       _group('sources')['mergeDuplicates'] = value;
 
+  /// 自定义离线缓存的父目录。空值使用应用数据下的默认缓存目录。
+  String get offlineCacheDir {
+    final value = _group('cache')['dir'];
+    return value is String && value.trim().isNotEmpty ? value : '';
+  }
+
+  set offlineCacheDir(String value) => _group('cache')['dir'] = value;
+
   /// 离线音乐缓存上限；桌面缺省 8 GiB，Android 缺省 2 GiB。
   int get cacheMaxBytes {
     final v = _group('cache')['maxBytes'];
@@ -405,7 +413,7 @@ class AppConfig {
 
   bool get cacheAutoOnPlay {
     final v = _group('cache')['autoCacheOnPlay'];
-    return v is bool ? v : false;
+    return v is bool ? v : true;
   }
 
   set cacheAutoOnPlay(bool value) => _group('cache')['autoCacheOnPlay'] = value;

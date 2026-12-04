@@ -10,11 +10,17 @@
 // 一次拿全量，两头都覆盖。
 library;
 
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/providers.dart';
 import '../../core/models/download.dart';
+import '../../platform/android_storage.dart' show meteredNetworkProvider;
 import '../library/providers.dart';
+import '../sources/providers.dart';
 import 'data/download_repository.dart';
+import 'library_track_download.dart';
 
 final downloadRepositoryProvider = Provider<DownloadRepository>(
   (ref) => DownloadRepository(ref.watch(coreClientProvider)),
@@ -40,3 +46,25 @@ final downloadSettingsProvider = FutureProvider<DownloadSettings>(
     'downloadSettingsProvider 没有 override：main 启动时 configure 完注入。',
   ),
 );
+
+/// 曲库远程文件通过各自的存储授权下载，落到同一个普通下载目录。
+final libraryTrackDownloadProvider = Provider<LibraryTrackDownload>((ref) {
+  return LibraryTrackDownload(
+    directory: () async =>
+        (await ref.read(downloadSettingsProvider.future)).dir,
+    cachedFile: (track) async {
+      try {
+        return await (await ref.read(offlineCacheProvider.future))
+            .cachedFile(track);
+      } on Object {
+        // 缓存不可用时直接走远程源，下载目录可能在另一个磁盘上。
+        return null;
+      }
+    },
+    remoteFile: ref.read(trackResolverProvider).remoteFile,
+    wifiOnlyBlocked: () async =>
+        Platform.isAndroid &&
+        ref.read(appConfigProvider).downloadWifiOnly &&
+        await ref.read(meteredNetworkProvider)(),
+  );
+});

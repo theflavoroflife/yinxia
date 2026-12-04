@@ -8,6 +8,7 @@
 // 改完 setState 自刷，持久化（save）顺带做掉。
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,9 +21,12 @@ import '../../features/backup/backup_repository.dart';
 import '../../features/backup/providers.dart';
 import '../../../features/discover/data/music_source.dart';
 import '../../../features/discover/providers.dart';
+import '../../features/downloads/providers.dart' show downloadSettingsProvider;
 import '../../../features/library/providers.dart';
+import '../../features/sources/offline_cache.dart' show OfflineCache;
 import '../../../features/sources/providers.dart'
     show
+        activeOfflineCacheDirProvider,
         cachedTrackIdsProvider,
         offlineCacheProvider,
         offlineCacheStatsProvider;
@@ -39,14 +43,34 @@ import '../common/isolated_semantics.dart';
 import 'sync_settings_card.dart';
 import 'sources_page.dart';
 
-class SettingsPage extends ConsumerWidget {
-  const SettingsPage({super.key});
+class SettingsPage extends ConsumerStatefulWidget {
+  const SettingsPage({super.key, this.showHeading = false});
+
+  final bool showHeading;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends ConsumerState<SettingsPage> {
+  bool _showSources = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_showSources) {
+      void back() => setState(() => _showSources = false);
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) back();
+        },
+        child: SourcesPage(onBack: back),
+      );
+    }
     final roots = ref.watch(libraryRootsProvider);
     final stats = ref.watch(libraryStatsProvider);
-    return ListView(
+    final content = ListView(
+      key: const PageStorageKey('settings-overview'),
       padding: const EdgeInsets.all(24),
       children: [
         const _SectionTitle('音乐目录'),
@@ -58,8 +82,10 @@ class SettingsPage extends ConsumerWidget {
                 onRetry: () => ref.invalidate(libraryRootsProvider),
                 data: (context) => Column(
                   children: [
-                    for (final root in roots.requireValue) _RootRow(root: root),
-                    if (roots.requireValue.isEmpty)
+                    for (final root
+                        in roots.requireValue.where((root) => !root.isRemote))
+                      _RootRow(root: root),
+                    if (roots.requireValue.every((root) => root.isRemote))
                       Padding(
                         padding: const EdgeInsets.all(16),
                         child: Text('还没有音乐目录。加一个，扫完就能听。',
@@ -94,10 +120,9 @@ class SettingsPage extends ConsumerWidget {
           child: ListTile(
             leading: const Icon(Icons.cloud_outlined),
             title: const Text('音乐源'),
-            subtitle: const Text('连接 WebDAV 和管理远程文件夹'),
+            subtitle: const Text('管理 Google Drive、WebDAV 账号和远程文件夹'),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SourcesPage())),
+            onTap: () => setState(() => _showSources = true),
           ),
         ),
         const SizedBox(height: 24),
@@ -107,6 +132,11 @@ class SettingsPage extends ConsumerWidget {
         const _SectionTitle('音质档位'),
         const _QualityTierCard(),
         const SizedBox(height: 24),
+        if (Platform.isWindows) ...[
+          const _SectionTitle('下载目录'),
+          const Card(child: _DownloadDirectoryTile()),
+          const SizedBox(height: 24),
+        ],
         const _SectionTitle('离线缓存'),
         const _OfflineCacheSettingsCard(),
         const SizedBox(height: 24),
@@ -172,6 +202,77 @@ class SettingsPage extends ConsumerWidget {
         const _AboutCard(),
       ],
     );
+    if (!widget.showHeading) return content;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 16, 20, 4),
+          child: Text('设置', style: Theme.of(context).textTheme.titleLarge),
+        ),
+        Expanded(child: content),
+      ],
+    );
+  }
+}
+
+class _DownloadDirectoryTile extends ConsumerStatefulWidget {
+  const _DownloadDirectoryTile();
+
+  @override
+  ConsumerState<_DownloadDirectoryTile> createState() =>
+      _DownloadDirectoryTileState();
+}
+
+class _DownloadDirectoryTileState
+    extends ConsumerState<_DownloadDirectoryTile> {
+  bool _busy = false;
+
+  Future<void> _choose(String? current) async {
+    final config = ref.read(appConfigProvider);
+    setState(() => _busy = true);
+    try {
+      final chosen = await getDirectoryPath(
+          initialDirectory: current, confirmButtonText: '使用此文件夹');
+      if (chosen == null || !mounted) return;
+      final check = await Directory(chosen).createTemp('.yinxia-write-');
+      await check.delete();
+      if (!mounted) return;
+      final previous = config.downloadDir;
+      config.downloadDir = chosen;
+      try {
+        await config.save();
+      } on Object {
+        config.downloadDir = previous;
+        rethrow;
+      }
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法更改下载目录，请检查目录写入权限')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    final active = ref.watch(downloadSettingsProvider).valueOrNull?.dir;
+    final chosen = config.downloadDir.isEmpty ? null : config.downloadDir;
+    final pending = chosen != null && chosen != active;
+    return ListTile(
+      title: const Text('普通下载的存放位置'),
+      subtitle: Text([
+        chosen ?? active ?? '使用默认下载目录',
+        pending ? '重启音匣后生效' : '云端歌曲的离线缓存独立存放',
+      ].join('\n')),
+      trailing: TextButton(
+        onPressed: _busy ? null : () => _choose(chosen ?? active),
+        child: const Text('更改目录'),
+      ),
+    );
   }
 }
 
@@ -187,13 +288,58 @@ class _OfflineCacheSettingsCardState
     extends ConsumerState<_OfflineCacheSettingsCard> {
   static const _gib = 1024 * 1024 * 1024;
   double? _draftGb;
+  bool _changingDirectory = false;
+
+  Future<void> _changeDirectory(String? initial, {bool reset = false}) async {
+    final config = ref.read(appConfigProvider);
+    setState(() => _changingDirectory = true);
+    try {
+      final chosen = reset
+          ? ''
+          : await getDirectoryPath(
+              initialDirectory: initial, confirmButtonText: '使用此文件夹');
+      if (chosen == null || !mounted || chosen == config.offlineCacheDir) {
+        return;
+      }
+      if (chosen.isNotEmpty) {
+        final cacheDir = await Directory(OfflineCache.customDirectory(chosen))
+            .create(recursive: true);
+        final probe = await cacheDir.createTemp('.yinxia-write-');
+        await probe.delete();
+      }
+      if (!mounted) return;
+      final previous = config.offlineCacheDir;
+      config.offlineCacheDir = chosen;
+      try {
+        await config.save();
+      } on Object {
+        config.offlineCacheDir = previous;
+        rethrow;
+      }
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法更改离线缓存目录，请检查写入权限')));
+      }
+    } finally {
+      if (mounted) setState(() => _changingDirectory = false);
+    }
+  }
 
   Future<void> _save({double? maxGb, bool? autoCache}) async {
     final config = ref.read(appConfigProvider);
     if (maxGb != null) config.cacheMaxBytes = (maxGb * _gib).round();
     if (autoCache != null) config.cacheAutoOnPlay = autoCache;
     await config.save();
-    ref.invalidate(offlineCacheProvider);
+    if (!mounted) return;
+    if (maxGb != null) {
+      final cache = ref.read(offlineCacheProvider).valueOrNull;
+      if (cache != null) {
+        cache.maxBytes = config.cacheMaxBytes;
+        await cache.trim();
+      }
+    }
+    if (!mounted) return;
     ref.invalidate(offlineCacheStatsProvider);
     ref.invalidate(cachedTrackIdsProvider);
     if (mounted) setState(() {});
@@ -203,9 +349,56 @@ class _OfflineCacheSettingsCardState
   Widget build(BuildContext context) {
     final config = ref.watch(appConfigProvider);
     final current = _draftGb ?? config.cacheMaxBytes / _gib;
+    final cache = ref.watch(offlineCacheProvider);
+    final activeParent = ref.watch(activeOfflineCacheDirProvider);
+    final chosenParent = config.offlineCacheDir;
+    final dataDir =
+        ref.watch(appInfoProvider).valueOrNull?['dataDir'] as String?;
+    final defaultPath =
+        dataDir == null ? null : OfflineCache.legacyDirectory(dataDir);
+    final activePath = cache.valueOrNull?.directoryPath ??
+        (activeParent.isEmpty
+            ? defaultPath
+            : OfflineCache.customDirectory(activeParent));
+    final nextPath = chosenParent.isEmpty
+        ? defaultPath ?? '默认目录'
+        : OfflineCache.customDirectory(chosenParent);
     return Card(
       child: Column(
         children: [
+          ListTile(
+            dense: true,
+            title: const Text('离线缓存目录'),
+            subtitle: SelectableText([
+              activePath ?? '使用默认离线缓存目录',
+              if (cache.hasError) '当前缓存目录不可用',
+              if (chosenParent != activeParent) ...[
+                '重启后使用 $nextPath',
+                '已有缓存文件留在原目录。',
+              ],
+            ].join('\n')),
+            trailing: Platform.isWindows
+                ? Wrap(
+                    children: [
+                      if (chosenParent.isNotEmpty)
+                        TextButton(
+                          onPressed: _changingDirectory
+                              ? null
+                              : () => _changeDirectory(null, reset: true),
+                          child: const Text('恢复默认'),
+                        ),
+                      TextButton(
+                        onPressed: _changingDirectory
+                            ? null
+                            : () => _changeDirectory(chosenParent.isEmpty
+                                ? activePath
+                                : chosenParent),
+                        child: const Text('更改目录'),
+                      ),
+                    ],
+                  )
+                : null,
+          ),
           SwitchListTile(
             title: const Text('播放时自动缓存远程歌曲'),
             subtitle: const Text('播放期间在后台下载完整音频，之后可离线播放'),
@@ -327,7 +520,9 @@ class _WifiOnlyTileState extends ConsumerState<_WifiOnlyTile> {
       onChanged: (v) async {
         config.downloadWifiOnly = v;
         await config.save();
-        ref.invalidate(offlineCacheProvider);
+        if (!mounted) return;
+        final cache = ref.read(offlineCacheProvider).valueOrNull;
+        if (cache != null) cache.wifiOnly = v;
         if (mounted) setState(() {});
       },
       title: const Text('仅在 Wi-Fi 下下载'),

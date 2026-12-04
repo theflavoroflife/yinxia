@@ -22,6 +22,7 @@ class OfflineCache {
     required LibraryRepository library,
     required AccountRepository accounts,
     required String dataDir,
+    String parentDirectory = '',
     required this.maxBytes,
     required this.wifiOnly,
     required this.isMetered,
@@ -29,19 +30,30 @@ class OfflineCache {
   })  : _core = core,
         _library = library,
         _resolveProvider = resolveProvider ?? accounts.providerFor,
-        _directory = Directory('$dataDir${Platform.pathSeparator}cache'
-            '${Platform.pathSeparator}audio');
+        _directory = Directory(parentDirectory.isEmpty
+            ? legacyDirectory(dataDir)
+            : customDirectory(parentDirectory));
 
   final CoreClient _core;
   final LibraryRepository _library;
   final Future<StorageProvider> Function(String accountId) _resolveProvider;
   final Directory _directory;
-  final int maxBytes;
-  final bool wifiOnly;
+  int maxBytes;
+  bool wifiOnly;
   final Future<bool> Function() isMetered;
   final _inFlight = <String, Future<bool>>{};
   final _waiters = Queue<Completer<void>>();
   int _active = 0;
+
+  static String legacyDirectory(String dataDir) =>
+      '${Directory(dataDir).absolute.path}${Platform.pathSeparator}cache'
+      '${Platform.pathSeparator}audio';
+
+  /// 只在独立子目录里管理缓存文件，避免清理用户所选文件夹中的其他文件。
+  static String customDirectory(String parent) =>
+      Directory(parent).absolute.uri.resolve('YinxiaCache/audio').toFilePath();
+
+  String get directoryPath => _directory.path;
 
   Future<File?> cachedFile(Track track) async {
     final data = await _core.call(CoreMethods.cacheList, {'trackId': track.id});
@@ -54,6 +66,7 @@ class OfflineCache {
       final fileName = row['file'] as String? ?? '';
       final file = _fileFor(fileName);
       if (file == null || !await file.exists()) {
+        if (!await _directory.exists()) return null;
         await _removeRow(track.id, fileName);
         return null;
       }
@@ -162,13 +175,8 @@ class OfflineCache {
 
   Future<void> reconcile() async {
     await _directory.create(recursive: true);
-    final trimmed =
-        await _core.call(CoreMethods.cacheTrim, {'maxBytes': maxBytes});
-    await _deleteRows(trimmed['files']);
-    final data = await _core.call(CoreMethods.cacheList);
-    final rows = (data['items'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .toList();
+    await trim();
+    final rows = await list();
     final indexed = <String>{};
     for (final row in rows) {
       final id = row['trackId'] as String? ?? '';
@@ -181,10 +189,22 @@ class OfflineCache {
       }
     }
     await for (final entity in _directory.list(followLinks: false)) {
-      if (entity is File && !indexed.contains(entity.uri.pathSegments.last)) {
+      final name = entity.uri.pathSegments.last;
+      final audioName = name.endsWith('.part')
+          ? name.substring(0, name.length - '.part'.length)
+          : name;
+      if (entity is File &&
+          _cacheName.hasMatch(audioName) &&
+          !indexed.contains(name)) {
         await entity.delete();
       }
     }
+  }
+
+  Future<void> trim() async {
+    final trimmed =
+        await _core.call(CoreMethods.cacheTrim, {'maxBytes': maxBytes});
+    await _deleteRows(trimmed['files']);
   }
 
   Future<List<Map<String, dynamic>>> list() async {
@@ -220,15 +240,12 @@ class OfflineCache {
   }
 
   File? _fileFor(String name) {
-    if (name.isEmpty ||
-        name.contains('/') ||
-        name.contains(r'\') ||
-        name == '.' ||
-        name == '..') {
-      return null;
-    }
+    if (!_cacheName.hasMatch(name)) return null;
     return File('${_directory.path}${Platform.pathSeparator}$name');
   }
+
+  static final _cacheName =
+      RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.[a-z0-9]+$');
 
   String _extension(Track track) {
     final raw =

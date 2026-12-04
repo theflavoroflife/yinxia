@@ -333,6 +333,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 其余是标题 + 内容。
   Widget _desktopPage() {
     if (kLocalTabs.contains(_section)) return _localPage();
+    if (_section == YxSection.settings) {
+      return const SettingsPage(showHeading: true);
+    }
     if (_section == YxSection.favorites || _section == YxSection.recent) {
       return _page(_section);
     }

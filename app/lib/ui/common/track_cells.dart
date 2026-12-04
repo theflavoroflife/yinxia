@@ -107,7 +107,7 @@ class TrackRowMenu extends ConsumerWidget {
       itemBuilder: (context) => [
         const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
         if (remote && !cached)
-          const PopupMenuItem(value: 'cache', child: Text('下载到本机')),
+          const PopupMenuItem(value: 'cache', child: Text('缓存到本机')),
         if (remote && cached)
           const PopupMenuItem(value: 'uncache', child: Text('移除离线缓存')),
         if (!remote) const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),

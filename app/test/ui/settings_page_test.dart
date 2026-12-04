@@ -23,6 +23,7 @@ import 'package:yinxia/features/backup/backup_repository.dart';
 import 'package:yinxia/features/backup/providers.dart';
 import 'package:yinxia/core/models/sync.dart';
 import 'package:yinxia/features/settings/providers.dart';
+import 'package:yinxia/features/sources/offline_cache.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/folder_watcher.dart';
 import 'package:yinxia/core/models/library.dart';
@@ -91,6 +92,27 @@ void main() {
         of: find.ancestor(of: cardText, matching: find.byType(Card)),
         matching: find.widgetWithText(FilledButton, '保存'),
       );
+
+  testWidgets('恢复默认缓存目录时当前目录用到重启，下载目录保持原值', (tester) async {
+    final parent = '${dir.path}/自选缓存';
+    config.offlineCacheDir = parent;
+    config.downloadDir = '${dir.path}/普通下载';
+    await pumpPage(tester, overrides: [
+      appInfoProvider.overrideWith((ref) async => {'dataDir': dir.path}),
+    ]);
+    final active = OfflineCache.customDirectory(parent);
+    expect(find.textContaining(active), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, '恢复默认'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(active), findsOneWidget);
+    expect(
+        find.textContaining('重启后使用 ${OfflineCache.legacyDirectory(dir.path)}'),
+        findsOneWidget);
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.offlineCacheDir, isEmpty);
+    expect(reloaded.downloadDir, config.downloadDir);
+  }, skip: !Platform.isWindows);
 
   testWidgets('在线曲源：填 clientId 保存进 config.json', (tester) async {
     await pumpPage(tester);

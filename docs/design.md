@@ -1471,6 +1471,7 @@ Android:
     "dir": "%USERPROFILE%\\Music\\Yinxia",
     "quotaBytes": null
   },
+  "cache": { "dir": "" },
   "transcode": {
     "ffmpeg": "",
     "format": "mp3",
@@ -3053,7 +3054,7 @@ flowchart TB
 | 5 | 不播的时候要不要后台预取 | 不做（v1）。只有显式缓存 / 随身携带才下载整首 |
 | 6 | 同一首歌多源 | 缺省合并显示（`sources.mergeDuplicates=true`）；选播顺序：已缓存 > 根优先级（缺省 local 10 / webdav 20 / gdrive 30 / baidu 40，可拖拽调） > 码率高 |
 | 7 | 离线缓存上限 | 桌面 8 GB、Android 2 GB（`cache.maxBytes`）；LRU 淘汰未钉住的；随身携带的歌单 = 钉住 |
-| 8 | 播放时顺手缓存 | 缺省关（`cache.autoCacheOnPlay=false`） |
+| 8 | 播放时顺手缓存 | 缺省开（`cache.autoCacheOnPlay=true`），可在设置关闭 |
 | 9 | 同步写到哪 | 所有 `use_for_sync=1` 且已授权的账号；本地根不参与 |
 | 10 | 同步数据加密 | AES-256-GCM；密钥 = PBKDF2-HMAC-SHA256(口令, 随机盐, 600 000 次)；用 vendored Mbed TLS（改成所有平台都编，§19.10.4） |
 | 11 | 时钟 | 不换成 HLC 编码；`updated_at` 仍是毫秒，但本机写入时取 `max(系统时间, 见过的最大时间 + 1)`（§19.10.9） |
@@ -3107,7 +3108,7 @@ CREATE INDEX ix_tracks_group ON tracks(group_key) WHERE deleted_at IS NULL;
 
 CREATE TABLE track_cache (                       -- §19.8.3 离线缓存
   track_id     TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
-  file         TEXT NOT NULL,                    -- 相对 <dataDir>/cache/audio/
+  file         TEXT NOT NULL,                    -- 相对当前会话的离线缓存目录
   size         INTEGER NOT NULL,
   src_mtime    INTEGER NOT NULL,                 -- 缓存时远端的 mtime；≠ tracks.mtime 即作废
   cached_at    INTEGER NOT NULL,
@@ -3119,7 +3120,7 @@ CREATE TABLE track_cache (                       -- §19.8.3 离线缓存
 - `roots.path` 仍是 `UNIQUE NOT NULL`：本地根照旧存绝对路径；远程根存**规范 URI**（不含凭证）：`webdav+https://host:5006/home/music`、`gdrive://folder/<folderId>`、`baidu://<uk>/<绝对路径>`。规范化函数在 Dart `features/sources/root_uri.dart` 与核心 `db/root_uri.{h,cpp}` 各一份，用同一组用例（`test/features/sources/root_uri_test.dart` 与 `core/tests/test_root_uri.cpp` 共享一张输入→输出表）。
 - `tracks.path` 仍是**相对所属根**、`/` 分隔——远程根也一样，`absoluteTrackPath` 只对 `kind=local` 有意义（§19.13 改造点）。
 - `group_key` 回填：`db::backfillGroupKeys(db)` 在 `openDatabase` 迁移之后跑，`WHERE group_key IS NULL` 每批 500 行，幂等。
-- `track_cache` 行随曲目级联删，**文件不会跟着删**：Dart `OfflineCache.reconcile()` 启动时扫 `cache/audio/` 删掉没有行的文件。
+- `track_cache` 行随曲目级联删，**文件不会跟着删**：Dart `OfflineCache.reconcile()` 启动时扫描当前缓存目录，清理没有索引行的缓存文件。
 - `repo_roots.h` 头注里「这张表不写 change_log」**在阶段 4 改**：`sync_enabled=1` 的远程根写 `roots` 实体的 change_log（§19.10.6）；本地根永远不写。
 
 **006_sync_mailbox.sql**
@@ -3305,7 +3306,7 @@ sequenceDiagram
 
 #### 19.8.3 离线缓存（`features/sources/offline_cache.dart`）
 
-- 文件：`<dataDir>/cache/audio/<trackId>.<ext>`，下载到 `.part` 再改名；一首一个任务，并发 2；Android 遵守 `download.wifiOnly`（计费网络下暂停排队）。
+- 文件：默认 `<dataDir>/cache/audio/<trackId>.<ext>`，Windows 可用 `cache.dir` 指定父目录，实际使用 `<cache.dir>/YinxiaCache/audio`。下载到 `.part` 再改名；一首一个任务，并发 2；Android 遵守 `download.wifiOnly`（计费网络下暂停排队）。
 - FFI `cache.put / touch / remove / list / stats`（读写 `track_cache`）；淘汰：总量超 `cache.maxBytes` 时按 `last_used_at` 删未钉住的。
 - **随身携带**：沿用 config `sync.carryPlaylists` 和歌单详情页的开关（`_CarryButton` 现在只在配对 yinxiad 时显示，改为「歌单里有远程曲目」就显示）；被携带歌单里的远程曲目自动缓存并 `pinned=1`；取消携带 → `pinned=0`（不立刻删，交给 LRU）。yinxiad 模式下仍走旧的 `L2Sync`。
 - 下载页新增「离线缓存」分区：占用 / 上限 / 清空未钉住的。
@@ -3605,6 +3606,9 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - 音乐源选目录窗口区分「添加整个 My Drive」和「添加当前文件夹」。扫描结果留在页面，显示扫描的根、找到的音频数，或在零匹配时显示访问到的子目录和文件数。Drive 回归用例覆盖 `musice/王菲/歌.mp3` 递归入库及文件 ID 保存。
 - 若 My Drive 根目录列表找不到目标，请在选目录窗口「粘贴 Drive 文件夹链接」。适配器从 `drive.google.com` 文件夹路径提取 ID，用同一个已授权账号读取目标元数据，若链接指向文件夹快捷方式则查询目标并以目标 ID 入库。Drive 列目录及读文件时附加共享云端硬盘支持参数。账号列表显示授权邮箱，方便核对网页账号。链接只传递文件夹 ID，因此仅凭资源密钥获得访问权限的文件夹需先给该账号授权。
 - 统一入口叫「音乐库」，顶栏提示为「搜索音乐库」。曲目表与窄屏歌曲行共用 `trackSourceCaption` 显示「本机」「Google Drive」「WebDAV」等来源。已缓存的远程曲目保留原来源，额外显示「已缓存」。
+- Windows「设置 → 下载目录 → 更改目录」保存 `download.dir`，重启后由 `main.dart` 应用到普通下载。已完成的下载仍留在原目录。离线缓存独立存于应用数据下的 `cache/audio`，界面显示实际路径；`cache.autoCacheOnPlay` 默认开启，已明确关闭的配置仍有效。远程播放时在后台缓存，之后优先读已完成的缓存；曲目菜单提供「缓存到本机」和「移除离线缓存」。调整自动缓存开关不会重建播放代理。
+- Windows「设置 → 离线缓存 → 更改目录」验证选定目录内的 `YinxiaCache/audio` 可写，保存 `cache.dir`，也可点「恢复默认」。`features/sources/providers.dart` 保留当前会话的目录，重启后 `OfflineCache.reconcile()` 按新目录校对 SQLite 索引。旧文件留在旧目录，缓存不自动迁移，播放时可按需重新缓存。普通下载路径独立保存。本机播放与远程直读的缓存故障回退沿用 `TrackResolver`。
+- 「音乐源」在 `SettingsPage` 的内容区内打开，桌面侧栏、顶栏和播放栏保持可见；返回后恢复设置列表的滚动位置。 `sources_page.dart` 分别显示存储账号和远程文件夹，按显示名、来源和曲目数展示。远程根的扫描与移除入口集中在此页，设置里的音乐目录只列本机文件夹。
 
 ### 19.17 测试策略
 
