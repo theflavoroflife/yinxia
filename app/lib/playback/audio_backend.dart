@@ -82,9 +82,15 @@ class MediaKitAudioBackend implements AudioBackend {
 
   final Player _player;
 
+  // 歌词由音匣单独读取。mpv 自动探测同名 .lrc 时，外挂字幕的读取错误
+  // 会经 media_kit 当成播放错误上报，导致音频已经载入却被 PlayerService 跳过。
+  late final _disableSubtitleAutoload = _native?.setProperty('sub-auto', 'no');
+
   @override
-  Future<void> open(String uri, {required bool autoPlay}) =>
-      _player.open(Media(uri), play: autoPlay);
+  Future<void> open(String uri, {required bool autoPlay}) async {
+    await _disableSubtitleAutoload;
+    await _player.open(Media(uri), play: autoPlay);
+  }
 
   @override
   Future<void> play() => _player.play();
