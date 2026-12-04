@@ -1723,11 +1723,12 @@ flutter build windows --release
 >   `app/build/installer/*-setup.exe` 通配——产物名是 `Yinxia-…`（大写 Y，
 >   来自 `AppNameLatin`），gh-release 的 glob 区分大小写，写死小写会悄悄漏传。
 > - 应用图标：`app/tool/gen_icon.dart`（纯 Dart，`dart run tool/gen_icon.dart`）
->   画绿色圆角方块 + 白均衡器条，8×8 超采样、预乘 alpha，一次生成
->   `windows/runner/resources/app_icon.ico`（16/20/24/32/40/48/64/256，≤48 走
+>   绘制圆角渐变底与白色均衡器条，8×8 超采样、预乘 alpha，一次生成
+>   `windows/runner/resources/app_icon.ico`（16/20/24/32/40/48/64/256，≤64 走
 >   32-bpp DIB、256 走 PNG 条目）和 Android 五档 mipmap；小尺寸换 3 根粗条、
->   去内边距，不然 16px 下糊成一片。改了配色调 `gen_icon.dart` 顶部常量再跑，
->   别手改二进制。
+>   去内边距，不然 16px 下糊成一片。Windows 用亮红到深红的渐变，任务栏、
+>   资源管理器、窗口、托盘和安装器共用该 ICO。Android mipmap 继续使用绿色。
+>   改配色在 `gen_icon.dart` 顶部调常量后重新生成图标。
 > - ffmpeg **暂不随包**（`ffmpeg` 那条约 80 MB 的依赖还没定版本与再分发授权）：
 >   转码目前要求用户自备，设置页可填路径（§6.6）；补进来的位置是 `[Files]`
 >   加一行。

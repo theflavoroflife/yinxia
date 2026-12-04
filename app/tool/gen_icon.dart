@@ -6,22 +6,28 @@
 // 产物：
 //  · windows/runner/resources/app_icon.ico —— exe 图标、窗口图标、托盘
 //    图标（runner 按 SM_CXSMICON 取小号）、安装包图标都是这一份。
-//    16–48 是经典 32 位 DIB 条目（老 API 只认这个），256 是 PNG 条目
+//    16–64 是经典 32 位 DIB 条目（老 API 只认这个），256 是 PNG 条目
 //    （Vista 起的约定，体积小一个量级）。
 //  · android/app/src/main/res/mipmap-*/ic_launcher.png —— 五档密度。
 //
-// 造型：主色（YxColors.primary #31C27C，上亮下暗一点渐变）圆角方块 +
+// 造型：Windows 用红色渐变圆角方块，Android 保留绿色渐变。两端都用
 // 白色均衡器竖条，和侧边栏 leading 的 Icons.graphic_eq 一个意思。≤24px
 // 只画 3 根粗条——5 根在 16px 上每根不到 1.5px，糊成一片。
 // 抗锯齿靠每像素 8×8 超采样，形状都是解析式（圆角矩形），不需要光栅库。
 import 'dart:io';
 import 'dart:typed_data';
 
+const _windowsBackground =
+    (top: [0xFF, 0x3A, 0x3A], bottom: [0xC7, 0x19, 0x37]);
+const _androidBackground =
+    (top: [0x3D, 0xD6, 0x8C], bottom: [0x26, 0xA8, 0x69]);
+
 void main() {
   final root = File.fromUri(Platform.script).parent.parent.path;
 
   const icoSizes = [16, 20, 24, 32, 40, 48, 64, 256];
-  final ico = _buildIco([for (final s in icoSizes) _render(s)]);
+  final ico = _buildIco(
+      [for (final size in icoSizes) _render(size, _windowsBackground)]);
   _write('$root/windows/runner/resources/app_icon.ico', ico);
 
   const android = {
@@ -33,7 +39,7 @@ void main() {
   };
   for (final e in android.entries) {
     _write('$root/android/app/src/main/res/mipmap-${e.key}/ic_launcher.png',
-        _encodePng(_render(e.value)));
+        _encodePng(_render(e.value, _androidBackground)));
   }
 }
 
@@ -63,7 +69,7 @@ class _RRect {
   }
 }
 
-_Image _render(int size) {
+_Image _render(int size, ({List<int> top, List<int> bottom}) background) {
   // 背景：小尺寸满铺（16px 上留边就只剩 14px 了），大尺寸留一点边，和
   // 系统图标的视觉重量对齐。
   final inset = size <= 32 ? 0.0 : 0.04;
@@ -83,8 +89,7 @@ _Image _render(int size) {
     bars.add(_RRect(l, 0.5 - h / 2, l + barWidth, 0.5 + h / 2, barWidth / 2));
   }
 
-  const top = [0x3D, 0xD6, 0x8C]; // 主色提亮
-  const bottom = [0x26, 0xA8, 0x69]; // 主色压暗
+  final (:top, :bottom) = background;
   const ss = 8;
   final img = _Image(size);
   for (var py = 0; py < size; py++) {
@@ -124,7 +129,8 @@ _Image _render(int size) {
 
 List<int> _buildIco(List<_Image> images) {
   final entries = [
-    for (final img in images) img.size >= 256 ? _encodePng(img) : _encodeDib(img),
+    for (final img in images)
+      img.size >= 256 ? _encodePng(img) : _encodeDib(img),
   ];
   final out = BytesBuilder();
   final header = ByteData(6)
