@@ -40,7 +40,7 @@ bool contains(const std::vector<std::string>& v, const std::string& s) {
 TEST_CASE("audio extension whitelist covers the documented formats", "[walker]") {
   using yinxia::scan::isAudioExtension;
   for (auto ext : {".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".ape",
-                   ".aiff", ".aif", ".wv", ".tta"}) {
+                   ".aiff", ".aif", ".wv", ".tta", ".mp1", ".mp2", ".dsf"}) {
     INFO(ext);
     CHECK(isAudioExtension(ext));
   }
@@ -51,6 +51,7 @@ TEST_CASE("audio extension whitelist covers the documented formats", "[walker]")
   CHECK_FALSE(isAudioExtension(".txt"));
   CHECK_FALSE(isAudioExtension(".mp4"));
   CHECK_FALSE(isAudioExtension(".cue"));
+  CHECK_FALSE(isAudioExtension(".dff"));
 }
 
 TEST_CASE("encrypted container extensions are recognized", "[walker]") {
@@ -73,15 +74,21 @@ TEST_CASE("walker finds audio files recursively", "[walker]") {
   writeFile(dir.path / "a.mp3");
   writeFile(dir.path / "sub" / "b.flac");
   writeFile(dir.path / "sub" / "deep" / "c.ogg");
+  writeFile(dir.path / "sub" / "d.MP1");
+  writeFile(dir.path / "sub" / "e.mp2");
+  writeFile(dir.path / "sub" / "f.DSF");
 
   auto result = walk(dir.path);
 
   auto p = paths(result);
-  REQUIRE(p.size() == 3);
+  REQUIRE(p.size() == 6);
   // 相对路径用 '/'，与库里存的 path 一致（Windows 上也不能冒出反斜杠）。
   CHECK(contains(p, "a.mp3"));
   CHECK(contains(p, "sub/b.flac"));
   CHECK(contains(p, "sub/deep/c.ogg"));
+  CHECK(contains(p, "sub/d.MP1"));
+  CHECK(contains(p, "sub/e.mp2"));
+  CHECK(contains(p, "sub/f.DSF"));
   CHECK(result.skippedOther == 0);
   CHECK_FALSE(result.cancelled);
 }

@@ -92,7 +92,7 @@
 | 编号 | 需求 | 优先级 |
 |---|---|---|
 | FR-1.1 | 添加/移除音乐根目录，递归扫描 | P0 |
-| FR-1.2 | 支持格式：MP3 / FLAC / WAV / M4A / AAC / OGG / Opus / WMA / APE / AIFF | P0（APE/WMA 桌面端） |
+| FR-1.2 | 支持格式：MP1 / MP2 / MP3 / FLAC / WAV / M4A / AAC / OGG / Opus / WMA / APE / AIFF / WavPack / TTA / DSF | P0（APE/WMA 桌面端） |
 | FR-1.3 | 读取 ID3/Vorbis/MP4 标签，中文 GBK 乱码自动修正 | P0 |
 | FR-1.4 | 内嵌封面提取与缓存；缺封面时用目录图片或占位图 | P0 |
 | FR-1.5 | 增量扫描（按 path+mtime+size），文件删除后清理记录 | P0 |

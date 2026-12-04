@@ -32,7 +32,7 @@
 
 1. 首次启动即可添加音乐目录，增量扫描 1 万首量级流畅。
 2. 播放体验接近主流音乐 App：队列、循环/随机、进度拖动、状态记忆、移动端后台播放。
-3. 支持 MP3 / FLAC / WAV / M4A / AAC / OGG / Opus / WMA / APE / AIFF。
+3. 格式清单见 §6.1，包含 MP1 / MP2 / MP3、APE、FLAC、WAV、DSF 等。
 4. 在线发现与下载：断点续传、失败重试、许可信息展示、下载即入库。
 5. PC 端提供 `yinxia-convert` 转码（FLAC / MP3 / AAC），App 内一键调用。
 6. 单机离线可用；数据模型为 NAS 中心同步（P1）预留。
@@ -539,7 +539,8 @@ commit（单写线程）
 
 **规则**
 
-- 扩展名白名单：`.mp3 .flac .wav .m4a .aac .ogg .opus .wma .ape .aiff .aif .wv .tta`。
+- 扩展名白名单：`.mp3 .flac .wav .m4a .aac .ogg .opus .wma .ape .aiff .aif .wv .tta .mp1 .mp2 .dsf`。
+- **落地注（2026-12-04）**：`core/src/scan/walker.cpp` 新增 MPEG Layer I/II 和 DSF，Windows 随包 libmpv 用三个测试文件验证了音频解码器选择。远程扫描经 `library.scan.extensions` 读取同一清单。TagLib 可能读不出部分 MP1 的入库时长，播放由 libmpv 负责。APE 已列入清单。Windows 随包音频版 libmpv 实测不含 DFF 所用的 IFF 解析器，`.dff` 暂不入库。
 - 加密容器：`.mflac .mgg .qmc* .ncm` 命中即计入 `skipped_encrypted`，扫描结束提示一次，不读取文件内容。
 - 标题兜底顺序：`TITLE` → 文件名（去扩展名、去前导 `01.` / `01 -`）→ 相对路径。
 - 无标签文件：入库但标 `needs_meta`（`meta` 表记 root 级计数，不阻塞 UI）。

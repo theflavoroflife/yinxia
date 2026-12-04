@@ -30,9 +30,10 @@ std::string normalizeExt(std::string_view ext) {
   return toLower(ext);
 }
 
-constexpr std::array<std::string_view, 13> kAudioExts = {
+constexpr std::array<std::string_view, 16> kAudioExts = {
     "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus",
     "wma", "ape",  "aiff", "aif", "wv", "tta",
+    "mp1", "mp2",  "dsf",
 };
 
 // 整棵子树跳过的目录名（大小写不敏感）。以 '.' 开头的目录单独判，不列在这里。
