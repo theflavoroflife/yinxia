@@ -47,6 +47,10 @@ abstract final class CoreErrorCodes {
   /// §4.4 的表里没有，是 dispatch.cpp 对"方法名不认识"用的码。
   /// 正常情况下见不到它——见到了就是 Dart 和核心的版本对不上。
   static const methodNotFound = 'method_not_found';
+
+  /// design.md §19.10.6：投递箱文件解不开（密钥不对 / 字节被改过 / 作者或文件名
+  /// 对不上）。调用方跳过这个文件，**不**推进该作者的游标。
+  static const tampered = 'tampered';
 }
 
 /// 单条核心事件（见 design.md §4.3）。

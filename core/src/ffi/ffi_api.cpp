@@ -36,6 +36,9 @@ std::string extractErrorCode(const std::string& what) {
       "invalid_arg", "not_found", "io_error",  "db_error",    "busy",
       "cancelled",   "unsupported", "network", "no_space",    "internal",
       "method_not_found",
+      // §19.10.6：投递箱文件解不开（密钥不对 / 字节被改过 / 作者或文件名对不上）。
+      // 和 internal 分开，Dart 侧要据此「跳过且不推进游标」而不是当故障报警。
+      "tampered",
   };
   auto pos = what.find(':');
   if (pos == std::string::npos) return "internal";

@@ -38,6 +38,28 @@ add_library(stb STATIC third_party/stb/stb_impl.cpp)
 target_include_directories(stb PUBLIC third_party/stb)
 set_property(TARGET stb PROPERTY POSITION_INDEPENDENT_CODE ON)
 
+# Mbed TLS 3.6 LTS：源码随仓库 vendored（third_party/mbedtls，版本见
+# MBEDTLS_VERSION.txt）。各平台都要编——投递箱同步的加密（§19.10.4：PBKDF2 口令
+# 派生 + AES-256-GCM，sync/crypto.cpp）只有它一个后端，不像 curl 有 Schannel
+# 可退。Android 上它另兼 curl 的 TLS 后端（§18.9，见下面 curl 那一段）。
+# 只取 library/*.c 自己声明 target，不走它上游那套 CMake（要 framework/
+# 子模块和 Python）。
+file(GLOB _yx_mbedtls_sources CONFIGURE_DEPENDS
+     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library/*.c)
+add_library(yx_mbedtls STATIC ${_yx_mbedtls_sources})
+target_include_directories(yx_mbedtls
+  PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
+          ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library)
+# PUBLIC：配置决定结构体布局，curl 那边必须看到同一份（线程支持）。
+target_compile_definitions(yx_mbedtls PUBLIC
+  "MBEDTLS_USER_CONFIG_FILE=\"yx_mbedtls_config.h\"")
+set_property(TARGET yx_mbedtls PROPERTY POSITION_INDEPENDENT_CODE ON)
+if(WIN32)
+  # entropy_poll.c 在 Windows 上取系统熵走 BCryptGenRandom（bcrypt.dll）。
+  target_link_libraries(yx_mbedtls PRIVATE bcrypt)
+endif()
+
 # db/migrations：把 §5.2 的建表 SQL 在编译期嵌入成 C++ 常量，而不是运行时去读
 # .sql 文件——core 是要打进 Android/iOS 等平台共享库的，不能假设 .sql 会随
 # App 一起分发到一个可预测的文件系统路径。migrations/0xx_*.sql 仍然是唯一
@@ -168,21 +190,8 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
     set(CURL_USE_OPENSSL OFF)
   elseif(ANDROID)
     # Android（§18.9）：NDK 里没有能链的 TLS 库（系统的 BoringSSL 不对 App
-    # 公开），vendored Mbed TLS 3.6 LTS 编成静态库给 curl 当后端。证书用
-    # 系统的 CA 目录，运行时在 http_client.cpp 里按 CURLOPT_CAPATH 指过去。
-    # 只取 library/*.c 自己声明 target，不走它上游那套 CMake（要 framework/
-    # 子模块和 Python）。
-    file(GLOB _yx_mbedtls_sources CONFIGURE_DEPENDS
-         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library/*.c)
-    add_library(yx_mbedtls STATIC ${_yx_mbedtls_sources})
-    target_include_directories(yx_mbedtls
-      PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include
-              ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls
-      PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/library)
-    # PUBLIC：配置决定结构体布局，curl 那边必须看到同一份（线程支持）。
-    target_compile_definitions(yx_mbedtls PUBLIC
-      "MBEDTLS_USER_CONFIG_FILE=\"yx_mbedtls_config.h\"")
-    set_property(TARGET yx_mbedtls PROPERTY POSITION_INDEPENDENT_CODE ON)
+    # 公开），上面编好的 yx_mbedtls 给 curl 当 TLS 后端。证书用系统的 CA
+    # 目录，运行时在 http_client.cpp 里按 CURLOPT_CAPATH 指过去。
     set(CURL_USE_MBEDTLS ON)
     set(CURL_USE_OPENSSL OFF)
     # curl 的 FindMbedTLS：四个变量预先给定就不去搜，库名直接写 target 名。
@@ -237,7 +246,7 @@ file(GLOB_RECURSE YINXIA_CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 add_library(yinxia_core_obj OBJECT ${YINXIA_CORE_SOURCES})
 target_include_directories(yinxia_core_obj PUBLIC include src ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(yinxia_core_obj PUBLIC
-  nlohmann_json::nlohmann_json spdlog::spdlog sqlite3 stb ${YINXIA_OPTIONAL_LIBS})
+  nlohmann_json::nlohmann_json spdlog::spdlog sqlite3 stb yx_mbedtls ${YINXIA_OPTIONAL_LIBS})
 
 # 静态库：供 cli/ 与 tests/ 链接（不需要走 FFI ABI）。
 add_library(yinxia_core_static STATIC $<TARGET_OBJECTS:yinxia_core_obj>)

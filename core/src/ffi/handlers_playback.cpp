@@ -9,6 +9,7 @@
 #include "db/track_identity.h"
 #include "handlers_common.h"
 #include "sync/change.h"
+#include "sync/clock.h"
 
 namespace yinxia::core::ffi {
 namespace {
@@ -112,7 +113,7 @@ Json handlePlayStateSet(CoreContext& ctx, const Json& args) {
   if (!db::getById(db, trackId)) {
     throw std::runtime_error("not_found: track " + trackId);
   }
-  const int64_t now = CoreContext::nowMs();
+  const int64_t now = sync::nowMs(db);
   // 同步用的日志行（sync/change.h 的 kEntityPlayState）：进度每 5s 写一次，不能
   // 每次都成一条要推的变更——同一个设备 30s 内只记一条，接收方拿到的最多落后
   // 30s（requirements §8.3：差值 < 10s 时忽略，本来就不追这点精度）。

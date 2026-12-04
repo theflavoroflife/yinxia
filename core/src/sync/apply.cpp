@@ -10,13 +10,14 @@
 #include "db/repo_meta.h"
 #include "db/repo_playlists.h"
 #include "db/track_identity.h"
+#include "sync/clock.h"
 
 namespace yinxia::sync {
 
 using db::Database;
 namespace {
 
-int64_t nowMs() {
+int64_t systemNowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::system_clock::now().time_since_epoch())
       .count();
@@ -140,7 +141,7 @@ ApplyStatus applyFavorite(Database& db, const Change& c, bool serverMode, std::s
       error = "favorite change without track hint";
       return ApplyStatus::kFailed;
     }
-    upsertPending(db, c, nowMs());
+    upsertPending(db, c, systemNowMs());
     // 服务器自己没有这首曲目也要转发——别的客户端可能有。
     return serverMode ? ApplyStatus::kApplied : ApplyStatus::kUnresolved;
   }
@@ -397,7 +398,7 @@ ApplyStatus applyPlaylistItem(Database& db,
   // 解析不出来：条目先以「不可用」落库（保留位置）；有 hint 才挂起重试——
   // 没有 hint 的（曲目在来源设备上就被删了）重试多少次也一样。
   if (localTrack) clearPending(db, c);
-  else if (trackHint(c)) upsertPending(db, c, nowMs());
+  else if (trackHint(c)) upsertPending(db, c, systemNowMs());
   if (localTrack || serverMode) return ApplyStatus::kApplied;
   return ApplyStatus::kUnresolved;
 }
@@ -455,7 +456,7 @@ ApplyStatus applyPlayState(Database& db, const Change& c, bool serverMode, std::
       error = "playstate change without track hint";
       return ApplyStatus::kFailed;
     }
-    upsertPending(db, c, nowMs());
+    upsertPending(db, c, systemNowMs());
     return serverMode ? ApplyStatus::kApplied : ApplyStatus::kUnresolved;
   }
   if (auto existing = db::getPlayState(db, *trackId)) {
@@ -525,6 +526,9 @@ ApplyReport applyChanges(Database& db,
   auto txn = db.begin();
   for (size_t i = 0; i < changes.size(); ++i) {
     const auto& c = changes[i];
+    // 对端的时间戳先进逻辑时钟（§19.10.9）：本机接下来写的东西要排在它后面，
+    // 哪怕本机系统时间比它慢。
+    observe(db, c.updatedAt);
     ApplyOutcome o;
     o.index = i;
     o.entityId = c.entityId;

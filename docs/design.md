@@ -2457,13 +2457,15 @@ Windows 上给 spdlog 开了 `SPDLOG_WCHAR_FILENAMES`（见 `core/CMakeLists.txt
 
 ### 14.9 `sync/`（P1，✅ 核心合并逻辑已落地 2026-12-01；不含网络）
 
-> 2026-12-02 设计、待实现的新文件：`sync/crypto.*`、`sync/clock.*`、`sync/mailbox.*`（打包 / 解析 `.yxs`、快照），以及 `meta/sparse_stream.*`、`db/root_uri.*`、`db/repo_accounts.*`、`db/repo_cache.*`，见 §19。
+> 2026-12-02 设计、待实现的新文件：`sync/mailbox.*`（打包 / 解析 `.yxs`、快照），以及 `meta/sparse_stream.*`、`db/root_uri.*`、`db/repo_accounts.*`、`db/repo_cache.*`，见 §19。
 
 | 文件 | 职责 |
 |---|---|
 | `change.h/.cpp` | `Change` 线格式（§6.7 落地注）、L1 实体清单、LWW 裁决 `compareVersions` |
 | `pull.h/.cpp` | `pullChanges`：按 seq 增量导出 change_log（实体过滤 / 排除设备 / limit） |
 | `apply.h/.cpp` | `applyChanges`（LWW + 幂等 + 回声）、挂起队列 `sync_pending`、游标、`resetSyncState` |
+| `crypto.h/.cpp`、`library.h/.cpp` | 投递箱加密：PBKDF2 口令派生、AES-256-GCM 的 `.yxs` 封装、library.json 读写（§19.10.3 / §19.10.4 落地注，2026-12-04） |
+| `clock.h/.cpp` | 同步用的单调逻辑时钟 `nowMs(db)` / `observe`（§19.10.9 落地注，2026-12-04） |
 | `ffi/handlers_sync.cpp` | `sync.*` 六个方法的 FFI 入口 |
 | `db/track_identity.{h,cpp}` | 跨设备身份：`trackRefOf` / `trackHintOf` / `resolveTrack`（§5.1 三级） |
 
@@ -3463,6 +3465,15 @@ AAD 里带文件名和作者，所以把文件挪到别人目录、改名、拿�
 - **CMake**：把 `core/CMakeLists.txt` 里 `elseif(ANDROID)` 分支的 `yx_mbedtls` 目标**提到所有平台都编**，`yinxia_core` 链它；Windows 上 curl 仍用 Schannel（`CURL_USE_MBEDTLS` 只在 Android 打开，别动）。`yx_mbedtls_config.h` 确认开了 `MBEDTLS_GCM_C`、`MBEDTLS_AES_C`、`MBEDTLS_PKCS5_C`、`MBEDTLS_MD_C`、`MBEDTLS_SHA256_C`、`MBEDTLS_CTR_DRBG_C`、`MBEDTLS_ENTROPY_C`。`server/` 若也要链核心，同样受益。
 - 600 000 次 PBKDF2 在低端手机上约 1–2 秒：只在创建 / 加入时做一次，UI 显示进度圈；核心在 dispatch 线程里做会卡住其他 FFI 调用 1–2 秒，可以接受（只发生在设置向导里）。
 
+**落地注（2026-12-04，核心部分）**
+
+- `core/src/sync/crypto.{h,cpp}`：`SyncKey = std::array<unsigned char,32>`；`deriveKey(passphrase, salt, saltLen, iterations)`；`seal(key, aad, plaintext)` / `open(key, aad, blob)`；`fileAad(libraryId, author, name)` 拼三段 AAD；`randomBytes` 每次重新播种 CTR_DRBG（调用频率是每个文件一次，不值得维护一个要加锁的全局上下文）。`sealWithNonce` 只给单测复现固定向量用。
+- `open` 抛 `CryptoError`，分两种 `Reason`：**`kBadFormat`**（太短 / magic 不是 `YXS1` / flags 非 0——将来若定义了 flags 位，老版本按「不认识就跳过」处理）和 **`kTampered`**（GCM 认证失败：密钥不对、字节被改、AAD 对不上）。FFI 层把 `kBadFormat` 也翻成 `tampered` 码（对调用方处置一样：跳过、不推进游标），`tampered` 已加进 `ffi_api.cpp` 的错误码白名单和 Dart 的 `CoreErrorCodes`。
+- `core/src/sync/library.{h,cpp}`：`LibraryHeader` + `libraryToJson` / `parseLibraryJson`（校验 format / version / kdf.alg / iterations ≥ 1 / salt ≥ 8 字节 / keyCheck 是 base64，不对抛 `invalid_arg`）；`createLibrary(passphrase, deviceId)` → `{header, json(文本), key}`，空口令拒绝；`unlockLibrary(text, passphrase)` → `optional<SyncKey>`（keyCheck 解不开就是口令错，不抛）；`makeKeyCheck(key, libraryId)`。**keyCheck 的 nonce 每次随机**，所以同一把密钥每次算出的 keyCheck 密文不同——它的用途只是「解得开 = 口令对」，不能拿它当密钥指纹比较。library.json 用 nlohmann 默认的字典序 dump，同一份 header 在任何平台 dump 出的字节相同。
+- CMake：`yx_mbedtls` 目标提到 curl 那段之前、所有平台都编，`yinxia_core_obj` 直接链它（不再只是 Android 上给 curl 用）；Windows 上 `target_link_libraries(yx_mbedtls PRIVATE bcrypt)`（`entropy_poll.c` 走 `BCryptGenRandom`）；`CURL_USE_MBEDTLS` 和 FindMbedTLS 那四个变量仍只在 Android 分支里设，Windows 的 curl 照旧走 Schannel。`yx_mbedtls_config.h` 没动（默认配置已含 AES/GCM/PKCS5/MD/SHA256/CTR_DRBG/ENTROPY，文件里只加了线程支持）。
+- `core/src/util/base64.{h,cpp}`：标准字母表带填充；解码严格（长度不是 4 的倍数、字母表外字符、填充位置不对、非规范编码一律 nullopt），不替坏数据猜。
+- 用例：`tests/test_base64.cpp`（RFC 4648 向量 + 坏输入）、`tests/test_sync_crypto.cpp`（PBKDF2 对 RFC 7914 §11 两条向量、GCM 对 McGrew–Viega 测试向量 13 / 14、往返 / 换密钥 / 改 AAD / 逐字节翻转、library.json 建库 / 解锁 / 坏文件）。
+
 #### 19.10.5 发布（本机 → 每个同步位置）
 
 核心 `sync.mailbox.build {afterSeq, limit}` → `{name, data(base64), from, to, count}` 或 `{count:0}`：
@@ -3530,6 +3541,12 @@ retryPending()
 
 - `core/src/sync/clock.{h,cpp}`：`int64_t nowMs(Database&)` = `max(系统毫秒, meta.sync_clock_floor + 1)`，并把结果写回 floor；`observe(Database&, int64_t remoteUpdatedAt)` 在 apply 时调：`floor = max(floor, min(remote, 系统毫秒 + 24h))`（防止一台时钟快一年的设备把所有人带偏）。
 - 所有写用户资料的 handler（收藏、歌单、歌单项、进度、根定义）把现在的 `now` 换成 `sync::nowMs(db)`；`play_history.played_at` 仍用真实时间（要显示给人看）。
+
+**落地注（2026-12-04）**
+
+- `core/src/sync/clock.{h,cpp}`：`nowMs(db)` / `observe(db, remote)`；meta 键 `sync_clock_floor`，坏文本当 0，负数当 0。`applyChanges` 对每条入站变更先调 `observe` 再 apply（同一个事务里）；`retryPending` 不调（那些变更进来时已经观察过）。
+- 已换成 `sync::nowMs(db)` 的 handler：`playlist.create / rename / delete / addItems / removeItems / moveItem`、`favorite.set`、`playstate.set`（`history.record` 的 `playedAt` 不动）。远程根的 `library.addRoot` / `library.updateRoot` 在 roots 实体落地时一起换（§19.10.7）。备份导入的 `now` 兜底值也还是系统时间——导入的东西用的是备份里自己的 `updatedAt`。
+- 用例：`tests/test_sync_clock.cpp`（单调性、`observe` 的三种区间、坏 floor、apply 之后的本机写入排在后面）。
 
 #### 19.10.10 调度与状态（Dart）
 

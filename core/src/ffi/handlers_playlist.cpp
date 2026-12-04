@@ -11,6 +11,7 @@
 #include "db/repo_tracks.h"
 #include "db/track_identity.h"
 #include "handlers_common.h"
+#include "sync/clock.h"
 
 namespace yinxia::core::ffi {
 namespace {
@@ -89,7 +90,7 @@ Json handlePlaylistCreate(CoreContext& ctx, const Json& args) {
   auto existing = db::listPlaylists(db);
   std::string sortKey =
       db::keyAfter(existing.empty() ? std::string_view{} : std::string_view(existing.back().sortKey));
-  auto id = db::createPlaylist(db, name, sortKey, CoreContext::nowMs(), ctx.deviceId());
+  auto id = db::createPlaylist(db, name, sortKey, sync::nowMs(db), ctx.deviceId());
   txn.commit();
   return Json{{"id", id}, {"sortKey", sortKey}};
 }
@@ -101,7 +102,7 @@ Json handlePlaylistRename(CoreContext& ctx, const Json& args) {
 
   auto txn = db.begin();
   requirePlaylist(db, id);
-  db::renamePlaylist(db, id, name, CoreContext::nowMs(), ctx.deviceId());
+  db::renamePlaylist(db, id, name, sync::nowMs(db), ctx.deviceId());
   txn.commit();
   return Json{{"ok", true}};
 }
@@ -112,7 +113,7 @@ Json handlePlaylistDelete(CoreContext& ctx, const Json& args) {
 
   auto txn = db.begin();
   requirePlaylist(db, id);
-  db::deletePlaylist(db, id, CoreContext::nowMs(), ctx.deviceId());
+  db::deletePlaylist(db, id, sync::nowMs(db), ctx.deviceId());
   txn.commit();
   return Json{{"ok", true}};
 }
@@ -152,7 +153,7 @@ Json handlePlaylistAddItems(CoreContext& ctx, const Json& args) {
     prev = existing.back().sortKey;
   }
 
-  const int64_t now = CoreContext::nowMs();
+  const int64_t now = sync::nowMs(db);
   Json itemIds = Json::array();
   for (const auto& trackId : trackIds) {
     // 批量插入时每插一条就把 prev 推进到刚生成的 key，保证这一批之间也保持
@@ -178,7 +179,7 @@ Json handlePlaylistRemoveItems(CoreContext& ctx, const Json& args) {
   requirePlaylist(db, id);
   auto existing = db::listItems(db, id);
 
-  const int64_t now = CoreContext::nowMs();
+  const int64_t now = sync::nowMs(db);
   int64_t removed = 0;
   for (const auto& itemId : itemIds) {
     // 整批要么全成要么全不成：事务没 commit 前抛异常会自动 ROLLBACK，
@@ -232,7 +233,7 @@ Json handlePlaylistMoveItem(CoreContext& ctx, const Json& args) {
   }
 
   std::string key = next.empty() ? db::keyAfter(prev) : db::keyBetween(prev, next);
-  db::moveItem(db, itemId, key, CoreContext::nowMs(), ctx.deviceId());
+  db::moveItem(db, itemId, key, sync::nowMs(db), ctx.deviceId());
   txn.commit();
   return Json{{"sortKey", key}};
 }
@@ -251,7 +252,7 @@ Json handleFavoriteSet(CoreContext& ctx, const Json& args) {
   if (!db::getById(db, trackId)) {
     throw std::runtime_error("not_found: track " + trackId);
   }
-  const int64_t now = CoreContext::nowMs();
+  const int64_t now = sync::nowMs(db);
   if (value) {
     if (!db::isFavorite(db, trackId)) {
       db::addFavorite(db, trackId, db::trackRefOf(db, trackId), now, ctx.deviceId());
