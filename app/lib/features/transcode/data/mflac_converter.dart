@@ -1,4 +1,5 @@
 // §6.6 的 Windows MFLAC 导入：逐首调用本机的 Unlock Music CLI，
+// 优先读取原始 MMKV 缓存，规避文本密钥导出时的错配。
 // 验证输出后再发布到目标目录，让失败或重试不影响原文件与已有 FLAC。
 import 'dart:convert';
 import 'dart:io';
@@ -55,21 +56,55 @@ class MflacConverter {
     if (!await um.exists() || !await helper.exists()) {
       throw const FileSystemException('请重新选择两个转换工具。');
     }
+    if (files.isEmpty || stopRequested()) return [];
     final directory = output.absolute;
     final results = <MflacResult>[];
-    for (final file in files) {
-      if (stopRequested()) break;
-      final name = file.uri.pathSegments.last;
-      onProgress(results.length, name);
-      results.add(await _convertFile(
-        file.absolute,
-        name,
-        directory,
-        um.absolute,
-        helper.absolute,
-      ));
+    final executable = um.absolute;
+    final cacheHelper = helper.absolute;
+    Directory? cacheDirectory;
+    try {
+      // 只在首次需要转换时创建一次。密钥快照留在当前用户的临时目录。
+      late final Future<File?> rawCache = () async {
+        try {
+          final temp = await Directory.systemTemp.createTemp('yinxia-mflac-');
+          cacheDirectory = temp;
+          final cache = File.fromUri(temp.uri.resolve('audio-cache.mmkv'));
+          final exported = await runProcess(cacheHelper.path, [
+            '-f',
+            'raw',
+            '-o',
+            cache.path,
+            '-l',
+            'error',
+          ]);
+          return exported.exitCode == 0 &&
+                  await cache.exists() &&
+                  await cache.length() > 4
+              ? cache
+              : null;
+        } on ProcessException {
+          return null;
+        } on FileSystemException {
+          return null;
+        }
+      }();
+      for (final file in files) {
+        if (stopRequested()) break;
+        final name = file.uri.pathSegments.last;
+        onProgress(results.length, name);
+        results.add(await _convertFile(
+          file.absolute,
+          name,
+          directory,
+          executable,
+          cacheHelper,
+          () => rawCache,
+        ));
+      }
+      return results;
+    } finally {
+      await cacheDirectory?.delete(recursive: true);
     }
-    return results;
   }
 
   Future<MflacResult> _convertFile(
@@ -78,6 +113,7 @@ class MflacConverter {
     Directory directory,
     File um,
     File helper,
+    Future<File?> Function() readRawCache,
   ) async {
     if (!isMflac(name)) {
       return MflacResult(name, MflacStatus.failed, '请选择 .mflac 文件。');
@@ -92,24 +128,34 @@ class MflacConverter {
         return MflacResult(name, MflacStatus.skipped, '同名目标已存在。');
       }
       stage = await directory.createTemp('.yinxia-mflac-');
-      final result = await runProcess(um.path, [
-        '--qmpc-mmkv-cli-exe',
-        helper.path,
-        '-o',
-        stage.path,
-        input.path,
-      ]);
       final staged = File.fromUri(stage.uri.resolveUri(
         Uri(pathSegments: [outputName]),
       ));
+      final cache = await readRawCache();
+      Future<ProcessResult> run(File? rawCache) => runProcess(um.path, [
+            if (rawCache == null) ...['--qmpc-mmkv-cli-exe', helper.path],
+            if (rawCache != null) ...[
+              '--qmpc-mmkv-cli-exe=',
+              '--qmc-mmkv',
+              rawCache.path,
+            ],
+            '-o',
+            stage!.path,
+            input.path,
+          ]);
+      var result = await run(cache);
+      var keyError = _keyError(result);
+      if (cache != null && result.exitCode != 0 && keyError != null) {
+        // 原始缓存没有可用密钥时，保留文本导入的兼容路径。
+        if (await staged.exists()) await staged.delete();
+        result = await run(null);
+        keyError = _keyError(result) ?? keyError;
+      }
       if (result.exitCode != 0 || !await _isFlac(staged)) {
-        final log = '${result.stdout}\n${result.stderr}';
         return MflacResult(
           name,
           MflacStatus.failed,
-          log.contains('no key found') || log.contains('init metadata failed')
-              ? '未读到匹配的 QQ 音乐密钥。请确认使用下载歌曲的 Windows 用户。'
-              : '转换工具没有生成有效的 FLAC。',
+          keyError ?? '转换工具没有生成有效的 FLAC。',
         );
       }
 
@@ -140,6 +186,18 @@ class MflacConverter {
         }
       }
     }
+  }
+
+  static String? _keyError(ProcessResult result) {
+    final log = '${result.stdout}\n${result.stderr}';
+    if (log.contains('illegal base64 data') ||
+        log.contains('zero check failed')) {
+      return 'QQ 音乐缓存中的密钥无法解析或校验失败。';
+    }
+    if (log.contains('no key found') || log.contains('init metadata failed')) {
+      return '未读到匹配的 QQ 音乐密钥。请确认使用下载歌曲的 Windows 用户。';
+    }
+    return null;
   }
 
   static Future<bool> _exists(File file) async =>

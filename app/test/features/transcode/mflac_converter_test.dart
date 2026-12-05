@@ -40,16 +40,36 @@ void main() {
     final existing =
         await File(child(output, '03 已有.flac')).writeAsString('已有文件');
     final started = <String>[];
+    final snapshots = <File>[];
     final converter = MflacConverter(runProcess: (exe, args) async {
+      if (exe == helper.path) {
+        expect(args.take(3), ['-f', 'raw', '-o']);
+        final snapshot = File(args[3]);
+        expect(snapshot.parent.parent.path, Directory.systemTemp.path);
+        snapshots.add(snapshot);
+        await snapshot.writeAsString('原始密钥缓存');
+        return ProcessResult(1, 0, '', '');
+      }
       expect(exe, um.path);
-      expect(args.take(3), ['--qmpc-mmkv-cli-exe', helper.path, '-o']);
-      final file = File(args[4]);
+      final file = File(args.last);
+      final usesRawCache = args.first == '--qmpc-mmkv-cli-exe=';
+      if (usesRawCache) {
+        expect(args.take(3), [
+          '--qmpc-mmkv-cli-exe=',
+          '--qmc-mmkv',
+          snapshots.single.path,
+        ]);
+        expect(await snapshots.single.exists(), isTrue);
+      } else {
+        expect(args.take(3), ['--qmpc-mmkv-cli-exe', helper.path, '-o']);
+        expect(file.path, first.path);
+      }
       if (file.path == first.path) {
         return ProcessResult(1, 1, '', 'no key found for musicex tag');
       }
       final name = file.uri.pathSegments.last;
       await writeFlac(child(
-        Directory(args[3]),
+        Directory(args[args.length - 2]),
         '${name.substring(0, name.length - 6)}.flac',
       ));
       return ProcessResult(1, 0, '', '');
@@ -82,13 +102,16 @@ void main() {
     expect(await second.readAsString(), '原始缓存');
     expect(await existing.readAsString(), '已有文件');
     expect(await output.list().length, 3);
+    expect(await snapshots.single.parent.exists(), isFalse);
   });
 
   test('无效输出不发布，停止后不处理下一首', () async {
     final first = await song('01.mflac');
     final second = await song('02.mflac');
     var stop = false;
-    final converter = MflacConverter(runProcess: (_, args) async {
+    final converter = MflacConverter(runProcess: (exe, args) async {
+      if (exe == helper.path) return ProcessResult(1, 1, '', '');
+      expect(args.take(3), ['--qmpc-mmkv-cli-exe', helper.path, '-o']);
       await File(child(Directory(args[3]), '01.flac')).writeAsString('损坏文件');
       stop = true;
       return ProcessResult(1, 0, '', '');
@@ -109,7 +132,8 @@ void main() {
   test('转换期间出现同名文件时保留它', () async {
     final file = await song('枫.mflac');
     final target = File(child(output, '枫.flac'));
-    final converter = MflacConverter(runProcess: (_, args) async {
+    final converter = MflacConverter(runProcess: (exe, args) async {
+      if (exe == helper.path) return ProcessResult(1, 1, '', '');
       await target.writeAsString('同时写入');
       await writeFlac(child(Directory(args[3]), '枫.flac'));
       return ProcessResult(1, 0, '', '');
@@ -126,5 +150,31 @@ void main() {
     expect(results.single.status, MflacStatus.skipped);
     expect(await target.readAsString(), '同时写入');
     expect(await output.list().length, 1);
+  });
+
+  test('文本回退保留密钥校验错误，清理任务使用的原始缓存', () async {
+    final source = await song('青花瓷.mflac');
+    late File snapshot;
+    final converter = MflacConverter(runProcess: (exe, args) async {
+      if (exe == helper.path) {
+        snapshot = await File(args[3]).writeAsString('原始密钥缓存');
+        return ProcessResult(1, 0, '', '');
+      }
+      if (args.contains('--qmc-mmkv')) {
+        return ProcessResult(1, 1, '', 'no key found for musicex tag');
+      }
+      return ProcessResult(1, 1, '', 'zero check failed');
+    });
+    final results = await converter.convert(
+      files: [source],
+      output: output,
+      um: um,
+      helper: helper,
+      onProgress: (_, __) {},
+      stopRequested: () => false,
+    );
+    expect(results.single.message, contains('校验失败'));
+    expect(await snapshot.parent.exists(), isFalse);
+    expect(await output.list().isEmpty, isTrue);
   });
 }
