@@ -28,6 +28,8 @@ import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/folder_watcher.dart';
 import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/features/transcode/data/mflac_converter.dart';
+import 'package:yinxia/features/transcode/providers.dart';
 import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
 import 'package:yinxia/ui/settings/sync_settings_card.dart';
@@ -99,6 +101,43 @@ void main() {
         of: find.ancestor(of: cardText, matching: find.byType(Card)),
         matching: find.widgetWithText(FilledButton, '保存'),
       );
+
+  testWidgets('Windows 转码设置能打开 MFLAC 导入对话框', (tester) async {
+    await pumpPage(tester,
+        overrides: [bundledMflacToolsProvider.overrideWithValue(null)]);
+    final entry = find.text('导入 MFLAC…');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+
+    expect(find.text('选择 um.exe'), findsOneWidget);
+    expect(find.text('选择 qmpc-mmkv-cli.exe'), findsOneWidget);
+    expect(find.text('选择源文件夹…'), findsOneWidget);
+    final start = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '转换为 FLAC'),
+    );
+    expect(start.onPressed, isNull);
+  }, skip: !Platform.isWindows);
+
+  testWidgets('Windows 发布包自带工具时，导入无需选择两个程序', (tester) async {
+    final bundle = Directory('${dir.path}/mflac-tools')..createSync();
+    File('${bundle.path}/um.exe').createSync();
+    expect(MflacConverter.bundledTools(dir), isNull);
+    File('${bundle.path}/qmpc-mmkv-cli.exe').createSync();
+    final tools = MflacConverter.bundledTools(dir);
+    expect(tools, isNotNull);
+    await pumpPage(tester,
+        overrides: [bundledMflacToolsProvider.overrideWithValue(tools)]);
+    final entry = find.text('导入 MFLAC…');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+
+    expect(find.text('选择 um.exe'), findsNothing);
+    expect(find.text('选择 qmpc-mmkv-cli.exe'), findsNothing);
+    expect(find.text('选择歌曲…'), findsOneWidget);
+    expect(find.text('选择输出文件夹…'), findsOneWidget);
+  }, skip: !Platform.isWindows);
 
   testWidgets('恢复默认缓存目录时当前目录用到重启，下载目录保持原值', (tester) async {
     final parent = '${dir.path}/自选缓存';

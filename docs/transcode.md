@@ -123,7 +123,7 @@ p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(handleEv
 - **元数据与封面原样保留**；封面不存在时不生成。例外：`walkman` 预设下非 JPEG 封面（PNG 等）重编为 JPEG——Walkman 只显示 JPEG 封面
 - **目标已存在默认跳过**，可安全中断后重跑
 - **单文件失败不影响其他文件**，最终退出码反映是否有失败
-- **加密容器（`.mflac` / `.mgg` / `.qmc*`）** 直接判为 `drm_protected` 错误并跳过，不尝试解析
+- **加密容器（`.mflac` / `.mgg` / `.qmc*`）** 在本规范的常规转码链路中判为 `drm_protected` 并跳过。Windows 音匣另有「设置 → 转码 → 导入 MFLAC…」，使用 x64 发布包自带的 Unlock Music CLI 和配套组件离线输出 FLAC。操作与默认值见 [设计 §6.6](design.md#66-转码集成)。
 - **已是目标格式且参数一致**时直接复制，不重编码
 - 所有路径支持中文与空格；Windows 下长路径（>260 字符）使用 `\\?\` 前缀处理
 

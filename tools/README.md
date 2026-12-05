@@ -23,6 +23,8 @@ CMake 的 Release 和降级构建、Flutter/Android 产物、Dart/Gradle/Windows
 
 本机 Windows 便携版用 `pwsh -File tools/build-windows.ps1` 构建。编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。脚本用独立的 Flutter 配置指定构建路径，构建成功后关闭该交付目录中正在运行的实例，再复制并核对完整的 Release 运行文件。受限会话已准备好 Flutter SDK 缓存与项目依赖时，可以传 `-FlutterSdk <SDK 目录> -NoPub`。
 
+Windows x64 首次配置时，CMake 获取并校验 Unlock Music CLI 和 QMPC MMKV CLI 的官方压缩包，随便携版和安装包分发。离线构建可将 `YINXIA_MFLAC_ARCHIVE_DIR` 指向存放两个原始 ZIP 的目录，仍使用 `app/windows/mflac_tools.cmake` 中固定的版本和 SHA-256。
+
 构建期间，脚本临时将 `app\build` 的目录入口指向 `.flutter-build`，让 Flutter 固定写入 `app\build` 的资源和 Dart 产物也进入便携版目录。脚本退出时还原入口。同一份检出中使用 `app\build` 的其他任务需等本次构建完成。
 
 本机手机版使用 `pwsh -File tools/build-android.ps1`。脚本沿用 Android Gradle 的构建目录与现有签名配置，把 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个 Release APK 放到 `G:\YinXia\Android`。SDK、JDK 和 Gradle 环境变量见 `AGENTS.md`。

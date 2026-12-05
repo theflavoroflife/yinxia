@@ -160,6 +160,14 @@ jobs:
           # 核心 dll 必须和 exe 并排——library_loader 的发布形态就是按这个
           # 绝对路径找的，少一层目录都会在启动时变成「找不到核心库」。
           if (-not (Test-Path (Join-Path $target 'libyinxia_core.dll'))) { throw '核心 dll 没进安装目录' }
+          $mflac = Join-Path $target 'mflac-tools'
+          & (Join-Path $mflac 'um.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw '安装包内的 um.exe 无法运行' }
+          & (Join-Path $mflac 'qmpc-mmkv-cli.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw '安装包内的 qmpc-mmkv-cli.exe 无法运行' }
+          foreach ($notice in @('um-LICENSE.txt', 'qmpc-LICENSE.txt', 'qmpc-credits.txt')) {
+            if (-not (Test-Path (Join-Path $mflac $notice))) { throw "安装包缺少 $notice" }
+          }
 
           # 子进程的 stdout/stderr 落文件：runner 是非交互会话，Flutter 起不来
           # 只能从这两份里看（引擎日志全在 stderr）。

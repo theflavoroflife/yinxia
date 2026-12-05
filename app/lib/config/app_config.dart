@@ -315,6 +315,22 @@ class AppConfig {
 
   set transcodeFfmpeg(String value) => _group('transcode')['ffmpeg'] = value;
 
+  /// Windows 本地 MFLAC 转换使用的两个工具路径（§6.6）。
+  String get transcodeUm {
+    final value = _group('transcode')['um'];
+    return value is String ? value : '';
+  }
+
+  set transcodeUm(String value) => _group('transcode')['um'] = value;
+
+  String get transcodeQmpcHelper {
+    final value = _group('transcode')['qmpcHelper'];
+    return value is String ? value : '';
+  }
+
+  set transcodeQmpcHelper(String value) =>
+      _group('transcode')['qmpcHelper'] = value;
+
   /// 上次用的目标格式（flac / mp3 / aac）。缺省 flac——对话框 v1 的
   /// 初始选择就是它（§8.2 示例里的 mp3 是示例不是默认）。
   String get transcodeFormat {

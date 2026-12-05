@@ -36,6 +36,7 @@ import '../../../platform/desktop_host.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import '../transcode/mflac_import_dialog.dart';
 import '../transcode/transcode_dialog.dart' show transcodeAvailable;
 import 'lyrics_settings_card.dart';
 import 'playback_settings_card.dart';
@@ -818,7 +819,7 @@ class _QualityTierCardState extends ConsumerState<_QualityTierCard> {
   }
 }
 
-/// 转码（§7.2 的「转码参数」v1 只摆 ffmpeg 路径）：格式/质量的默认值走
+/// 转码（§7.2 的「转码参数」）和 Windows 的 MFLAC 导入。格式/质量的默认值走
 /// 「转换格式…」对话框自己记住上次的选择（§8.2 transcode.format/
 /// quality），不在设置页重复摆一份——两处入口只会打架。
 class _TranscodeCard extends ConsumerStatefulWidget {
@@ -881,6 +882,14 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
                 ),
               ],
             ),
+            if (Platform.isWindows) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => showMflacImportDialog(context),
+                icon: const Icon(Icons.library_music_outlined),
+                label: const Text('导入 MFLAC…'),
+              ),
+            ],
           ],
         ),
       ),

@@ -711,6 +711,7 @@ abstract class MusicSource {
 - `transcode.start` 的 JSON 入参会被**拼回一行命令行再交给 `parseArgs`**（`handlers_transcode.cpp`），而不是另写一份字段赋值——取值范围校验、`--overwrite` 与 `--skip-existing` 互斥、预设展开后显式选项仍然压过预设……这些规则十几条，抄第二遍就等于埋下「终端里能转、App 里报错」。
 - 事件：`transcode.progress` 节流 250ms（§4.3），`transcode.done` 每个任务必发且只发一次——**成功、失败、取消都走这一条**，Dart 侧只要监听它就能把 UI 从「转换中」切回去，用 `state` 区分结局。
 - `transcode.cancel` 的语义是「不再派发新文件」，不是「杀掉正在写的那个」：半路杀死 ffmpeg 只会多留一个 `.part` 要清理，而等它结束最多几秒。没轮到的文件既不算 `done` 也不算 `skipped`，否则「跳过」会同时表示「已存在」和「没轮到」。
+- **Windows「导入 MFLAC」落地注（2026-12-05）**：「设置 → 转码 → 导入 MFLAC…」打开 `ui/transcode/mflac_import_dialog.dart`。Windows x64 构建由 `app/windows/mflac_tools.cmake` 获取并校验固定版本的 `um.exe` 和 `qmpc-mmkv-cli.exe`，写入运行目录的 `mflac-tools`，同时安装许可证和署名。对话框自动使用这两个工具；缺少随包工具时可配置本机路径，保存在 `transcode.um` / `transcode.qmpcHelper`。可多选文件或递归选择来源文件夹，另选输出目录。`features/transcode/data/mflac_converter.dart` 逐首离线调用工具，确认产物有 FLAC 文件头后再发布；输出平铺，同名目标跳过，源文件保留。单首读不到匹配密钥时报告失败并继续，停止会等当前歌曲结束。点「加入曲库」才登记输出目录并启动该目录的扫描。入口支持 `.mflac → FLAC`，`.mgg` 和 Android 导入待验证。普通格式转换与 CLI 规则见 [转码规范](transcode.md#5-行为细节)。
 - UI：歌曲/专辑/文件夹右键「转换格式…」→ 选格式（FLAC/MP3/AAC）、质量、输出目录 → 队列 → 进度 → 完成后「打开输出目录」。
 - **「导出到 Walkman」**（FR-3.13，P1，2026-11-30）：同一个对话框里的开关，开了就是 `preset: walkman`——格式锁 FLAC（只剩压缩级别可调），16bit / `artist-album` 目录 / 默认覆盖由核心的预设展开（`options.cpp` 的 `applyPreset`），对话框不再传 `overwrite`。输出目录**必选**（没有「自动推导」：导到源目录旁边毫无意义），上次选的设备目录记在 `transcode.walkmanDir`（§8.2），目录还在就直接带上；Walkman 是一次性用途，**不改** `transcode.format`/`quality` 的记忆。封面：Walkman 只认 JPEG，walkman 预设下 ffprobe 探到的封面编码（`SourceInfo.coverCodec`）不是 `mjpeg`（含探不到）就 `-c:v mjpeg` 重编，其余预设照旧 `copy`。单文件 <4 GB 校验在 `job_runner` 里对所有预设都做。
 - 与 `transcode.md` 的契约一一对应；退出码 1（部分失败）不算任务失败（`state` 仍是 `done`），逐文件的原因放在 `errors[]` 里汇总展示；退出码 3/4（输入路径不存在、找不到 ffmpeg）才是 `state=failed`。
@@ -1992,6 +1993,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §12 未决 4 | 歌词 | 本地 `.lrc` + 内嵌（M7）；**在线歌词已做（2026-12-01）**：本地没有带时间轴的歌词时按固定顺序问 QQ 音乐 → LRCLIB（§6.2「在线歌词」、§13.6），译文 / 音译行、逐字上色一并落地；磁盘缓存 + 「重新搜索」。没做：桌面浮动歌词窗、网易云源 |
 | design.md §12 未决 5 | 监视文件夹自动更新 | ~~不做 v1~~ **已做（2026-12-01）**：`features/library/folder_watcher.dart`，见 §6.1 落地注「监视」段 |
 | design.md §12 未决 6 | 浅色主题 | 不做 v1；`theme.qss`/色彩 token 已按双主题预留，v1.1 再补浅色值 |
+| design.md §6.6 | Windows MFLAC 导入的工具与输出默认行为 | 优先使用 x64 发布包自带的工具；输出平铺、同名跳过，用户明确操作后才加入曲库 |
 | requirements D9–D12 / design.md §19 | 多源音乐库与无服务器同步的各项缺省（协议、缓存上限、同步频率、快照规则、仅本机语义……） | 全部见 **§19.2** 的表，那里就是这一块的「默认实现」；与本表冲突时以 §19.2 为准 |
 | requirements §7.3 / §11.8 | NAS 常驻下载 | 随 D10 失去意义：不维护 NAS 服务器；NAS 只当 WebDAV 存储 |
 | requirements FR-7.6 / FR-3.8 | 唱盘页「下载」存下的文件怎么管理 | **不进核心 `downloads` 表、不自动导出到公共 Music**：Dart 侧账本 `saved-downloads.json` + 下载页「已保存的曲目」一节（导出 / 删除），Android 的下载成功提示带「导出」动作（2026-12-04，§7.2 下载页落地注） |
