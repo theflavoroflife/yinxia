@@ -90,3 +90,4 @@ dart format <改过的文件> && flutter analyze && flutter test
   ```
 - CI runner 是 en-US（代码页 1252），本机是 zh-CN（936）：中文路径相关的代码在本机能过不代表 CI 能过。解包里头有非 ASCII 文件名的压缩包时不要用 `tar.exe`（bsdtar 按系统代码页转文件名，runner 上报 `Archive entry has empty or unreadable filename` 并返回 1，本机却能过），用 `Expand-Archive`。
 - 推 `v*` 标签会发 GitHub Release（Windows 安装包 + 三个 APK），标签必须等于 `v<pubspec 版本>`。标签用 `git tag -a` 打：**附注正文就是发布页上的说明**（按 Markdown 写，要点每条一行、以 `- ` 开头），workflow 用 `body_path` 把它带上（design.md §9.2）。
+- APK 的正式签名靠仓库 secrets（`YINXIA_KEYSTORE_BASE64` 加密码 / 别名三个，design.md §18.10）；没配的时候 CI 出的是 debug 签名的包，能装，但每次构建的签名都不一样，互相不能覆盖安装，Google Drive 授权要登记的签名指纹也定不下来。`v0.3.0` 发出去的三个 APK 就是 debug 签名。

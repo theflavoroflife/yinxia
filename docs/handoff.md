@@ -7,6 +7,7 @@
 - 提交：原交接快照记录的是 `main` 上 2026-12-02 的工作。`518dd8a` 之后是当晚的五项重构和一个文档提交，见「换模型先读」。原快照发布基线为 `v0.1.0`（pubspec `0.1.0+1`）；后续发布和平台状态见「Android 接手清单」。
 - 测试：C++ `ctest` 598 条（含 `server/tests` 12 条）、Dart `flutter test` 555 条全绿；`flutter analyze` 零 issue。
 - 2026-12-07 发 `v0.3.0` 前重跑的数字：C++ `ctest` 640 条全过；Dart `flutter test` 693 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。
+- 2026-12-07 已发布 [`v0.3.0`](https://github.com/theflavoroflife/yinxia/releases/tag/v0.3.0)（提交 `9f6b275`）：Windows 安装包、便携 ZIP 和三个 Android APK 都挂上了，三条 workflow 在这个提交上全绿。**三个 Android 包是 debug 签名**，见「剩余工作」顶部的说明。发布页的说明是发完以后手工补的，以后由标签附注自动带上（design.md §9.2）。
 - CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
 - 下列基线时间为 2026-12-02。之后的阶段 1–3 改动已提交到 `main`，见下面两节。
 
@@ -165,6 +166,14 @@
 ## 剩余工作（按建议顺序）
 
 > **已知问题，等用户决定（2026-12-07）**：放大内置下载器的窗口时，Windows 的控制台窗口程序 `conhost.exe` 崩溃过两次（下载器进程还活着，只是没了窗口），原因没查到，用自己的实例复现了约 40 次都没复现。绕开的办法是改用 Windows Terminal 打开下载器（要改 `desktop_host.cpp` 并重新生成 `yinxia.exe`），用户同意后再做。细节见 design.md §6.5 落地注「已知问题：放大窗口时控制台窗口程序崩溃」。
+
+> **`v0.3.0` 的 Android 安装包是 debug 签名，等用户补正式签名（2026-12-07）**：仓库没有配签名 secrets，`android.yml` 按设计退回了 debug 签名（构建日志里有「没配签名 secrets：退回 debug 签名」）。用 `apksigner verify --print-certs` 核过：证书都是 `CN=Android Debug`，而且三个构建三个指纹——`v0.3.0` 的发布包 SHA-1 是 `57b560d5…`，同一天 `9f6b275` 主分支构建出来的包是 `6bc811d9…`，本机 12-04 的三个 `app-*-release.apk` 是 `aebe2237…`。都能装，但互相不能覆盖安装：换一个构建就得先卸载（手机上没同步的数据会跟着没了）；手机上 Google Drive 授权要登记的签名指纹也因此定不下来。包本身是 release 构建（没有 debuggable 标记，`versionName=0.3.0`）。补法：
+>
+> 1. 用户生成并**备份**正式 keystore（design.md §18.10；丢了就再也发不了能覆盖安装的更新）。
+> 2. 把 keystore 的 Base64 和密码 / 别名加进仓库 secrets：`YINXIA_KEYSTORE_BASE64`、`YINXIA_KEYSTORE_PASSWORD`、`YINXIA_KEY_ALIAS`、`YINXIA_KEY_PASSWORD`（密钥不进仓库、不进聊天记录）。
+> 3. 重跑 `v0.3.0` 那次标签触发的 Android 发布（Actions 页面 Re-run all jobs，或 `POST /repos/theflavoroflife/yinxia/actions/runs/<id>/rerun`），同名文件会被覆盖；跑完再用 `apksigner` 核一次签名，并更新发布页的说明。
+>
+> `G:\YinXia\Android\yinxia-0.3.0-android-*.apk` 是从 Release 下载回来的这三个包（大小和发布页一致），签名替换后要重新下载。
 
 ### 1. 多源音乐库与无服务器同步（design.md §19，主线）
 
