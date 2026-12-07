@@ -86,9 +86,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $work "$nodeRoot/LICENSE") `
         -Destination (Join-Path $payload 'Node-LICENSE.txt')
     $sourceRoot = 'qqmusicdownloader-2cfd582fd19271f6bd89f690bad1d482aca6148e'
-    & tar.exe -xf $source -C $work "$sourceRoot/src/qqmusicdownloader" "$sourceRoot/LICENSE"
-    if ($LASTEXITCODE -ne 0) { throw '无法解包 QQ 音乐下载器。' }
-    Copy-Item -LiteralPath (Join-Path $work "$sourceRoot/src/qqmusicdownloader") `
+    # 这里不用 tar.exe：上游仓库里有两个中文名的文件（.claude/plan/ 下的），bsdtar 在
+    # en-US 系统（代码页 1252）上转不了这两个名字，报 "Archive entry has empty or
+    # unreadable filename" 并返回 1——哪怕只要 src/ 下那一份；zh-CN（936）上碰巧能过，
+    # 2026-12-07 CI 第一次跑就红在这。Expand-Archive 走 .NET，不看代码页；包还不到 0.5 MB。
+    $sourceDir = Join-Path $work 'source'
+    Expand-Archive -LiteralPath $source -DestinationPath $sourceDir
+    Copy-Item -LiteralPath (Join-Path $sourceDir "$sourceRoot/src/qqmusicdownloader") `
         -Destination $packages -Recurse
     # Node speaks UTF-8 on its pipes. text=True alone uses the ANSI code page (GBK on a
     # Chinese Windows): Chinese search terms reach Node as mojibake, and every reply that
@@ -100,7 +104,7 @@ try {
     # Quality 2 is labelled "MP3 (320kbps)" but upstream asks for the M500 file, which is 128kbps.
     Set-SourcePatch (Join-Path $packages 'qqmusicdownloader/infrastructure/qq_music_api.py') `
         'filename = f"M500{file_mid}.mp3"' 'filename = f"M800{file_mid}.mp3"'
-    Copy-Item -LiteralPath (Join-Path $work "$sourceRoot/LICENSE") `
+    Copy-Item -LiteralPath (Join-Path $sourceDir "$sourceRoot/LICENSE") `
         -Destination (Join-Path $payload 'QQMusicDownloader-LICENSE.txt')
     Copy-Item -LiteralPath $entry -Destination $payload
 
