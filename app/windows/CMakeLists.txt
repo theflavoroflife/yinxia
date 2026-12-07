@@ -75,6 +75,12 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 if(FLUTTER_TARGET_PLATFORM STREQUAL "windows-x64")
   include("${CMAKE_CURRENT_SOURCE_DIR}/mflac_tools.cmake")
+  if(DEFINED ENV{YINXIA_QQMUSIC_BUNDLE_DIR})
+    file(TO_CMAKE_PATH "$ENV{YINXIA_QQMUSIC_BUNDLE_DIR}" _qqmusic_bundle)
+    install(DIRECTORY "${_qqmusic_bundle}/"
+      DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/qqmusic-downloader"
+      COMPONENT Runtime)
+  endif()
 endif()
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"

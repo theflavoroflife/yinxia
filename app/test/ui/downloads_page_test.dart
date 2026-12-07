@@ -9,6 +9,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,8 +21,11 @@ import 'package:yinxia/features/downloads/album_export.dart';
 import 'package:yinxia/features/downloads/data/download_repository.dart';
 import 'package:yinxia/features/downloads/providers.dart';
 import 'package:yinxia/features/downloads/saved_downloads.dart';
+import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
+import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/ui/downloads/downloads_page.dart';
+import 'package:yinxia/ui/downloads/qq_music_downloader_dialog.dart';
 
 import '../core_test_util.dart';
 
@@ -74,6 +78,55 @@ void main() {
 
       await f.finishInBody();
     });
+
+    testWidgets('Windows 自动打开随包的 QQ 音乐下载器并扫描实际下载目录', (tester) async {
+      final f = await fixture();
+      final dir = f.sub('Yinxia');
+      writeWav('$dir/外部下载.wav');
+      final bundle = Directory(f.sub('qqmusic-downloader'))..createSync();
+      final exe = File.fromUri(bundle.uri.resolve('python.exe'))..createSync();
+      File.fromUri(bundle.uri.resolve('run_downloader.py')).createSync();
+      const channel = MethodChannel('yinxia/test-qq-music-downloader');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await pumpPage(tester, f, extra: [
+        qqMusicDownloaderDirectoryProvider.overrideWithValue(bundle),
+        desktopHostProvider.overrideWithValue(
+          DesktopHost(channel: channel, supported: true),
+        ),
+      ]);
+
+      await tester.tap(find.text('QQ 音乐下载器'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择下载器…'), findsNothing);
+      await tester.runAsync(() => tester.tap(find.text('打开下载器')));
+      expect(await waitFor(tester, find.textContaining('下载完成后')), isTrue);
+      expect(calls.single.method, 'openQqMusicDownloader');
+      expect(
+          calls.single.arguments, {'executable': exe.path, 'directory': dir});
+
+      await tester.runAsync(() => tester.tap(find.text('扫描入库')));
+      expect(await waitFor(tester, find.text('正在扫描下载目录。')), isTrue);
+      final library = LibraryRepository(f.core);
+      final scanned = await tester.runAsync(() async {
+        await waitForScan(f.core);
+        return (
+          roots: await library.roots(),
+          songs: await library.queryTracks()
+        );
+      });
+      expect(scanned!.roots.single.path.replaceAll('/', '\\'), dir);
+      expect(scanned.songs.items.single.title, '外部下载');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(f.finishInBody);
+    }, skip: !Platform.isWindows);
 
     testWidgets('排队 → 取消 → 删记录，全程不碰网络', (tester) async {
       // 不 configure：start 栅栏关着，队列不会被放行——这正是这条路能

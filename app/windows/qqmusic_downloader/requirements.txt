@@ -1,0 +1,21 @@
+# Windows x64 / Python 3.13 运行依赖，版本与下载器锁定的运行依赖一致。
+aiofiles==24.1.0
+aiohappyeyeballs==2.6.1
+aiohttp==3.12.15
+aiosignal==1.4.0
+attrs==25.3.0
+frozenlist==1.7.0
+idna==3.10
+linkify-it-py==2.0.3
+markdown-it-py==4.0.0
+mdit-py-plugins==0.5.0
+mdurl==0.1.2
+multidict==6.6.4
+platformdirs==4.4.0
+propcache==0.3.2
+pygments==2.19.2
+rich==14.1.0
+textual==6.2.1
+typing-extensions==4.15.0
+uc-micro-py==1.0.3
+yarl==1.20.1

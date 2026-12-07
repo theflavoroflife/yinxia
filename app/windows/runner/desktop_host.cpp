@@ -1,7 +1,11 @@
 #include "desktop_host.h"
 
+#include <algorithm>
+#include <cwchar>
 #include <flutter/standard_method_codec.h>
+#include <iterator>
 #include <shellapi.h>
+#include <vector>
 
 #include "resource.h"
 
@@ -47,6 +51,59 @@ std::wstring StringField(const flutter::EncodableMap& map, const char* key) {
   }
   const auto* s = std::get_if<std::string>(value);
   return s == nullptr ? std::wstring() : Utf16FromUtf8(*s);
+}
+
+// Section 6.5: the Python TUI needs a console. Pass a per-child download
+// directory without mutating the app's environment or going through a shell.
+bool OpenQqMusicDownloader(const std::wstring& executable,
+                           const std::wstring& directory) {
+  const auto separator = executable.find_last_of(L"\\/");
+  if (separator == std::wstring::npos || executable.find(L'\0') != std::wstring::npos ||
+      executable.find(L'"') != std::wstring::npos ||
+      directory.empty() || directory.find(L'\0') != std::wstring::npos ||
+      ::CompareStringOrdinal(executable.c_str() + separator + 1, -1,
+                             L"python.exe", -1, TRUE) != CSTR_EQUAL) {
+    return false;
+  }
+
+  constexpr wchar_t kDownloadDir[] = L"QQMUSIC_DOWNLOAD_DIR=";
+  constexpr wchar_t kCookie[] = L"QQMUSIC_COOKIE=";
+  auto* inherited = ::GetEnvironmentStringsW();
+  if (inherited == nullptr) return false;
+  std::vector<std::wstring> entries;
+  for (const auto* entry = inherited; *entry != L'\0';
+       entry += std::wcslen(entry) + 1) {
+    if (_wcsnicmp(entry, kDownloadDir, std::size(kDownloadDir) - 1) != 0 &&
+        _wcsnicmp(entry, kCookie, std::size(kCookie) - 1) != 0) {
+      entries.emplace_back(entry);
+    }
+  }
+  ::FreeEnvironmentStringsW(inherited);
+  entries.push_back(kDownloadDir + directory);
+  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+    return ::CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+  });
+  std::wstring environment;
+  for (const auto& entry : entries) {
+    environment.append(entry);
+    environment.push_back(L'\0');
+  }
+  environment.push_back(L'\0');
+
+  auto command = L"\"" + executable + L"\" -I -B run_downloader.py";
+  const auto working_directory = executable.substr(0, separator + 1);
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION child{};
+  if (!::CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr,
+                        FALSE, CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT,
+                        environment.data(), working_directory.c_str(), &startup,
+                        &child)) {
+    return false;
+  }
+  ::CloseHandle(child.hThread);
+  ::CloseHandle(child.hProcess);
+  return true;
 }
 
 bool BoolField(const flutter::EncodableMap& map, const char* key,
@@ -333,6 +390,9 @@ void DesktopHost::HandleMethodCall(
     } else {
       result->Success();
     }
+  } else if (method == "openQqMusicDownloader") {
+    result->Success(flutter::EncodableValue(OpenQqMusicDownloader(
+        StringField(map, "executable"), StringField(map, "directory"))));
   } else if (method == "showTray") {
     tooltip_ = StringField(map, "tooltip");
     icon_wanted_ = true;

@@ -109,6 +109,15 @@ jobs:
             echo "没配百度网盘应用：这个包里「连接百度网盘」禁用"
           }
 
+      - name: 安装 Windows 下载器打包工具
+        uses: astral-sh/setup-uv@v7
+
+      - name: 准备随包 QQ 音乐下载器
+        shell: pwsh
+        run: |
+          $bundle = & .\tools\prepare-qqmusic-downloader.ps1 -BuildDir app\build\qqmusic-downloads
+          "YINXIA_QQMUSIC_BUNDLE_DIR=$bundle" >> $env:GITHUB_ENV
+
       - name: flutter build windows --release
         working-directory: app
         run: flutter build windows --release ${{ env.defines }}
@@ -168,6 +177,9 @@ jobs:
           foreach ($notice in @('um-LICENSE.txt', 'qmpc-LICENSE.txt', 'qmpc-credits.txt')) {
             if (-not (Test-Path (Join-Path $mflac $notice))) { throw "安装包缺少 $notice" }
           }
+          $qq = Join-Path $target 'qqmusic-downloader'
+          & (Join-Path $qq 'python.exe') -I -B (Join-Path $qq 'run_downloader.py') --self-test
+          if ($LASTEXITCODE -ne 0) { throw '随包 QQ 音乐下载器自检失败' }
 
           # 子进程的 stdout/stderr 落文件：runner 是非交互会话，Flutter 起不来
           # 只能从这两份里看（引擎日志全在 stderr）。

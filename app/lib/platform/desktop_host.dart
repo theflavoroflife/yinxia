@@ -61,6 +61,9 @@
 //                                     前缀或 https://openapi.baidu.com/device
 //                                     打头。返回 bool：打开了没有（地址不对 /
 //                                     没有浏览器 = false）
+//   下载页（§6.5）：
+//     openQqMusicDownloader {executable, directory}
+//                                     在新控制台打开用户选定的下载器。
 //
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
 // MissingPluginException）和非 Windows 平台走同一条「什么都不做」的路，
@@ -392,6 +395,14 @@ class DesktopHost {
   /// 放行（Windows 的 runner + Android 的 MediaBridge.kt）。
   Future<bool> openUrl(Uri url) async =>
       await _invoke<bool>('openUrl', {'url': '$url'}, true) ?? false;
+
+  Future<bool> openQqMusicDownloader(
+          String executable, String directory) async =>
+      await _invoke<bool>('openQqMusicDownloader', {
+        'executable': executable,
+        'directory': directory,
+      }) ??
+      false;
 
   // —— 自绘标题栏（design.md §7.1 落地注，2026-12-02）。只有 Windows 的 runner
   // 实现；别处一律「不支持」。——

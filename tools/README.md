@@ -25,6 +25,8 @@ CMake 的 Release 和降级构建、Flutter/Android 产物、Dart/Gradle/Windows
 
 Windows x64 首次配置时，CMake 获取并校验 Unlock Music CLI 和 QMPC MMKV CLI 的官方压缩包，随便携版和安装包分发。离线构建可将 `YINXIA_MFLAC_ARCHIVE_DIR` 指向存放两个原始 ZIP 的目录，仍使用 `app/windows/mflac_tools.cmake` 中固定的版本和 SHA-256。
 
+Windows x64 打包需要构建机安装 `uv`。`prepare-qqmusic-downloader.ps1` 准备下载器的固定源码、私有 Python 和 Node.js，在构建目录缓存依赖并完成自检。便携版脚本和 Windows CI 都调用它。直接调试 Flutter Windows 工程时，可将脚本返回的路径设为 `YINXIA_QQMUSIC_BUNDLE_DIR`。运行打包后的下载器不需要系统安装 Python、Node.js 或 `uv`。
+
 构建期间，脚本临时将 `app\build` 的目录入口指向 `.flutter-build`，让 Flutter 固定写入 `app\build` 的资源和 Dart 产物也进入便携版目录。脚本退出时还原入口。同一份检出中使用 `app\build` 的其他任务需等本次构建完成。
 
 本机手机版使用 `pwsh -File tools/build-android.ps1`。脚本沿用 Android Gradle 的构建目录与现有签名配置，把 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个 Release APK 放到 `G:\YinXia\Android`。SDK、JDK 和 Gradle 环境变量见 `AGENTS.md`。

@@ -14,7 +14,7 @@ $relativeBuild = [IO.Path]::GetRelativePath($app, $compileRoot)
 $projectBuild = Join-Path $app 'build'
 $previousBuild = Join-Path $compileRoot 'previous-project-build'
 if ($FlutterSdk) { $FlutterSdk = (Resolve-Path -LiteralPath $FlutterSdk).Path }
-$envNames = 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'FLUTTER_ROOT'
+$envNames = 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'FLUTTER_ROOT', 'YINXIA_QQMUSIC_BUNDLE_DIR'
 $previousEnv = @{}
 foreach ($name in $envNames) {
     $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -31,6 +31,10 @@ try {
     $env:TMP = $env:TEMP
     foreach ($path in $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP) {
         [IO.Directory]::CreateDirectory($path) | Out-Null
+    }
+    if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
+        $env:YINXIA_QQMUSIC_BUNDLE_DIR = & (Join-Path $PSScriptRoot 'prepare-qqmusic-downloader.ps1') `
+            -BuildDir (Join-Path $compileRoot 'qqmusic-downloads')
     }
 
     $flutter = if ($FlutterSdk) { Join-Path $FlutterSdk 'bin/flutter.bat' } else {

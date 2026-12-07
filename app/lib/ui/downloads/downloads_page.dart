@@ -32,6 +32,7 @@ import '../../features/sources/providers.dart'
 import '../common/export_snackbar.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import 'qq_music_downloader_dialog.dart';
 
 class DownloadsPage extends ConsumerStatefulWidget {
   const DownloadsPage({super.key});
@@ -222,13 +223,13 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   @override
   Widget build(BuildContext context) {
     final tasks = ref.watch(downloadsProvider);
-    final settings = ref.watch(downloadSettingsProvider).valueOrNull;
+    final downloadDir = ref.watch(downloadSettingsProvider).valueOrNull?.dir;
     final savedAsync = ref.watch(savedDownloadsProvider);
     final saved = savedAsync.valueOrNull ?? const <SavedDownload>[];
 
     return Column(
       children: [
-        if (settings != null)
+        if (downloadDir != null && downloadDir.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: Row(
@@ -238,7 +239,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '下载到：${settings.dir}',
+                    '下载到：$downloadDir',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context)
@@ -247,6 +248,13 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                         ?.copyWith(color: YxColors.of(context).textSecondary),
                   ),
                 ),
+                if (Platform.isWindows)
+                  TextButton.icon(
+                    onPressed: () =>
+                        showQqMusicDownloaderDialog(context, downloadDir),
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: const Text('QQ 音乐下载器'),
+                  ),
               ],
             ),
           ),
