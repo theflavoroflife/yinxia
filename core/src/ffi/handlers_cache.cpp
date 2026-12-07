@@ -2,6 +2,7 @@
 #include "handlers_cache.h"
 
 #include "db/connection.h"
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -33,6 +34,15 @@ Json cachedRow(const db::Statement& st) {
               {"pinned", st.columnInt64(6) != 0}};
 }
 
+// 最近使用时间戳要严格递增：取「现在」和「表里最大的 last_used_at + 1」里较大的那个。
+// 只盖 nowMs 的话，同一毫秒里的两次访问时间戳相同，淘汰时只能按 track_id 兜底排序，
+// 刚放进来 / 刚摸过的那条可能被当成最久没用而立刻淘汰（CI 上偶发红过一次）。
+int64_t nextUsedAt(CoreContext& ctx) {
+  auto newest = ctx.db().prepare("SELECT COALESCE(MAX(last_used_at),-1) FROM track_cache");
+  newest.step();
+  return std::max(CoreContext::nowMs(), newest.columnInt64(0) + 1);
+}
+
 }  // namespace
 
 Json handleCachePut(CoreContext& ctx, const Json& args) {
@@ -45,6 +55,7 @@ Json handleCachePut(CoreContext& ctx, const Json& args) {
     throw std::runtime_error("invalid_arg: cache sizes and timestamps must be non-negative");
   const bool pinned = boolOr(args, "pinned", false);
   const auto now = CoreContext::nowMs();
+  const auto usedAt = nextUsedAt(ctx);
   Json evicted = Json::array();
   auto tx = ctx.db().begin();
   auto put = ctx.db().prepare(
@@ -53,7 +64,7 @@ Json handleCachePut(CoreContext& ctx, const Json& args) {
       "size=excluded.size,src_mtime=excluded.src_mtime,cached_at=excluded.cached_at,"
       "last_used_at=excluded.last_used_at,pinned=MAX(track_cache.pinned,excluded.pinned)");
   put.bindText(1, id); put.bindText(2, file); put.bindInt64(3, size);
-  put.bindInt64(4, srcMtime); put.bindInt64(5, now); put.bindInt64(6, now);
+  put.bindInt64(4, srcMtime); put.bindInt64(5, now); put.bindInt64(6, usedAt);
   put.bindInt64(7, pinned); put.step();
 
   int64_t total = 0;
@@ -97,7 +108,7 @@ Json handleCachePut(CoreContext& ctx, const Json& args) {
 
 Json handleCacheTouch(CoreContext& ctx, const Json& args) {
   auto st = ctx.db().prepare("UPDATE track_cache SET last_used_at=? WHERE track_id=?");
-  st.bindInt64(1, CoreContext::nowMs()); st.bindText(2, requireString(args, "trackId"));
+  st.bindInt64(1, nextUsedAt(ctx)); st.bindText(2, requireString(args, "trackId"));
   st.step();
   auto changed = ctx.db().prepare("SELECT changes()");
   changed.step();

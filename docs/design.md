@@ -3474,6 +3474,7 @@ sequenceDiagram
 
 - 文件：默认 `<dataDir>/cache/audio/<trackId>.<ext>`，Windows 可用 `cache.dir` 指定父目录，实际使用 `<cache.dir>/YinxiaCache/audio`。下载到 `.part` 再改名；一首一个任务，并发 2；Android 遵守 `download.wifiOnly`（计费网络下暂停排队）。
 - FFI `cache.put / touch / remove / list / stats`（读写 `track_cache`）；淘汰：总量超 `cache.maxBytes` 时按 `last_used_at` 删未钉住的。
+- **`last_used_at` 严格递增（2026-12-07 修）**：`cache.put` / `cache.touch` 写的时间戳取「现在」和「表里最大的 `last_used_at` + 1」里较大的那个（`ffi/handlers_cache.cpp` 的 `nextUsedAt`）。以前直接取 `nowMs`：同一毫秒里的两次访问时间戳相同，淘汰只能按 `track_id` 兜底排序，刚放进去的那条可能被当成最久没用而立刻淘汰（返回 `stored=false`）。本机两次写入不同毫秒所以复现不了，CI runner 上偶发红过一次（`cache.put evicts least recently used entries and preserves pinned entries`）。回归用例在 `core/tests/test_ffi_cache.cpp`：把一条记录的时间戳直接写成一小时以后，不靠撞毫秒。Dart 侧不读 `lastUsedAt`，时间戳比墙上时钟快几毫秒没有影响。
 - **随身携带**：沿用 config `sync.carryPlaylists` 和歌单详情页的开关（`_CarryButton` 现在只在配对 yinxiad 时显示，改为「歌单里有远程曲目」就显示）；被携带歌单里的远程曲目自动缓存并 `pinned=1`；取消携带 → `pinned=0`（不立刻删，交给 LRU）。yinxiad 模式下仍走旧的 `L2Sync`。
 - 下载页新增「离线缓存」分区：占用 / 上限 / 清空未钉住的。
 
