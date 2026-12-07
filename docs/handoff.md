@@ -6,12 +6,13 @@
 
 - 提交：原交接快照记录的是 `main` 上 2026-12-02 的工作。`518dd8a` 之后是当晚的五项重构和一个文档提交，见「换模型先读」。原快照发布基线为 `v0.1.0`（pubspec `0.1.0+1`）；后续发布和平台状态见「Android 接手清单」。
 - 测试：C++ `ctest` 598 条（含 `server/tests` 12 条）、Dart `flutter test` 555 条全绿；`flutter analyze` 零 issue。
+- 2026-12-07 发 `v0.3.0` 前重跑的数字：C++ `ctest` 640 条全过；Dart `flutter test` 693 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。
 - CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
 - 下列基线时间为 2026-12-02。之后的阶段 1–3 改动已提交到 `main`，见下面两节。
 
 ## Android 接手清单（2026-12-04）
 
-从当前 `main` 继续。[Windows v0.2.0](https://github.com/theflavoroflife/yinxia/releases/tag/v0.2.0) 已发布，提交为 `6230f2e`，共用版本号是 `0.2.0+2`。`v0.2.0` 标签只触发 Windows 发布，Android 仍跑 `main` 与 PR 的构建。`6230f2e` 的 [Android 主分支构建](https://github.com/theflavoroflife/yinxia/actions/runs/47298082625) 已成功，可从该次运行的 `yinxia-android-apk` 工件取三个 ABI 的 APK。本轮未生成本机 APK，Android 真机验收待做。
+从当前 `main` 继续。[Windows v0.2.0](https://github.com/theflavoroflife/yinxia/releases/tag/v0.2.0) 已发布，提交为 `6230f2e`，共用版本号是 `0.2.0+2`。`v0.2.0` 标签只触发 Windows 发布，Android 仍跑 `main` 与 PR 的构建。`6230f2e` 的 [Android 主分支构建](https://github.com/theflavoroflife/yinxia/actions/runs/47298082625) 已成功，可从该次运行的 `yinxia-android-apk` 工件取三个 ABI 的 APK。本轮未生成本机 APK，Android 真机验收待做。**2026-12-07 更新**：`v0.3.0`（版本号 `0.3.0+3`）起同一个标签 Windows 和 Android 一起发，Release 里有 Windows 安装包、便携 ZIP 和三个 ABI 的 APK；手机装这一版的 APK 做下面的验收。
 
 ### 建议实施顺序
 
@@ -29,7 +30,7 @@
 - Windows 侧栏内嵌详情、自绘标题栏、托盘、悬浮桌面歌词、选普通下载目录和缓存目录的设置均有桌面入口。手机继续使用 SAF 选音乐源、应用私有的缓存／下载目录、MediaStore 导出和系统媒体通知。共用的音量、缓存、歌词、队列与扫描修复从 `main` 直接验证即可。
 - 阶段 4（加密、仅本机歌单、投递箱分段 / 快照 / 合并、`roots` 实体与 `root:` 身份、Dart 引擎、同步向导 / 设置卡 / 歌单「仅本机」界面）代码已全部落地，**真机验收还没做**——步骤见「待人工验收」第 10 条，状态见「多源音乐库阶段 4」那一节；阶段 5 的百度网盘代码也落地了（见下面「阶段 5」一节，要用户先注册应用）；阶段 6 收尾按 design.md §19.16 推进。当前 `yinxiad` 配对、资料同步及歌单「随身携带」是现有可选路径，按 §6.7 和 §17.5 验证。
 - 开发机环境看 `AGENTS.md`，Android 配套 SDK、Gradle、JDK 和 Pub 缓存在 D 盘。`pwsh -File tools/build-android.ps1` 成功后将三种 APK 放到 `G:\YinXia\Android`；调试只装当前设备架构，发布前再用正式签名覆盖升级。签名材料沿用 §18.10，避免在仓库、日志或交接文档写入密钥。
-- 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。别复用 `v0.2.0` 标签发布手机版，届时按实际发布范围选择新版本并递增构建号。
+- 自动化起点：`app/test/ui/app_shell_mobile_test.dart`、`player_bar_test.dart`、`downloads_page_test.dart`，以及 `test/features/sources/`、`test/features/downloads/`、`test/platform/android_storage_test.dart` 和 `test/playback/player_service_test.dart`。模拟器优先做权限/导航验收，GMS 授权、锁屏／外设、切网、SD 卡与通知优先用真机。手机版从 `v0.3.0` 起随标签一起发（`v0.2.0` 只发了 Windows，别拿它的标签装手机）；以后发新版照旧递增构建号。
 
 ## 多源音乐库阶段 1
 

@@ -1,6 +1,6 @@
 # 音匣（Yinxia）— 给接手的开发者 / 模型
 
-本地音乐播放器 + 开放授权曲源管理器。Flutter 3.50.1 UI + C++20 核心（dart:ffi），播放用 media_kit（libmpv）。首发 Windows + Android，已发 `v0.1.0`。
+本地音乐播放器 + 开放授权曲源管理器。Flutter 3.50.1 UI + C++20 核心（dart:ffi），播放用 media_kit（libmpv）。首发 Windows + Android，已发 `v0.3.0`（Windows 和 Android 一起发）。
 
 **先读 `docs/handoff.md`**（当前进度快照、剩余工作、下一步建议），再按需查：
 
@@ -42,7 +42,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；686 条，另 1 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；693 条，另 1 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
