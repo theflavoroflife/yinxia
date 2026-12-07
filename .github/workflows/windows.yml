@@ -234,10 +234,26 @@ jobs:
           Compress-Archive -Path app/build/windows/x64/runner/Release/* `
             -DestinationPath yinxia-windows-x64-${{ github.ref_name }}.zip
 
+      # 发布页的说明就是标签附注。actions/checkout 对标签取的是「+<提交>:refs/tags/<标签>」，
+      # 仓库里的标签引用直接指向提交、不带附注——这时 %(contents) 给出的是那条提交的
+      # 说明，看着像那么回事，其实是错的。按原样再取一次，引用才指向附注对象。
+      # 用 bash 不用 pwsh：附注是 UTF-8，直接按字节写进文件，不经过控制台编码。
+      - name: 写出发布说明（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          git fetch --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag ]; then
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > release-notes.md
+          else
+            : > release-notes.md
+          fi
+
       - name: 发布 GitHub Release（仅 tag）
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: release-notes.md
           files: |
             yinxia-windows-x64-${{ github.ref_name }}.zip
             app/build/installer/*-setup.exe

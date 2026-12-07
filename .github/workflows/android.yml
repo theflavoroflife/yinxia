@@ -133,8 +133,21 @@ jobs:
           path: app/build/app/outputs/flutter-apk/yinxia-*.apk
           if-no-files-found: error
 
+      # 发布页的说明就是标签附注；checkout 取的标签不带附注，要先按原样再取一次
+      # （原因见 windows.yml 的同名步骤）。
+      - name: 写出发布说明（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git fetch --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag ]; then
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > release-notes.md
+          else
+            : > release-notes.md
+          fi
+
       - name: 发布 GitHub Release（仅 tag）
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: release-notes.md
           files: app/build/app/outputs/flutter-apk/yinxia-*.apk

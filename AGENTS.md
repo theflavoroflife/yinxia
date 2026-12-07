@@ -89,4 +89,4 @@ dart format <改过的文件> && flutter analyze && flutter test
   curl -s -H "Authorization: token $TOKEN" "https://api.github.com/repos/theflavoroflife/yinxia/actions/runs?per_page=6"
   ```
 - CI runner 是 en-US（代码页 1252），本机是 zh-CN（936）：中文路径相关的代码在本机能过不代表 CI 能过。解包里头有非 ASCII 文件名的压缩包时不要用 `tar.exe`（bsdtar 按系统代码页转文件名，runner 上报 `Archive entry has empty or unreadable filename` 并返回 1，本机却能过），用 `Expand-Archive`。
-- 推 `v*` 标签会发 GitHub Release（Windows 安装包 + 三个 APK），标签必须等于 `v<pubspec 版本>`。
+- 推 `v*` 标签会发 GitHub Release（Windows 安装包 + 三个 APK），标签必须等于 `v<pubspec 版本>`。标签用 `git tag -a` 打：**附注正文就是发布页上的说明**（按 Markdown 写，要点每条一行、以 `- ` 开头），workflow 用 `body_path` 把它带上（design.md §9.2）。
