@@ -9,6 +9,7 @@
 - 2026-12-07 发 `v0.3.0` 前重跑的数字：C++ `ctest` 640 条全过；Dart `flutter test` 693 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。
 - 2026-12-07 已发布 [`v0.3.0`](https://github.com/theflavoroflife/yinxia/releases/tag/v0.3.0)（提交 `9f6b275`）：Windows 安装包、便携 ZIP 和三个 Android APK 都挂上了，三条 workflow 在这个提交上全绿。**三个 Android 包是 debug 签名**，见「剩余工作」顶部的说明。发布页的说明是发完以后手工补的，以后由标签附注自动带上（design.md §9.2）。
 - 2026-12-08（`v0.3.0` 之后，`main` 上）：修了「导入时同一张专辑封面被几个扫描线程各存一遍」，常见布局的库首次导入 1000 首从 2.7–3.0 秒降到 0.72–0.84 秒，见「已完成」表最后一行和 design.md §14.5 落地注。重跑的数字：C++ `ctest` 646 条全过；Dart `flutter test` 693 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。`v0.3.0` 的安装包和 APK 里**没有**这个修复，下一个版本才带上。
+- 2026-12-08（续）：对照 Android 和 Windows 的完整度之后补齐了三处（「待人工验收」第 18–20 条）——在线曲源下载的歌在手机上进得了曲库（`52fc12b`，核心 `download_manager.cpp` + 设置页那一行）、窄屏上的扫描进度（`549fce3`）、发现页「查看来源」在手机上打开系统浏览器（`28cabf9`，两端原生白名单补了 Jamendo / Internet Archive）。重跑的数字：C++ `ctest` 651 条全过；Dart `flutter test` 696 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue；Kotlin `gradlew :app:compileDebugKotlin` 通过。同样不在 `v0.3.0` 的包里，真机 / 真窗口上都还没验。
 - CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
 - 下列基线时间为 2026-12-02。之后的阶段 1–3 改动已提交到 `main`，见下面两节。
 
