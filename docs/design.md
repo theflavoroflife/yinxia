@@ -2048,7 +2048,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 > **§19 多源音乐库 + 无服务器同步**（requirements D9–D12）。阶段 1 已接入 WebDAV，验收进度见 §19.16；§19.2 是缺省值表，§19.18 是适配器动手前要核实的事项。
 
-> **§20 iOS 端**（2026-12-08 开工，阶段 0「打通编译」进行中）。开发机是 Windows，iOS 的编译和验证全在 CI（`.github/workflows/ios.yml`）。§20.2 是已定的做法（没有 Mac、免费 Apple ID 每 7 天重签、iPhone 只留竖屏、不做 `MPMediaLibrary`），§20.3 是核心怎么交叉编、怎么链进 App，§20.7 是进度。动 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之前先读 §20.3。
+> **§20 iOS 端**（2026-12-08 开工，阶段 0「打通编译」当天完成，下一步是阶段 1「能播本地音乐」）。开发机是 Windows，iOS 的编译和验证全在 CI（`.github/workflows/ios.yml`）。§20.2 是已定的做法（没有 Mac、免费 Apple ID 每 7 天重签、iPhone 只留竖屏、不做 `MPMediaLibrary`），§20.3 是核心怎么交叉编、怎么链进 App、在模拟器里怎么跑单测，§20.7 是进度。动 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之前先读 §20.3。
 
 > 2026-12-02 新增、换模型后容易漏掉的三处，接手前过一遍：**§7.1 落地注末尾**（自绘
 > 标题栏——尤其是「Flutter 视图要让路」「上面盖着别的页面时，整条顶栏让出来」两条，
@@ -4114,7 +4114,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 ---
 
-## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」进行中）
+## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」已完成，下一步是阶段 1）
 
 第三个平台。需求依据是 requirements D1（iOS 放 P1）、D7（个人自用，iOS 原生端保留）、D14（没有 Mac、用免费 Apple ID）、FR-1.10（本地音乐导入）、FR-3.7 / FR-3.8（仅 Wi-Fi、导出到「文件」）。**这一节是 iOS 这条线的唯一入口**：规划在 §20.1，已经定了的做法在 §20.2，构建和链接在 §20.3；后面四个小节是还没动的部分（原生通道对照、Dart 侧要改的分支、风险、进度）。换模型接着做，先读 §20.1 的表和 §20.7。
 
@@ -4124,7 +4124,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 | 阶段 | 做什么 | 做完的标准 | 预计 | 状态 |
 |---|---|---|---|---|
-| 0 打通编译 | iOS 工程骨架；核心交叉编成静态库；libmpv 的 iOS 版；CI 在 GitHub 的 macOS 机器上出未签名的 IPA、在模拟器里冒烟 | CI 两档全绿：IPA 能下载；模拟器里 App 启动 30 秒后进程还在、停在界面上；核心单测在模拟器里全过（含一次真的 HTTPS 握手） | 3–5 个工作日 | 进行中（2026-12-08：`ipa` 一档已绿、能下载；`simulator` 一档的结果见 §20.7） |
+| 0 打通编译 | iOS 工程骨架；核心交叉编成静态库；libmpv 的 iOS 版；CI 在 GitHub 的 macOS 机器上出未签名的 IPA、在模拟器里冒烟 | CI 三档全绿：IPA 能下载；模拟器里 App 启动 30 秒后进程还在、停在界面上；核心单测在模拟器里全过（含一次真的 HTTPS 握手） | 3–5 个工作日 | **已完成**（2026-12-08，第十轮 CI 三档全绿，`a7d486c`；过程见 §20.7） |
 | 1 能播本地音乐 | Swift 写系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机暂停 / 后台播放）；「添加音乐文件夹」改成从「文件」App 导入；Dart 侧的 Android 分支按能力改写 | 手机上能把一首本地歌从头放到尾；锁屏上有封面和按键，按暂停真的暂停；锁屏或切到别的 App 时继续播 | 6–10 个工作日 | 未开始 |
 | 2 补齐联网功能 | 钥匙串存密码和令牌（WebDAV / 百度 / 同步口令都靠它）；导出日志走系统分享面板；仅 Wi-Fi 下载；Google Drive 登录放最后（要在 Google Cloud 另外注册 iOS 客户端） | WebDAV 能加、能扫、能播；同步口令重启后还在 | 5–8 个工作日 | 未开始 |
 | 3 真机验收和修问题 | 用户按 handoff.md 的清单在 iPhone / iPad 上验，有问题回来修 | 清单打勾 | 3–5 个工作日 | 未开始 |
@@ -4137,7 +4137,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 | 事项 | 做法 | 依据 |
 |---|---|---|
-| 在哪编译、在哪验 | 全部在 GitHub Actions 的 macOS 机器上（`.github/workflows/ios.yml`，`macos-15`）。开发机是 Windows，编不了 iOS | 用户 2026-12-08：暂时没有 Mac（D14）。一轮 CI 要十几到二十分钟，所以改动要攒着推、一次多改几处 |
+| 在哪编译、在哪验 | 全部在 GitHub Actions 的 macOS 机器上（`.github/workflows/ios.yml`，`macos-15-intel`；不用 arm64 的 `macos-15`，那批机器容量紧张，排队久的作业会被平台取消）。开发机是 Windows，编不了 iOS | 用户 2026-12-08：暂时没有 Mac（D14）。一轮 CI 要十几到二十分钟，所以改动要攒着推、一次多改几处 |
 | 签名和安装 | CI 只出**未签名**的 IPA（放 Actions 的产物里，不进 GitHub Release）；用户在 Windows 上用 Sideloadly 或 AltStore 拿免费 Apple ID 重签后安装，每 7 天重装一次 | 用户 2026-12-08：使用免费 Apple ID（D14）；requirements §9.1 |
 | Bundle ID | `com.yinxia.app`（和 Android 相同） | requirements §12 |
 | 屏幕方向 | iPhone 只留竖屏；iPad 四个方向都留 | iPhone 横屏（Pro Max 是 932 宽）会切到带侧边栏的桌面布局，那套在触屏上没验过 |
@@ -4159,8 +4159,9 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - `tools/build-ios-core.sh` 只能在 macOS 上跑（要 Xcode 的命令行工具）；平时由 CI 跑它。它把 `core/` 交叉编两份：真机（`iphoneos`，arm64）和模拟器（`iphonesimulator`，arm64 + x86_64）。CMake 参数是 `CMAKE_SYSTEM_NAME=iOS` + `CMAKE_OSX_SYSROOT` + 部署目标 15.0 + Release，`YINXIA_BUILD_TESTS / CLI / SERVER` 都是 `OFF`（带 `--tests` 时单测也编）。
 - 产物是 `app/ios/Frameworks/YinxiaCore/<平台名>/libyinxia_core.a`（不进仓库）。这个 `.a` 是**合并过的**：CMake 的 `yinxia_core_static.a` 只含核心自己的目标文件，静态库不会把它依赖的静态库（curl、Mbed TLS、TagLib、SQLite、stb、spdlog）收进来，所以脚本用 `libtool -static` 把构建目录里的全部档案合成一份，Runner 那边只需要认一个文件。
 - curl 的 TLS：`core/CMakeLists.txt` 里 `ANDROID OR IOS` 共用 Mbed TLS 后端。iOS 上没有可读的 CA 目录，这份 curl 也没有可用的内置证书包，**也没有公开接口能读系统信任库**——一开始写的是运行时用 `SecTrustCopyAnchorCertificates` 把系统信任库导出成 PEM，CI 第二轮编不过：这个函数标着 `API_UNAVAILABLE(ios)`，只有 macOS 有（Apple 开发者论坛也确认 iOS 没有公开办法枚举系统信任的根证书）。现在的做法是把 **Mozilla 的根证书包**在配置期嵌进核心：`core/third_party/cacert/cacert.pem`（curl.se 用 Mozilla 的 `certdata.txt` 抽出来的 PEM 版，113 张，MPL 2.0；来源、快照日期和升级方法在同目录的 `CACERT_VERSION.txt`）→ `core/CMakeLists.txt` 用 `file(READ)` + `configure_file` 生成 `generated/download/ca_bundle_pem.h`（一个原始字符串字面量，做法同 `db/migrations`）→ `download/ca_bundle.cpp` 的 `bundledCaBundlePem()` 把它包成 `std::string` → `http_client.cpp` 经 `CURLOPT_CAINFO_BLOB` 交给 curl。生成和用例在所有平台都有（Windows 的 ctest 能验「嵌入」这一步），运行时只有 iOS 读它；Windows 的 curl 走 Schannel、Android 读系统目录，都不变。不需要再链 `Security` / `CoreFoundation` 框架。
-- 用例：`core/tests/test_http_client.cpp` 里 `[ca-bundle]` 那条在哪个平台都跑，验嵌进来的 PEM 在形状上正确（每段都能 base64 解回一张 DER 证书、至少 50 张）；`[ios][live]` 那条只在 iOS 的构建里存在，发一次真的 HTTPS 请求（要设 `YINXIA_LIVE_HTTPS=1` 才跑）。CI 的 `simulator` 一档在模拟器里跑全部核心单测。
+- 用例：`core/tests/test_http_client.cpp` 里 `[ca-bundle]` 那条在哪个平台都跑，验嵌进来的 PEM 在形状上正确（每段都能 base64 解回一张 DER 证书、至少 50 张）；`[ios][live]` 那条只在 iOS 的构建里存在，发一次真的 HTTPS 请求（要设 `YINXIA_LIVE_HTTPS=1` 才跑）。CI 的 `core-tests` 一档在模拟器里跑全部核心单测。
 - 单测可执行文件是 iOS 模拟器的程序，不能拿到 macOS 主机上直接跑。`core/tests/CMakeLists.txt` 因此在 `IOS` 下把 Catch2 的用例枚举从「编完就跑一次」（`POST_BUILD`）挪到 ctest 运行期（`PRE_TEST`）；iOS 上不走 ctest，CI 用 `xcrun simctl spawn` 直接运行整个程序。
+- 在模拟器里跑单测有三个只在那里才碰到的规矩（都是 2026-12-08 的 CI 一轮一轮试出来的）：① CMake 在 iOS 上缺省把可执行文件包成 `.app`，单测程序的真实路径是 `core/tests/yinxia_core_tests.app/yinxia_core_tests`（假的 ffmpeg / ffprobe 例外，`core/tests/CMakeLists.txt` 给它们关了 `MACOSX_BUNDLE`，否则 `ffprobeFor()` 按「同目录下的同名兄弟」找到的是 `ffmpeg.app/ffprobe`，探测结果整段为空）；② `simctl spawn` 只认**绝对**路径，给相对路径报 `No such file or directory`；③ 环境变量不会自动传进模拟器，要带 `SIMCTL_CHILD_` 前缀（`SIMCTL_CHILD_YINXIA_LIVE_HTTPS=1 xcrun simctl spawn …`），写在命令前面的那份只有 `simctl` 自己看得到。替身 ffmpeg 能在模拟器里被 `fork` + `execv` 起来（第六轮里不依赖探测结果的用例都过了）。
 
 **链进 App**（`app/ios/Runner.xcodeproj/project.pbxproj`，Runner 的 Debug / Release / Profile 三个配置都改了）
 
@@ -4176,14 +4177,15 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 | 一档 | 做什么 | 产物 |
 |---|---|---|
-| `ipa` | 编核心 → `flutter build ios --release --no-codesign` → 核对五个符号 → 把 `Runner.app` 打包 | `yinxia-<版本>-ios-unsigned-ipa` |
-| `simulator` | 编核心和单测 → 单测在模拟器里跑 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志 + 单测日志） |
+| `ipa` | 编核心（真机 + 模拟器两个切片）→ `flutter build ios --release --no-codesign` → 核对五个符号 → 把 `Runner.app` 打包 | `yinxia-<版本>-ios-unsigned-ipa` |
+| `core-tests` | 只编模拟器切片和单测（脚本带 `--tests --simulator-only`；编单测时 `-k 0`，一轮把编不过的文件都列出来）→ 起一台 iPhone 模拟器 → `simctl spawn` 跑全部核心单测，开真握手用例 | `yinxia-ios-core-tests`（单测日志） |
+| `simulator` | 只编模拟器切片 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志） |
 
-Dart 用例在 Windows 那份 workflow 里跑，这里不重复。
+三档各跑各的：单测编不过的时候，App 起不起得来照样有结论。Dart 用例在 Windows 那份 workflow 里跑，这里不重复。macOS 机器偶尔会出和代码无关的故障（2026-12-08 第五轮 `ipa` 在克隆 nlohmann/json 时连不上 github.com；第六、八轮有作业排队十五分钟左右被平台取消——arm64 机器容量紧张，所以换成了 `macos-15-intel`）：重跑一次失败的作业即可。
 
 **装到手机上（免费 Apple ID）**：到仓库的 Actions 页面打开一次成功的 iOS 运行，下载 `yinxia-<版本>-ios-unsigned-ipa`，解压出 `yinxia-ios-unsigned.ipa`；用 Sideloadly（Windows 上可装）或 AltStore 连上 iPhone，填 Apple ID 重签安装。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。7 天后 App 打不开，重装一次即可；重装前先把手机上「设置 → 隐私与安全性 → 开发者模式」打开（iOS 16 起才有这一项）。重签时 Bundle ID 不变，App 沙盒里的数据应当保留——**这一点还没有在真机上确认**（§20.6）。
 
-**有 Mac 的人本地跑**：`bash tools/build-ios-core.sh && cd app && flutter run`。单测：`bash tools/build-ios-core.sh --tests`，再 `xcrun simctl spawn booted app/ios/Frameworks/YinxiaCore/.build/iphonesimulator/core/tests/yinxia_core_tests`。
+**有 Mac 的人本地跑**：`bash tools/build-ios-core.sh && cd app && flutter run`。单测：`bash tools/build-ios-core.sh --tests`，再照脚本末尾打印的那一行在已启动的模拟器里运行（可执行文件在 `.app` 里面，见上面第 ① 条；路径必须是绝对路径）。
 
 ### 20.4 原生端：Android 的 Kotlin 桥接在 iOS 上的对应物（阶段 1–2 做的时候照这张表）
 
@@ -4217,19 +4219,28 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 
 | # | 事项 | 怎么核 | 不成立时 |
 |---|---|---|---|
-| 1 | 核心（curl、TagLib、Mbed TLS、SQLite 等）在 Apple 的工具链上编得过 | CI 的 `simulator` / `ipa` 两档 | 逐个看报错改；依赖都是自己 vendor 的，可以改它们的 CMake |
-| 2 | 嵌入的根证书包 + Mbed TLS 能过公网证书 | `[ios][live]` 用例（CI 模拟器里跑） | 看 curl 的错误码：缺某个根就更新 `cacert.pem`（`CACERT_VERSION.txt` 有命令）；Mbed TLS 本身的问题再看 |
+| 1 | ~~核心（curl、TagLib、Mbed TLS、SQLite 等）在 Apple 的工具链上编得过~~ **已核实（2026-12-08 第三轮 CI 起）** | CI 的 `simulator` / `ipa` 两档 | 逐个看报错改；依赖都是自己 vendor 的，可以改它们的 CMake |
+| 2 | ~~嵌入的根证书包 + Mbed TLS 能过公网证书~~ **已核实（2026-12-08 第九轮 CI）**：`[ios][live]` 用例在模拟器里通过 | `[ios][live]` 用例（CI 模拟器里跑） | 看 curl 的错误码：缺某个根就更新 `cacert.pem`（`CACERT_VERSION.txt` 有命令）；Mbed TLS 本身的问题再看 |
 | 3 | libmpv 的 iOS 版在 iOS 17 / 18 的模拟器和真机上能出声 | 模拟器截图只能看出「界面起来了、没崩」，**出不出声要真机听** | 换 `media_kit_libs_ios_video` 或自己编 libmpv |
 | 4 | 免费重签后 App 的数据（曲库、设置）还在 | 用户重装一次后看 | 把数据目录也放进 `Documents`（备份时能带走） |
 | 5 | 后台播放、来电暂停、拔耳机暂停在真机上的行为 | 用户真机验 | 按实际现象补 Swift 侧的处理 |
 | 6 | 带侧边栏的桌面布局在 iPad 触屏上好不好用 | 用户在 iPad 上看 | iPad 也只用手机布局（把断点调大） |
 | 7 | 用户自己装的证书（企业网络、自签的 WebDAV）不在 Mozilla 的根证书包里 | 有这种需求再说 | 和 Android 一样不认；需要时在设置里加「信任这张证书」，或者改成用 `SecTrust` 逐条校验服务端的证书链（要改 vendored curl 的 Mbed TLS 后端，让它把校验交出来） |
-| 8 | 模拟器里跑核心单测时，临时目录和假的 ffmpeg 能不能正常用 | CI 的单测日志 | 给测试加 iOS 分支 |
+| 8 | ~~模拟器里跑核心单测时，临时目录和假的 ffmpeg 能不能正常用~~ **已核实（2026-12-08 第九轮 CI）**：都能用；替身要关掉 `.app` 包装，见 §20.3 | CI 的单测日志 | 给测试加 iOS 分支 |
 | 9 | 根证书包会过时：Mozilla 每两个月左右增删一批根证书，包里的快照不会自己更新 | 升级时对比 `CACERT_VERSION.txt` 里的日期 | 不升级也能用，只是新加的根要等升级后才有、已被移除的根还会继续被信任；隔一阵子按 `CACERT_VERSION.txt` 里的命令换一次 |
+| 10 | GitHub 的 macOS 机器不稳：arm64 机器容量紧张会取消排队久的作业，新启动的机器头几秒 DNS 不通 | 看作业的注释和日志 | 已换成 Intel 机器、配置加了重试（§20.3）；再遇到就重跑失败的作业 |
 
 ### 20.7 进度与落地注
 
 - **2026-12-08 阶段 0 第一步**（`d2166fd`、`3cb63e8`、`2f55d4d`）：iOS 工程骨架（`app/ios/`，Bundle ID 改成 `com.yinxia.app`，iPhone 只留竖屏）、`tools/build-ios-core.sh`、`.github/workflows/ios.yml`（两档）、核心的 iOS 根证书（`ca_bundle.{h,cpp}`，起初是运行时从系统信任库导出）、`pubspec.yaml` 加 `media_kit_libs_ios_audio`、`core/tests/CMakeLists.txt` 在 iOS 下不编完就枚举用例。
 - **2026-12-08 根证书改成嵌入的**（`aef2f46`）：CI 第二轮在 `ca_bundle.cpp` 上编不过（`SecTrustCopyAnchorCertificates` 在 iOS 上不可用），改成配置期嵌入 Mozilla 的根证书包，见 §20.3；Runner 和单测都不再链 `Security` / `CoreFoundation`。
 - **2026-12-08 CI 第三轮**（`aef2f46`）：`ipa` 一档**第一次全绿**——核心两份静态库都编过了（真机 13 MB、模拟器 26 MB，各由 7 个档案合并；Apple 的 clang 只报了 `sqlite3.c` 的一句 `gethostuuid` 提示和 `remote_scan.cpp` 里 `fs::u8path` 的弃用警告），`flutter build ios --release --no-codesign` 用了约 129 秒，`Runner.app` 33.9 MB，五个导出符号都在，未签名的 IPA 约 14 MB。`simulator` 一档在编单测时挂了：`test_cover_cache.cpp` 把 `std::filesystem::file_time_type` 直接放进 `CHECK`，libc++ 里它的计数类型是 `__int128`，Catch2 没法打印——改成先比成 bool 再断言（`tests/ffi_test_util.h` 的 `yxtest::sameFileTime`）。同一轮还发现产物名里的版本号是空的（macOS 的 BSD sed 不认 `\s`），已改。这两处的结果看下一轮。
+- **2026-12-08 CI 第四轮**（`a5c5c08`）：`ipa` 绿；`simulator` 编单测挂在 `test_sparse_stream.cpp`：`size - span`（无符号）进了带符号的 `TagLib::offset_t` 的列表初始化，Apple 的 clang 按 `-Wc++11-narrowing` 当错误（GCC 只给警告）。改法是先在带符号一侧算（`3f3c11f`）。本机另把全部 60 个单测文件用 `-fsyntax-only -Werror=narrowing` 过了一遍，同类问题只有这一处。
+- **2026-12-08 拆档**（`f9eef53`）：`simulator` 一档拆成 `core-tests` 和 `simulator` 两档并行，脚本加 `--simulator-only`、编单测带 `-k 0`（一轮把编不过的文件都列出来）。
+- **2026-12-08 第五轮**：`simulator` 一档**第一次全绿**——iPhone 16 Pro 模拟器，`flutter build ios --simulator` 约 90 秒，启动 30 秒后进程还在，截图是手机布局的音乐库空状态页（底部导航 + 迷你播放栏），App 日志里没有崩溃关键字。`core-tests` 里单测全部编过、也链出来了，但 `simctl spawn` 拿相对路径报 `No such file or directory`（`3857836` 改成 `.app` 里的绝对路径）。`ipa` 是 GitHub 那台机器自己的网络问题（见下）。
+- **2026-12-08 第六轮**（`3857836`）：单测第一次在 iOS 模拟器里跑起来——627 条里 623 条通过、3 条失败、1 条跳过。失败的三条都是转码的端到端用例，原因相同：CMake 在 iOS 上把假的 ffmpeg 包成 `.app`，`ffprobeFor()` 按「同目录下的同名兄弟」找到的是 `ffmpeg.app/ffprobe`，探测结果整段为空（`6e5d566` 给替身关掉 `MACOSX_BUNDLE`）。跳过的那条是真握手用例：写在命令前面的环境变量只有 `simctl` 自己看得到（`170af0c` 改用 `SIMCTL_CHILD_` 前缀）。
+- **2026-12-08 第七轮**：整个测试程序消失，`simctl` 报「Child process terminated with signal 13: Broken pipe」。`test_http_client.cpp` 的本地服务器在客户端 abort 之后还会往那条连接里写：Windows 上只是 `send` 返回错误，POSIX 上是 SIGPIPE，缺省直接结束进程（要不要触发看对方的 RST 到没到，所以第六轮没撞上）。两处修：`yx_init` 在非 Windows 平台上把 SIGPIPE 设成忽略（`6122b54`——App 里 libcurl + Mbed TLS 往已断开的连接里写同样会遇到，Mbed TLS 发送用的是 `write()`，带不了 `MSG_NOSIGNAL`），这个测试文件自己也忽略（`07d6fa4`，它不经过 `yx_init`）。
+- **2026-12-08 第八轮**：`core-tests` 和 `simulator` 排队十五分钟被平台取消（arm64 的 macOS 机器容量紧张，注释是「The job was not acquired by Runner … Due to capacity constraints」），换成 `macos-15-intel`（`727c8ab`）。
+- **2026-12-08 第九轮**（`727c8ab`，Intel 机器，三档都不用排队）：`core-tests` **全绿**——627 条用例、194685 条断言全过，含一次真的 HTTPS 握手：嵌入的 Mozilla 根证书包 + Mbed TLS 在 iOS 上能过公网证书（§20.6 的第 2 条），临时目录和替身 ffmpeg 在模拟器里也都能用（第 8 条）。`simulator` **全绿**（x86_64 的模拟器里是同一张画面）。`ipa` 挂在配置时克隆 nlohmann/json 上：刚启动的机器 DNS 还没通（第五轮也是这个位置，那次是连接超时），脚本给配置这一步加了重试（`a7d486c`）。
+- **2026-12-08 第十轮**（`a7d486c`）：**三档第一次全绿**（`ipa`、`core-tests`、`simulator`，Intel 机器，一轮约 17 分钟，不用排队）。产物：`yinxia-0.3.0-ios-unsigned-ipa`（约 14 MB）、`yinxia-ios-simulator`（截图 + App 日志）、`yinxia-ios-core-tests`（单测日志，627 条全过）。阶段 0 到此完成；真机上的安装和启动由用户来做（handoff.md 待人工验收第 22 条）。
 - **刻意没做**：任何 Swift 代码（阶段 1 才开始写）；`MPMediaLibrary`（§20.2 的默认值）；签名（CI 只出未签名的包）。

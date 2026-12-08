@@ -83,14 +83,14 @@
 - **用户要做（不然入口是灰的）**：到 pan.baidu.com/union 建一个应用（要实名认证；要当同步位置的话确认应用有上传权限），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`（照 `dart_defines.example.json` 的键名；这个文件不进仓库），再用 `tools/build-windows.ps1` / `tools/build-android.ps1` 重新打包。没带这个文件的构建里「连接百度网盘」禁用并写「此构建未配置」。CI 要在仓库 secrets 里配 `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME`。
 - 2026-12-04 提交前复验：`ctest` 640 条全过（新增百度账号 / 根校验 2 条），`flutter analyze` 无 issue，`flutter test` 686 条全过（新增 `baidu_provider_test.dart` 11 条、`baidu_auth_test.dart` 4 条、`account_repository_baidu_test.dart` 10 条、音乐源页 2 条；另 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 编过。**没验证的**：全部——设备码授权在真浏览器里能不能走通、`listall` / dlink / 上传的真实行为、频控数值、应用目录要不要显式建、非会员到底多慢，都要有应用凭证 + 真账号才能试；Windows / Android 整包没编（`desktop_host.cpp` 只改了 `openUrl` 那一段，CI 的 windows.yml 会编）。
 
-## iOS 端（2026-12-08 开工，阶段 0「打通编译」进行中）
+## iOS 端（2026-12-08 开工，阶段 0「打通编译」已完成，下一步是阶段 1）
 
 规划、已定的做法、构建方法和每一步的落地注都在 design.md §20（iOS 这条线的唯一入口）；需求依据是 requirements D14。这里只记「现在到哪了、接下来谁做什么」。
 
-- **约束**：开发者手上没有 Mac、没有 iPhone。iOS 的代码在这台开发机上编不了，只能推上去让 `.github/workflows/ios.yml` 在 GitHub 的 macOS 机器上编（一轮十几到二十分钟），所以改动要攒着推；**真机上的每一步都由用户来做**。
+- **约束**：开发者手上没有 Mac、没有 iPhone。iOS 的代码在这台开发机上编不了，只能推上去让 `.github/workflows/ios.yml` 在 GitHub 的 macOS 机器上编（一轮约十七分钟），所以改动要攒着推；**真机上的每一步都由用户来做**。
 - **安装方式**：CI 只出**未签名**的 IPA，用户在 Windows 上用 Sideloadly 或 AltStore 拿免费 Apple ID 重签后安装，每 7 天重装一次（步骤在 design.md §20.3）。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。
-- **现在到哪了**：阶段 0 进行中。`ios.yml` 的 `ipa` 一档已经绿过一次（2026-12-08 第三轮，Actions 里有 `yinxia-<版本>-ios-unsigned-ipa`，约 14 MB）；`simulator` 一档（核心单测在模拟器里跑、App 启动冒烟）还在修，最新结果见 design.md §20.7。已经顺手改好的：离线缓存上限在手机上的缺省值 2 GiB 现在对 iOS 也生效（`app_config.dart` 的 `cacheMaxBytes`，以前只认 Android）。
-- **用户要做（阶段 0 的 CI 全绿之后）**：「待人工验收」第 22 条——装到 iPhone 上看能不能起来、7 天后重装一次看数据还在不在。
+- **现在到哪了**：阶段 0 **做完了**（2026-12-08 第十轮 CI 三档全绿，`a7d486c`）：`ipa` 出未签名的 IPA（`yinxia-<版本>-ios-unsigned-ipa`，约 14 MB）；`core-tests` 在 iPhone 模拟器里跑完核心的全部单测（627 条，含一次真的 HTTPS 握手）；`simulator` 把 App 装进模拟器启动 30 秒后进程还在，截图是手机布局的音乐库页。这一版还**没有任何 iOS 的原生桥接**：不能从「文件」导入音乐、没有锁屏 / 耳机控制、存不住密码，能看的只是界面起得来。已经顺手改好的：离线缓存上限在手机上的缺省值 2 GiB 现在对 iOS 也生效（`app_config.dart` 的 `cacheMaxBytes`，以前只认 Android）；`yx_init` 在非 Windows 平台上忽略 SIGPIPE。
+- **用户要做（现在就可以）**：「待人工验收」第 22 条——装到 iPhone 上看能不能起来、7 天后重装一次看数据还在不在。
 - **下一步（design.md §20.1 的阶段 1）**：Swift 写系统播放控制（`AVAudioSession` + `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter`，对照表在 design.md §20.4 第一行）、「添加音乐文件夹」改成从「文件」App 选文件夹并复制进沙盒、Dart 侧的 Android 分支按 design.md §20.5 放行 iOS。iPad 不单独开发（design.md §20.1）。
 
 这一轮从「界面像网易云」开始，一共六个提交，都在 `main` 上：
@@ -181,7 +181,7 @@
 19. **手机上的扫描进度（2026-12-08 补，design.md §7.1 落地注「扫描进度在窄屏上的位置」）**：用新的构建 →「添加音乐文件夹」选一个歌比较多的目录 →「音乐库」标题上面出现一条「扫描中 n/m」+ 进度条 + 取消按钮，切到「发现」「播放列表」「我的」它还在 → 扫完自动消失；扫描途中点右侧的 × 能取消。以前手机上扫描时界面上没有任何进度（那一条只挂在桌面版的侧边栏底部）。**没验证的**：真机上的样子（我只在无窗口的测试里渲染过 360 宽的一张图，并验了位置和出现 / 消失）。
 20. **发现页的「查看来源」（2026-12-08 修，design.md §6.4 落地注「查看来源」）**：手机上「发现」里点一条结果行尾的「方框加箭头」图标（电脑上鼠标停上去的提示是「查看来源」）→ 系统浏览器打开这首歌的 Jamendo 页面；Internet Archive 的结果点开是 archive.org 的条目页；专辑行点进去之后右上角那个同样的图标也一样。修复前手机上点了没有任何反应。手机上没装浏览器时应该看到「没能打开浏览器，请手动打开：…」。Windows 上顺手看一眼：同样的位置点下去浏览器照常打开（这一版把打开方式从 `cmd /c start` 换成了系统调用）。**没验证的**：以上全部（开发机不能模拟点击；我只验了 Dart 侧把地址交给了原生通道，并读了两端原生白名单的代码，Kotlin 只验了能编译）。
 21. **「移除音乐目录」的对话框（2026-12-08 改措辞，design.md §6.1 落地注）**：「我的 → 设置 → 音乐目录」里点某个目录右侧的删除图标 → 对话框写着「这个目录下的 N 首歌会从这台设备的曲库里移除，硬盘上的文件不会被删除」，按钮是「取消 / 仅本机移除 / 所有设备移除」。以前两个按钮叫「保留曲目 / 删除曲目」，而「保留曲目」其实同样会让本机的歌从曲库里消失，文案是错的（行为没变，这次只改文案和按钮名）。点「仅本机移除」后这个目录从列表里消失、歌曲列表里不再有它下面的歌，硬盘上的文件还在；配了同步的话，别的设备上这些歌不受影响。**没验证的**：真窗口里的样子，以及在真目录上点一次的实际效果（我只在无窗口的测试里验了对话框的文字，和两个按钮分别传了哪个 `deleteTracks`）。
-22. **iPhone 上装得上、起得来（2026-12-08 iOS 阶段 0；等 `ios.yml` 全绿、Actions 里有 `yinxia-<版本>-ios-unsigned-ipa` 这个产物之后再做）**：按 design.md §20.3 的步骤用 Sideloadly / AltStore 重签安装 → 手机「设置 → 隐私与安全性 → 开发者模式」打开 → 点开「音匣」，应该停在界面上不闪退（这一版还没有 iOS 的原生桥接：不能从「文件」导入音乐、没有锁屏控制，能看的只是界面起得来、设置页打得开、切主题和滚动正常）→ 7 天后 App 打不开时重签安装一次，再点开：设置还在（曲库这一版还没有内容可验）。把现象和截图告诉接手的人。
+22. **iPhone 上装得上、起得来（2026-12-08 iOS 阶段 0；`ios.yml` 已全绿，Actions 里已有 `yinxia-<版本>-ios-unsigned-ipa` 这个产物，现在就可以做）**：按 design.md §20.3 的步骤用 Sideloadly / AltStore 重签安装 → 手机「设置 → 隐私与安全性 → 开发者模式」打开 → 点开「音匣」，应该停在界面上不闪退（这一版还没有 iOS 的原生桥接：不能从「文件」导入音乐、没有锁屏控制，能看的只是界面起得来、设置页打得开、切主题和滚动正常）→ 7 天后 App 打不开时重签安装一次，再点开：设置还在（曲库这一版还没有内容可验）。把现象和截图告诉接手的人。
 
 ## 剩余工作（按建议顺序）
 
@@ -215,7 +215,7 @@
 - **NAS 服务模式**（可选，Flutter Web 前端访问 `http://nas:port`）：`yinxiad` 已有 `--web <dir>` 挂静态目录和 `GET /api/v1/tracks`，缺 Web 前端本身和 `/api/v1/library/...` 浏览路由。
 - ~~**L2 音频文件同步**（requirements §8.4）~~ **已做（2026-12-01）**：歌单详情页「随身携带」开关 → `features/sync/l2_sync.dart`（`yinxiad` 模式用）。新方案下由「远程音乐源 + 离线缓存 + 随身携带钉住」取代（design.md §19.8.3）。
 - ~~**共享模式**~~ → **并入「多源音乐库」（design.md §19 阶段 1–3、5）**：NAS 走 WebDAV（Windows 上 SMB 仍作为 UNC 本地根），连同 Google Drive / 百度网盘统一接入。
-- **iOS**：~~签名决策要用户先拍板~~ **已开工（2026-12-08，D14）**：没有 Mac，编译全在 CI 上；免费 Apple ID 重签安装。进度和下一步见上面「iOS 端」一节，规划见 design.md §20.1。
+- **iOS**：~~签名决策要用户先拍板~~ **已开工（2026-12-08，D14）**：没有 Mac，编译全在 CI 上；免费 Apple ID 重签安装。阶段 0（打通编译）已完成，剩下阶段 1–3（能播本地音乐 → 补齐联网功能 → 真机验收），见上面「iOS 端」一节和 design.md §20.1。
 - **更多曲源**（Musopen / Pixabay）：没有公开 API，接之前先找到可用接口（§13.1）。
 
 ### 3. PC 端 P2 清单（2026-12-01 和用户定下的顺序：标签编辑 → 浅色主题 → 无缝 + 均衡器 → 备份恢复）
@@ -279,6 +279,9 @@
 - **macOS 的 sed 是 BSD 版**：`-E` 的正则里不认 `\s`（要写 `[[:space:]]`），第三轮的产物名里版本号因此是空的。本机 Git Bash 里是 GNU sed，验不出来。
 - **Apple 的 libc++ 里 `std::filesystem::file_time_type` 不能直接放进 Catch2 的断言**（计数类型是 `__int128`，打印不了，编不过）：用 `tests/ffi_test_util.h` 的 `yxtest::sameFileTime`。
 - **iOS 上没有公开接口能枚举系统信任的根证书**（`SecTrustCopyAnchorCertificates` 只有 macOS 有，iOS 的 CI 第二轮编不过才发现）：iOS 的 HTTPS 根证书是编译期嵌入的 Mozilla 根证书包，见 design.md §20.3。
+- **Apple 的 clang 把列表初始化里的窄化当错误**（`{0, size - span}` 里无符号数进了带符号的成员，`-Wc++11-narrowing`），GCC 只给警告。本机预检的办法：从 Ninja 里取出单测的编译命令（`ninja -C build -t commands yinxia_core_tests`），把 `-o … -c` 换成 `-fsyntax-only -Werror=narrowing` 逐个跑一遍，一轮就能把同类问题找全。
+- **CMake 在 iOS 上缺省把可执行文件包成 `.app`**：单测程序在 `core/tests/yinxia_core_tests.app/yinxia_core_tests`；假的 ffmpeg / ffprobe 关掉了 `MACOSX_BUNDLE`（否则 `ffprobeFor()` 找不到同目录的兄弟）。`xcrun simctl spawn` 只认绝对路径；要给模拟器里的进程传环境变量得用 `SIMCTL_CHILD_` 前缀。
+- **POSIX 上往已断开的连接里写是 SIGPIPE，会直接结束进程**（Windows 上只是 `send` 返回错误，所以本机从没见过）：`yx_init` 在非 Windows 平台上忽略它；单测里自己起服务器的文件（`test_http_client.cpp`）也要自己忽略，否则客户端 abort 的用例会看运气把整个测试程序带走。
 
 ## 架构速览（接手先建立的心智模型）
 
