@@ -45,6 +45,7 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <csignal>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -61,6 +62,16 @@ void closeSocket(SocketHandle s) { closesocket(s); }
 using SocketHandle = int;
 constexpr SocketHandle kInvalidSocket = -1;
 void closeSocket(SocketHandle s) { ::close(s); }
+
+// 这里的本地服务器会在客户端已经走掉之后继续写（/big 的 abort 用例）。Windows 上
+// send 只是返回错误；POSIX 上却是 SIGPIPE，缺省直接结束进程——而且要看对方的
+// RST 到没到才触发，iOS 模拟器里同一套用例一轮全过、一轮整个测试程序消失
+// （2026-12-08 CI 第六、七轮）。App 里由 yx_init 负责忽略它（ffi_api.cpp），
+// 这组用例不经过 yx_init，所以在这里自己忽略。
+struct IgnoreSigpipe {
+  IgnoreSigpipe() { std::signal(SIGPIPE, SIG_IGN); }
+};
+const IgnoreSigpipe kIgnoreSigpipe;
 #endif
 
 /// 收 n 字节 / 发一整块，各自返回 false = 连接出问题（对方 abort、掉线）。
