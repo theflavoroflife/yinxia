@@ -34,8 +34,12 @@ TEST_CASE("sparse WAV produces the same tags as the file after fetching holes", 
   REQUIRE(bytes.size() > 1024);
   constexpr size_t span = 512;
   const auto size = static_cast<int64_t>(bytes.size());
+  // 块的偏移量是带符号的 TagLib::offset_t。size - span 是无符号数，直接写进 {…}
+  // 会被 Apple 的 clang 判成窄化而编不过（-Wc++11-narrowing），GCC 只给警告，
+  // 所以先在带符号的一侧算出来。
+  const auto tail = size - static_cast<int64_t>(span);
   std::vector<yinxia::meta::SparseStream::Chunk> chunks{
-    {0, bytes.substr(0, span)}, {size - span, bytes.substr(size - span)}};
+    {0, bytes.substr(0, span)}, {tail, bytes.substr(size - span)}};
   {
     yinxia::meta::SparseStream stream("track.wav", size, chunks);
     TagLib::FileRef reference(&stream);
