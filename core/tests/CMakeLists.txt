@@ -30,6 +30,13 @@ foreach(fake_name ffmpeg ffprobe)
     # CommandLineToArgvW（宽字符命令行，见 fake_ffmpeg.cpp 文件头）。
     target_link_libraries(yinxia_fake_${fake_name} PRIVATE shell32)
   endif()
+  if(IOS)
+    # CMake 在 iOS 上缺省把可执行文件包成 .app（fakebin/ffmpeg.app/ffmpeg），这样
+    # ffprobeFor() 按「同目录下的同名兄弟」找出来的是 ffmpeg.app/ffprobe，不存在，
+    # 探测结果整段变成空的——标签读不到、有损源也不复制（iOS 模拟器第六轮 CI
+    # 挂了三条用例，都是这个原因）。替身不需要包，关掉它，布局和别的平台一样。
+    set_target_properties(yinxia_fake_${fake_name} PROPERTIES MACOSX_BUNDLE OFF)
+  endif()
 endforeach()
 add_dependencies(yinxia_core_tests yinxia_fake_ffmpeg yinxia_fake_ffprobe)
 target_compile_definitions(yinxia_core_tests PRIVATE
