@@ -70,7 +70,7 @@ jobs:
           BIN=app/build/ios/iphoneos/Runner.app/Runner
           for sym in yx_abi_version yx_call yx_init yx_shutdown yx_string_free; do
             nm -g "$BIN" | grep -q " _$sym\$" \
-              || { echo "Runner 里找不到 $sym：核心没被链进来，或者符号被剥掉了"; exit 1; }
+              || { echo "Runner 里找不到 ${sym}：核心没被链进来，或者符号被剥掉了"; exit 1; }
           done
           echo "核心的五个导出符号都在 Runner 里。"
 
@@ -144,7 +144,7 @@ jobs:
           xcrun simctl install "$UDID" app/build/ios/iphonesimulator/Runner.app
           PID=$(xcrun simctl launch "$UDID" com.yinxia.app | sed -E 's/^com\.yinxia\.app: ([0-9]+)$/\1/')
           echo "PID=$PID" >> "$GITHUB_ENV"
-          echo "启动了，进程号 $PID；等 30 秒看它稳不稳。"
+          echo "启动了，进程号 ${PID}；等 30 秒看它稳不稳。"
           sleep 30
 
       - name: 截图并检查进程

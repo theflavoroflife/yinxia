@@ -24,7 +24,7 @@ BUILD_TESTS=OFF
 for arg in "$@"; do
   case "$arg" in
     --tests) BUILD_TESTS=ON ;;
-    *) echo "不认识的参数：$arg（只认 --tests）" >&2; exit 2 ;;
+    *) echo "不认识的参数：${arg}（只认 --tests）" >&2; exit 2 ;;
   esac
 done
 
@@ -44,7 +44,9 @@ JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 build() {
   local slice="$1" sysroot="$2" archs="$3"
   local build="$OUT/.build/$slice"
-  echo "==> 配置 $slice（$sysroot，$archs）"
+  # 变量紧挨着中文时要写成 ${name}：macOS 上的 bash 会把后一个全角标点的首字节
+  # 当成变量名的一部分，报「unbound variable」（2026-12-08 CI 首跑踩的）。
+  echo "==> 配置 ${slice}（${sysroot}，${archs}）"
   cmake -S "$ROOT" -B "$build" -G "$GENERATOR" \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_SYSROOT="$sysroot" \

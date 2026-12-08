@@ -47,4 +47,10 @@ include(Catch)
 # catch_discover_tests 在构建期要运行一次该 exe 来枚举用例，拿不到这些 DLL 会直接
 # 以 0xc0000139 (ENTRYPOINT_NOT_FOUND) 失败。DL_PATHS 同时作用于枚举期和 ctest 运行期。
 get_filename_component(YINXIA_COMPILER_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+if(IOS)
+  # 缺省的 POST_BUILD 模式在编完那一刻到主机上运行一次测试程序来枚举用例，而 iOS
+  # 模拟器的程序不能离开模拟器直接跑，构建会当场失败。iOS 上不走 ctest（CI 用
+  # xcrun simctl spawn 直接运行整个程序，design.md §20.3），枚举挪到 ctest 运行期即可。
+  set(CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
+endif()
 catch_discover_tests(yinxia_core_tests DL_PATHS "${YINXIA_COMPILER_DIR}")
