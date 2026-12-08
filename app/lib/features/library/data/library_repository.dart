@@ -81,8 +81,11 @@ class LibraryRepository {
     return data['rootId'] as String;
   }
 
-  /// 移除一个根目录。[deleteTracks] 为 true 时连带把它下面的曲目打上墓碑，
-  /// 为 false 则只是不再扫描它、曲目留在库里。
+  /// 移除一个根目录。**两个取值都会让本机库里这个根下的曲目消失**
+  /// （`tracks.root_id` 是 NOT NULL 外键，跟着根一起被删；文件不动）。
+  /// [deleteTracks] 决定的是要不要同步给其他设备：true 先给曲目和收藏打
+  /// 墓碑并写 change_log，别的设备同步后也删掉各自的副本；false 什么都不写，
+  /// 别的设备保留（design.md §6.1 的补充说明）。
   Future<void> removeRoot(String rootId, {bool deleteTracks = false}) async {
     await _core.call(CoreMethods.libraryRemoveRoot, {
       'rootId': rootId,
@@ -322,8 +325,9 @@ class LibraryRepository {
 /// 曲目的绝对文件路径。[Track.path] 是相对所属 root 的（核心内部自己拼），
 /// 转码（§6.6）这类要把路径递给碰文件系统的入口时，得在这里拼回绝对。
 ///
-/// root 已被移除但曲目被保留（removeRoot 的保留分支）时返回原样的相对
-/// 路径——让核心用 `input_error` 把话说清楚，比在这层猜一个路径好。
+/// 曲目的 root 不在列表里时（比如根刚被移除，播放队列里还留着旧曲目）
+/// 返回原样的相对路径——让核心用 `input_error` 把话说清楚，比在这层猜一个
+/// 路径好。
 String absoluteTrackPath(Track track, List<LibraryRoot> roots) {
   for (final r in roots) {
     if (r.id == track.rootId) {

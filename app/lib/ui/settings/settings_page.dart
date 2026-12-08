@@ -1007,28 +1007,38 @@ class _RootRow extends ConsumerWidget {
   }
 
   Future<void> _confirmRemove(BuildContext context, WidgetRef ref) async {
+    // 两个选项都会让这个目录下的歌从本机曲库里消失（`tracks.root_id` 是
+    // NOT NULL 外键，根一删曲目跟着删；硬盘上的文件不动），区别只在要不要
+    // 同步给其他设备——核心 `library.removeRoot` 的 `deleteTracks`，design.md
+    // §6.1 的补充说明。以前这里写的是「保留曲目：已入库的歌还在」，和实际
+    // 行为对不上（2026-12-08 改）。
+    final count = root.trackCount;
+    final summary = count == 0
+        ? '这个目录下没有已入库的歌，移除后不会再扫描它。'
+        : '这个目录下的 $count 首歌会从这台设备的曲库里移除，硬盘上的文件不会被删除。';
     final deleteTracks = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('移除音乐目录'),
         content: Text(
           '「${root.path}」\n\n'
-          '保留曲目：只是不再扫描这个目录，已入库的歌还在。\n'
-          '删除曲目：连同它下面的 ${root.trackCount} 首一起移除。',
+          '$summary\n\n'
+          '仅本机移除：其他同步设备上的歌不受影响。\n'
+          '所有设备移除：其他同步设备上，这个目录里的歌也一并移除。',
         ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context), child: const Text('取消')),
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('保留曲目'),
+            child: const Text('仅本机移除'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: YxColors.of(context).danger,
             ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除曲目'),
+            child: const Text('所有设备移除'),
           ),
         ],
       ),

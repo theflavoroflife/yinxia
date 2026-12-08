@@ -241,6 +241,49 @@ void main() {
       // 只有「Library」那一行有移除按钮：下载目录移掉了也会被核心再登记回来。
       expect(find.byTooltip('移除目录'), findsOneWidget);
     });
+
+    testWidgets('移除目录的对话框按实际行为措辞：两个选项都说明本机会少歌，区别只在其他设备', (tester) async {
+      final library = Directory('${dir.path}/Library')..createSync();
+      final repo = _RecordingLibrary();
+      await pumpPage(tester, overrides: [
+        libraryRootsProvider.overrideWith((ref) async => [
+              LibraryRoot(
+                  id: 'r-library',
+                  path: library.path,
+                  enabled: true,
+                  addedAt: 1,
+                  trackCount: 12),
+            ]),
+        libraryRepositoryProvider.overrideWithValue(repo),
+      ]);
+
+      await tester.tap(find.byTooltip('移除目录'));
+      await tester.pumpAndSettle();
+
+      // 以前写的是「保留曲目：…已入库的歌还在」，而核心的 deleteTracks 只
+      // 决定要不要同步给其他设备——两个选项都会让本机的这些歌消失。
+      expect(find.textContaining('12 首歌会从这台设备的曲库里移除'), findsOneWidget);
+      expect(find.textContaining('硬盘上的文件不会被删除'), findsOneWidget);
+      expect(find.textContaining('已入库的歌还在'), findsNothing);
+      expect(find.text('保留曲目'), findsNothing);
+
+      await tester.tap(find.widgetWithText(TextButton, '仅本机移除'));
+      await tester.pumpAndSettle();
+      expect(repo.removed, [('r-library', false)]);
+
+      await tester.tap(find.byTooltip('移除目录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '所有设备移除'));
+      await tester.pumpAndSettle();
+      expect(repo.removed, [('r-library', false), ('r-library', true)]);
+
+      // 取消不动库。
+      await tester.tap(find.byTooltip('移除目录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+      expect(repo.removed, hasLength(2));
+    });
   });
 
   testWidgets('在线曲源：填 clientId 保存进 config.json', (tester) async {
@@ -996,6 +1039,18 @@ class _NoLibrary extends LibraryRepository {
 class _NoCore implements CoreClient {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+/// 只记「移除目录」时带了哪个 deleteTracks——对话框两个选项的区别就在这。
+class _RecordingLibrary extends LibraryRepository {
+  _RecordingLibrary() : super(_NoCore());
+
+  final removed = <(String, bool)>[];
+
+  @override
+  Future<void> removeRoot(String rootId, {bool deleteTracks = false}) async {
+    removed.add((rootId, deleteTracks));
+  }
 }
 
 // —— 网盘同步（§19.14）那几条用例的假件 ——
