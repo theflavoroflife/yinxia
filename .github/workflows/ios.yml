@@ -77,7 +77,10 @@ jobs:
       - name: 版本号（pubspec 的 + 前半段）
         id: version
         run: |
-          v=$(sed -nE 's/^version:\s*([^+ ]+).*/\1/p' app/pubspec.yaml)
+          # macOS 自带的是 BSD sed，正则里不认 \s，要用 [[:space:]]（第三轮产物名
+          # 里版本是空的，就是这个原因）。
+          v=$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/p' app/pubspec.yaml)
+          test -n "$v" || { echo "pubspec.yaml 里没读到版本号"; exit 1; }
           echo "app=$v" >> "$GITHUB_OUTPUT"
 
       - name: 打包未签名的 IPA
