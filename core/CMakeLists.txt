@@ -190,10 +190,14 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
     # 随包分发 CA bundle（§16.6 的降级测试机没装任何 SSL 开发库也照常可用）。
     set(CURL_USE_SCHANNEL ON)
     set(CURL_USE_OPENSSL OFF)
-  elseif(ANDROID)
+  elseif(ANDROID OR IOS)
     # Android（§18.9）：NDK 里没有能链的 TLS 库（系统的 BoringSSL 不对 App
     # 公开），上面编好的 yx_mbedtls 给 curl 当 TLS 后端。证书用系统的 CA
     # 目录，运行时在 http_client.cpp 里按 CURLOPT_CAPATH 指过去。
+    # iOS（§20.3）同理用 yx_mbedtls：这份 vendored 的 curl 8.23 已经没有
+    # Secure Transport 后端，CURL_CA_FALLBACK 又只支持 OpenSSL、随仓库的
+    # ca bundle 也裁掉了。证书另走一条路——iOS 没有可读的系统 CA 目录，
+    # 运行时在 http_client.cpp 里把系统信任库导出成 PEM 交给 curl。
     set(CURL_USE_MBEDTLS ON)
     set(CURL_USE_OPENSSL OFF)
     # curl 的 FindMbedTLS：四个变量预先给定就不去搜，库名直接写 target 名。
@@ -208,6 +212,11 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
     # CURL_CA_BUNDLE / CURL_CA_PATH 别碰：交叉编译时 curl 本来就不探测，
     # 留空正好（运行时指 CAPATH，见上）。设成普通变量 none 反而会被当成
     # 文件名编进去（CMP0126 NEW 下它挺过了 curl 的 unset CACHE，踩过）。
+    #
+    # iOS 导出证书要调 Security.framework，静态库自己不链框架，所以是这个库
+    # 的使用方链：App 在 app/ios/Runner.xcodeproj 的 OTHER_LDFLAGS 里
+    # （-framework Security -framework CoreFoundation），iOS 上的用例在
+    # core/tests/CMakeLists.txt 里。改这里时那两处要一起改。
   endif()
   add_subdirectory(third_party/curl EXCLUDE_FROM_ALL)
   unset(BUILD_TESTING)

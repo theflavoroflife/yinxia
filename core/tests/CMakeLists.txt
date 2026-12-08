@@ -13,6 +13,11 @@ target_link_libraries(yinxia_core_tests PRIVATE yinxia_core_static Catch2::Catch
 # test_http_client.cpp 自己起本地 HTTP 服务器，直接碰 socket API。
 if(WIN32)
   target_link_libraries(yinxia_core_tests PRIVATE ws2_32)
+elseif(IOS)
+  # ca_bundle.cpp 从系统信任库导出根证书要调 Security.framework；静态库自己不链
+  # 框架，由使用方链（App 那边在 app/ios/Runner.xcodeproj 的 OTHER_LDFLAGS 里）。
+  target_link_libraries(yinxia_core_tests PRIVATE "-framework Security"
+                                               "-framework CoreFoundation")
 endif()
 
 # 假的 ffmpeg / ffprobe，给 job_runner 的端到端用例用（fake/fake_ffmpeg.cpp 里

@@ -21,12 +21,21 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include "download/http_client.h"
 
 #ifndef YINXIA_NO_CURL
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include "download/ca_bundle.h"
+#include "util/base64.h"
+#endif
+#endif
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -450,6 +459,67 @@ TEST_CASE("shouldAbort stops a stalled transfer without waiting for data",
   CHECK(sink.body == "0123456789");
   CHECK(elapsed < std::chrono::seconds(5));
 }
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+TEST_CASE("iOS: the system trust store exports into a PEM bundle mbed TLS can parse",
+          "[download][http][ios]") {
+  // 这条只在 iOS 的用例构建里存在（CI 的模拟器那一档跑，design.md §20.3）。
+  // 不发真请求：这里只验导出来的东西在形状上是对的——每一段都是完整的
+  // PEM、base64 能解回来、解出来是 DER 证书（开头 0x30）。握手那一半由
+  // 同一档里的一次真 HTTPS 请求盖（CI 脚本，不是用例）。
+  const std::string& pem = yinxia::download::systemCaBundlePem();
+
+  constexpr std::string_view kBegin = "-----BEGIN CERTIFICATE-----\n";
+  constexpr std::string_view kEnd = "-----END CERTIFICATE-----\n";
+  size_t certificates = 0;
+  for (size_t pos = pem.find(kBegin); pos != std::string::npos;
+       pos = pem.find(kBegin, pos + kBegin.size())) {
+    const size_t body = pos + kBegin.size();
+    const size_t end = pem.find(kEnd, body);
+    REQUIRE(end != std::string::npos);
+
+    std::string base64;
+    for (size_t i = body; i < end; ++i) {
+      const char c = pem[i];
+      REQUIRE(c == '\n' || std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '+' ||
+              c == '/' || c == '=');
+      if (c != '\n') base64 += c;
+    }
+    const auto der = yinxia::util::base64Decode(base64);
+    REQUIRE(der.has_value());
+    REQUIRE(der->size() > 100);
+    REQUIRE(static_cast<unsigned char>((*der)[0]) == 0x30);
+    ++certificates;
+  }
+  // iOS 的系统信任库有一百多张根证书；少于 50 张说明导出中途断了。
+  CHECK(certificates >= 50);
+  size_t endMarkers = 0;
+  for (size_t pos = pem.find(kEnd); pos != std::string::npos;
+       pos = pem.find(kEnd, pos + kEnd.size())) {
+    ++endMarkers;
+  }
+  CHECK(endMarkers == certificates);
+}
+
+TEST_CASE("iOS: a real HTTPS request verifies against the exported system roots",
+          "[download][http][ios][live]") {
+  // 真握手：导出的根证书 + Mbed TLS 后端能不能过一张公网证书。要外网，所以缺省
+  // 跳过，只有 CI 的模拟器那一档设了 YINXIA_LIVE_HTTPS=1 才跑（design.md §20.3）。
+  if (std::getenv("YINXIA_LIVE_HTTPS") == nullptr) {
+    SKIP("set YINXIA_LIVE_HTTPS=1 to run (needs network)");
+  }
+  auto client = yinxia::download::makeCurlHttpClient();
+  MemorySink sink;
+  auto httpSink = sink.asSink();
+  yinxia::download::HttpRequest request;
+  request.url = "https://www.gstatic.com/generate_204";
+  const auto result = client->fetch(request, httpSink);
+  INFO("error: " << result.errorCode << " " << result.errorMessage);
+  CHECK(result.errorCode.empty());
+  CHECK(result.headers.status == 204);
+}
+
+#endif // iOS
 
 #else // YINXIA_NO_CURL
 
