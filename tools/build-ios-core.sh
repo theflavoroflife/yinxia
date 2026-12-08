@@ -50,16 +50,32 @@ build() {
   # 变量紧挨着中文时要写成 ${name}：macOS 上的 bash 会把后一个全角标点的首字节
   # 当成变量名的一部分，报「unbound variable」（2026-12-08 CI 首跑踩的）。
   echo "==> 配置 ${slice}（${sysroot}，${archs}）"
-  cmake -S "$ROOT" -B "$build" -G "$GENERATOR" \
-    -DCMAKE_SYSTEM_NAME=iOS \
-    -DCMAKE_OSX_SYSROOT="$sysroot" \
-    -DCMAKE_OSX_ARCHITECTURES="$archs" \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-    -DYINXIA_BUILD_TESTS="$BUILD_TESTS" \
-    -DYINXIA_BUILD_CLI=OFF \
-    -DYINXIA_BUILD_SERVER=OFF
+  # 配置这一步要联网拉依赖（FetchContent 克隆 nlohmann/json、spdlog、Catch2）。
+  # 刚启动的 macOS 机器头几秒里 DNS 可能还没通（「Could not resolve host:
+  # github.com」，2026-12-08 的 ipa 一档两次这样挂），CMake 自己重试是不等一下的，
+  # 所以这里失败后歇几秒重来，最多三次。
+  local attempt
+  for attempt in 1 2 3; do
+    if cmake -S "$ROOT" -B "$build" -G "$GENERATOR" \
+      -DCMAKE_SYSTEM_NAME=iOS \
+      -DCMAKE_OSX_SYSROOT="$sysroot" \
+      -DCMAKE_OSX_ARCHITECTURES="$archs" \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+      -DYINXIA_BUILD_TESTS="$BUILD_TESTS" \
+      -DYINXIA_BUILD_CLI=OFF \
+      -DYINXIA_BUILD_SERVER=OFF; then
+      break
+    fi
+    if [ "$attempt" -lt 3 ]; then
+      echo "==> 配置失败，15 秒后重试（第 ${attempt} 次）"
+      sleep 15
+    else
+      echo "配置 ${slice} 三次都没成功。" >&2
+      exit 1
+    fi
+  done
   echo "==> 编译 $slice"
   cmake --build "$build" --target yinxia_core_static --parallel "$JOBS"
 
