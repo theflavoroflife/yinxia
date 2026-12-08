@@ -1,0 +1,179 @@
+# iOS：出未签名的 IPA + 在模拟器里冒烟（design.md §20）。
+# 开发机是 Windows，编不了 iOS——这台 macOS 机器是 iOS 这条线唯一的验证手段：
+#  · ipa：交叉编译 C++ 核心 → flutter build ios --release --no-codesign → 打成未签名的
+#    IPA 进 Artifacts。装到手机上要用 Apple ID 重签（免费 Apple ID 每 7 天一次，
+#    见 requirements.md §9.1）；这个包不进 GitHub Release（没签名，分发出去也装不上）。
+#  · simulator：核心单测在 iOS 模拟器里跑一遍（含一次真的 HTTPS 握手），再把 App 装进
+#    模拟器启动、截图——核心有没有真的被链进 App、界面能不能起来，都看这一档。
+# Dart 用例在 Windows 那份 workflow 里跑，这里不重复。
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    # 只在动到相关文件时才跑：macOS 机器排队久，一档要十几分钟。
+    paths:
+      - 'app/ios/**'
+      - 'app/lib/**'
+      - 'app/pubspec.*'
+      - 'app/.metadata'
+      - 'app/analysis_options.yaml'
+      - 'core/**'
+      - 'CMakeLists.txt'
+      - 'tools/build-ios-core.sh'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'app/ios/**'
+      - 'app/lib/**'
+      - 'app/pubspec.*'
+      - 'app/.metadata'
+      - 'core/**'
+      - 'CMakeLists.txt'
+      - 'tools/build-ios-core.sh'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: 交叉编译 C++ 核心（真机 + 模拟器）
+        run: bash tools/build-ios-core.sh
+
+      - name: flutter build ios --release --no-codesign
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+          ls -l build/ios/iphoneos/
+
+      # 核心的五个导出符号必须出现在可执行文件里：Dart 在 iOS 上是按名字从进程里
+      # 找它们的（DynamicLibrary.process()），链接器不认识这种引用，靠 -force_load
+      # 才不会被当成没人用的代码丢掉（app/ios/Podfile 的文件头）。
+      - name: 检查核心符号链进了 Runner
+        run: |
+          BIN=app/build/ios/iphoneos/Runner.app/Runner
+          for sym in yx_abi_version yx_call yx_init yx_shutdown yx_string_free; do
+            nm -g "$BIN" | grep -q " _$sym\$" \
+              || { echo "Runner 里找不到 $sym：核心没被链进来，或者符号被剥掉了"; exit 1; }
+          done
+          echo "核心的五个导出符号都在 Runner 里。"
+
+      - name: 版本号（pubspec 的 + 前半段）
+        id: version
+        run: |
+          v=$(sed -nE 's/^version:\s*([^+ ]+).*/\1/p' app/pubspec.yaml)
+          echo "app=$v" >> "$GITHUB_OUTPUT"
+
+      - name: 打包未签名的 IPA
+        working-directory: app/build/ios/iphoneos
+        run: |
+          rm -rf Payload yinxia-ios-unsigned.ipa
+          mkdir Payload
+          cp -R Runner.app Payload/
+          zip -qry yinxia-ios-unsigned.ipa Payload
+          ls -l yinxia-ios-unsigned.ipa
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v6
+        with:
+          name: yinxia-${{ steps.version.outputs.app }}-ios-unsigned-ipa
+          path: app/build/ios/iphoneos/yinxia-ios-unsigned.ipa
+          if-no-files-found: error
+
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: 交叉编译 C++ 核心（含模拟器切片上的单测）
+        run: bash tools/build-ios-core.sh --tests
+
+      - name: flutter build ios --simulator
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build ios --simulator
+          ls -l build/ios/iphonesimulator/
+
+      - name: 启动一台 iPhone 模拟器
+        run: |
+          UDID=$(xcrun simctl list -j devices available \
+            | jq -r '[.devices[][] | select(.isAvailable == true) | select(.name | test("^iPhone"))][0].udid')
+          if [ -z "$UDID" ] || [ "$UDID" = "null" ]; then
+            echo "找不到可用的 iPhone 模拟器："; xcrun simctl list devices available; exit 1
+          fi
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl list devices | grep "$UDID"
+
+      # 核心的全部单测在 iOS 模拟器里跑：和 Windows 上是同一份源码，只是第一次在
+      # Apple 的平台上看它成不成立。YINXIA_LIVE_HTTPS=1 另外打开一条真握手用例。
+      - name: 核心单测（iOS 模拟器）
+        run: |
+          TESTS=app/ios/Frameworks/YinxiaCore/.build/iphonesimulator/core/tests/yinxia_core_tests
+          YINXIA_LIVE_HTTPS=1 xcrun simctl spawn "$UDID" "$TESTS" 2>&1 | tee core-tests.log
+          test "${PIPESTATUS[0]}" -eq 0 || { echo "核心单测在 iOS 模拟器里失败了。"; exit 1; }
+
+      - name: 装进模拟器并启动
+        run: |
+          xcrun simctl install "$UDID" app/build/ios/iphonesimulator/Runner.app
+          PID=$(xcrun simctl launch "$UDID" com.yinxia.app | sed -E 's/^com\.yinxia\.app: ([0-9]+)$/\1/')
+          echo "PID=$PID" >> "$GITHUB_ENV"
+          echo "启动了，进程号 $PID；等 30 秒看它稳不稳。"
+          sleep 30
+
+      - name: 截图并检查进程
+        run: |
+          xcrun simctl io "$UDID" screenshot simulator.png
+          if ! kill -0 "$PID" 2>/dev/null; then
+            echo "App 启动后 $PID 号进程已经不在了——闪退。"
+            exit 1
+          fi
+          echo "进程 $PID 还活着。"
+
+      - name: 收集 App 日志
+        if: always()
+        run: |
+          xcrun simctl spawn "$UDID" log show --last 5m --predicate 'process == "Runner"' --style compact \
+            > runner.log 2>&1 || true
+          echo "--- 关键字扫描（核心起不来的那几种说法）---"
+          grep -nE "核心初始化失败|Failed to lookup symbol|MissingPluginException|EXC_BAD_ACCESS|Unhandled Exception" runner.log \
+            || echo "没有命中关键字。"
+          echo "--- 日志前 80 行 ---"
+          head -n 80 runner.log
+
+      - name: 上传截图和日志
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: yinxia-ios-simulator
+          path: |
+            simulator.png
+            runner.log
+            core-tests.log
+          if-no-files-found: warn

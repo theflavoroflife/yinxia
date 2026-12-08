@@ -1,0 +1,55 @@
+# 音匣 iOS 的 CocoaPods 清单（design.md §20.3）。
+#
+# Flutter 3.50 缺省用 Swift Package Manager 接插件；只有不带 Package.swift 的插件
+# 才走 CocoaPods——现在只有 media_kit_libs_ios_audio（libmpv）一个，它的 podspec 在
+# `pod install` 时会联网下载预编译的 Mpv.xcframework。本文件照 Flutter 自带的模板
+# （packages/flutter_tools/templates/cocoapods/Podfile-ios）写，只把最低系统版本放开。
+#
+# C++ 核心**不走这里**：它是静态库，由 tools/build-ios-core.sh 生成到
+# Frameworks/YinxiaCore/<平台>/libyinxia_core.a，再在 project.pbxproj 的 Runner
+# 三个配置里用 `-force_load` 整个链进可执行文件（Dart 侧在 iOS 上用
+# DynamicLibrary.process() 找 yx_call 等符号，链接器不认识这种运行期按名字的引用，
+# 不强制加载就会把它当没人用的代码丢掉）。
+
+platform :ios, '15.0'
+
+# CocoaPods analytics sends network stats synchronously affecting flutter build latency.
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', {
+  'Debug' => :debug,
+  'Profile' => :release,
+  'Release' => :release,
+}
+
+def flutter_root
+  generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
+  unless File.exist?(generated_xcode_build_settings_path)
+    raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure flutter pub get is executed first"
+  end
+
+  File.foreach(generated_xcode_build_settings_path) do |line|
+    matches = line.match(/FLUTTER_ROOT\=(.*)/)
+    return matches[1].strip if matches
+  end
+  raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Generated.xcconfig, then run flutter pub get"
+end
+
+require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+
+flutter_ios_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+  end
+end

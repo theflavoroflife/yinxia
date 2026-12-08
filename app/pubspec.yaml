@@ -69,6 +69,9 @@ dependencies:
   media_kit: ^1.2.6
   media_kit_libs_windows_audio: ^1.0.9
   media_kit_libs_android_audio: ^1.3.8
+  # iOS 的 libmpv（design.md §20）。和 Windows 那份是同一代构建（2023-09，见
+  # §13.4），只有真机 / 模拟器两个切片，没有 Mac 时只能靠 CI 的 macOS 机器验。
+  media_kit_libs_ios_audio: ^1.1.4
 
 dev_dependencies:
   flutter_test:
