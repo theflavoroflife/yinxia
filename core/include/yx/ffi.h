@@ -38,6 +38,10 @@ int32_t yx_abi_version(void);
  *   "logDir"   日志目录。**不给就一行日志都不写**——核心是别人进程里的一个
  *              库，不该在没人要求的情况下往宿主的磁盘上留文件。
  *   "logLevel" trace/debug/info/warn/error/off，大小写不敏感，缺省 info。
+ *
+ * 非 Windows 平台上，yx_init 会把进程的 SIGPIPE 设成忽略（进程级、只设一次）：
+ * 往已断开的连接里写入只该是一个错误，不该让宿主进程整个退出。原因见
+ * src/ffi/ffi_api.cpp 里 yx_init 开头的注释。
  */
 yx_ctx* yx_init(const char* paths_json, yx_event_fn on_event, void* user_data, char** err);
 

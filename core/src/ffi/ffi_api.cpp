@@ -3,6 +3,7 @@
 // 不要在这里新增导出符号。
 #include "yx/ffi.h"
 
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -62,6 +63,14 @@ struct yx_ctx {
 extern "C" int32_t yx_abi_version(void) { return YX_ABI_VERSION; }
 
 extern "C" yx_ctx* yx_init(const char* paths_json, yx_event_fn on_event, void* user_data, char** err) {
+#ifndef _WIN32
+  // POSIX 上往对方已经关掉的连接里写会触发 SIGPIPE，缺省处置是直接结束进程
+  // （Windows 上只是 send 返回一个错误）。核心的网络 I/O 走 libcurl + Mbed TLS，
+  // Mbed TLS 发送用的是 write()，带不了 MSG_NOSIGNAL：服务器先断开、客户端恰好
+  // 在这一瞬间写入，整个 App 就会消失。所以进核心之前先把它改成「只返回错误」。
+  // 这是进程级的设置，只会被改一次；2026-12-08 在 iOS 模拟器里跑单测时撞上的。
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
   // 放在 try 外面：openDatabase 抛出来时 ctx 已经随栈展开析构了，catch 里
   // 还得知道要不要把刚装上的那层日志卸掉，否则引用计数漏一层、日志文件一直开着。
   bool installedLogging = false;
