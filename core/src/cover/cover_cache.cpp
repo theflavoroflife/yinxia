@@ -182,15 +182,36 @@ std::optional<CoverCache::Stored> CoverCache::put(const CoverImage& image) {
   Stored stored;
   stored.coverId = util::sha1Hex(image.bytes);
 
-  // 已经存过就直接走人。扫描一张专辑的十几首歌会连着调到这里，重复解码+编码
-  // 的开销远大于算一次 sha1。
-  if (auto existing = locate(stored.coverId, 0)) {
-    stored.original = *existing;
-    stored.thumbnails = std::all_of(kThumbnailSizes.begin(), kThumbnailSizes.end(),
-                                    [&](int px) { return locate(stored.coverId, px).has_value(); });
-    if (stored.thumbnails) return stored;
-    // 原图在、缩略图缺（上次解码失败，或者写到一半被打断）——补一次。
+  {
+    // 先等别的线程把同一张封面写完，再查一遍——查和写之间不能让别人插进来。
+    std::unique_lock<std::mutex> flight(flightMutex_);
+    flightCv_.wait(flight, [this, &id = stored.coverId] { return !inFlight_.count(id); });
+    // 已经存过就直接走人。扫描一张专辑的十几首歌会连着调到这里，重复解码+编码
+    // 的开销远大于算一次 sha1。
+    if (auto existing = locate(stored.coverId, 0)) {
+      stored.original = *existing;
+      stored.thumbnails = std::all_of(kThumbnailSizes.begin(), kThumbnailSizes.end(),
+                                      [&](int px) { return locate(stored.coverId, px).has_value(); });
+      if (stored.thumbnails) return stored;
+      // 原图在、缩略图缺（上次解码失败，或者写到一半被打断）——补一次。
+    }
+    inFlight_.insert(stored.coverId);
+    storeAttempts_.fetch_add(1, std::memory_order_relaxed);
   }
+  // 不管从哪条路离开（写盘失败、抛异常），都要把它从「正在写」里拿掉并叫醒等着的人。
+  // id 存一份拷贝而不是引用 stored.coverId：`return stored` 可能把 stored 移走，
+  // 那之后引用读到的是空串，erase 就擦不掉，等着的人永远醒不过来。
+  struct Depart {
+    CoverCache& cache;
+    std::string id;
+    ~Depart() {
+      {
+        std::lock_guard<std::mutex> lock(cache.flightMutex_);
+        cache.inFlight_.erase(id);
+      }
+      cache.flightCv_.notify_all();
+    }
+  } depart{*this, stored.coverId};
 
   auto decoded = decodeRgb(image.bytes);
 

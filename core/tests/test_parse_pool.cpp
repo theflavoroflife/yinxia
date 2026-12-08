@@ -74,6 +74,54 @@ TEST_CASE("parse pool returns results in input order", "[scan][parse_pool]") {
   }
 }
 
+TEST_CASE("parse pool hands a batch to workers directory by directory",
+          "[scan][parse_pool]") {
+  // 扫描顺序上同一张专辑的歌是连着的。交错之后相邻两个要派出去的文件来自不同目录，
+  // 几个 worker 才不会同时去存同一张专辑封面（§14.5 的 CoverCache::put）。
+  std::vector<ChangedFile> batch;
+  for (const char* path : {"a/1.mp3", "a/2.mp3", "a/3.mp3", "b/1.mp3", "b/2.mp3", "c/1.mp3"}) {
+    batch.push_back(changed(path));
+  }
+
+  const auto order = ParsePool::processingOrder(batch);
+
+  REQUIRE(order.size() == batch.size());
+  std::set<std::size_t> seen;
+  std::vector<std::string> handedOut;
+  for (std::size_t i : order) {
+    REQUIRE(i < batch.size());
+    seen.insert(i); // 每个下标恰好出现一次
+    handedOut.push_back(batch[i].file.relativePath);
+  }
+  CHECK(seen.size() == batch.size());
+  CHECK(handedOut == std::vector<std::string>{"a/1.mp3", "b/1.mp3", "c/1.mp3",
+                                              "a/2.mp3", "b/2.mp3", "a/3.mp3"});
+}
+
+TEST_CASE("parse pool keeps results in input order across several directories",
+          "[scan][parse_pool]") {
+  // 派活顺序被打乱之后，结果数组的第 i 项仍然必须是输入的第 i 个文件。
+  TempDir dir;
+  std::vector<ChangedFile> batch;
+  for (int album = 0; album < 3; ++album) {
+    for (int i = 0; i < 5; ++i) {
+      const auto name = "album" + std::to_string(album) + "/" + std::to_string(i) + ".mp3";
+      touch(dir.path / ("album" + std::to_string(album)) / (std::to_string(i) + ".mp3"));
+      batch.push_back(changed(name));
+    }
+  }
+
+  ParsePool pool(4);
+  auto results = pool.parse("r1", dir.path, batch);
+
+  REQUIRE(results.size() == batch.size());
+  for (std::size_t i = 0; i < results.size(); ++i) {
+    INFO("index " << i);
+    REQUIRE(results[i].has_value());
+    CHECK(results[i]->input.path == batch[i].file.relativePath);
+  }
+}
+
 TEST_CASE("parse pool falls back to the filename when tags are unavailable",
           "[scan][parse_pool]") {
   TempDir dir;

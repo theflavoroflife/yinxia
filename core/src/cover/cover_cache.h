@@ -1,9 +1,14 @@
 #pragma once
 #include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include "cover/cover_extractor.h"
 
@@ -49,6 +54,8 @@ public:
 
   // 落盘一张封面。已经存在就直接返回现有路径，不重复编码——扫描时同一张专辑的
   // 十几首歌会接连调到这里，重复编码的开销比算一次 sha1 大得多。
+  // **可以多线程同时调**：同一张图正被别的线程写着的时候，后来的线程等它写完、
+  // 直接用结果（见私有成员上的说明）。
   // 返回 nullopt：写盘失败。注意**解码失败不算失败**——原图照存，只是没有缩略图
   // （webp 就是这种情况，stb 不认，但原图交给 UI 一样能显示）。
   std::optional<Stored> put(const CoverImage& image);
@@ -58,8 +65,23 @@ public:
 
   bool contains(std::string_view coverId) const;
 
+  // put 真正动手（解码 + 落盘）的累计次数，命中缓存的那些不算。排查扫描耗时用：
+  // 按专辑存歌的库里它应该约等于不同封面的张数。
+  uint64_t storeAttempts() const { return storeAttempts_.load(std::memory_order_relaxed); }
+
 private:
   std::filesystem::path root_;
+
+  // 正在写入的 cover_id。parse pool 的几个 worker 会同时拿着同一张专辑封面调 put
+  // （扫描顺序上同专辑的歌是连着的），而「查到没有 → 解码 → 落盘」不是原子的：
+  // 不设这道闸的话每个 worker 都查到「没有」，同一张图被各解码、各编码、各写三遍
+  // （2026-12-08 实测：1000 首 / 100 张封面的库首次导入 3.0 秒里六成是这种重复劳动，
+  // 见 design.md §14.5 落地注）。先到的干活，后到的在条件变量上等它离场，然后要么
+  // 命中、要么自己再试一次（上一次写盘失败 / 没解出缩略图的情况）。
+  std::mutex flightMutex_;
+  std::condition_variable flightCv_;
+  std::unordered_set<std::string> inFlight_;
+  std::atomic<uint64_t> storeAttempts_{0};
 };
 
 } // namespace yinxia::cover

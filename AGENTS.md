@@ -33,7 +33,7 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（642 条，含 server/tests 的 12 条）
+# C++ 核心 + yinxiad：Debug + 单测（646 条，含 server/tests 的 12 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：

@@ -15,6 +15,7 @@ struct ParsePool::Job {
   std::string rootId;
   const fs::path* rootPath = nullptr;
   const std::vector<ChangedFile>* batch = nullptr;
+  const std::vector<std::size_t>* order = nullptr;
   const std::function<bool()>* cancelled = nullptr;
   std::vector<std::optional<meta::BuildResult>>* out = nullptr;
 };
@@ -122,6 +123,8 @@ std::vector<std::optional<meta::BuildResult>> ParsePool::parse(
   job.rootId = std::string(rootId);
   job.rootPath = &rootPath;
   job.batch = &batch;
+  const auto order = processingOrder(batch);
+  job.order = &order;
   job.cancelled = &cancelled;
   job.out = &out;
 
@@ -135,6 +138,26 @@ std::vector<std::optional<meta::BuildResult>> ParsePool::parse(
   jobDone_.wait(lock, [this] { return activeWorkers_ == 0; });
   job_ = nullptr;
   return out;
+}
+
+std::vector<std::size_t> ParsePool::processingOrder(const std::vector<ChangedFile>& batch) {
+  // 目录 -> 这一批里落在该目录的下标。有序 map 只是为了结果稳定、好测。
+  // 相对路径是字符串（分隔符可能是 `/` 也可能是 `\`），直接截到最后一个分隔符之前
+  // 当目录名，不绕道 fs::path（那条路在 Windows 上要做一次编码转换）。
+  std::map<std::string, std::vector<std::size_t>> groups;
+  for (std::size_t i = 0; i < batch.size(); ++i) {
+    const std::string& path = batch[i].file.relativePath;
+    const auto slash = path.find_last_of("/\\");
+    groups[slash == std::string::npos ? std::string() : path.substr(0, slash)].push_back(i);
+  }
+  std::vector<std::size_t> order;
+  order.reserve(batch.size());
+  for (std::size_t round = 0; order.size() < batch.size(); ++round) {
+    for (const auto& [dir, indices] : groups) {
+      if (round < indices.size()) order.push_back(indices[round]);
+    }
+  }
+  return order;
 }
 
 void ParsePool::workerLoop() {
@@ -158,10 +181,11 @@ void ParsePool::workerLoop() {
           std::lock_guard<std::mutex> lock(mutex_);
           index = nextIndex_++;
         }
-        if (index >= job->batch->size()) break;
+        if (index >= job->order->size()) break;
         // 取消检查放在取到任务之后：已经开工的那条跑完，不留半成品。
         if (job->cancelled != nullptr && *job->cancelled && (*job->cancelled)()) break;
-        (*job->out)[index] = parseOne(job->rootId, *job->rootPath, (*job->batch)[index]);
+        const std::size_t i = (*job->order)[index];
+        (*job->out)[i] = parseOne(job->rootId, *job->rootPath, (*job->batch)[i]);
       }
     }
 

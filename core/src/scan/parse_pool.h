@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -53,6 +54,13 @@ class ParsePool {
       const std::filesystem::path& rootPath,
       const std::vector<ChangedFile>& batch,
       const std::function<bool()>& cancelled = {});
+
+  // 一批文件派给 worker 的先后：按所在目录分组，各组轮流出一个。扫描顺序上同一张
+  // 专辑的歌是连着的，而专辑封面整张专辑共用——连着派的话几个 worker 会同时去存
+  // 同一张封面（§14.5 的 `CoverCache::put` 得让它们排队）。交错开之后同时开工的
+  // 几个文件多半来自不同目录，封面这个最贵的一步才能真正并行。
+  // 返回的是下标的一个排列；parse 的返回值仍按输入顺序，不受它影响。
+  static std::vector<std::size_t> processingOrder(const std::vector<ChangedFile>& batch);
 
  private:
   struct Job;

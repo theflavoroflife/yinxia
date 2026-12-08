@@ -1,9 +1,12 @@
 // design.md §14.5 `cover_cache` / §6.2 的缓存布局与去重。
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "cover/cover_cache.h"
 #include "cover/cover_extractor.h"
@@ -123,6 +126,66 @@ TEST_CASE("cover cache keeps different images apart", "[cover][cache]") {
   REQUIRE(a.has_value());
   REQUIRE(b.has_value());
   CHECK(a->coverId != b->coverId);
+  CHECK(cache.storeAttempts() == 2);
+}
+
+TEST_CASE("cover cache stores an image once when workers race on it", "[cover][cache]") {
+  // parse pool 的几个 worker 会同时拿着同一张专辑封面调 put：只该有一个真去解码落盘，
+  // 其余的等它写完直接拿结果。以前是各查各的、各干各的——1000 首 / 100 张封面的库
+  // 首次导入的耗时六成花在这上面（design.md §14.5 落地注）。
+  yxtest::TempDir dir;
+  CoverCache cache(dir.path / "covers");
+  // 够大：一次解码 + 落盘要几毫秒，8 个线程才挤得进同一段时间。
+  const auto image = pngImage(600, 600);
+
+  std::atomic<bool> go{false};
+  std::vector<std::thread> threads;
+  std::vector<std::optional<CoverCache::Stored>> got(8);
+  for (std::size_t t = 0; t < got.size(); ++t) {
+    threads.emplace_back([&, t] {
+      while (!go.load()) std::this_thread::yield();
+      got[t] = cache.put(image);
+    });
+  }
+  go.store(true);
+  for (auto& thread : threads) thread.join();
+
+  for (const auto& stored : got) {
+    REQUIRE(stored.has_value());
+    CHECK(stored->coverId == yinxia::util::sha1Hex(image.bytes));
+    CHECK(stored->thumbnails);
+  }
+  CHECK(cache.storeAttempts() == 1);
+}
+
+TEST_CASE("cover cache lets waiters retry a cover that got no thumbnails",
+          "[cover][cache]") {
+  // 先到的没解出缩略图（webp）时，等着的不该把「原图在、缩略图缺」当成最终结果，
+  // 而是轮到自己再试一次——也不会因此卡住。
+  yxtest::TempDir dir;
+  CoverCache cache(dir.path / "covers");
+  CoverImage image;
+  image.bytes = std::string("RIFF\x10\x00\x00\x00WEBPVP8 fake payload", 31);
+  image.format = ImageFormat::Webp;
+
+  std::atomic<bool> go{false};
+  std::vector<std::thread> threads;
+  std::vector<std::optional<CoverCache::Stored>> got(4);
+  for (std::size_t t = 0; t < got.size(); ++t) {
+    threads.emplace_back([&, t] {
+      while (!go.load()) std::this_thread::yield();
+      got[t] = cache.put(image);
+    });
+  }
+  go.store(true);
+  for (auto& thread : threads) thread.join();
+
+  for (const auto& stored : got) {
+    REQUIRE(stored.has_value());
+    CHECK_FALSE(stored->thumbnails);
+    CHECK(fs::exists(stored->original));
+  }
+  CHECK(cache.storeAttempts() == got.size());
 }
 
 TEST_CASE("cover cache does not upscale small images", "[cover][cache]") {
