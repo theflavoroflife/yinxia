@@ -96,6 +96,8 @@ if [ "$BUILD_TESTS" = ON ]; then
   if [ "$GENERATOR" = Ninja ]; then KEEP_GOING="-k 0"; fi
   # shellcheck disable=SC2086  # KEEP_GOING 要拆成两个参数
   cmake --build "$OUT/.build/iphonesimulator" --target yinxia_core_tests --parallel "$JOBS" -- $KEEP_GOING
-  echo "单测可执行文件：$OUT/.build/iphonesimulator/core/tests/yinxia_core_tests"
-  echo "在已启动的模拟器里这样跑：xcrun simctl spawn booted <上面的路径>"
+  # CMake 在 iOS 上会把可执行文件包成 .app，所以真正的文件在 .app 里面。
+  TESTS_BIN="$OUT/.build/iphonesimulator/core/tests/yinxia_core_tests.app/yinxia_core_tests"
+  echo "单测可执行文件：$TESTS_BIN"
+  echo "在已启动的模拟器里这样跑（要绝对路径）：xcrun simctl spawn booted $TESTS_BIN"
 fi

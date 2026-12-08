@@ -126,7 +126,10 @@ jobs:
       # Apple 的平台上看它成不成立。YINXIA_LIVE_HTTPS=1 另外打开一条真握手用例。
       - name: 核心单测（iOS 模拟器）
         run: |
-          TESTS=app/ios/Frameworks/YinxiaCore/.build/iphonesimulator/core/tests/yinxia_core_tests
+          # CMake 在 iOS 上把可执行文件包成 .app；simctl spawn 只认绝对路径，给相对
+          # 路径会报「No such file or directory」（第五轮就是这样）。
+          TESTS="$GITHUB_WORKSPACE/app/ios/Frameworks/YinxiaCore/.build/iphonesimulator/core/tests/yinxia_core_tests.app/yinxia_core_tests"
+          test -x "$TESTS" || { echo "找不到单测可执行文件：$TESTS"; exit 1; }
           YINXIA_LIVE_HTTPS=1 xcrun simctl spawn "$UDID" "$TESTS" 2>&1 | tee core-tests.log
           test "${PIPESTATUS[0]}" -eq 0 || { echo "核心单测在 iOS 模拟器里失败了。"; exit 1; }
 
