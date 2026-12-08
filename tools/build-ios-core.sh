@@ -5,6 +5,7 @@
 #
 #   bash tools/build-ios-core.sh             # 真机 + 模拟器两个切片
 #   bash tools/build-ios-core.sh --tests     # 另外编出模拟器切片上的核心单测可执行文件
+#   bash tools/build-ios-core.sh --simulator-only   # 只编模拟器切片（CI 里只有模拟器用得上它的那几档）
 #
 # 产物（不进仓库，app/ios/.gitignore 里挡掉了）：
 #   app/ios/Frameworks/YinxiaCore/iphoneos/libyinxia_core.a        真机，arm64
@@ -21,10 +22,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/app/ios/Frameworks/YinxiaCore"
 BUILD_TESTS=OFF
+SLICES="iphoneos iphonesimulator"
 for arg in "$@"; do
   case "$arg" in
     --tests) BUILD_TESTS=ON ;;
-    *) echo "不认识的参数：${arg}（只认 --tests）" >&2; exit 2 ;;
+    --simulator-only) SLICES="iphonesimulator" ;;
+    *) echo "不认识的参数：${arg}（只认 --tests、--simulator-only）" >&2; exit 2 ;;
   esac
 done
 
@@ -76,13 +79,23 @@ build() {
   echo "==> $slice 完成：$OUT/$slice/libyinxia_core.a（$(du -h "$OUT/$slice/libyinxia_core.a" | cut -f1)，由 $count 个档案合并）"
 }
 
-build iphoneos iphoneos arm64
-build iphonesimulator iphonesimulator "arm64;x86_64"
+for slice in $SLICES; do
+  case "$slice" in
+    iphoneos) build iphoneos iphoneos arm64 ;;
+    iphonesimulator) build iphonesimulator iphonesimulator "arm64;x86_64" ;;
+  esac
+done
 
 if [ "$BUILD_TESTS" = ON ]; then
   # 单测只需要能在模拟器里跑；真机上没法从命令行起一个测试进程。
   echo "==> 编译模拟器切片上的核心单测"
-  cmake --build "$OUT/.build/iphonesimulator" --target yinxia_core_tests --parallel "$JOBS"
+  # 带上「接着编」：这台机器是单测第一次在 Apple 的编译器上过，默认的「错一个就停」
+  # 要每轮 CI 才报出一个文件，一轮十几分钟。接着编能一次把编不过的文件都列出来
+  # （最后整体仍然返回失败）。
+  KEEP_GOING="-k"
+  if [ "$GENERATOR" = Ninja ]; then KEEP_GOING="-k 0"; fi
+  # shellcheck disable=SC2086  # KEEP_GOING 要拆成两个参数
+  cmake --build "$OUT/.build/iphonesimulator" --target yinxia_core_tests --parallel "$JOBS" -- $KEEP_GOING
   echo "单测可执行文件：$OUT/.build/iphonesimulator/core/tests/yinxia_core_tests"
   echo "在已启动的模拟器里这样跑：xcrun simctl spawn booted <上面的路径>"
 fi

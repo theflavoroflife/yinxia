@@ -3,8 +3,10 @@
 #  · ipa：交叉编译 C++ 核心 → flutter build ios --release --no-codesign → 打成未签名的
 #    IPA 进 Artifacts。装到手机上要用 Apple ID 重签（免费 Apple ID 每 7 天一次，
 #    见 requirements.md §9.1）；这个包不进 GitHub Release（没签名，分发出去也装不上）。
-#  · simulator：核心单测在 iOS 模拟器里跑一遍（含一次真的 HTTPS 握手），再把 App 装进
-#    模拟器启动、截图——核心有没有真的被链进 App、界面能不能起来，都看这一档。
+#  · core-tests：核心单测在 iOS 模拟器里跑一遍（含一次真的 HTTPS 握手）——同一份源码，
+#    第一次在 Apple 的编译器和 libc++ 上过。
+#  · simulator：把 App 装进模拟器启动、截图——核心有没有真的被链进 App、界面能不能
+#    起来，看这一档。和 core-tests 各跑各的：单测编不过的时候，App 起不起得来照样有结论。
 # Dart 用例在 Windows 那份 workflow 里跑，这里不重复。
 name: iOS
 
@@ -99,28 +101,14 @@ jobs:
           path: app/build/ios/iphoneos/yinxia-ios-unsigned.ipa
           if-no-files-found: error
 
-  simulator:
+  core-tests:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
 
-      - name: 安装 Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
-
       - name: 交叉编译 C++ 核心（含模拟器切片上的单测）
-        run: bash tools/build-ios-core.sh --tests
-
-      - name: flutter build ios --simulator
-        working-directory: app
-        run: |
-          flutter pub get
-          flutter build ios --simulator
-          ls -l build/ios/iphonesimulator/
+        run: bash tools/build-ios-core.sh --tests --simulator-only
 
       - name: 启动一台 iPhone 模拟器
         run: |
@@ -141,6 +129,49 @@ jobs:
           TESTS=app/ios/Frameworks/YinxiaCore/.build/iphonesimulator/core/tests/yinxia_core_tests
           YINXIA_LIVE_HTTPS=1 xcrun simctl spawn "$UDID" "$TESTS" 2>&1 | tee core-tests.log
           test "${PIPESTATUS[0]}" -eq 0 || { echo "核心单测在 iOS 模拟器里失败了。"; exit 1; }
+
+      - name: 上传单测日志
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: yinxia-ios-core-tests
+          path: core-tests.log
+          if-no-files-found: warn
+
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: 交叉编译 C++ 核心（模拟器切片）
+        run: bash tools/build-ios-core.sh --simulator-only
+
+      - name: flutter build ios --simulator
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build ios --simulator
+          ls -l build/ios/iphonesimulator/
+
+      - name: 启动一台 iPhone 模拟器
+        run: |
+          UDID=$(xcrun simctl list -j devices available \
+            | jq -r '[.devices[][] | select(.isAvailable == true) | select(.name | test("^iPhone"))][0].udid')
+          if [ -z "$UDID" ] || [ "$UDID" = "null" ]; then
+            echo "找不到可用的 iPhone 模拟器："; xcrun simctl list devices available; exit 1
+          fi
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl list devices | grep "$UDID"
 
       - name: 装进模拟器并启动
         run: |
@@ -178,5 +209,4 @@ jobs:
           path: |
             simulator.png
             runner.log
-            core-tests.log
           if-no-files-found: warn
