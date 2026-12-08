@@ -40,9 +40,15 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 
+# 用 Intel 的 macOS 机器而不用 macos-15（现在是 arm64）：arm64 那批机器容量紧张，
+# 排队十五分钟左右的作业会被平台直接取消（「The job was not acquired by Runner …
+# Due to capacity constraints」，2026-12-08 一天里遇到两次），和代码无关。核心的
+# 模拟器切片本来就带 x86_64，Intel 机器上照样能跑模拟器。
+# 想换回 arm64：把下面三个 macos-15-intel 改成 macos-15 即可。
+
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -102,7 +108,7 @@ jobs:
           if-no-files-found: error
 
   core-tests:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -145,7 +151,7 @@ jobs:
           if-no-files-found: warn
 
   simulator:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
