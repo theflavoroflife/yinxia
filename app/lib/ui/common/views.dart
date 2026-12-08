@@ -73,8 +73,7 @@ class ErrorView extends StatelessWidget {
             Text('加载失败', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text('$error',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall),
+                textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
             if (onRetry != null) ...[
               const SizedBox(height: 16),
               OutlinedButton.icon(
@@ -114,7 +113,8 @@ class AsyncSectionView extends StatelessWidget {
       );
 }
 
-/// 侧边栏底部的扫描进度（§7.4）：进度条 + 当前文件 + 取消按钮。
+/// 扫描进度（§7.4）：计数 + 进度条 + 取消按钮。宽屏挂在侧边栏底部（壳没有
+/// 侧边栏的窄屏则挂在内容区最上面，app_shell.dart），都不挡浏览。
 /// 没在扫的时候返回 SizedBox.shrink——布局不能忽有忽无地跳。
 class ScanProgressStrip extends ConsumerWidget {
   const ScanProgressStrip({super.key});

@@ -6,6 +6,7 @@
 // Tab 里用 chips 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；
 // 「我的」是落地列表，四项（我喜欢的/最近播放/下载/设置）Navigator.push 进带
 // AppBar 的二级页——内容页都是壳的内嵌分区，路由这层补 Scaffold。
+// 扫描进度（§7.4，ScanProgressStrip）宽屏在侧边栏底部，窄屏在内容区最上面。
 //
 // 播放栏（§7.1 / M3）挂在 Scaffold 的 bottomNavigationBar 位置（窄屏常驻
 // MiniPlayer，压在底部 Tab 上）；宽屏在内容列末端。点播放栏的封面/标题进
@@ -42,6 +43,7 @@ import '../platform/tray_controller.dart';
 import '../playback/player_providers.dart';
 import 'common/actions.dart';
 import 'common/search_focus.dart';
+import 'common/views.dart' show ScanProgressStrip;
 import 'discover/discover_page.dart';
 import 'downloads/downloads_page.dart';
 import 'library/albums_page.dart';
@@ -337,7 +339,17 @@ class _AppShellState extends ConsumerState<AppShell> {
     return _withShortcuts(Scaffold(
       // 手机上内容从状态栏下面开始（不然标题压在时间/信号上）；底部由
       // PlayerBar / NavigationBar 自己处理手势条。
-      body: SafeArea(bottom: false, child: _mobileBody()),
+      body: SafeArea(
+        bottom: false,
+        // 扫描进度（§7.4）：宽屏挂在侧边栏底部，窄屏没有侧边栏，放在内容区
+        // 最上面——四个 Tab 都看得见，和宽屏一样不挑分区。没在扫时不占地方。
+        child: Column(
+          children: [
+            const ScanProgressStrip(),
+            Expanded(child: _mobileBody()),
+          ],
+        ),
+      ),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [const PlayerBar(), _mobileNavBar()],

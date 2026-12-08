@@ -10,16 +10,24 @@
 // 对真的 libyinxia_core.dll 跑——默认 Tab 就要建 SongsPage，绕不开核心。
 // 没构建过核心的机器上整组跳过。FakeAsync 收尾坑同 songs_page_test 的
 // 文件头注（teardown 不泵微任务 → fixture 不挂 addTearDown，body 里收）。
+//
+// 扫描进度（§7.4）那一条用例是例外：扫描状态走 scanStatusProvider 的替身——
+// 对真核心也可以起一次真扫描，但在 FakeAsync 里要边 pump 边等后台线程，
+// 想验的只是「状态说在扫时界面上有什么」，没必要。
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/features/playlist/data/playlist_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
 import 'package:yinxia/ui/common/track_table.dart';
+import 'package:yinxia/ui/common/views.dart';
 import 'package:yinxia/ui/discover/discover_page.dart';
 import 'package:yinxia/ui/library/album_detail_page.dart';
 import 'package:yinxia/ui/library/albums_page.dart';
@@ -47,9 +55,10 @@ void main() {
         );
 
     // [phoneWidth] 给了就是手机竖屏（宽 × 740 逻辑，dpr 1）；不给是默认的
-    // 800×600，仍在窄屏分支（§7.1 的 <900px）里。
+    // 800×600，仍在窄屏分支（§7.1 的 <900px）里。[scanStatus] 给了就替掉
+    // 真的扫描状态流（见文件头）。
     Future<void> pumpShell(WidgetTester tester, CoreFixture f,
-        {double? phoneWidth}) async {
+        {double? phoneWidth, Stream<ScanStatus>? scanStatus}) async {
       if (phoneWidth != null) {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(phoneWidth, 740);
@@ -59,11 +68,35 @@ void main() {
         overrides: [
           coreClientProvider.overrideWithValue(f.core),
           ...fakePlayerOverrides(),
+          if (scanStatus != null)
+            scanStatusProvider.overrideWith((ref) => scanStatus),
         ],
         child: const MaterialApp(home: AppShell()),
       ));
       await settle(tester);
     }
+
+    /// 一份「正在扫」/「没在扫」的扫描状态（§7.4 的进度条只看 running、
+    /// scanned、total）。
+    ScanStatus scanStatus(
+            {bool running = true, int scanned = 3, int total = 10}) =>
+        ScanStatus(
+          running: running,
+          state: running ? 'running' : 'idle',
+          scanId: 'scan-1',
+          total: total,
+          scanned: scanned,
+          currentFile: '歌.mp3',
+          added: 0,
+          updated: 0,
+          removed: 0,
+          skipped: 0,
+          skippedEncrypted: 0,
+          needsMeta: 0,
+          startedAt: 0,
+          finishedAt: 0,
+          error: '',
+        );
 
     /// 扫好 [tracks] 首（文件名 01、02……，标签为空）的库。
     Future<CoreFixture> scannedFixture(WidgetTester tester,
@@ -187,6 +220,66 @@ void main() {
       expect(find.byType(SettingsPage), findsNothing);
       // 回到「我的」落地列表，而不是切去别的 Tab。
       expect(find.text('我喜欢的'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('扫描时内容区顶部有进度条（窄屏没有侧边栏），换个 Tab 还在，扫完收起', (tester) async {
+      // 宽屏的扫描进度挂在侧边栏底部；窄屏没有侧边栏，挂在内容区最上面，
+      // 四个 Tab 都看得见。没在扫的时候不占地方。
+      final f = await CoreFixture.open(registerTeardown: false);
+      final scan = StreamController<ScanStatus>();
+      addTearDown(scan.close);
+      await pumpShell(tester, f, phoneWidth: 360, scanStatus: scan.stream);
+
+      expect(find.text('扫描中 3/10'), findsNothing);
+      expect(find.byTooltip('取消扫描'), findsNothing);
+
+      // 进度条里有一个一直在转的圈，pumpAndSettle 等不到「静止」：进度条在的
+      // 这几步只固定泵两帧。
+      Future<void> pumpFrames() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      scan.add(scanStatus());
+      await pumpFrames();
+      expect(find.text('扫描中 3/10'), findsOneWidget);
+      expect(find.byTooltip('取消扫描'), findsOneWidget);
+      // 在「音乐库」标题上面，没有出屏，360 宽也不溢出。
+      final strip = tester.getRect(find.byType(ScanProgressStrip));
+      expect(strip.top, greaterThanOrEqualTo(0));
+      expect(strip.bottom,
+          lessThanOrEqualTo(tester.getRect(find.text('音乐库').first).top));
+      expect(strip.left, greaterThanOrEqualTo(0));
+      expect(strip.right, lessThanOrEqualTo(360));
+
+      // 切到别的 Tab：进度条不属于哪一个分区，照样在。
+      await tester.tap(find.text('我的'));
+      await pumpFrames();
+      expect(find.text('扫描中 3/10'), findsOneWidget);
+
+      // 取消按钮接的是 library.scan.cancel（当前没有扫描在跑，核心返回 false
+      // 不是错误，§15.6），不抛异常。
+      await tester.tap(find.byTooltip('取消扫描'));
+      await pumpFrames();
+      expect(tester.takeException(), isNull);
+
+      // 拖宽到桌面布局：只剩侧边栏底部那一条，不会多出第二条；拖回来还在顶部。
+      tester.view.physicalSize = const Size(1280, 740);
+      await pumpFrames();
+      expect(find.text('扫描中 3/10'), findsOneWidget);
+      tester.view.physicalSize = const Size(360, 740);
+      await pumpFrames();
+      expect(find.text('扫描中 3/10'), findsOneWidget);
+      expect(tester.getRect(find.byType(ScanProgressStrip)).top,
+          lessThanOrEqualTo(tester.getRect(find.text('我的').first).top));
+
+      // 扫完收起。
+      scan.add(scanStatus(running: false));
+      await settle(tester);
+      expect(find.text('扫描中 3/10'), findsNothing);
+      expect(find.byTooltip('取消扫描'), findsNothing);
 
       await f.finishInBody();
     });
