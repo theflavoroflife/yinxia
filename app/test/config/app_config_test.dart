@@ -67,8 +67,12 @@ void main() {
     expect(config.jamendoClientId, '');
     expect(config.mergeDuplicateTracks, isTrue);
     expect(config.cacheAutoOnPlay, isTrue);
-    expect(config.cacheMaxBytes,
-        Platform.isAndroid ? 2 * 1024 * 1024 * 1024 : 8 * 1024 * 1024 * 1024);
+    expect(
+      config.cacheMaxBytes,
+      Platform.isAndroid || Platform.isIOS
+          ? 2 * 1024 * 1024 * 1024
+          : 8 * 1024 * 1024 * 1024,
+    );
   });
 
   test('离线缓存目录和下载目录分别保存，恢复默认不改下载目录', () async {

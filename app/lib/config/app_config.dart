@@ -432,11 +432,13 @@ class AppConfig {
 
   set offlineCacheDir(String value) => _group('cache')['dir'] = value;
 
-  /// 离线音乐缓存上限；桌面缺省 8 GiB，Android 缺省 2 GiB。
+  /// 离线音乐缓存上限；桌面缺省 8 GiB，Android / iOS 缺省 2 GiB（手机存储小，
+  /// design.md §20.2）。
   int get cacheMaxBytes {
     final v = _group('cache')['maxBytes'];
-    final fallback =
-        Platform.isAndroid ? 2 * 1024 * 1024 * 1024 : 8 * 1024 * 1024 * 1024;
+    final fallback = Platform.isAndroid || Platform.isIOS
+        ? 2 * 1024 * 1024 * 1024
+        : 8 * 1024 * 1024 * 1024;
     return v is int && v >= 0 ? v : fallback;
   }
 
