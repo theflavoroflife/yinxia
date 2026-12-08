@@ -127,13 +127,14 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 activity.moveTaskToBack(true)
                 result.success(null)
             }
-            // 在浏览器里打开授权页（design.md §19.5.3 落地注：百度网盘的设备码
-            // 授权页）。只放行已知的两个授权地址，别把这个通道变成「打开任意
-            // 网址」；没有浏览器能接时回 false，Dart 侧提示手动打开。
+            // 在浏览器里打开一个已知的页面（design.md §19.5.3 落地注：百度网盘的设备码
+            // 授权页；§7.2「发现」页的「查看来源」：Jamendo / Internet Archive 的曲目页）。
+            // 只放行已知的地址前缀，别把这个通道变成「打开任意网址」；没有浏览器能接时
+            // 回 false，Dart 侧提示手动打开。
             "openUrl" -> {
                 val url = (call.arguments as? Map<String, Any?>)?.get("url") as? String
-                val allowed = url != null && (url.startsWith(GOOGLE_AUTH_PREFIX) ||
-                    url.startsWith(BAIDU_DEVICE_PAGE)) && !url.contains('\n') && !url.contains('\r')
+                val allowed = url != null && ALLOWED_URL_PREFIXES.any { url.startsWith(it) } &&
+                    !url.contains('\n') && !url.contains('\r')
                 if (!allowed) {
                     result.error("invalid_url", null, null)
                 } else {
@@ -370,9 +371,14 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
         const val NOTIFICATION_CHANNEL = "playback"
         const val NOTIFICATION_ID = 0x5960
 
-        /** openUrl 只放行这两个前缀（和 Windows 侧 desktop_host.cpp 保持一致）。 */
+        /** openUrl 只放行这几个前缀（和 Windows 侧 desktop_host.cpp 保持一致）。 */
         const val GOOGLE_AUTH_PREFIX = "https://accounts.google.com/o/oauth2/v2/auth?"
         const val BAIDU_DEVICE_PAGE = "https://openapi.baidu.com/device"
+        /** 发现页「查看来源」：Jamendo 的曲目页（接口给的 shareurl）、Internet Archive 的条目页。 */
+        const val JAMENDO_PAGE_PREFIX = "https://www.jamendo.com/"
+        const val ARCHIVE_PAGE_PREFIX = "https://archive.org/"
+        val ALLOWED_URL_PREFIXES = listOf(
+            GOOGLE_AUTH_PREFIX, BAIDU_DEVICE_PAGE, JAMENDO_PAGE_PREFIX, ARCHIVE_PAGE_PREFIX)
 
         /** 当前活着的那一个（PlaybackService 转发通知栏按钮用）。 */
         @Volatile

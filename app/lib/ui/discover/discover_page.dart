@@ -3,8 +3,9 @@
 //
 // 三个有意为之的缺口：
 //   · 试听按钮是占位——流交给 media_kit 是 M3 的事，先把按钮摆出来灰着；
-//   · 「查看来源」和许可徽标点开是系统浏览器（和转码对话框的「打开输出
-//     目录」同一个 Process.run 套路）；
+//   · 「查看来源」点开是系统浏览器（`openSourcePage`：有原生端的平台走
+//     DesktopHost.openUrl，其余退回 Process.run，和转码对话框的「打开输出
+//     目录」同一个套路）；
 //   · 下载不弹窗：resolveDownload → enqueue → snackbar，进度都在下载页。
 import 'dart:async';
 import 'dart:io';
@@ -21,6 +22,7 @@ import '../../features/discover/data/music_source.dart';
 import '../../features/discover/providers.dart';
 import '../../features/downloads/providers.dart';
 import '../../platform/android_storage.dart';
+import '../../platform/desktop_host.dart' show desktopHostProvider;
 import '../../playback/player_providers.dart';
 import '../common/search_focus.dart';
 import '../common/views.dart';
@@ -307,7 +309,7 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
             IconButton(
               icon: const Icon(Icons.open_in_new),
               tooltip: '查看来源',
-              onPressed: () => _openUrl(item.pageUrl!),
+              onPressed: () => openSourcePage(context, ref, item.pageUrl!),
             ),
         ],
       ),
@@ -407,7 +409,7 @@ class _ResultRow extends ConsumerWidget {
             IconButton(
               icon: const Icon(Icons.open_in_new, size: 18),
               tooltip: '查看来源',
-              onPressed: () => _openUrl(track.pageUrl!),
+              onPressed: () => openSourcePage(context, ref, track.pageUrl!),
             ),
           IconButton(
             icon: const Icon(Icons.play_arrow, size: 22),
@@ -525,13 +527,27 @@ String sourceErrorText(SourceException e) {
   }
 }
 
-/// 点开系统浏览器。和 transcode_dialog 的「打开输出目录」同一个套路；
-/// 退出码不检查（explorer 那条注释的原因在这里同样成立）。
-Future<void> _openUrl(String url) async {
-  if (Platform.isWindows) {
-    // URL 里的 & 对 cmd 是控制符，包一层引号防拆。
-    await Process.run('cmd', ['/c', 'start', '', '"$url"']);
-  } else if (Platform.isLinux) {
+/// 「查看来源」：在系统浏览器里打开曲源页面。
+///
+/// 有原生端的平台（Windows、Android）走 `DesktopHost.openUrl`：原生端只放行
+/// 已知的曲源页面 / 授权页地址（两端的白名单一致），没有浏览器能接时回 false，
+/// 这里提示手动打开。以前是按平台名起子进程（cmd / xdg-open / open），Android
+/// 一个分支都对不上——点了没有任何反应。
+/// 没有原生端的（Linux / macOS）退回 xdg-open / open：和 transcode_dialog 的
+/// 「打开输出目录」同一个套路，退出码不检查（explorer 那条注释的原因在这里
+/// 同样成立）。
+Future<void> openSourcePage(
+    BuildContext context, WidgetRef ref, String url) async {
+  final host = ref.read(desktopHostProvider);
+  if (host.mediaSupported) {
+    final opened = await host.openUrl(Uri.parse(url));
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text('没能打开浏览器，请手动打开：$url')));
+    }
+    return;
+  }
+  if (Platform.isLinux) {
     await Process.run('xdg-open', [url]);
   } else if (Platform.isMacOS) {
     await Process.run('open', [url]);

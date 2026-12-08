@@ -671,6 +671,30 @@ abstract class MusicSource {
 > - **开关与优先级在设置页**（`sources.order` / `sources.<id>.enabled`，§8.2）：每个源一行开关，右边「提高优先级」箭头；改了就 `invalidate(musicSourceProvider)`，发现页立即换。Jamendo 开着但没填 clientId 时**静默跳过**；一个可用源都没有才显示「在线曲库还没配置」。结果行只在 ≥2 个源时标出处（「· Internet Archive」）。
 > - **专辑页「全部下载」**：逐首 `resolveDownload` 按档位挑版本入队；一条失败不挡后面的，结尾一条 snackbar 汇总「已加入 N 首，M 首没成：…」。仅 Wi-Fi 拦截（§18.9）对整批只问一次。
 
+> **落地注（2026-12-08，「查看来源」在 Android 上点得动）**：结果行行尾和专辑页右上角的
+> 「查看来源」打开的是 `SourceTrack.pageUrl`（Jamendo 取接口给的 `shareurl`，Internet
+> Archive 是自己拼的 `https://archive.org/details/<identifier>`）。以前按平台名起子进程
+> （Windows `cmd /c start`、Linux `xdg-open`、macOS `open`），Android 一个分支都对不上——
+> 按钮在，点了没有任何反应。现在 `ui/discover/discover_page.dart` 的 `openSourcePage`：
+> - **有原生端的平台走 `DesktopHost.openUrl`**（`mediaSupported`：Windows、Android），和
+>   授权页是同一条原生通道：Windows 的 runner 用 `ShellExecuteW`，Android 的
+>   `MediaBridge.kt` 用 `ACTION_VIEW` 交给系统。白名单两端各一份、内容必须一致（Google
+>   授权页、百度设备页、`https://www.jamendo.com/`、`https://archive.org/`），清单在
+>   §19.5.3 落地注「打开已知页面」。**新增曲源时要把它的页面地址前缀加进两份白名单**，
+>   否则点下去只会看到「请手动打开」的提示。
+> - **打不开时说一声**：原生回 false（地址不在白名单、Android 上没有能接的浏览器）→
+>   SnackBar「没能打开浏览器，请手动打开：<地址>」。以前失败了是静默的。
+> - **没有原生端的**（Linux / macOS）退回 `xdg-open` / `open`，退出码照旧不检查。
+> - **Windows 顺带变了**：从 `cmd /c start` 换成 `ShellExecuteW`，少起一个 `cmd`，地址里的
+>   `&` 不用再自己包引号。
+> - **用例**：`test/ui/discover_page_test.dart`「「查看来源」交给原生 openUrl 打开；打不开
+>   时提示手动打开」（记账的假 `DesktopHost`，`test/fake_desktop_host.dart`）；
+>   `test/platform/desktop_host_test.dart`「Android 形态」那条里钉了 `openUrl {url}` 的线上
+>   格式。
+> - **没验证的**：真窗口 / 真机上点一下（开发机不能模拟点击，§15.7）；Jamendo 真实接口
+>   返回的 `shareurl` 是否都在 `https://www.jamendo.com/` 之下——按它的文档是，不在的话落到
+>   「请手动打开」那条提示，不会没反应。
+
 ### 6.5 下载器（核心，libcurl）
 
 - 队列持久化在 `downloads` 表；启动时恢复 `running` → `paused`。
@@ -3133,6 +3157,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 4. 关 Wi-Fi 用移动数据点下载：被拦、「仍要下载」能下；开 Wi-Fi 直接下；下完出现在曲库。（最后这一小句在 2026-12-08 之前不会通过，原因和修法见 §18.8；修完之后还没在真机上验过。顺带看一眼：设置页「音乐目录」里多出一行标着「下载目录」的，这一行没有删除按钮。）
 5. 返回键退后台不停播；从最近任务划掉后播放停止、通知消失。
 6. 设置 → 导出日志，分享到微信/邮件能收到文件。
+7. 「发现」页点一条结果行尾的「查看来源」（2026-12-08 修，design.md §6.4 落地注「查看来源」）：系统浏览器打开这首歌的 Jamendo 页面（Internet Archive 的结果是 archive.org 的条目页）。修复前这个按钮在 Android 上点了没有任何反应。没装浏览器的设备上应该看到「没能打开浏览器，请手动打开：…」，而不是没反应。
 
 已知不做（M8 范围外）：U 盘 / 云盘目录；下载中途切到移动数据不暂停；Android 端转码（FR-3.11 本来就只在 PC）；iOS。
 
@@ -3444,7 +3469,7 @@ class StorageException implements Exception { final StorageErrorCode code; final
   - `mkdirs` 逐段 `POST xpan/file?method=create`（表单 `path&isdir=1&rtype=0`），已存在（-8）当成功并留在缓存里；`delete` = `POST xpan/file?method=filemanager&opera=delete`（`async=0&filelist=[…]`），看 `info[].errno`。
   - errno 归类：-6 / 20016 / 20017 / 31045 → authRequired（重试一次）；-3 / -9 / 31066 → notFound；-8 / 31061 → conflict；-10 → quota；31034 / 20012 → rateLimited（10 s）；111 → rateLimited（5 s）；6 → rateLimited（10 分钟）；20013 / 20020 / 31024 / 42213 → unsupported；其余 → protocol「百度网盘请求失败（errno N）」。限流：`StorageRateLimiter(2)`、`maxConcurrent 1`、`requestsPerSec 2`。
 - **构建期配置怎么进来**：`app/dart_defines.local.json`（已 gitignore，仓库里 `dart_defines.example.json` 是值留空的模板）→ `tools/build-windows.ps1` / `tools/build-android.ps1` 在本机有这个文件时加 `--dart-define-from-file`；CI 的 `windows.yml` / `android.yml` 配了 secrets `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME` 才生成这个文件。没带的构建里 `baiduSupportedProvider` 为 false：按钮「连接百度网盘」禁用，下面显示「此构建未配置」。
-- **打开授权页**：`DesktopHost.openUrl(Uri)`（通道 `yinxia/desktop` 的 `openUrl {url}`，Windows `desktop_host.cpp` 和 Android `MediaBridge.kt` 都实现）只放行两个前缀——Google 的授权页和 `https://openapi.baidu.com/device`——别的地址 `invalid_url`，没有浏览器能接收时回 false（对话框提示手动打开的地址）。`openGoogleAuthorization` 保留，和它共用同一张白名单。
+- **打开已知页面**：`DesktopHost.openUrl(Uri)`（通道 `yinxia/desktop` 的 `openUrl {url}`，Windows `desktop_host.cpp` 和 Android `MediaBridge.kt` 都实现）只放行四个前缀——Google 的授权页、`https://openapi.baidu.com/device`，以及 2026-12-08 起为发现页「查看来源」加的 `https://www.jamendo.com/` 和 `https://archive.org/`（§6.4 落地注）——别的地址 `invalid_url`，没有浏览器能接收时回 false（调用方提示手动打开的地址）。`openGoogleAuthorization` 保留，和它共用同一张白名单。**两份白名单必须保持一致**：Windows 在 `kAllowedUrls`，Android 在 `ALLOWED_URL_PREFIXES`。
 - **用例**：`app/test/features/sources/baidu_provider_test.dart`（11 条，回环假服务 `fake_pan_server.dart`：游标翻页、list 翻页、stat、dlink + Range、302、令牌失效重试、建目录已存在、locateupload + multipart 上传、删除、JSON 错误体只刷一次、errno 归类）、`baidu_auth_test.dart`（4 条）、`account_repository_baidu_test.dart`（8 条仓库 + 2 条 `baiduRootUri`，真核心 + 假授权服务 `fake_baidu_oauth.dart`）、`test/ui/sources_page_test.dart`（未配置禁用；对话框显示用户码 → 原生打开授权页 → 账号进列表）、核心 `test_ffi_accounts.cpp`（百度账号 / 根校验 2 条）。widget 用例里要让回环服务真的收发：假服务要在 `tester.runAsync` 里起、对话框那一帧也要在 `runAsync` 里 pump（§15.7）。
 - **刻意没做 / 默认值**：不渲染二维码；移除账号不调开放平台的撤销接口（只删本地凭证，和 WebDAV 一致）；`listall` 的页大小固定 1000；非会员限速只在扫描完成的提示里说一句（「直接播放可能卡顿，建议先缓存到本机」），曲目行不另加标记；不处理共享网盘。
 - **没验证的（都要有应用凭证 + 真账号）**：设备码授权在真浏览器里走通；`listall` / `filemetas` / dlink 的真实行为和频控数值；**上传权限**——开放平台的上传接口要应用有对应权限（没开通时 `locateupload` / `upload` 回 31024 / 42213，会被归到 unsupported），所以「当同步位置」要等应用开通上传权限后才能用；应用目录是否真的要显式创建；非会员限速到底多慢。用户要做：在 pan.baidu.com/union 建应用（需实名认证），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`，重新打包后按 handoff.md「待人工验收」验。
@@ -4035,7 +4060,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - 核心：`account.upsert` 认 `kind=baidu`（身份 = uk，`config` 只有 `appName`），`library.addRoot` 校验 `baidu://<uk>/<编码后的 locator>`，百度根优先级 40（`core/src/ffi/handlers_sources.cpp`，用例 `test_ffi_accounts.cpp`）。
 - Dart：`features/sources/baidu_provider.dart`（列目录 / 递归枚举 / stat / dlink 区间读 / 建目录 / locateupload + 单步上传 / 删除、errno 归类、限流）、`baidu_auth.dart`（设备码：申请、轮询、取消、一次性 refresh_token）、`build_secrets.dart`（构建期 AppKey / SecretKey / 应用名）、`root_uri.dart` 的 `baiduRootUri`、`MailboxLayout.syncHome` 对 baidu 回 `yinxia-sync`。`AccountRepository` 加 `connectBaidu` / `_saveBaidu` / `_baiduProvider`（令牌缓存、单飞续期、新 refresh_token 先落盘），`providerFor` / `addFolder` 认 baidu，`baiduConfigured` 给 UI 判断入口。接口细节、和设计初稿的差别、没验证的事都在 **§19.5.3 落地注**。
 - UI：音乐源页多一个「连接百度网盘」（`OutlinedButton`，没带应用配置的构建里禁用并显示「此构建未配置」）→ `_BaiduCodeDialog`：打开就申请设备码，大字显示用户码 + 「授权码 5 分钟内有效」，用原生 `DesktopHost.openUrl` 打开 `https://openapi.baidu.com/device`（打不开就提示手动打开），轮询到用户在网页上确认为止；关掉对话框 = 取消；出错留在对话框里给「重试」。账号行显示 `/apps/<应用名>`，菜单里有「重新授权」（换了账号会被拒）；「添加文件夹」对话框从应用根往下点，根那层的按钮叫「添加整个应用目录」，路径栏起点是「我的应用数据/<应用名>」。扫描完成且找到音频时多一句「百度网盘非会员下载限速，直接播放可能卡顿，建议先缓存到本机」。同步向导的位置列表认百度（图标 + 名字）。
-- 原生：通道 `yinxia/desktop` 新增 `openUrl {url}`（Windows `desktop_host.cpp` / Android `MediaBridge.kt`），白名单只放 Google 授权页和百度设备页两个前缀；`openGoogleAuthorization` 保留并共用这张白名单。
+- 原生：通道 `yinxia/desktop` 新增 `openUrl {url}`（Windows `desktop_host.cpp` / Android `MediaBridge.kt`），白名单只放 Google 授权页和百度设备页两个前缀（2026-12-08 起还放行发现页「查看来源」的两个曲源页面，见 §6.4 落地注）；`openGoogleAuthorization` 保留并共用这张白名单。
 - 构建：`app/dart_defines.local.json`（gitignore）+ `dart_defines.example.json`（空模板）；两个本机构建脚本有这个文件才传 `--dart-define-from-file`；CI 从 secrets `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME` 生成。
 - 用例：Dart 24 条新的（provider 10、auth 4、仓库 8 + 根路径 2）+ 音乐源页 2 条；核心 2 条。`ctest` 640、`flutter analyze` 干净。
 - **用户要做**：pan.baidu.com/union 建应用（需实名认证；要当同步位置的话还得确认应用有上传权限），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`，重新打包。然后按 handoff.md「待人工验收」的阶段 5 那一串验。

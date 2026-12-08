@@ -71,8 +71,8 @@ void main() {
     final sub = host.menuSelections.listen(got.add);
     await messenger.handlePlatformMessage(
       'yinxia/desktop',
-      const StandardMethodCodec().encodeMethodCall(
-          const MethodCall('menuSelected', 3)),
+      const StandardMethodCodec()
+          .encodeMethodCall(const MethodCall('menuSelected', 3)),
       (_) {},
     );
     await Future<void>.delayed(Duration.zero);
@@ -117,8 +117,15 @@ void main() {
   test('原生 mediaButton 按名字进 mediaButtons 流；不认识的名字丢掉', () async {
     final got = <MediaButton>[];
     final sub = host.mediaButtons.listen(got.add);
-    for (final name in ['play', 'pause', 'stop', 'next', 'previous',
-        'fastForward', 'channelUp']) {
+    for (final name in [
+      'play',
+      'pause',
+      'stop',
+      'next',
+      'previous',
+      'fastForward',
+      'channelUp'
+    ]) {
       await fromNative('mediaButton', name);
     }
     await Future<void>.delayed(Duration.zero);
@@ -155,8 +162,7 @@ void main() {
     expect(calls, isEmpty);
   });
 
-  test('Android 形态（只有媒体那一半）：托盘调用不发，media / moveTaskToBack 照发',
-      () async {
+  test('Android 形态（只有媒体那一半）：托盘调用不发，media / moveTaskToBack 照发', () async {
     final android =
         DesktopHost(channel: channel, supported: false, mediaSupported: true);
     await android.showTray('x');
@@ -164,6 +170,11 @@ void main() {
     expect(calls, isEmpty);
     await android.setMedia(MediaState.closed);
     await android.moveTaskToBack();
-    expect(calls.map((c) => c.method), ['media', 'moveTaskToBack']);
+    // 发现页「查看来源」/ 授权页也从这一个原生端打开（§7.2 的 openSourcePage）。
+    // 原生回 null（这里的假 messenger）按「没打开」算。
+    expect(await android.openUrl(Uri.parse('https://archive.org/details/abc')),
+        isFalse);
+    expect(calls.map((c) => c.method), ['media', 'moveTaskToBack', 'openUrl']);
+    expect(calls.last.arguments, {'url': 'https://archive.org/details/abc'});
   });
 }

@@ -363,12 +363,16 @@ void DesktopHost::HandleMethodCall(
   const std::string& method = call.method_name();
 
   if (method == "openGoogleAuthorization" || method == "openUrl") {
-    // Both only open a known authorization page in the default browser; the
-    // allowlist keeps this channel from becoming "open any URL". openUrl is
-    // the generic one (Baidu device-code page, design.md 19.5.3).
+    // Both only open a known page in the default browser; the allowlist keeps
+    // this channel from becoming "open any URL". openUrl is the generic one:
+    // the Baidu device-code page (design.md 19.5.3) and the discover page's
+    // "view source" links (design.md 7.2). Keep in sync with the list in
+    // android/.../MediaBridge.kt.
     static const wchar_t* kAllowedUrls[] = {
         L"https://accounts.google.com/o/oauth2/v2/auth?",
         L"https://openapi.baidu.com/device",
+        L"https://www.jamendo.com/",
+        L"https://archive.org/",
     };
     const std::wstring url = StringField(map, "url");
     bool allowed = false;

@@ -15,10 +15,13 @@ import 'package:yinxia/features/discover/providers.dart';
 import 'package:yinxia/features/downloads/data/download_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/platform/android_storage.dart';
+import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/ui/discover/discover_page.dart';
 
 import '../core_test_util.dart';
-import '../features/discover/archive_source_test.dart' show searchBody, itemBody;
+import '../features/discover/archive_source_test.dart'
+    show searchBody, itemBody;
+import '../fake_desktop_host.dart';
 import '../fake_player.dart';
 
 /// 假源端：按序吐预设的响应。发现页一轮就是一两条请求，脚本够用。
@@ -91,10 +94,12 @@ const searchOnlyTrack = '''
   }
 ''';
 
-JamendoSource makeSource(SourceHttpClient http, {String clientId = 'test-client-id'}) =>
+JamendoSource makeSource(SourceHttpClient http,
+        {String clientId = 'test-client-id'}) =>
     JamendoSource(http: http, clientId: clientId, appVersion: '9.9.9');
 
-Future<void> pumpPage(WidgetTester tester, MusicSourceOverride overrides) async {
+Future<void> pumpPage(
+    WidgetTester tester, MusicSourceOverride overrides) async {
   await tester.pumpWidget(ProviderScope(
     overrides: overrides.all,
     // 同 downloads_page_test：Material 祖先由外层 Scaffold 提供。
@@ -131,7 +136,8 @@ void main() {
     final http = FakeHttp([
       SourceHttpResponse(
           status: 200,
-          body: jamendoBody(results: tracks(downloadableTrack, notDownloadableTrack))),
+          body: jamendoBody(
+              results: tracks(downloadableTrack, notDownloadableTrack))),
     ]);
     await pumpPage(tester, MusicSourceOverride(makeSource(http)));
 
@@ -152,9 +158,11 @@ void main() {
     // 三次请求按序：打开页面 browse → 搜 nightfall → 清空回 browse（缓存
     // 命中，不再发）。search 带上 results_fullcount，翻页判据有得算。
     final http = FakeHttp([
-      SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
       SourceHttpResponse(
-          status: 200, body: jamendoBody(results: tracks(searchOnlyTrack), count: 1)),
+          status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+      SourceHttpResponse(
+          status: 200,
+          body: jamendoBody(results: tracks(searchOnlyTrack), count: 1)),
     ]);
     await pumpPage(tester, MusicSourceOverride(makeSource(http)));
     expect(find.text('Sunset Drive'), findsOneWidget);
@@ -176,8 +184,7 @@ void main() {
   testWidgets('点试听：流地址交给播放器（playStream）', (tester) async {
     final http = FakeHttp([
       SourceHttpResponse(
-          status: 200,
-          body: jamendoBody(results: tracks(downloadableTrack))),
+          status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
     ]);
     final player = FakePlayer();
     await pumpPage(tester, MusicSourceOverride(makeSource(http), null, player));
@@ -189,11 +196,50 @@ void main() {
     expect(player.backend.opened, ['https://audio.example/stream/12345.mp3']);
   });
 
+  testWidgets('「查看来源」交给原生 openUrl 打开；打不开时提示手动打开', (tester) async {
+    // 以前是按平台名起子进程（cmd / xdg-open / open），Android 上一个分支都
+    // 对不上，点了没反应。现在有原生端的平台一律走 DesktopHost.openUrl。
+    final http = FakeHttp([
+      SourceHttpResponse(
+          status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+    ]);
+    final host = FakeDesktopHost();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        ...MusicSourceOverride(makeSource(http)).all,
+        desktopHostProvider.overrideWithValue(host),
+      ],
+      child: const MaterialApp(home: Scaffold(body: DiscoverPage())),
+    ));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    await tester.tap(find.byTooltip('查看来源'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(host.lastArgs('openUrl')!['url'],
+        'https://www.jamendo.com/track/12345');
+    expect(find.textContaining('请手动打开'), findsNothing);
+
+    // 原生端说打不开（没有浏览器能接 / 不在白名单里）：提示里带着地址。
+    host.urlResult = false;
+    await tester.tap(find.byTooltip('查看来源'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.textContaining('请手动打开：https://www.jamendo.com/track/12345'),
+        findsOneWidget);
+    // 把 SnackBar 的计时器走完，别留到用例外面。
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.textContaining('请手动打开'), findsNothing);
+
+    await host.close();
+  });
+
   testWidgets('风格标签切换走 browse，搜索框跟着清', (tester) async {
     final http = FakeHttp([
       // 打开页面（无 tag）→ 摇滚（tag=rock）。
-      SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
-      SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(searchOnlyTrack))),
+      SourceHttpResponse(
+          status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+      SourceHttpResponse(
+          status: 200, body: jamendoBody(results: tracks(searchOnlyTrack))),
     ]);
     await pumpPage(tester, MusicSourceOverride(makeSource(http)));
 
@@ -240,7 +286,10 @@ void main() {
 
   testWidgets('点开专辑行：逐首列出，带「全部下载」', (tester) async {
     final source = twoSources(
-      [SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack)))],
+      [
+        SourceHttpResponse(
+            status: 200, body: jamendoBody(results: tracks(downloadableTrack)))
+      ],
       [
         const SourceHttpResponse(status: 200, body: searchBody),
         const SourceHttpResponse(status: 200, body: itemBody),
@@ -261,7 +310,8 @@ void main() {
 
   testWidgets('仅 Wi-Fi 下载（缺省开）+ 计费网络：先拦下，给「仍要下载」', (tester) async {
     final http = FakeHttp([
-      SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+      SourceHttpResponse(
+          status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
     ]);
     // 不挂核心：被拦下就不该走到下载仓库那一步。
     await pumpPage(
@@ -276,16 +326,15 @@ void main() {
     expect(find.textContaining('已加入下载队列'), findsNothing);
   });
 
-  group('点下载',
-      skip: coreLibraryAvailable
-          ? null
-          : kNoCoreLibraryReason, () {
+  group('点下载', skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
     testWidgets('计费网络下点「仍要下载」：这一次照常入队', (tester) async {
       final f = await CoreFixture.open(registerTeardown: false);
       final http = FakeHttp([
-        SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+        SourceHttpResponse(
+            status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
       ]);
-      await pumpPage(tester, MusicSourceOverride(makeSource(http), f, null, true));
+      await pumpPage(
+          tester, MusicSourceOverride(makeSource(http), f, null, true));
 
       await tester.tap(find.byIcon(Icons.download));
       await tester.pump();
@@ -300,7 +349,8 @@ void main() {
     testWidgets('resolveDownload → 入队 → snackbar，队列里能查到', (tester) async {
       final f = await CoreFixture.open(registerTeardown: false);
       final http = FakeHttp([
-        SourceHttpResponse(status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
+        SourceHttpResponse(
+            status: 200, body: jamendoBody(results: tracks(downloadableTrack))),
       ]);
       await pumpPage(tester, MusicSourceOverride(makeSource(http), f));
 
@@ -317,7 +367,8 @@ void main() {
       expect(task.sourceId, 'jamendo');
       expect(task.remoteId, '12345');
       expect(task.title, 'Sunset Drive');
-      expect(task.license, 'https://creativecommons.org/licenses/by-nc-nd/4.0/');
+      expect(
+          task.license, 'https://creativecommons.org/licenses/by-nc-nd/4.0/');
       expect(task.pageUrl, 'https://www.jamendo.com/track/12345');
 
       await f.finishInBody();

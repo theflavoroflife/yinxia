@@ -54,13 +54,14 @@
 //                                     用户在那个窗口上改了设置（菜单、双击锁定）
 //     floatingLyricsMoved {x, y}     用户把那个窗口拖走了（物理像素）
 //   托盘左键单击、第二个实例启动都由原生直接唤回窗口，不经 Dart。
-//   授权页（音乐源，design.md §19.5.3 / §19.6）：
+//   已知页面（音乐源的授权页，design.md §19.5.3 / §19.6；发现页「查看来源」的
+//   曲源页面，§7.2）：
 //     openGoogleAuthorization {url}  用系统浏览器打开 Google 的授权页；地址必须
 //                                     以 accounts.google.com 的授权前缀打头
-//     openUrl {url}                  同上，通用的那一个：地址必须以 Google 授权
-//                                     前缀或 https://openapi.baidu.com/device
-//                                     打头。返回 bool：打开了没有（地址不对 /
-//                                     没有浏览器 = false）
+//     openUrl {url}                  通用的那一个：地址必须以白名单里的前缀打头
+//                                     （Google 授权页、百度设备页、jamendo.com、
+//                                     archive.org，见 openUrl 的注释）。返回 bool：
+//                                     打开了没有（地址不对 / 没有浏览器 = false）
 //   下载页（§6.5）：
 //     openQqMusicDownloader {executable, directory}
 //                                     在新控制台打开用户选定的下载器。
@@ -387,12 +388,13 @@ class DesktopHost {
   /// 那边没实现，调了也只是 MissingPlugin 被吞掉，壳只在 Android 上调。
   Future<void> moveTaskToBack() => _invoke<void>('moveTaskToBack', null, true);
 
-  /// 在系统浏览器里打开一个授权页（design.md §19.5.3 落地注：百度网盘设备码
-  /// 授权页 `https://openapi.baidu.com/device`）。原生端只放行已知的授权
-  /// 地址前缀（Google 的授权页、百度的那一页），别的网址一律 invalid_url
-  /// → 这里回 false；没有浏览器能接（Android 上没装浏览器）也回 false，
-  /// 调用方据此提示「请手动打开 …」。两个原生端都实现了，按 [mediaSupported]
-  /// 放行（Windows 的 runner + Android 的 MediaBridge.kt）。
+  /// 在系统浏览器里打开一个已知的页面：授权页（design.md §19.5.3 落地注：
+  /// 百度网盘设备码授权页 `https://openapi.baidu.com/device`、Google 的授权页）
+  /// 和发现页「查看来源」的曲源页面（Jamendo、Internet Archive，§7.2）。原生端
+  /// 只放行这几个已知的地址前缀，别的网址一律 invalid_url → 这里回 false；
+  /// 没有浏览器能接（Android 上没装浏览器）也回 false，调用方据此提示「请手动
+  /// 打开 …」。两个原生端都实现了，按 [mediaSupported] 放行（Windows 的 runner
+  /// + Android 的 MediaBridge.kt）；白名单两端各有一份，改了一起改。
   Future<bool> openUrl(Uri url) async =>
       await _invoke<bool>('openUrl', {'url': '$url'}, true) ?? false;
 
