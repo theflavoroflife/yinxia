@@ -209,7 +209,9 @@ Future<void> _scanOnStart(LibraryRepository library, AccountRepository accounts,
 /// §6.5 的下载落盘目录：`Music\Yinxia`。Windows 上挂在用户主目录的
 /// 音乐文件夹下（和资源管理器里的「音乐」同一个位置）；别的平台没有
 /// 这么现成的公共目录约定（Android 的公共 Music 得走 MediaStore，§18），
-/// 先落在应用支持目录里，加成音乐库根之后一样能听。
+/// 先落在应用支持目录里。这个目录不在任何音乐目录之下时（Android 上一定
+/// 如此），核心会自己把它登记成音乐目录——下载的歌才进得了曲库（FR-3.1，
+/// design.md §18.8 落地注）。
 Future<String> defaultDownloadDir() async {
   if (Platform.isWindows) {
     final home = Platform.environment['USERPROFILE'];

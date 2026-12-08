@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cwctype>
 #include <fstream>
 #include <stdexcept>
 #include <system_error>
@@ -66,6 +67,58 @@ void pruneEmptyDirs(const fs::path& albumDir) {
   fs::remove(util::win32Extended(albumDir / ".yinxia-tmp"), ec);
   fs::remove(util::win32Extended(albumDir), ec);
   fs::remove(util::win32Extended(albumDir.parent_path()), ec);
+}
+
+bool isSeparator(fs::path::value_type ch) {
+  return ch == fs::path::preferred_separator
+#ifdef _WIN32
+         || ch == L'/'
+#endif
+      ;
+}
+
+/// [child] 在 [root] 之下（或就是它本身）时，返回它相对 [root] 的那一段（相等
+/// 时是 `.`）；不在其下返回空。两个入参都要先规范化（weakly_canonical）。
+///
+/// 不用 lexically_relative：Windows 的路径不分大小写（`C:\Music` 和 `c:\music`
+/// 是同一个目录），path 的比较却是逐码元的，而下载目录来自配置、库根来自目录
+/// 选择器，两边的写法常常只差大小写——按字面比会把已经登记过的目录再登记
+/// 一遍，下到里面的歌反而入不了库。
+std::optional<fs::path> relativeUnder(const fs::path& root, const fs::path& child) {
+  fs::path::string_type rootText = root.native();
+  fs::path::string_type childText = child.native();
+#ifdef _WIN32
+  const auto lower = [](fs::path::string_type& text) {
+    for (auto& ch : text) ch = static_cast<fs::path::value_type>(std::towlower(ch));
+  };
+  lower(rootText);
+  lower(childText);
+#endif
+  if (childText == rootText) return fs::path(".");
+  if (childText.size() <= rootText.size() ||
+      childText.compare(0, rootText.size(), rootText) != 0) {
+    return std::nullopt;
+  }
+  // 前缀之后必须紧跟一个分隔符：`/a/bc` 不在 `/a/b` 下面。库根自己是盘符根 /
+  // 根目录（`C:\`、`/`）时前缀已经带着分隔符，不用再判。
+  const bool rootIsDirItself = isSeparator(rootText.back());
+  if (!rootIsDirItself && !isSeparator(childText[rootText.size()])) return std::nullopt;
+  // 去掉开头那个分隔符：相对路径从第一个组件起，和扫描器拼出来的一样。
+  size_t start = rootText.size();
+  while (start < child.native().size() && isSeparator(child.native()[start])) ++start;
+  return fs::path(child.native().substr(start));
+}
+
+/// 库根在库里存的那条路径（UTF-8，util::paths.h 的约定）→ 规范化之后的本机
+/// 路径。规范化不了就按字面路径比。
+///
+/// error_code 版本：抛出来的 filesystem_error 在这里等于让一次已经落盘成功的
+/// 下载变成失败。
+fs::path resolvedRootPath(const std::string& rootPath) {
+  const auto raw = util::pathFromUtf8(rootPath);
+  std::error_code ec;
+  auto canonical = fs::weakly_canonical(raw, ec);
+  return ec ? raw.lexically_normal() : canonical;
 }
 
 } // namespace
@@ -649,24 +702,53 @@ void DownloadManager::applyTags(const db::DownloadRecord& record, const fs::path
   }
 }
 
-std::string DownloadManager::importToLibrary(const db::DownloadRecord& record,
-                                             const fs::path& file,
-                                             const std::optional<meta::RawTags>& tags) {
-  const auto roots = db::listRoots(ctx_.db());
+std::optional<db::RootRecord> DownloadManager::ensureLibraryRoot(bool* added) {
+  if (added) *added = false;
+  const fs::path dir = rootDir();
+  // 目录还不存在就不登记（理由见头文件）。顺带也就挡住了「下载目录改过之后
+  // 补做的旧任务」：它的文件在旧位置，把新目录登记进来对这一首没有帮助。
+  std::error_code ec;
+  if (!fs::is_directory(util::win32Extended(dir), ec)) return std::nullopt;
+
   // error_code 版本：抛出来的 filesystem_error 在这里等于让一次已经落盘成功
   // 的下载变成失败。规范化不了就按字面路径比。
+  std::error_code canonEc;
+  auto canonical = fs::weakly_canonical(dir, canonEc);
+  if (canonEc) canonical = dir.lexically_normal();
+
+  for (const auto& root : db::listRoots(ctx_.db())) {
+    // 远程根的 path 是服务器上的路径，和本机目录比不出上下级。
+    if (root.kind != "local") continue;
+    if (relativeUnder(resolvedRootPath(root.path), canonical)) return root;
+  }
+
+  // 登记规范化之后的写法：和上面比路径的口径一致，设置页里看到的也是一个
+  // 确实存在的绝对路径（短文件名、符号链接都解开了）。
+  const auto id = db::addRoot(ctx_.db(), util::pathToUtf8(canonical), nowMs());
+  if (added) *added = true;
+  return db::getRootById(ctx_.db(), id);
+}
+
+std::string DownloadManager::importToLibrary(const db::DownloadRecord& record,
+                                             const fs::path& file,
+                                             const std::optional<meta::RawTags>& tags,
+                                             bool* rootAdded) {
+  // 下载目录不在任何音乐目录之下时先把它登记成库根，不然这一首下完了也进
+  // 不了曲库（见 ensureLibraryRoot）。
+  ensureLibraryRoot(rootAdded);
+
+  const auto roots = db::listRoots(ctx_.db());
   std::error_code canonEc;
   auto canonical = fs::weakly_canonical(file, canonEc);
   if (canonEc) canonical = file.lexically_normal();
 
   for (const auto& root : roots) {
-    auto rootPath = fs::weakly_canonical(fs::path(root.path), canonEc);
-    if (canonEc) rootPath = fs::path(root.path).lexically_normal();
-    auto rel = canonical.lexically_relative(rootPath);
-    if (rel.empty() || *rel.begin() == "..") continue;
+    if (root.kind != "local") continue;
+    const auto rel = relativeUnder(resolvedRootPath(root.path), canonical);
+    if (!rel) continue;
 
     scan::FileEntry entry;
-    entry.relativePath = rel.generic_string();
+    entry.relativePath = rel->generic_string();
     std::error_code ec;
     const auto size = fs::file_size(util::win32Extended(file), ec);
     entry.size = ec ? 0 : static_cast<int64_t>(size);
@@ -683,8 +765,9 @@ std::string DownloadManager::importToLibrary(const db::DownloadRecord& record,
 
     return db::upsertFromScan(ctx_.db(), built.input, nowMs(), ctx_.deviceId());
   }
-  // 下载目录没被加成音乐库根。不是错误：文件已经在盘上了，用户随时可以
-  // 把那个目录加进来。
+  // 走到这里说明文件不在当前下载目录里，也不在任何库根之下——下载目录改过
+  // 之后补做的旧任务（record.filePath 还是旧位置）。不是错误：文件已经在
+  // 盘上了，用户随时可以把那个目录加进来。
   return {};
 }
 
@@ -916,12 +999,13 @@ void DownloadManager::finishAttempt(const db::DownloadRecord& record,
   }
   const auto tags = meta::readTags(file);
   std::string trackId;
+  bool rootAdded = false;
   {
     std::lock_guard<std::mutex> lock(ctx_.dbMutex());
     if (finishStopped(record, *control, part, file, result)) return;
     // 曲库和下载终态一起提交；失败时只保留已登记文件，下次继续做入库。
     auto tx = db.begin();
-    trackId = importToLibrary(record, file, tags);
+    trackId = importToLibrary(record, file, tags, &rootAdded);
     if (control->removeAfter) {
       db::removeDownload(db, record.id);
     } else {
@@ -938,6 +1022,10 @@ void DownloadManager::finishAttempt(const db::DownloadRecord& record,
     }
   }
 
+  if (rootAdded) {
+    // 多了一个音乐目录：设置页的目录清单和监视文件夹的清单都跟着刷新。
+    events.emit("library.changed", "", Json{{"scope", "roots"}});
+  }
   events.emit("download.done", record.id,
               Json{{"id", record.id}, {"state", "done"}, {"trackId", trackId}, {"path", path}});
   if (!trackId.empty()) {

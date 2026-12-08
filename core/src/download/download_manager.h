@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "db/repo_downloads.h"
+#include "db/repo_roots.h"
 #include "download/http_client.h"
 #include "download/download_task.h"
 #include "meta/tag_reader.h"
@@ -154,6 +155,23 @@ class DownloadManager {
   /// 同锁序约定：调用方（dispatch）已持有 ctx.dbMutex()。
   AlbumRemoval removeAlbum(std::string_view artist, std::string_view album);
 
+  /// 下载目录所在的库根；下载目录在盘上、却不在任何一个本地库根之下时，把它
+  /// 自己登记成库根（FR-3.1「下载完成即入库」，design.md §18.8 落地注）。返回
+  /// 那一行库根。
+  ///
+  /// 为什么不让用户自己加：手机上的下载目录是应用私有目录，系统的目录选择器
+  /// 根本够不着；Windows 上音乐目录不包含下载目录时也一样入库不了，只是用户
+  /// 能绕过去。核心自己登记，两端的行为就是同一种。
+  ///
+  /// 目录还不存在时**不登记**、返回空：`download.configure` 在启动最前面调，
+  /// 新装机时目录还没建出来，登记一个不存在的目录只会让之后每次扫描都以
+  /// 失败收场——等第一首歌下完、目录真的有了，入库那一步再登记。
+  /// [added] 非空时写回这次有没有新登记一行（找到了已有的库根是 false）。
+  ///
+  /// 同锁序约定：调用方（dispatch / runOne）已持有 ctx.dbMutex()。新登记的
+  /// 那一行和调用方事务里的其余写入同进同退。
+  std::optional<db::RootRecord> ensureLibraryRoot(bool* added = nullptr);
+
   /// 全部暂停。`yx_shutdown` 的关闭顺序要用（§4.5）。
   void pauseAll();
 
@@ -247,11 +265,15 @@ class DownloadManager {
   std::string fetchCover(const std::string& url);
 
   /// 把下好的文件并入音乐库（§6.5 "下载即入库"）。返回 track id；
-  /// 文件不在任何一个已知根目录下时返回空串——那不是错误，只是这台机器
-  /// 还没把下载目录加成音乐库根。调用方持有 dbMutex 并已开启事务。
+  /// 文件不在任何一个已知根目录下时先把下载目录登记成库根（见
+  /// ensureLibraryRoot，[rootAdded] 写回这次有没有登记）。仍然返回空串的
+  /// 只剩一种情况：文件落在既不是当前下载目录、也不在任何库根之下的地方
+  /// （下载目录改过之后补做的旧任务），那不是错误。调用方持有 dbMutex 并已
+  /// 开启事务。
   std::string importToLibrary(const db::DownloadRecord& record,
                               const std::filesystem::path& file,
-                              const std::optional<meta::RawTags>& tags);
+                              const std::optional<meta::RawTags>& tags,
+                              bool* rootAdded = nullptr);
 
   /// 写 `<文件名>.license.json`（§6.5）。没有许可信息就不写。
   void writeLicenseSidecar(const db::DownloadRecord& record,

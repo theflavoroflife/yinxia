@@ -53,34 +53,36 @@ final settingsDirectoryPickerProvider =
 
 const _directoryConflict = '下载目录和离线缓存目录不能相同，请选择其他文件夹。';
 
+/// 两个目录字符串指的是不是同一个目录，比这个键：解析符号链接、规整 `..`
+/// 和结尾的分隔符，Windows 上再不分大小写。解析不了（目录还不存在）就按字面
+/// 规整——还没创建的默认缓存目录也要能比较。
+String _directoryKey(String path) {
+  final directory = Directory(path).absolute;
+  String resolved;
+  try {
+    resolved = directory.resolveSymbolicLinksSync();
+  } on FileSystemException {
+    resolved = directory.path;
+  }
+  final normalized = Directory(resolved)
+      .uri
+      .normalizePath()
+      .toFilePath()
+      .replaceFirst(RegExp(r'[/\\]+$'), '');
+  return Platform.isWindows ? normalized.toLowerCase() : normalized;
+}
+
 bool _showDirectoryConflict(BuildContext context, String download,
     String cacheParent, String? dataDir) {
   if (download.isEmpty) return false;
 
-  String directoryKey(String path) {
-    final directory = Directory(path).absolute;
-    String resolved;
-    try {
-      resolved = directory.resolveSymbolicLinksSync();
-    } on FileSystemException {
-      // 还没创建的默认缓存目录也要比较。
-      resolved = directory.path;
-    }
-    final normalized = Directory(resolved)
-        .uri
-        .normalizePath()
-        .toFilePath()
-        .replaceFirst(RegExp(r'[/\\]+$'), '');
-    return Platform.isWindows ? normalized.toLowerCase() : normalized;
-  }
-
-  final downloadKey = directoryKey(download);
+  final downloadKey = _directoryKey(download);
   final conflicts = cacheParent.isEmpty
       ? dataDir != null &&
-          downloadKey == directoryKey(OfflineCache.legacyDirectory(dataDir))
-      : downloadKey == directoryKey(cacheParent) ||
+          downloadKey == _directoryKey(OfflineCache.legacyDirectory(dataDir))
+      : downloadKey == _directoryKey(cacheParent) ||
           downloadKey ==
-              directoryKey(OfflineCache.customDirectory(cacheParent));
+              _directoryKey(OfflineCache.customDirectory(cacheParent));
   if (conflicts) {
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text(_directoryConflict)));
@@ -319,7 +321,7 @@ class _DownloadDirectoryTileState
       title: const Text('普通下载的存放位置'),
       subtitle: Text([
         chosen ?? active ?? '使用默认下载目录',
-        pending ? '重启音匣后生效' : '云端歌曲的离线缓存独立存放',
+        pending ? '重启音匣后生效' : '下载的歌直接进曲库；云端歌曲的离线缓存另存',
       ].join('\n')),
       trailing: TextButton(
         onPressed: _busy ? null : () => _choose(chosen ?? active),
@@ -974,18 +976,33 @@ class _RootRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 下载目录不在任何音乐目录之下时，核心自己把它登记成库根（FR-3.1，
+    // design.md §18.8 落地注）。这一行标出来，并且不给「移除」：移掉了，下次
+    // 下载 / 下次启动又会登记回来；想换位置去改「普通下载的存放位置」。
+    final downloadDir = ref.watch(downloadSettingsProvider).valueOrNull?.dir;
+    final isDownloadDir = downloadDir != null &&
+        downloadDir.isNotEmpty &&
+        _directoryKey(downloadDir) == _directoryKey(root.path);
     return ListTile(
-      leading: const Icon(Icons.folder_outlined),
+      leading: Icon(isDownloadDir
+          ? Icons.cloud_download_outlined
+          : Icons.folder_outlined),
       title: Text(root.path, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        root.enabled ? '${root.trackCount} 首' : '已停用 · ${root.trackCount} 首',
+        [
+          if (isDownloadDir) '下载目录',
+          if (!root.enabled) '已停用',
+          '${root.trackCount} 首',
+        ].join(' · '),
         style: TextStyle(color: YxColors.of(context).textSecondary),
       ),
-      trailing: IconButton(
-        icon: const Icon(Icons.delete_outline),
-        tooltip: '移除目录',
-        onPressed: () => _confirmRemove(context, ref),
-      ),
+      trailing: isDownloadDir
+          ? null
+          : IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: '移除目录',
+              onPressed: () => _confirmRemove(context, ref),
+            ),
     );
   }
 

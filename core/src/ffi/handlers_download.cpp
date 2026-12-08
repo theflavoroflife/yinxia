@@ -4,6 +4,7 @@
 #include <string>
 
 #include "download/download_manager.h"
+#include "ffi/event_bus.h"
 #include "handlers_common.h"
 #include "util/paths.h"
 
@@ -179,9 +180,17 @@ Json handleDownloadConfigure(CoreContext& ctx, const Json& args) {
   if (auto ua = optString(args, "userAgent")) settings.userAgent = *ua;
 
   ctx.downloads().configure(settings);
+  // 下载目录已经在盘上、却不在任何音乐目录之下时，把它登记成库根（FR-3.1
+  // 「下载完成即入库」，design.md §18.8 落地注）。要赶在 start() 之前：随后
+  // App 的启动扫描拿到的库根清单里就有它，以前下过、却一直没入过库的歌这一次
+  // 就补进来。目录还没建出来（新装机）时什么都不做，等第一首歌下完再说。
+  bool downloadRootAdded = false;
+  ctx.downloads().ensureLibraryRoot(&downloadRootAdded);
   // 设置应用完了才放队列——上次退出时还排着队的任务到这一刻才知道该往哪儿
   // 落盘（见 DownloadManager::start 的注释）。
   ctx.downloads().start();
+
+  if (downloadRootAdded) ctx.events().emit("library.changed", "", Json{{"scope", "roots"}});
 
   const auto applied = ctx.downloads().settings();
   return Json{

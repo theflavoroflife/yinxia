@@ -32,6 +32,7 @@
 #include "meta/tag_reader.h"
 #include "scan/walker.h"
 #include "sync/apply.h"
+#include "util/paths.h"
 
 namespace fs = std::filesystem;
 using namespace yinxia;
@@ -464,8 +465,15 @@ TEST_CASE("removeAlbum clears files sidecars rows and empty dirs", "[download][m
   CHECK(withDb(f.ctx, [&] {
     return db::listDownloadsByAlbum(f.ctx.db(), "艺术家", "专辑").empty();
   }));
-  // 下载目录没登记成根，谈不上墓碑，也就没有 library.changed。
-  CHECK(f.sink.ofType("library.changed").empty());
+  // 下载目录被自动登记成库根（FR-3.1），三首都入过库。整组删除给这一组的两首
+  // 打墓碑，和入库时一样发 library.changed。到这里一共 5 条：第一首下完时登记
+  // 库根 1 条（scope = roots）+ 入库 3 条 + 墓碑 1 条。
+  REQUIRE(waitFor([&] { return f.sink.ofType("library.changed").size() == 5; }));
+  CHECK(f.sink.ofType("library.changed").back()["scope"] == "tracks");
+  // 另一组的那首还在库里。
+  CHECK(withDb(f.ctx, [&] {
+    return db::queryPage(f.ctx.db(), db::TrackFilter{}, db::TrackSort{}, 0, 10).total;
+  }) == 1);
 }
 
 TEST_CASE("removeAlbum tombstones imported tracks and announces library.changed",
@@ -934,8 +942,11 @@ TEST_CASE("a finished download joins the library when it lands under a root",
   CHECK(*track->remoteId == "歌名-id");
 }
 
-TEST_CASE("a download outside every root is still kept on disk", "[download][manager]") {
-  // 没把下载目录加成音乐库根不是错误：文件已经在盘上了，用户随时可以加。
+TEST_CASE("a download outside every root registers the download dir and joins the library",
+          "[download][manager]") {
+  // 用户没把下载目录加成音乐库根——手机上是应用私有目录，想加也加不了。核心
+  // 自己登记（FR-3.1「下载完成即入库」，design.md §18.8 落地注），歌照样入库；
+  // Windows 上音乐目录不包含下载目录时走的是同一条路。
   Fixture f;
   f.http->addFile("http://x/a", payload(2000));
   const auto id = f.enqueue("歌名", "http://x/a");
@@ -946,7 +957,145 @@ TEST_CASE("a download outside every root is still kept on disk", "[download][man
   REQUIRE(row.filePath.has_value());
   CHECK(fs::exists(*row.filePath));
   REQUIRE(waitFor([&] { return !f.sink.ofType("download.done").empty(); }));
-  CHECK(f.sink.ofType("download.done")[0]["trackId"] == "");
+  const auto trackId = f.sink.ofType("download.done")[0]["trackId"].get<std::string>();
+  REQUIRE_FALSE(trackId.empty());
+
+  // 登记的就是下载目录（规范化之后的写法），曲目挂在它下面，相对路径是
+  // <艺术家>/<专辑>/<文件名>——和扫描器走出来的口径一致，之后重新扫描不会把它
+  // 当成另一首。
+  const auto roots = withDb(f.ctx, [&] { return db::listRoots(f.ctx.db()); });
+  REQUIRE(roots.size() == 1);
+  CHECK(roots[0].kind == "local");
+  CHECK(roots[0].enabled);
+  CHECK(fs::weakly_canonical(util::pathFromUtf8(roots[0].path)) ==
+        fs::weakly_canonical(f.musicDir()));
+  const auto track = withDb(f.ctx, [&] { return db::getById(f.ctx.db(), trackId); });
+  REQUIRE(track.has_value());
+  CHECK(track->rootId == roots[0].id);
+  CHECK(track->path == "艺术家/专辑/歌名.mp3");
+  CHECK(track->sourceId == std::optional<std::string>("fake"));
+  CHECK(track->remoteId == std::optional<std::string>("歌名-id"));
+
+  // 先广播多了一个音乐目录（scope = roots，设置页的目录清单据此刷新），再是
+  // 入库那一条（它排在 download.done 之后，等一拍）。
+  REQUIRE(waitFor([&] { return f.sink.ofType("library.changed").size() == 2; }));
+  const auto changed = f.sink.ofType("library.changed");
+  CHECK(changed[0]["scope"] == "roots");
+  CHECK(changed[1]["scope"] == "tracks");
+}
+
+TEST_CASE("ensureLibraryRoot only registers a download dir that is on disk",
+          "[download][manager]") {
+  // 新装机：启动时 download.configure 调它，那时目录还没建出来。登记一个不存在
+  // 的目录只会让之后每次扫描都以失败收场，所以什么都不做。
+  Fixture f(/*withHttp=*/false, /*autoStart=*/false);
+  bool added = true;
+  CHECK_FALSE(withDb(f.ctx, [&] { return f.mgr->ensureLibraryRoot(&added).has_value(); }));
+  CHECK_FALSE(added);
+  CHECK(withDb(f.ctx, [&] { return db::listRoots(f.ctx.db()).empty(); }));
+
+  // 目录有了就登记；再调不会重复登记，返回同一行。
+  fs::create_directories(f.musicDir());
+  const auto root = withDb(f.ctx, [&] { return f.mgr->ensureLibraryRoot(&added); });
+  REQUIRE(root.has_value());
+  CHECK(added);
+  const auto again = withDb(f.ctx, [&] { return f.mgr->ensureLibraryRoot(&added); });
+  REQUIRE(again.has_value());
+  CHECK_FALSE(added);
+  CHECK(again->id == root->id);
+  CHECK(withDb(f.ctx, [&] { return db::listRoots(f.ctx.db()).size(); }) == 1);
+}
+
+TEST_CASE("ensureLibraryRoot leaves the download dir under an existing root alone",
+          "[download][manager]") {
+  // Windows 的默认布局：音乐目录已经包含了下载目录。不另登记一个库根，歌记在
+  // 原来那个根下面（相对路径带着下载目录那一段）。
+  Fixture f;
+  fs::create_directories(f.musicDir());
+  withDb(f.ctx, [&] { return db::addRoot(f.ctx.db(), f.dir.path.string(), 1); });
+
+  bool added = true;
+  const auto root = withDb(f.ctx, [&] { return f.mgr->ensureLibraryRoot(&added); });
+  REQUIRE(root.has_value());
+  CHECK_FALSE(added);
+  CHECK(root->path == f.dir.path.string());
+  CHECK(withDb(f.ctx, [&] { return db::listRoots(f.ctx.db()).size(); }) == 1);
+
+  f.http->addFile("http://x/a", payload(2000));
+  const auto id = f.enqueue("歌名", "http://x/a");
+  f.settle();
+  REQUIRE(f.record(id).state == DownloadState::kDone);
+  REQUIRE(waitFor([&] { return !f.sink.ofType("download.done").empty(); }));
+  const auto trackId = f.sink.ofType("download.done")[0]["trackId"].get<std::string>();
+  REQUIRE_FALSE(trackId.empty());
+  const auto track = withDb(f.ctx, [&] { return db::getById(f.ctx.db(), trackId); });
+  REQUIRE(track.has_value());
+  CHECK(track->rootId == root->id);
+  CHECK(track->path == "Music/艺术家/专辑/歌名.mp3");
+  // 没有新库根，只有入库那一条。
+  REQUIRE(waitFor([&] { return f.sink.ofType("library.changed").size() == 1; }));
+  CHECK(f.sink.ofType("library.changed")[0]["scope"] == "tracks");
+}
+
+TEST_CASE("a download under a library root with a non-ASCII path joins that root",
+          "[download][manager]") {
+  // 库里的路径是 UTF-8（Dart 传进来时就是），中文目录名又是常态：比路径时得按
+  // UTF-8 解（util::pathFromUtf8），歌才挂得对库根，相对路径才和扫描器拼的一致。
+  Fixture f(/*withHttp=*/true, /*autoStart=*/false);
+  const fs::path musicDir = f.dir.path / "音乐";
+  const fs::path downloadDir = musicDir / "下载";
+  fs::create_directories(downloadDir);
+  withDb(f.ctx, [&] {
+    auto tx = f.ctx.db().begin();
+    db::addRoot(f.ctx.db(), util::pathToUtf8(musicDir), core::CoreContext::nowMs());
+    tx.commit();
+  });
+  Settings settings;
+  settings.dir = downloadDir;
+  withDb(f.ctx, [&] {
+    f.mgr->configure(settings);
+    f.mgr->start();
+  });
+
+  f.http->addFile("http://x/a", payload(2000));
+  const auto id = f.enqueue("歌名", "http://x/a");
+  f.settle();
+  REQUIRE(f.record(id).state == DownloadState::kDone);
+  REQUIRE(waitFor([&] { return !f.sink.ofType("download.done").empty(); }));
+  const auto trackId = f.sink.ofType("download.done")[0]["trackId"].get<std::string>();
+  REQUIRE_FALSE(trackId.empty());
+
+  // 挂在原来那个库根下（没有另登记一个），相对路径带着「下载」那一段。
+  const auto roots = withDb(f.ctx, [&] { return db::listRoots(f.ctx.db()); });
+  REQUIRE(roots.size() == 1);
+  CHECK(roots[0].path == util::pathToUtf8(musicDir));
+  const auto track = withDb(f.ctx, [&] { return db::getById(f.ctx.db(), trackId); });
+  REQUIRE(track.has_value());
+  CHECK(track->rootId == roots[0].id);
+  CHECK(track->path == "下载/艺术家/专辑/歌名.mp3");
+}
+
+TEST_CASE("ensureLibraryRoot ignores remote roots even when their path looks local",
+          "[download][manager]") {
+  // 远程根的 path 是服务器上的路径。它碰巧和本机目录长得一样时不能算「下载目录
+  // 已经有库根管着」——否则这一首下完还是入不了库。
+  Fixture f(/*withHttp=*/false, /*autoStart=*/false);
+  fs::create_directories(f.musicDir());
+  withDb(f.ctx, [&] {
+    auto st = f.ctx.db().prepare(
+        "INSERT INTO roots (id, path, enabled, added_at, kind, priority) "
+        "VALUES ('r-remote', ?, 1, 0, 'webdav', 100)");
+    st.bindText(1, f.dir.path.string());
+    st.step();
+    return 0;
+  });
+
+  bool added = false;
+  const auto root = withDb(f.ctx, [&] { return f.mgr->ensureLibraryRoot(&added); });
+  REQUIRE(root.has_value());
+  CHECK(added);
+  CHECK(root->id != "r-remote");
+  CHECK(root->kind == "local");
 }
 
 TEST_CASE("retrying a failed database commit reuses the file and imports once",

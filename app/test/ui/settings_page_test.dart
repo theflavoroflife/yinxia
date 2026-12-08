@@ -19,8 +19,11 @@ import '../fake_desktop_host.dart';
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/core/models/download.dart' show DownloadSettings;
 import 'package:yinxia/features/backup/backup_repository.dart';
 import 'package:yinxia/features/backup/providers.dart';
+import 'package:yinxia/features/downloads/providers.dart'
+    show downloadSettingsProvider;
 import 'package:yinxia/core/models/sync.dart';
 import 'package:yinxia/features/settings/providers.dart';
 import 'package:yinxia/features/sources/offline_cache.dart';
@@ -203,6 +206,42 @@ void main() {
     expect(find.text('下载目录和离线缓存目录不能相同，请选择其他文件夹。'), findsOneWidget);
     expect((await AppConfig.load(dir.path)).offlineCacheDir, parent);
   }, skip: !Platform.isWindows);
+
+  group('音乐目录（FR-3.1 下载目录自动入库）', () {
+    testWidgets('被自动登记的下载目录标出来、不给「移除目录」；别的目录照旧', (tester) async {
+      final library = Directory('${dir.path}/Library')..createSync();
+      final download = Directory('${dir.path}/Music/Yinxia')
+        ..createSync(recursive: true);
+      // 核心登记的是解析过符号链接、规整过的写法，设置页拿到的是配置里的
+      // 原样（Android 上一个是 /data/data/…、一个是 /data/user/0/…）。这里用
+      // 大小写和结尾分隔符造出同样的差别：比的是目录，不是字符串。
+      final reported =
+          Platform.isWindows ? download.path.toUpperCase() : download.path;
+      await pumpPage(tester, overrides: [
+        libraryRootsProvider.overrideWith((ref) async => [
+              LibraryRoot(
+                  id: 'r-library',
+                  path: library.path,
+                  enabled: true,
+                  addedAt: 1,
+                  trackCount: 12),
+              LibraryRoot(
+                  id: 'r-download',
+                  path: reported,
+                  enabled: true,
+                  addedAt: 2,
+                  trackCount: 3),
+            ]),
+        downloadSettingsProvider.overrideWith((ref) async =>
+            DownloadSettings(dir: '${download.path}${Platform.pathSeparator}')),
+      ]);
+
+      expect(find.text('下载目录 · 3 首'), findsOneWidget);
+      expect(find.text('12 首'), findsOneWidget);
+      // 只有「Library」那一行有移除按钮：下载目录移掉了也会被核心再登记回来。
+      expect(find.byTooltip('移除目录'), findsOneWidget);
+    });
+  });
 
   testWidgets('在线曲源：填 clientId 保存进 config.json', (tester) async {
     await pumpPage(tester);

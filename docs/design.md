@@ -244,6 +244,7 @@ void yx_string_free(char* s);
 {"type":"scan.progress","scanId":"...","scanned":1200,"total":5000,"file":"Artist/Album/01.flac"}
 {"type":"scan.done","scanId":"...","added":12,"updated":3,"removed":1,"skipped":0,"elapsedMs":8421}
 {"type":"library.changed","scope":"tracks"}
+{"type":"library.changed","scope":"roots"}
 {"type":"download.progress","id":"...","bytes":1048576,"total":9437184,"bps":524288}
 {"type":"download.done","id":"...","state":"done","trackId":"...","path":"..."}
 {"type":"download.error","id":"...","code":"network","message":"..."}
@@ -256,7 +257,8 @@ void yx_string_free(char* s);
 
 - 同类进度事件 **节流到 250ms 一次**，避免高频 JSON 解析拖慢 Dart 侧。
 - `scan.done` / `download.done` / `transcode.done` 必发且只发一次。`transcode.done` 包括失败和取消——它的 `state` 才是结局，收到它就表示这个 `jobId` 不会再有任何事件了。
-- `download.*` 的三条事件分工：成功和**取消**都发 `download.done`（用 `state` 区分，取消时 `path` 是空串），失败发 `download.error`，而**暂停什么都不发**——暂停的任务随时可能继续，发一条 done 会让 UI 把那一行收起来。`download.done` 里的 `trackId` 为空串表示文件落在了所有音乐库根之外，那不是错误（§6.5）；非空时核心还会另发一条 `library.changed`。
+- `download.*` 的三条事件分工：成功和**取消**都发 `download.done`（用 `state` 区分，取消时 `path` 是空串），失败发 `download.error`，而**暂停什么都不发**——暂停的任务随时可能继续，发一条 done 会让 UI 把那一行收起来。`download.done` 里的 `trackId` 为空串表示文件落在了所有音乐库根之外，那不是错误（§6.5；这种情况现在只剩「下载目录改过之后补做的旧任务」一种）；非空时核心还会另发一条 `library.changed`。
+- `library.changed` 的 `scope` 目前只有两个值：`tracks`（曲目增删改）和 `roots`（多了一个音乐目录——目前只在核心替下载目录自动登记库根时出现，§6.5）。**Dart 侧的 `libraryChangedProvider` 不按 scope 过滤**，任何一条都让曲库、目录清单、统计各provider 重新拉取；以后要按 scope 精确刷新的话，先确认每一处订阅方都不依赖「别的 scope 也顺带刷新」。
 - 事件顺序仅在单任务内保证；跨任务不保证。
 - **这条 JSON 的内存归回调所有**，用完要 `yx_string_free`（见 §4.1 的所有权一节）。Dart 侧由 `CoreClient` 的 `onEvent` 在 `finally` 里统一释放，使用方拿到的是已经解码好的 `CoreEvent`，不碰指针。
 
@@ -687,7 +689,14 @@ abstract class MusicSource {
 > - **sidecar 是在完整文件名后面追加**（`a.mp3.license.json`），不是换扩展名——同目录下共存的 `a.mp3` 和 `a.flac` 换扩展名会共用一个 sidecar。没有 `license` 也没有 `pageUrl` 时不写空壳。
 > - **暂停会多收一块数据**：停止标志是在下一次 `onData` 里才被看到的，那一块已经收下来了，写盘比丢掉它合算（丢了还得重下）。所以"下到 2000 字节时按暂停"实际停在 2500。
 > - **暂停保留数据，取消丢弃数据**：暂停保留 `.part` 或已落盘的成品，继续时使用原有文件。取消后重新排队从头下。`remove` 落在正在跑的任务上时只置标志，删库交给 worker 收尾。
-> - **「下载即入库」是尽力而为**：落点不在任何已登记的音乐库根之下时 `trackId` 是空串，文件照样留着。那不是错误，用户随时可以把下载目录加成根。入库会带上 `sourceId` / `remoteId`，UI 才能显示「来自 Jamendo」并跳回原页面。
+> - **「下载即入库」：下载目录不在任何音乐目录之下时，核心自己把它登记成库根**（2026-12-08 改）。这一条原来写的是「尽力而为：落点不在任何已登记的库根之下时 `trackId` 是空串、文件照样留着，用户随时可以把下载目录加成根」。改的原因：Android 的下载目录是应用私有目录，系统的目录选择器够不着，「随时可以加」根本做不到，在线曲源下载的歌在手机上永远进不了曲库（§18.8 里「下载目录本来就是库根之一」那句是错的）；Windows 上音乐目录不包含下载目录时是同一种失败，只是能在设置里改下载目录绕过去。现在的规则（`DownloadManager::ensureLibraryRoot`，调用方持有 `dbMutex`，新登记的那一行和调用方事务里的其余写入同进同退）：
+>   - 下载目录**在盘上**、且不在任何一个**本地**库根之下 → `db::addRoot` 登记它（存规范化之后的写法），这一首就挂在新根下面，相对路径是 `<艺术家>/<专辑>/<文件名>`，和扫描器走出来的口径一致（之后重新扫描不会把它当成另一首）。事务提交之后发一条 `library.changed {scope:"roots"}`（设置页的目录清单、监视文件夹的清单靠它刷新），入库那条 `{scope:"tracks"}` 照旧。入库会带上 `sourceId` / `remoteId`，UI 才能显示「来自 Jamendo」并跳回原页面。
+>   - 下载目录已经在某个库根之下（Windows 的缺省布局 `Music` ⊃ `Music\Yinxia`）：什么都不登记，歌记在原来那个根下面，和以前一样。
+>   - 目录**还不存在时不登记**：`download.configure` 在启动时调它一次，而且赶在 App 的启动扫描之前——以前下过、却一直没入过库的歌，升级后的下一次启动（「启动时扫描」开着的话；关了的要手动扫一次）就被补进曲库。新装机那时目录还没建出来，登记一个不存在的目录只会让之后每次扫描都以失败收场；等第一首歌下完、目录真的有了，入库那一步再登记。
+>   - 「在不在某个库根之下」按规范化后的路径比（`weakly_canonical`），Windows 上不分大小写，只认「前缀之后紧跟一个分隔符」（`relativeUnder`，`download_manager.cpp` 匿名命名空间）。以前 `importToLibrary` 用 `lexically_relative`，库根和落点的写法只差一个盘符大小写就会判成「不在其下」。远程根（WebDAV / Drive / 百度）的 `path` 是服务器上的路径，不参与比较。库根的 `path` 在库里是 UTF-8，比较前先经 `util::pathFromUtf8` 转成本机路径（`resolvedRootPath`）——中文目录名下下载的歌才挂得对库根，用例是 `a download under a library root with a non-ASCII path joins that root`。
+>   - 仍然不入库的只剩一种情况：文件落在既不是当前下载目录、也不在任何库根之下的地方——下载目录改过之后补做的旧任务（`file_path` 还是旧位置）。那不是错误，文件照样留着。
+>   - 设置页「音乐目录」里这一行标成「下载目录 · N 首」，**不给「移除目录」**：移掉了，下次下载 / 下次启动又会被登记回来；要换位置去改「普通下载的存放位置」，下载目录改走之后原来那个目录就变回一个普通的音乐目录（`ui/settings/settings_page.dart` 的 `_RootRow`，比的也是规范化后的目录，和缓存目录冲突检查共用 `_directoryKey`）。
+>   - 副作用要知道：下载目录一旦自动登记，它和别的音乐目录一样会被扫描（Windows 上开着「监视文件夹」时还被盯着），里面的歌会跟着同步（如果配对了设备）。所以把下载目录设成一个很大的目录（比如整个盘符）之前想清楚这一点。
 > - **按专辑删除（2026-11-30，`download.removeAlbum`）**：§7.2 下载页那条遗留项。入参是 `downloads` 表里的原始 `(artist, album)` 串（**空串合法**——那就是「未知艺术家/未知专辑」分组；`requireString` 把空串当缺失，这里用 `optString` 自己判），删的是三样东西：成品 + `.license.json` sidecar + 半截 `.part`，外加 `downloads` 行本身。**入库过的曲目打墓碑**：`repo_tracks::softDeleteBySource` 按 `(source_id, remote_id)` 精确删活行（用户自己扫进来的文件 `source_id` 是 NULL，不在打击范围），写法同 `softDeleteMissing`（`deleted_at` + `rev+1` + change_log），删完发一条 `library.changed`，库页面自己收。四个边界：①**正在跑的任务**置 `removeAfter + removeFilesAfter` 两个标志交给 worker——`removeFilesAfter` 是新增的（`remove()` 不置它，那是「清记录文件保留」的语义）：收尾时删已落盘文件或 `.part`，已入过库的记录打墓碑；②**目录清理只删空目录**（`fs::remove` 对非空目录报错正好是护栏，用户自己放进 `<根>/<艺术家>/<专辑>/` 的文件动不着）；③删不动（被占用）的文件不计数，返回值里的 `filesDeleted` / `bytesFreed` 都是**实际发生**的数；④删完重下同一首：行是新的、路径还是那个路径，入库 upsert 走 `(root_id, path)` 把墓碑复活——和扫描的复活规则同一条。
 > - **标签写回（2026-11-29 补上）**：落盘之后、入库之前调 `meta::writeTags`（§14.4），把曲源给的标题/艺术家/专辑写进文件，并在需要时去取 `coverUrl` 内嵌成封面。顺序不能反——`importToLibrary` 读的就是文件里的标签。四条规则：①**只补文件里缺的那几项**（`overwriteExisting=false`）：服务器上那个 mp3 的标签是上传者本人写的，通常比 API 的摘要字段更细（作曲、录音年份、音轨号），只有在它什么都没有时才轮到曲源元数据补位；②文件里**已经有内嵌封面就根本不去发那次请求**——API 给的多半只是列表缩略图，而文件里那张通常是完整尺寸的；③下回来的封面按**魔数**判格式，认不出来就当没有（失效的 CDN 返回一页 HTML 很常见，塞进 APIC 只会让播放器显示一个破图标），并且有 2MB 的上限——那是要**额外**走一次网络的，比 `cover::kMaxCoverBytes`（32MB，本地文件的上限）严得多；④写标签失败**不把任务标成失败**：文件本身是完整的，音乐照样能听，把只读/被占用升级成一次下载失败，用户只会重下一遍再失败一次。副作用是**落盘文件不再和服务器发来的字节逐字节相同**（多了一段 ID3v2），`test_download_manager.cpp` 里那两条验内容的用例因此改成"正文原样落在盘上"。SHA-256 校验在 `download_task` 里实现了，但 `downloads` 表没有存摘要的列，队列这条路从不填它——曲源真开始给摘要时补一列即可。配额整块没做（`quota.h` 那一条从 §14.6 的文件表里去掉了）。
 > - 没 vendor libcurl 的构建（§16.6）里队列照常受理入队和增删改查，但每个任务一开跑就以 `unsupported` 失败并发 `download.error`——比让 `download.enqueue` 直接报错好：下载列表里仍然看得见这首歌和失败原因，而不是一个没有上下文的弹窗。`download.configure` 的 `httpAvailable` 把这件事提前告诉设置页。
@@ -3089,7 +3098,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 - 设置页「添加音乐文件夹」在 Android 上走 `AndroidStorage.pickMusicFolder()`（`lib/platform/android_storage.dart`，通道 `yinxia/storage`，原生 `StorageBridge.kt`）：先 `requestAudioPermission`，拒绝就提示去系统设置开「音乐和音频」权限，不弹选择器；有权限再 `ACTION_OPEN_DOCUMENT_TREE`。
 - 原生把树 URI 还原成真实路径：`primary:Music/xx` → `/storage/emulated/0/Music/xx`；`XXXX-XXXX:...`（SD 卡卷 ID）→ `/storage/XXXX-XXXX/...`。还原不出来（U 盘 / 云盘 / 其他 DocumentsProvider）返回 `path=null`，Dart 提示「暂只支持本机存储和 SD 卡」。
 - 拿到路径后和桌面完全同一条：`library.addRoot` → 核心 walker 扫描 → TagLib 读标签 → mpv 按路径播放。不持久化 URI 权限（不需要，读文件靠的是媒体权限，不是 URI 授权）。
-- 下载目录在 Android 上是 App 私有目录 `<applicationSupport>/Music`（`main.dart` 的 `defaultDownloadDir`），不需要任何存储权限；下载完自动入库（下载目录本来就是库根之一）。
+- 下载目录在 Android 上是 App 私有目录 `<applicationSupport>/Music/Yinxia`（`main.dart` 的 `defaultDownloadDir`），不需要任何存储权限。它不在任何音乐目录之下，**由核心自己登记成库根**（`DownloadManager::ensureLibraryRoot`，规则见 §6.5 落地注）：第一首歌下完时就入库，设置页「音乐目录」里随后能看到标着「下载目录」的那一行。**2026-12-08 之前这里写的是「下载目录本来就是库根之一」，那句是错的**——那时入库只在「下载目录位于某个已登记的库根之下」时才发生，而手机上这个私有目录没有任何库根管着，所以在线曲源下载的歌进不了曲库（只有下载页「导出到系统音乐目录」再重新扫描这一条绕法）。修完之后核心和 Dart 的用例都过了，**真机上还没验**（handoff.md 待验收）。
 
 ### 18.9 下载：libcurl + Mbed TLS，系统 CA，仅 Wi-Fi（M8 落地）
 
@@ -3112,7 +3121,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 1. 选「内部存储/Music」和 SD 卡目录各一次，扫描出歌、能播、封面正常。
 2. 锁屏后连续播放 30 分钟不被杀；锁屏卡片和通知的 上一首/播放/下一首/拖进度都生效。
 3. 有线耳机线控、蓝牙耳机按键；拔耳机暂停；来电暂停、挂断后自动续播（来电是临时失焦 LOSS_TRANSIENT）；另一个音乐 App 开播则暂停且不再自动续播（永久失焦 LOSS）；导航播报时系统自己压低音量。
-4. 关 Wi-Fi 用移动数据点下载：被拦、「仍要下载」能下；开 Wi-Fi 直接下；下完出现在曲库。
+4. 关 Wi-Fi 用移动数据点下载：被拦、「仍要下载」能下；开 Wi-Fi 直接下；下完出现在曲库。（最后这一小句在 2026-12-08 之前不会通过，原因和修法见 §18.8；修完之后还没在真机上验过。顺带看一眼：设置页「音乐目录」里多出一行标着「下载目录」的，这一行没有删除按钮。）
 5. 返回键退后台不停播；从最近任务划掉后播放停止、通知消失。
 6. 设置 → 导出日志，分享到微信/邮件能收到文件。
 

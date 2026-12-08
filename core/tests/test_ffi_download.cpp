@@ -7,6 +7,7 @@
 // JSON 形状、错误码、以及"不碰网络也成立"的那些状态流转。
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <string>
 
 #include "download/http_client.h"
@@ -276,6 +277,53 @@ TEST_CASE("download.configure echoes what was applied", "[ffi][download]") {
   SECTION("a negative rate limit is a parameter error") {
     CHECK(errorCode(ctx.ptr, "download.configure",
                     json{{"maxBytesPerSecond", -1}}.dump()) == "invalid_arg");
+  }
+}
+
+TEST_CASE("download.configure registers an existing download dir as a music folder",
+          "[ffi][download]") {
+  // FR-3.1「下载完成即入库」：下载目录在盘上、却不在任何音乐目录之下时，启动时
+  // 的这一步把它登记成库根（design.md §18.8 落地注）。手机上的下载目录是应用
+  // 私有目录，用户没法自己加；Windows 上音乐目录不包含下载目录时是同一条路。
+  TempDir dir;
+  Ctx ctx;
+  EventSink sink;
+  openCtx(ctx, dir, sink);
+
+  const auto target = (dir.path / "Yinxia").string();
+  // 新装机：目录还没建出来，不登记（之后每次扫描都会因为根目录不存在而失败）。
+  CHECK(data(ctx.ptr, "download.configure", json{{"dir", target}}.dump())["dir"] == target);
+  CHECK(data(ctx.ptr, "library.roots")["items"].empty());
+  CHECK(sink.ofType("library.changed").empty());
+
+  SECTION("once the folder exists the next configure registers it once") {
+    std::filesystem::create_directories(target);
+    data(ctx.ptr, "download.configure", json{{"dir", target}}.dump());
+    const auto roots = data(ctx.ptr, "library.roots")["items"];
+    REQUIRE(roots.size() == 1);
+    CHECK(roots[0]["kind"] == "local");
+    CHECK(roots[0]["enabled"] == true);
+    CHECK(std::filesystem::weakly_canonical(roots[0]["path"].get<std::string>()) ==
+          std::filesystem::weakly_canonical(target));
+    // 设置页的目录清单靠这条事件刷新。
+    const auto changed = sink.ofType("library.changed");
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0]["scope"] == "roots");
+
+    // 每次启动都会再 configure 一遍：不会重复登记，也不再发事件。
+    data(ctx.ptr, "download.configure", json{{"dir", target}}.dump());
+    CHECK(data(ctx.ptr, "library.roots")["items"].size() == 1);
+    CHECK(sink.ofType("library.changed").size() == 1);
+  }
+
+  SECTION("a download dir already inside a music folder adds no second root") {
+    data(ctx.ptr, "library.addRoot", json{{"path", dir.path.string()}}.dump());
+    std::filesystem::create_directories(target);
+    data(ctx.ptr, "download.configure", json{{"dir", target}}.dump());
+    const auto roots = data(ctx.ptr, "library.roots")["items"];
+    REQUIRE(roots.size() == 1);
+    CHECK(roots[0]["path"] == dir.path.string());
+    CHECK(sink.ofType("library.changed").empty());
   }
 }
 
