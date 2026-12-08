@@ -1771,6 +1771,8 @@ cmake --build build/core --config Release -j
 > - **发布页的说明就是标签附注（2026-12-07，`v0.3.0` 发出来才发现发布页的说明是空的）**：`softprops/action-gh-release` 不会自己拿标签附注，`v0.3.0` 的说明是发完以后用 `PATCH /repos/<owner>/<repo>/releases/<id>` 补上去的。现在两个 workflow 在发布步骤之前都多一步「写出发布说明」：把附注写进 `release-notes.md`，发布步骤用 `body_path` 带上。坑：`actions/checkout` 对标签取的是 `+<提交>:refs/tags/<标签>`，仓库里的标签引用直接指向提交、不带附注，这时 `git tag -l --format='%(contents)'` 给出的是**那条提交的说明**（篇幅差不多，看着像那么回事，其实是错的）；要先 `git fetch --depth=1 origin +refs/tags/<标签>:refs/tags/<标签>` 再读。Windows 那一步用 `shell: bash`，让 UTF-8 的附注按字节落盘、不经过控制台编码；轻量标签没有附注，写成空文件。**所以打标签一律用 `git tag -a`，附注正文按 Markdown 写**（要点每条一行、以 `- ` 开头；连着几行不加空行会被排成一段），它会原样出现在发布页上。这几步只在推标签时才走到，`v0.3.0` 之后的第一次发版才会头一回在 CI 里真跑；在那之前改了它们，要照 `v0.3.0` 的办法手工补发布页的说明。
 > - `flutter test` 用 `YINXIA_CORE_LIB` 显式指向 `build/core/libyinxia_core.dll`：显式路径不回退（§15.5），dll 缺了直接报错，而不是让端到端组按 `coreLibraryAvailable` 静默整组跳过。PATH 垫 `ucrt64/bin` 是给假 ffmpeg 的（它动态链 libstdc++）。
 > - 首跑暴露的两处「只在开发机上碰巧成立」，都已修：① vendored curl 的 `USE_NGHTTP2` 默认 ON 且找到就用，MSYS2 装 cmake 时顺带装了 nghttp2 → 动态导入链接失败，现已显式关（`core/CMakeLists.txt`，可选依赖全部显式关，构建结果不随机器变）；② 假 ffmpeg 用 `main(char**)` + `ofstream(string)`，按 ANSI 代码页解释参数和路径，zh-CN(936) 上中文碰巧能过、runner 的 en-US(1252) 上变 `?`，改成 `GetCommandLineW` + 宽路径（`core/tests/fake/fake_ffmpeg.cpp` 文件头）。**教训：核心里任何接触命令行/文件路径的代码都要走宽字符 API，别依赖系统代码页**——CI 的 1252 环境正好是这条规则的守门员。
+>
+> **iOS**（2026-12-08）：开发机编不了，核心的交叉编译、链进 App、出未签名 IPA 和模拟器冒烟都在 `.github/workflows/ios.yml` 的 macOS 机器上做，见 §20.3。
 
 **Flutter**
 
@@ -2046,6 +2048,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 > **§19 多源音乐库 + 无服务器同步**（requirements D9–D12）。阶段 1 已接入 WebDAV，验收进度见 §19.16；§19.2 是缺省值表，§19.18 是适配器动手前要核实的事项。
 
+> **§20 iOS 端**（2026-12-08 开工，阶段 0「打通编译」进行中）。开发机是 Windows，iOS 的编译和验证全在 CI（`.github/workflows/ios.yml`）。§20.2 是已定的做法（没有 Mac、免费 Apple ID 每 7 天重签、iPhone 只留竖屏、不做 `MPMediaLibrary`），§20.3 是核心怎么交叉编、怎么链进 App，§20.7 是进度。动 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之前先读 §20.3。
+
 > 2026-12-02 新增、换模型后容易漏掉的三处，接手前过一遍：**§7.1 落地注末尾**（自绘
 > 标题栏——尤其是「Flutter 视图要让路」「上面盖着别的页面时，整条顶栏让出来」两条，
 > 改顶栏或加整页路由前必读）、**§7.8**（桌面悬浮歌词）、**§15.8**（Windows 上改窗口
@@ -2071,6 +2075,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §14.5 落地注「同一张封面只让一个 worker 写」 | 导入一个「每首各带一张不同封面」的大库时（约 3 秒 / 1000 首）快滚列表不如空闲时顺——8 个扫描线程和界面线程抢 CPU。扫描线程要不要降到「低于正常」优先级 | **不降**（2026-12-08）：导入尽快跑完；导入期间界面线程最长被挡的一下 ≤ 2 ms，只是快滚时掉帧。用户觉得不顺再改，代价是导入变慢；改动点在 `ParsePool` 构造函数起线程的地方 |
 | design.md §14.5 落地注「同一张封面只让一个 worker 写」 | 往空库里第一次导入时主内容区显示「没有匹配的曲目」，进度只在侧边栏底部那一条里。要不要在主内容区显示整页的导入进度 | **不加**（2026-12-08）：常见的库（按专辑存）首次导入已经缩到 1 秒以内，整页进度一闪而过反而晃眼。列表照旧，扫描进度看侧边栏底部那一条（`ScanProgressStrip`，带取消；窄屏没有侧边栏，同一条挂在内容区最上面，2026-12-08 补） |
 | design.md §6.1 落地注「移除对话框的措辞」 | 设置页「音乐目录」里移除一个目录时，要不要另给一个「只停用、不移除」的选项（歌留在本机曲库里、不再扫描） | **不加**（2026-12-08）：现在只有「移除」，两个选项的区别只是要不要同步给其他设备（§6.1 的补充说明）。想停用某个目录又把歌留住的需求还没人提过；真要加，核心仓库层已有 `db::setRootEnabled`，只差一个 FFI 方法和设置页一个开关。别把「保留曲目」的文案加回去——它和实际行为对不上 |
+| requirements D14 / design.md §20 | iOS 的各项缺省（在哪编译、怎么签名和安装、屏幕方向、本地音乐怎么进来、下载和缓存放哪、iPad 要不要单独做） | 全部见 **§20.2** 的表（2026-12-08）；与本表冲突时以 §20.2 为准 |
+| requirements FR-1.10 | iOS 上要不要读 `MPMediaLibrary`（系统音乐库） | **不做**（2026-12-08）：只做「文件」App 导入——选一个文件夹，把里面的音频文件复制进 App 沙盒再登记成音乐目录。`MPMediaLibrary` 要多弹一次授权，而且只看得到用电脑同步进手机的歌。用户要的话再补（Swift 侧在 `app/ios/Runner/`） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -4105,3 +4111,125 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 | 8 | ~~vendored SQLite 支持窗口函数~~ 已确认：3.50.4（≥ 3.25） | — | — |
 | 9 | 低端手机 PBKDF2 600k 的耗时 | 实测 | 降到 310 000（OWASP 2023 对 SHA-256 的下限），写进 `library.json` 的 `iterations`，向后兼容 |
 | 10 | Mbed TLS 在 MinGW 与 MSVC 下全平台编 | CI | 只在核心里编 crypto 子集（aes / gcm / md / sha256 / pkcs5 / ctr_drbg / entropy） |
+
+---
+
+## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」进行中）
+
+第三个平台。需求依据是 requirements D1（iOS 放 P1）、D7（个人自用，iOS 原生端保留）、D14（没有 Mac、用免费 Apple ID）、FR-1.10（本地音乐导入）、FR-3.7 / FR-3.8（仅 Wi-Fi、导出到「文件」）。**这一节是 iOS 这条线的唯一入口**：规划在 §20.1，已经定了的做法在 §20.2，构建和链接在 §20.3；后面四个小节是还没动的部分（原生通道对照、Dart 侧要改的分支、风险、进度）。换模型接着做，先读 §20.1 的表和 §20.7。
+
+核心（C++）三个平台是同一份源码，业务代码里没有 iOS 专属分支（只有 HTTPS 根证书那一处，见 §20.3）。要做的是两件事：**让它在 Apple 的工具链上编出来并链进 App**（阶段 0），以及**把 Android 那六个 Kotlin 桥接用 Swift 再写一遍**（阶段 1–2）。Dart 侧只有十来处「只在 Android 上做」的判断要跟着改（§20.5）。
+
+### 20.1 规划与进度
+
+| 阶段 | 做什么 | 做完的标准 | 预计 | 状态 |
+|---|---|---|---|---|
+| 0 打通编译 | iOS 工程骨架；核心交叉编成静态库；libmpv 的 iOS 版；CI 在 GitHub 的 macOS 机器上出未签名的 IPA、在模拟器里冒烟 | CI 两档全绿：IPA 能下载；模拟器里 App 启动 30 秒后进程还在、停在界面上；核心单测在模拟器里全过（含一次真的 HTTPS 握手） | 3–5 个工作日 | 进行中（2026-12-08：`ipa` 一档已绿、能下载；`simulator` 一档的结果见 §20.7） |
+| 1 能播本地音乐 | Swift 写系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机暂停 / 后台播放）；「添加音乐文件夹」改成从「文件」App 导入；Dart 侧的 Android 分支按能力改写 | 手机上能把一首本地歌从头放到尾；锁屏上有封面和按键，按暂停真的暂停；锁屏或切到别的 App 时继续播 | 6–10 个工作日 | 未开始 |
+| 2 补齐联网功能 | 钥匙串存密码和令牌（WebDAV / 百度 / 同步口令都靠它）；导出日志走系统分享面板；仅 Wi-Fi 下载；Google Drive 登录放最后（要在 Google Cloud 另外注册 iOS 客户端） | WebDAV 能加、能扫、能播；同步口令重启后还在 | 5–8 个工作日 | 未开始 |
+| 3 真机验收和修问题 | 用户按 handoff.md 的清单在 iPhone / iPad 上验，有问题回来修 | 清单打勾 | 3–5 个工作日 | 未开始 |
+
+合计 17–28 个工作日；只要「能听本地歌」的话是阶段 0 + 1，9–15 个工作日。开发者这边没有 Mac、也没有设备：每个阶段的代码只能靠 CI 验证「编得过、在模拟器里起得来」，**真机上的每一步都由用户来做**。
+
+**iPad 不单独开发。** 工程缺省就是 iPhone + iPad 通用（`TARGETED_DEVICE_FAMILY = "1,2"`）。布局断点（§7.3：600 / 720 / 900 / 1100）在 iPad 上对应的是「竖屏没有侧边栏（744–834，大号 1024）、横屏有侧边栏（1084–1366）」，分屏时宽度落在 320–678，走手机那套布局。要做的只是验收时在这几种宽度下各看一眼；带侧边栏的那套桌面布局此前只在鼠标下验过，在触屏上好不好用是这一项唯一的不确定点。
+
+### 20.2 已定的做法（没有新指示时照此做）
+
+| 事项 | 做法 | 依据 |
+|---|---|---|
+| 在哪编译、在哪验 | 全部在 GitHub Actions 的 macOS 机器上（`.github/workflows/ios.yml`，`macos-15`）。开发机是 Windows，编不了 iOS | 用户 2026-12-08：暂时没有 Mac（D14）。一轮 CI 要十几到二十分钟，所以改动要攒着推、一次多改几处 |
+| 签名和安装 | CI 只出**未签名**的 IPA（放 Actions 的产物里，不进 GitHub Release）；用户在 Windows 上用 Sideloadly 或 AltStore 拿免费 Apple ID 重签后安装，每 7 天重装一次 | 用户 2026-12-08：使用免费 Apple ID（D14）；requirements §9.1 |
+| Bundle ID | `com.yinxia.app`（和 Android 相同） | requirements §12 |
+| 屏幕方向 | iPhone 只留竖屏；iPad 四个方向都留 | iPhone 横屏（Pro Max 是 932 宽）会切到带侧边栏的桌面布局，那套在触屏上没验过 |
+| 核心怎么进 App | 静态库，`-force_load` 进可执行文件 | §20.3 |
+| HTTPS 根证书 | 编译期把 Mozilla 的根证书包（`core/third_party/cacert/cacert.pem`）嵌进核心，运行时经 `CURLOPT_CAINFO_BLOB` 交给 curl 的 Mbed TLS 后端。iOS 没有公开接口能读系统信任库，所以不走系统 | §20.3 |
+| 本地音乐怎么进来 | 从「文件」App 选文件夹，把里面的音频文件**复制**进 App 沙盒的 `Documents/Music/<文件夹名>/`，再登记成音乐目录；**`MPMediaLibrary` 默认不做** | FR-1.10 两样都提了。`MPMediaLibrary` 要多弹一次授权，只看得到用电脑同步进手机的歌曲；「文件」App 导入对个人自用更直接。这是默认值（§13.1），用户要再补。复制而不是原地读：iOS 对沙盒外的文件夹只在用户选完的那一刻有读权限，后台扫描和 libmpv 都读不到 |
+| 下载目录和导出 | 下载落 `Documents/Music/Yinxia`，`Info.plist` 开启 `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`（阶段 1 加），「文件」App 里直接看得到，导出就是在「文件」里拖走 | requirements §10 的路径表、FR-3.8 |
+| 离线缓存 | `Library/Caches/Yinxia/Cache`（系统在空间紧张时可能清理），缓存上限缺省和 Android 一样 2 GB | iOS 的惯例：能重建的东西放 `Caches` |
+| 系统播放控制 | `AVAudioSession`（`playback` 类别）+ `MPNowPlayingInfoCenter`（锁屏上的封面、标题、进度）+ `MPRemoteCommandCenter`（播放 / 暂停 / 上下首 / 拖进度）；来电和拔耳机靠 `AVAudioSession` 的中断 / 设备变化通知暂停；`Info.plist` 加 `UIBackgroundModes: audio` 才能后台播 | iOS 没有前台服务，后台播放只有「后台音频」这一条路 |
+| 转码、标签写回文件 | 不提供（和 Android 一样） | iOS 不允许 App 启动子进程，`yinxia-convert` 跑不了；Dart 侧已经把 `isIOS` 和 `isAndroid` 归在一起（`transcodeAvailable`、`writeFile`） |
+| 发现页「查看来源」 | `UIApplication.open`，白名单和 Android 相同（Jamendo / Internet Archive 的页面） | §6.4 落地注「查看来源」 |
+
+### 20.3 构建与链接（阶段 0 的落地注，2026-12-08）
+
+**涉及文件**：`app/ios/`（`flutter create --platforms=ios` 的骨架，改动点见下）、`tools/build-ios-core.sh`、`.github/workflows/ios.yml`、`core/CMakeLists.txt`（curl 的 TLS 分支、根证书包的嵌入）、`core/src/download/ca_bundle.{h,cpp}`、`core/src/download/ca_bundle_pem.h.in`、`core/third_party/cacert/`、`core/tests/CMakeLists.txt`。
+
+**核心编成一份静态库**
+
+- `tools/build-ios-core.sh` 只能在 macOS 上跑（要 Xcode 的命令行工具）；平时由 CI 跑它。它把 `core/` 交叉编两份：真机（`iphoneos`，arm64）和模拟器（`iphonesimulator`，arm64 + x86_64）。CMake 参数是 `CMAKE_SYSTEM_NAME=iOS` + `CMAKE_OSX_SYSROOT` + 部署目标 15.0 + Release，`YINXIA_BUILD_TESTS / CLI / SERVER` 都是 `OFF`（带 `--tests` 时单测也编）。
+- 产物是 `app/ios/Frameworks/YinxiaCore/<平台名>/libyinxia_core.a`（不进仓库）。这个 `.a` 是**合并过的**：CMake 的 `yinxia_core_static.a` 只含核心自己的目标文件，静态库不会把它依赖的静态库（curl、Mbed TLS、TagLib、SQLite、stb、spdlog）收进来，所以脚本用 `libtool -static` 把构建目录里的全部档案合成一份，Runner 那边只需要认一个文件。
+- curl 的 TLS：`core/CMakeLists.txt` 里 `ANDROID OR IOS` 共用 Mbed TLS 后端。iOS 上没有可读的 CA 目录，这份 curl 也没有可用的内置证书包，**也没有公开接口能读系统信任库**——一开始写的是运行时用 `SecTrustCopyAnchorCertificates` 把系统信任库导出成 PEM，CI 第二轮编不过：这个函数标着 `API_UNAVAILABLE(ios)`，只有 macOS 有（Apple 开发者论坛也确认 iOS 没有公开办法枚举系统信任的根证书）。现在的做法是把 **Mozilla 的根证书包**在配置期嵌进核心：`core/third_party/cacert/cacert.pem`（curl.se 用 Mozilla 的 `certdata.txt` 抽出来的 PEM 版，113 张，MPL 2.0；来源、快照日期和升级方法在同目录的 `CACERT_VERSION.txt`）→ `core/CMakeLists.txt` 用 `file(READ)` + `configure_file` 生成 `generated/download/ca_bundle_pem.h`（一个原始字符串字面量，做法同 `db/migrations`）→ `download/ca_bundle.cpp` 的 `bundledCaBundlePem()` 把它包成 `std::string` → `http_client.cpp` 经 `CURLOPT_CAINFO_BLOB` 交给 curl。生成和用例在所有平台都有（Windows 的 ctest 能验「嵌入」这一步），运行时只有 iOS 读它；Windows 的 curl 走 Schannel、Android 读系统目录，都不变。不需要再链 `Security` / `CoreFoundation` 框架。
+- 用例：`core/tests/test_http_client.cpp` 里 `[ca-bundle]` 那条在哪个平台都跑，验嵌进来的 PEM 在形状上正确（每段都能 base64 解回一张 DER 证书、至少 50 张）；`[ios][live]` 那条只在 iOS 的构建里存在，发一次真的 HTTPS 请求（要设 `YINXIA_LIVE_HTTPS=1` 才跑）。CI 的 `simulator` 一档在模拟器里跑全部核心单测。
+- 单测可执行文件是 iOS 模拟器的程序，不能拿到 macOS 主机上直接跑。`core/tests/CMakeLists.txt` 因此在 `IOS` 下把 Catch2 的用例枚举从「编完就跑一次」（`POST_BUILD`）挪到 ctest 运行期（`PRE_TEST`）；iOS 上不走 ctest，CI 用 `xcrun simctl spawn` 直接运行整个程序。
+
+**链进 App**（`app/ios/Runner.xcodeproj/project.pbxproj`，Runner 的 Debug / Release / Profile 三个配置都改了）
+
+- `OTHER_LDFLAGS`：`$(inherited)`、`-lc++`、`-force_load "$(SRCROOT)/Frameworks/YinxiaCore/$(PLATFORM_NAME)/libyinxia_core.a"`。`$(PLATFORM_NAME)` 就是上面两个目录名，真机和模拟器各取各的。
+- `DEAD_CODE_STRIPPING = NO`。
+- 为什么要 `-force_load`：Dart 侧在 iOS 上用 `DynamicLibrary.process()` 按名字找 `yx_abi_version / yx_init / yx_shutdown / yx_call / yx_string_free`（`core/ffi/library_loader.dart`），链接器看不到这种运行期的引用，普通的静态链接会把整份核心当成没人用的代码丢掉，启动时报「找不到符号」。CI 的 `ipa` 一档编完会用 `nm -g` 核对这五个符号都在可执行文件里。
+
+**插件**：Flutter 3.50 缺省用 Swift Package Manager 接插件，只有不带 `Package.swift` 的插件才走 CocoaPods。现在只有 `media_kit_libs_ios_audio`（libmpv，`pubspec.yaml` 里新增的依赖）是这样，所以 `app/ios/Podfile` 基本就是 Flutter 自带的模板。它的 podspec 在 `pod install` 时会联网下载预编译的 `Mpv.xcframework`（带校验），CocoaPods 负责把它嵌进 App；`media_kit` 在 iOS 上打开的是 `Mpv.framework/Mpv`。核心不走路由这条：Xcode 目标的链接选项里直接写死了路径，不依赖构建顺序（`app/ios/Podfile` 的文件头写了原因）。
+
+**其他改动**：`Info.plist` 里 `CFBundleDisplayName` 是「音匣」、iPhone 只留竖屏（§20.2）；`app/ios/.gitignore` 挡掉 `Frameworks/YinxiaCore/`；`app/analysis_options.yaml` 把 `ios/**` 排除出分析。
+
+**CI**（`.github/workflows/ios.yml`；只在动到 `app/ios`、`app/lib`、`app/pubspec.*`、`core`、`tools/build-ios-core.sh` 或它自己的时候触发）
+
+| 一档 | 做什么 | 产物 |
+|---|---|---|
+| `ipa` | 编核心 → `flutter build ios --release --no-codesign` → 核对五个符号 → 把 `Runner.app` 打包 | `yinxia-<版本>-ios-unsigned-ipa` |
+| `simulator` | 编核心和单测 → 单测在模拟器里跑 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志 + 单测日志） |
+
+Dart 用例在 Windows 那份 workflow 里跑，这里不重复。
+
+**装到手机上（免费 Apple ID）**：到仓库的 Actions 页面打开一次成功的 iOS 运行，下载 `yinxia-<版本>-ios-unsigned-ipa`，解压出 `yinxia-ios-unsigned.ipa`；用 Sideloadly（Windows 上可装）或 AltStore 连上 iPhone，填 Apple ID 重签安装。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。7 天后 App 打不开，重装一次即可；重装前先把手机上「设置 → 隐私与安全性 → 开发者模式」打开（iOS 16 起才有这一项）。重签时 Bundle ID 不变，App 沙盒里的数据应当保留——**这一点还没有在真机上确认**（§20.6）。
+
+**有 Mac 的人本地跑**：`bash tools/build-ios-core.sh && cd app && flutter run`。单测：`bash tools/build-ios-core.sh --tests`，再 `xcrun simctl spawn booted app/ios/Frameworks/YinxiaCore/.build/iphonesimulator/core/tests/yinxia_core_tests`。
+
+### 20.4 原生端：Android 的 Kotlin 桥接在 iOS 上的对应物（阶段 1–2 做的时候照这张表）
+
+Dart 侧的通道协议照用（通道名、方法名、参数都不变），所以 Dart 代码只在「某个能力在 iOS 上有没有」的地方改（§20.5）。Kotlin 一侧在 `app/android/app/src/main/kotlin/com/yinxia/yinxia/`，Swift 一侧放 `app/ios/Runner/`。
+
+| Android（行数） | 通道和方法 | iOS 上要写的 | 阶段 |
+|---|---|---|---|
+| `MediaBridge.kt`（387）+ `PlaybackService.kt`（115） | `yinxia/desktop`：`media`（播放 / 暂停 / 上一首 / 下一首 / 停止，来自通知栏和耳机键）、`moveTaskToBack`（返回键退到后台）、`openUrl` | `AVAudioSession` + `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter`，按键回调照样调 Dart 的同一个入口；来电（`AVAudioSessionInterruptionNotification`）和拔耳机（`RouteChangeNotification`，原因 `oldDeviceUnavailable`）也交回 Dart 暂停；`openUrl` 用 `UIApplication.open(url)`，白名单同 Android；`moveTaskToBack` 在 iOS 上没有等价物，回 `false`（Dart 侧据此什么都不做） | 1 |
+| `StorageBridge.kt`（308） | `yinxia/storage`：`pickMusicFolder`、`requestAudioPermission`、`requestExportPermission`、`exportToMusic`、`shareFiles`、`isMeteredNetwork` | `pickMusicFolder` 用 `UIDocumentPickerViewController` 选文件夹，逐个文件复制进 `Documents/Music/<文件夹名>/`，再登记成音乐目录（§20.2）；两个权限方法在 iOS 上直接回 `true`（读沙盒里的文件不需要授权）；`exportToMusic` 回「已导出」（下载目录本来就在「文件」里看得到）；`shareFiles` 用 `UIActivityViewController`；`isMeteredNetwork` 用 `NWPathMonitor` 的 `isExpensive` | 1（导入）/ 2（分享、计费网络） |
+| `CredentialBridge.kt`（86） | `yinxia/credentials`：`read` / `write` / `delete` | 钥匙串（通用密码项；`kSecAttrAccessibleAfterFirstUnlock`，后台播放时同步也要读得到）。**这一项不做，iOS 上就存不住任何密码**——Windows 上这一条通道也是由原生侧实现的（`windows/runner`），Dart 侧 `SecureCredentialStore` 在所有平台都走它 | 2（最早做） |
+| `GoogleAuthBridge.kt`（209） | `yinxia/google_auth`：`available` / `authorize` / `revoke` | `ASWebAuthenticationSession` 走 Google 的 OAuth。要先在 Google Cloud 里给同一个项目加一个 **iOS** 类型的 OAuth 客户端（回调 scheme 用反写的 Bundle ID） | 2（最后做） |
+| `MainActivity.kt`（59） | 注册上面各通道、权限回调 | `AppDelegate.swift` / `SceneDelegate.swift`（模板已经生成）里注册 | 随上面各项 |
+
+### 20.5 Dart 侧要跟着改的分支
+
+下面这些地方现在只判断 `Platform.isAndroid`，iOS 的原生实现到位后要一起放行（或者换成「问原生有没有这个能力」）：
+
+| 位置 | 现在 Android 上做什么 | iOS 上 |
+|---|---|---|
+| `platform/desktop_host.dart`（`DesktopHost` 构造时的 `mediaSupported`：决定收不收系统媒体控制的回调、放不放行 `openUrl`） | Windows / Android 为真 | Swift 侧写好之后把 `isIOS` 加进去 |
+| `ui/common/actions.dart`（「添加音乐文件夹」「分享诊断」） | 走 `yinxia/storage` 的 `pickMusicFolder` / `shareFiles` | 阶段 1 / 2 |
+| `ui/app_shell.dart`（返回键） | 调 `moveTaskToBack` | 阶段 1：返回 `false` 时不做事 |
+| `features/downloads/album_export.dart`、`ui/downloads/downloads_page.dart`（三处提示文字） | 经 MediaStore 导出到公共音乐目录 | 阶段 1：提示改成「在『文件』App 里」 |
+| `features/downloads/providers.dart`（下载成功的提示带「导出」） | 同上 | 阶段 1 |
+| `features/sources/offline_cache.dart`（仅 Wi-Fi） | `isMeteredNetwork` | 阶段 2 |
+| `features/sources/providers.dart`、`account_repository.dart`（Google Drive） | 用 Google Play 服务授权 | 阶段 2，换成 iOS 的授权方式 |
+
+已经把 `isIOS` 和 `isAndroid` 归在一起、不用再动的：转码入口（`transcodeAvailable`）、标签写回文件（`writeFile`）、歌词「保存到歌曲旁边」、监视文件夹缺省关、缓存上限缺省 2 GiB（`cacheMaxBytes`，2026-12-08 改）、设置页的桌面 / 手机分组、`library_loader.dart`（iOS 用 `DynamicLibrary.process()`）。
+
+### 20.6 风险与待核实
+
+| # | 事项 | 怎么核 | 不成立时 |
+|---|---|---|---|
+| 1 | 核心（curl、TagLib、Mbed TLS、SQLite 等）在 Apple 的工具链上编得过 | CI 的 `simulator` / `ipa` 两档 | 逐个看报错改；依赖都是自己 vendor 的，可以改它们的 CMake |
+| 2 | 嵌入的根证书包 + Mbed TLS 能过公网证书 | `[ios][live]` 用例（CI 模拟器里跑） | 看 curl 的错误码：缺某个根就更新 `cacert.pem`（`CACERT_VERSION.txt` 有命令）；Mbed TLS 本身的问题再看 |
+| 3 | libmpv 的 iOS 版在 iOS 17 / 18 的模拟器和真机上能出声 | 模拟器截图只能看出「界面起来了、没崩」，**出不出声要真机听** | 换 `media_kit_libs_ios_video` 或自己编 libmpv |
+| 4 | 免费重签后 App 的数据（曲库、设置）还在 | 用户重装一次后看 | 把数据目录也放进 `Documents`（备份时能带走） |
+| 5 | 后台播放、来电暂停、拔耳机暂停在真机上的行为 | 用户真机验 | 按实际现象补 Swift 侧的处理 |
+| 6 | 带侧边栏的桌面布局在 iPad 触屏上好不好用 | 用户在 iPad 上看 | iPad 也只用手机布局（把断点调大） |
+| 7 | 用户自己装的证书（企业网络、自签的 WebDAV）不在 Mozilla 的根证书包里 | 有这种需求再说 | 和 Android 一样不认；需要时在设置里加「信任这张证书」，或者改成用 `SecTrust` 逐条校验服务端的证书链（要改 vendored curl 的 Mbed TLS 后端，让它把校验交出来） |
+| 8 | 模拟器里跑核心单测时，临时目录和假的 ffmpeg 能不能正常用 | CI 的单测日志 | 给测试加 iOS 分支 |
+| 9 | 根证书包会过时：Mozilla 每两个月左右增删一批根证书，包里的快照不会自己更新 | 升级时对比 `CACERT_VERSION.txt` 里的日期 | 不升级也能用，只是新加的根要等升级后才有、已被移除的根还会继续被信任；隔一阵子按 `CACERT_VERSION.txt` 里的命令换一次 |
+
+### 20.7 进度与落地注
+
+- **2026-12-08 阶段 0 第一步**（`d2166fd`、`3cb63e8`、`2f55d4d`）：iOS 工程骨架（`app/ios/`，Bundle ID 改成 `com.yinxia.app`，iPhone 只留竖屏）、`tools/build-ios-core.sh`、`.github/workflows/ios.yml`（两档）、核心的 iOS 根证书（`ca_bundle.{h,cpp}`，起初是运行时从系统信任库导出）、`pubspec.yaml` 加 `media_kit_libs_ios_audio`、`core/tests/CMakeLists.txt` 在 iOS 下不编完就枚举用例。
+- **2026-12-08 根证书改成嵌入的**（`aef2f46`）：CI 第二轮在 `ca_bundle.cpp` 上编不过（`SecTrustCopyAnchorCertificates` 在 iOS 上不可用），改成配置期嵌入 Mozilla 的根证书包，见 §20.3；Runner 和单测都不再链 `Security` / `CoreFoundation`。
+- **2026-12-08 CI 第三轮**（`aef2f46`）：`ipa` 一档**第一次全绿**——核心两份静态库都编过了（真机 13 MB、模拟器 26 MB，各由 7 个档案合并；Apple 的 clang 只报了 `sqlite3.c` 的一句 `gethostuuid` 提示和 `remote_scan.cpp` 里 `fs::u8path` 的弃用警告），`flutter build ios --release --no-codesign` 用了约 129 秒，`Runner.app` 33.9 MB，五个导出符号都在，未签名的 IPA 约 14 MB。`simulator` 一档在编单测时挂了：`test_cover_cache.cpp` 把 `std::filesystem::file_time_type` 直接放进 `CHECK`，libc++ 里它的计数类型是 `__int128`，Catch2 没法打印——改成先比成 bool 再断言（`tests/ffi_test_util.h` 的 `yxtest::sameFileTime`）。同一轮还发现产物名里的版本号是空的（macOS 的 BSD sed 不认 `\s`），已改。这两处的结果看下一轮。
+- **刻意没做**：任何 Swift 代码（阶段 1 才开始写）；`MPMediaLibrary`（§20.2 的默认值）；签名（CI 只出未签名的包）。

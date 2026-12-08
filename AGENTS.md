@@ -7,7 +7,7 @@
 | 文档 | 管什么 |
 |---|---|
 | `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策表（D1 起，编号不复用） |
-| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android |
+| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验） |
 | `docs/transcode.md` | `yinxia-convert` CLI 与 NDJSON 契约 |
 
 文档与代码冲突时：先确认哪个是对的，然后**两边一起改**。每做完一个功能都要在 design.md 对应章节补「落地注」（做了什么、放哪个文件、刻意没做什么），写到换个模型照着就能接着写的程度；需要拍板但没人拍的，写一个默认值进 §13.1，不要留白。
@@ -17,12 +17,15 @@
 ```
 core/      C++ 核心（src/{db,scan,meta,cover,download,transcode,ffi,util,sync}，tests/，third_party/ 全部 vendor）
 cli/       yinxia-convert（转码 CLI，链核心静态库）
-app/       Flutter 应用（lib/{core,features,platform,playback,ui,config}，test/，windows/runner，android/，installer/，tool/ 真窗口验收脚本）
+app/       Flutter 应用（lib/{core,features,platform,playback,ui,config}，test/，windows/runner，android/，ios/，installer/，tool/ 真窗口验收脚本）
 server/    yinxiad（NAS / 局域网同步中枢：health / 配对 / sync pull·push / tracks，design.md §17.5）
 docs/      三份文档
 legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，不再维护）
-.github/workflows/  windows.yml（ctest + flutter test + 安装包冒烟）、android.yml（三 ABI APK）、server.yml（Ubuntu 编 yinxiad + 跑它的用例，含 TLS 握手——开发机 MinGW 没带 OpenSSL，编的是无 TLS 的降级版）
+tools/     build-windows.ps1 / build-android.ps1（本机打包）、build-ios-core.sh（把核心交叉编成 iOS 静态库，只能在 macOS 上跑，平时由 CI 跑）等开发期工具
+.github/workflows/  windows.yml（ctest + flutter test + 安装包冒烟）、android.yml（三 ABI APK）、server.yml（Ubuntu 编 yinxiad + 跑它的用例，含 TLS 握手——开发机 MinGW 没带 OpenSSL，编的是无 TLS 的降级版）、ios.yml（macOS 机器上交叉编译核心、跑核心单测、出未签名 IPA、模拟器冒烟；design.md §20.3）
 ```
+
+**iOS 在这台机器上编不了**（没有 Mac、没有 Xcode）：改了 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之后，只能推上去让 `ios.yml` 验，一轮十几到二十分钟。做法和进度在 design.md §20。
 
 ## 构建与测试（Windows 开发机）
 
@@ -33,7 +36,7 @@ legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，�
 本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（646 条，含 server/tests 的 12 条）
+# C++ 核心 + yinxiad：Debug + 单测（652 条，含 server/tests 的 12 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：
@@ -42,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；693 条，另 1 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；697 条，另 1 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```

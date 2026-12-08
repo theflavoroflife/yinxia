@@ -31,6 +31,10 @@ Windows x64 打包需要构建机安装 `uv`。`prepare-qqmusic-downloader.ps1` 
 
 本机手机版使用 `pwsh -File tools/build-android.ps1`。脚本沿用 Android Gradle 的构建目录与现有签名配置，把 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个 Release APK 放到 `G:\YinXia\Android`。SDK、JDK 和 Gradle 环境变量见 `AGENTS.md`。
 
+## iOS 核心的交叉编译
+
+`build-ios-core.sh` 对应 design.md §20.3，只能在装了 Xcode 命令行工具的 macOS 上跑；开发机是 Windows，平时由 `.github/workflows/ios.yml` 在 GitHub 的 macOS 机器上跑它。`bash tools/build-ios-core.sh` 把 `core/` 编成真机和模拟器两份静态库（连同 curl、Mbed TLS、TagLib 等依赖合并成一个 `.a`），放在 `app/ios/Frameworks/YinxiaCore/`（不进仓库）；加 `--tests` 另外编出能在模拟器里运行的核心单测。整个 iOS 工程怎么编、怎么验见 design.md §20.3。
+
 ## Google Drive 桌面授权预验
 
 `drive_probe.py` 对应 design.md §19.18。用仓库外的桌面客户端 JSON 和一个测试文件或文件夹的链接。如果用文件夹，顶层放一首 MP3。单文件可以独立验证授权、区间读取及续期，文件夹方式还会验证列目录。

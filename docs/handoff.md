@@ -11,6 +11,7 @@
 - 2026-12-08（`v0.3.0` 之后，`main` 上）：修了「导入时同一张专辑封面被几个扫描线程各存一遍」，常见布局的库首次导入 1000 首从 2.7–3.0 秒降到 0.72–0.84 秒，见「已完成」表最后一行和 design.md §14.5 落地注。重跑的数字：C++ `ctest` 646 条全过；Dart `flutter test` 693 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。`v0.3.0` 的安装包和 APK 里**没有**这个修复，下一个版本才带上。
 - 2026-12-08（续）：对照 Android 和 Windows 的完整度之后补齐了三处（「待人工验收」第 18–20 条）——在线曲源下载的歌在手机上进得了曲库（`52fc12b`，核心 `download_manager.cpp` + 设置页那一行）、窄屏上的扫描进度（`549fce3`）、发现页「查看来源」在手机上打开系统浏览器（`28cabf9`，两端原生白名单补了 Jamendo / Internet Archive）。重跑的数字：C++ `ctest` 651 条全过；Dart `flutter test` 696 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue；Kotlin `gradlew :app:compileDebugKotlin` 通过。同样不在 `v0.3.0` 的包里，真机 / 真窗口上都还没验。
 - 2026-12-08（再续）：把设置页「移除音乐目录」对话框的文案改成和实际行为一致（以前写着「保留曲目：已入库的歌还在」，其实两个选项都会让本机的歌从曲库里消失），见 design.md §6.1 落地注和「待人工验收」第 21 条。只改 Dart，重跑的数字：`flutter test` 697 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。
+- 2026-12-08（iOS 开工）：用户确认手上没有 Mac、用免费 Apple ID（requirements D14），iOS 从阶段 0「打通编译」做起，见下面「iOS 端」一节。重跑的数字：C++ `ctest` 652 条全过（多的一条验编译期嵌入的根证书包）；Dart `flutter test` 697 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。iOS 自己的编译和模拟器冒烟只在 GitHub 的 macOS 机器上跑（`ios.yml`），结果记在 design.md §20.7。
 - CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
 - 下列基线时间为 2026-12-02。之后的阶段 1–3 改动已提交到 `main`，见下面两节。
 
@@ -82,7 +83,15 @@
 - **用户要做（不然入口是灰的）**：到 pan.baidu.com/union 建一个应用（要实名认证；要当同步位置的话确认应用有上传权限），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`（照 `dart_defines.example.json` 的键名；这个文件不进仓库），再用 `tools/build-windows.ps1` / `tools/build-android.ps1` 重新打包。没带这个文件的构建里「连接百度网盘」禁用并写「此构建未配置」。CI 要在仓库 secrets 里配 `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME`。
 - 2026-12-04 提交前复验：`ctest` 640 条全过（新增百度账号 / 根校验 2 条），`flutter analyze` 无 issue，`flutter test` 686 条全过（新增 `baidu_provider_test.dart` 11 条、`baidu_auth_test.dart` 4 条、`account_repository_baidu_test.dart` 10 条、音乐源页 2 条；另 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 编过。**没验证的**：全部——设备码授权在真浏览器里能不能走通、`listall` / dlink / 上传的真实行为、频控数值、应用目录要不要显式建、非会员到底多慢，都要有应用凭证 + 真账号才能试；Windows / Android 整包没编（`desktop_host.cpp` 只改了 `openUrl` 那一段，CI 的 windows.yml 会编）。
 
-## 换模型先读：上一轮（2026-12-02）做了什么、哪些还没验收
+## iOS 端（2026-12-08 开工，阶段 0「打通编译」进行中）
+
+规划、已定的做法、构建方法和每一步的落地注都在 design.md §20（iOS 这条线的唯一入口）；需求依据是 requirements D14。这里只记「现在到哪了、接下来谁做什么」。
+
+- **约束**：开发者手上没有 Mac、没有 iPhone。iOS 的代码在这台开发机上编不了，只能推上去让 `.github/workflows/ios.yml` 在 GitHub 的 macOS 机器上编（一轮十几到二十分钟），所以改动要攒着推；**真机上的每一步都由用户来做**。
+- **安装方式**：CI 只出**未签名**的 IPA，用户在 Windows 上用 Sideloadly 或 AltStore 拿免费 Apple ID 重签后安装，每 7 天重装一次（步骤在 design.md §20.3）。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。
+- **现在到哪了**：阶段 0 进行中。`ios.yml` 的 `ipa` 一档已经绿过一次（2026-12-08 第三轮，Actions 里有 `yinxia-<版本>-ios-unsigned-ipa`，约 14 MB）；`simulator` 一档（核心单测在模拟器里跑、App 启动冒烟）还在修，最新结果见 design.md §20.7。已经顺手改好的：离线缓存上限在手机上的缺省值 2 GiB 现在对 iOS 也生效（`app_config.dart` 的 `cacheMaxBytes`，以前只认 Android）。
+- **用户要做（阶段 0 的 CI 全绿之后）**：「待人工验收」第 22 条——装到 iPhone 上看能不能起来、7 天后重装一次看数据还在不在。
+- **下一步（design.md §20.1 的阶段 1）**：Swift 写系统播放控制（`AVAudioSession` + `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter`，对照表在 design.md §20.4 第一行）、「添加音乐文件夹」改成从「文件」App 选文件夹并复制进沙盒、Dart 侧的 Android 分支按 design.md §20.5 放行 iOS。iPad 不单独开发（design.md §20.1）。
 
 这一轮从「界面像网易云」开始，一共六个提交，都在 `main` 上：
 
@@ -172,6 +181,7 @@
 19. **手机上的扫描进度（2026-12-08 补，design.md §7.1 落地注「扫描进度在窄屏上的位置」）**：用新的构建 →「添加音乐文件夹」选一个歌比较多的目录 →「音乐库」标题上面出现一条「扫描中 n/m」+ 进度条 + 取消按钮，切到「发现」「播放列表」「我的」它还在 → 扫完自动消失；扫描途中点右侧的 × 能取消。以前手机上扫描时界面上没有任何进度（那一条只挂在桌面版的侧边栏底部）。**没验证的**：真机上的样子（我只在无窗口的测试里渲染过 360 宽的一张图，并验了位置和出现 / 消失）。
 20. **发现页的「查看来源」（2026-12-08 修，design.md §6.4 落地注「查看来源」）**：手机上「发现」里点一条结果行尾的「方框加箭头」图标（电脑上鼠标停上去的提示是「查看来源」）→ 系统浏览器打开这首歌的 Jamendo 页面；Internet Archive 的结果点开是 archive.org 的条目页；专辑行点进去之后右上角那个同样的图标也一样。修复前手机上点了没有任何反应。手机上没装浏览器时应该看到「没能打开浏览器，请手动打开：…」。Windows 上顺手看一眼：同样的位置点下去浏览器照常打开（这一版把打开方式从 `cmd /c start` 换成了系统调用）。**没验证的**：以上全部（开发机不能模拟点击；我只验了 Dart 侧把地址交给了原生通道，并读了两端原生白名单的代码，Kotlin 只验了能编译）。
 21. **「移除音乐目录」的对话框（2026-12-08 改措辞，design.md §6.1 落地注）**：「我的 → 设置 → 音乐目录」里点某个目录右侧的删除图标 → 对话框写着「这个目录下的 N 首歌会从这台设备的曲库里移除，硬盘上的文件不会被删除」，按钮是「取消 / 仅本机移除 / 所有设备移除」。以前两个按钮叫「保留曲目 / 删除曲目」，而「保留曲目」其实同样会让本机的歌从曲库里消失，文案是错的（行为没变，这次只改文案和按钮名）。点「仅本机移除」后这个目录从列表里消失、歌曲列表里不再有它下面的歌，硬盘上的文件还在；配了同步的话，别的设备上这些歌不受影响。**没验证的**：真窗口里的样子，以及在真目录上点一次的实际效果（我只在无窗口的测试里验了对话框的文字，和两个按钮分别传了哪个 `deleteTracks`）。
+22. **iPhone 上装得上、起得来（2026-12-08 iOS 阶段 0；等 `ios.yml` 全绿、Actions 里有 `yinxia-<版本>-ios-unsigned-ipa` 这个产物之后再做）**：按 design.md §20.3 的步骤用 Sideloadly / AltStore 重签安装 → 手机「设置 → 隐私与安全性 → 开发者模式」打开 → 点开「音匣」，应该停在界面上不闪退（这一版还没有 iOS 的原生桥接：不能从「文件」导入音乐、没有锁屏控制，能看的只是界面起得来、设置页打得开、切主题和滚动正常）→ 7 天后 App 打不开时重签安装一次，再点开：设置还在（曲库这一版还没有内容可验）。把现象和截图告诉接手的人。
 
 ## 剩余工作（按建议顺序）
 
@@ -205,7 +215,7 @@
 - **NAS 服务模式**（可选，Flutter Web 前端访问 `http://nas:port`）：`yinxiad` 已有 `--web <dir>` 挂静态目录和 `GET /api/v1/tracks`，缺 Web 前端本身和 `/api/v1/library/...` 浏览路由。
 - ~~**L2 音频文件同步**（requirements §8.4）~~ **已做（2026-12-01）**：歌单详情页「随身携带」开关 → `features/sync/l2_sync.dart`（`yinxiad` 模式用）。新方案下由「远程音乐源 + 离线缓存 + 随身携带钉住」取代（design.md §19.8.3）。
 - ~~**共享模式**~~ → **并入「多源音乐库」（design.md §19 阶段 1–3、5）**：NAS 走 WebDAV（Windows 上 SMB 仍作为 UNC 本地根），连同 Google Drive / 百度网盘统一接入。
-- **iOS**：requirements.md §9.1 的签名决策（免费证书每周重签 vs 付费）要用户先拍板，开工前问。
+- **iOS**：~~签名决策要用户先拍板~~ **已开工（2026-12-08，D14）**：没有 Mac，编译全在 CI 上；免费 Apple ID 重签安装。进度和下一步见上面「iOS 端」一节，规划见 design.md §20.1。
 - **更多曲源**（Musopen / Pixabay）：没有公开 API，接之前先找到可用接口（§13.1）。
 
 ### 3. PC 端 P2 清单（2026-12-01 和用户定下的顺序：标签编辑 → 浅色主题 → 无缝 + 均衡器 → 备份恢复）
@@ -264,6 +274,11 @@
 - runner 里带 `\uXXXX` 的字符串别用 sed 写（钩子会吃掉反斜杠，`L"你"` 变成 `L"4F60"`），用码点数组或者编辑器工具；菜单文字这类用户可见的字符串一律从 Dart 传过去。
 - 当前 Windows SDK 的 `IDWriteTextLayout::HitTestTextPosition` 第二个参数是按值传的 `BOOL`（老 SDK 是 `BOOL*`），换 SDK 编不过先看这里。
 - 用 PowerShell 起自己的实例做检查时，别用 `Process.MainWindowHandle` 找主窗口（进程里还有别的无主窗口时它会拿错），按窗口类名找。
+- **macOS 上的 bash：变量名后面紧挨着中文或全角标点时要写成 `${name}`**（`"$slice（"` 会把「（」的首字节吸进变量名，`set -u` 下报 `unbound variable`，iOS 的 CI 第一轮就是这么挂的）。本机的 Git Bash 不一定复现，所以 shell 脚本里的中文提示统一用 `${name}`。
+- **Catch2 的断言里别写 `a == b || f(x) != 0`**：它按优先级把 `!=` 当成对整个 `||` 结果的比较，编不过（chained comparisons）；先算成 `bool` 再 `REQUIRE`。
+- **macOS 的 sed 是 BSD 版**：`-E` 的正则里不认 `\s`（要写 `[[:space:]]`），第三轮的产物名里版本号因此是空的。本机 Git Bash 里是 GNU sed，验不出来。
+- **Apple 的 libc++ 里 `std::filesystem::file_time_type` 不能直接放进 Catch2 的断言**（计数类型是 `__int128`，打印不了，编不过）：用 `tests/ffi_test_util.h` 的 `yxtest::sameFileTime`。
+- **iOS 上没有公开接口能枚举系统信任的根证书**（`SecTrustCopyAnchorCertificates` 只有 macOS 有，iOS 的 CI 第二轮编不过才发现）：iOS 的 HTTPS 根证书是编译期嵌入的 Mozilla 根证书包，见 design.md §20.3。
 
 ## 架构速览（接手先建立的心智模型）
 
@@ -275,10 +290,11 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
         ▼                                                     C++ 核心 libyinxia_core（core/src）
   原生：windows/runner（托盘 / SMTC / 自绘标题栏 / 桌面悬浮歌词，纯 ASCII）                  ffi/dispatch → handlers_* → db/scan/meta/cover/download/transcode
         android/.../{MediaBridge,PlaybackService,StorageBridge}.kt   SQLite（WAL，单写线程）
+        ios/Runner（Swift 桥接，阶段 1 起写；核心经 -force_load 静态链进可执行文件）
 ```
 
 - **播放在 Dart**（`playback/player_service.dart` 状态机 + `audio_backend.dart` 封 media_kit），核心只存历史/断点（`playstate.*`、`history.*`）。
-- **在线曲源在 Dart**（`features/discover/data/`：`jamendo_source`、`archive_source`、`aggregate_source` 合并、`throttled_http` 限速）；**下载在核心**（libcurl，Windows Schannel / Android Mbed TLS），落盘后写标签、嵌封面、写 `.license.json` sidecar、直接入库。
+- **在线曲源在 Dart**（`features/discover/data/`：`jamendo_source`、`archive_source`、`aggregate_source` 合并、`throttled_http` 限速）；**下载在核心**（libcurl，Windows Schannel / Android 和 iOS Mbed TLS；iOS 的根证书是编译期嵌入的 Mozilla 根证书包），落盘后写标签、嵌封面、写 `.license.json` sidecar、直接入库。
 - **配置**：`config/app_config.dart` 读写 config.json（§8.2，未知键透传，同步写 tmp+rename）。
 - **数据库**：schema 见 design.md §5.2，同步预留字段 rev/updated_at/device_id/deleted_at + change_log（`db/repo_changelog.cpp`）+ 分数索引（`db/fractional_index.cpp`）。
 
@@ -311,6 +327,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 | 窗口本身：自绘标题栏、拖动 / 缩放、桌面悬浮歌词 | 原生 `windows/runner/window_frame.{h,cpp}`、`floating_lyrics.{h,cpp}`、`desktop_host.cpp`（通道 `yinxia/desktop`）；Dart `ui/shell/window_frame.dart`、`playback/floating_lyrics.dart`、`platform/desktop_host.dart`；design.md §7.1 / §7.8 |
 | 真窗口上的自动检查 | `app/tool/window_frame_check.ps1`（只用窗口消息，不模拟鼠标键盘；用户开着音匣时不要跑） |
 | Android 原生 | `app/android/app/src/main/kotlin/com/yinxia/yinxia/`、清单 `AndroidManifest.xml`、design.md §18 |
+| iOS 原生 / 打包 | `app/ios/Runner/`、`app/ios/Runner.xcodeproj/project.pbxproj`（核心的链接选项）、`tools/build-ios-core.sh`、`.github/workflows/ios.yml`；design.md §20（开发机编不了，只能靠 CI） |
 | 安装包 / 发版 | `app/installer/yinxia.iss`、`.github/workflows/*.yml`、`app/pubspec.yaml` 版本 |
 
 ### 用户偏好（与开发方式相关）
