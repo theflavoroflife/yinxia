@@ -115,7 +115,7 @@ TEST_CASE("cover cache deduplicates identical images", "[cover][cache]") {
   CHECK(second->coverId == first->coverId);
   CHECK(second->original == first->original);
   // 第二次不该重写文件——扫描一张专辑会连着调十几次。
-  CHECK(fs::last_write_time(second->original) == writtenAt);
+  CHECK(yxtest::sameFileTime(fs::last_write_time(second->original), writtenAt));
 }
 
 TEST_CASE("cover cache keeps different images apart", "[cover][cache]") {

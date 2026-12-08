@@ -155,4 +155,13 @@ inline std::vector<std::string> seedTracks(const TempDir& dir,
   return ids;
 }
 
+// 比较 file_time_type 要先算成 bool 再交给 Catch2 的断言：断言会把两个操作数各自
+// 打印出来，而 libc++（Apple 平台）里这个类型的计数是 __int128，流不出去，编不过
+// （iOS 的 CI 上才发现，Windows / Linux 上没事）。别再直接写
+// CHECK(fs::last_write_time(a) == fs::last_write_time(b))。
+inline bool sameFileTime(const std::filesystem::file_time_type& a,
+                         const std::filesystem::file_time_type& b) {
+  return a == b;
+}
+
 } // namespace yxtest

@@ -122,7 +122,7 @@ TEST_CASE("writeTags does not rewrite a file that already matches", "[meta][tags
   edit.overwriteExisting = true; // 即使允许覆盖，值一样也不该动文件
 
   CHECK(writeTags(file, edit).outcome == WriteOutcome::Unchanged);
-  CHECK(fs::last_write_time(file) == before);
+  CHECK(yxtest::sameFileTime(fs::last_write_time(file), before));
 }
 
 TEST_CASE("writeTags tells apart leave-alone from clear", "[meta][tags]") {
@@ -226,7 +226,7 @@ TEST_CASE("an empty edit never touches the file", "[meta][tags]") {
   const auto before = fs::last_write_time(file);
 
   CHECK(writeTags(file, TagEdit{}).outcome == WriteOutcome::Unchanged);
-  CHECK(fs::last_write_time(file) == before);
+  CHECK(yxtest::sameFileTime(fs::last_write_time(file), before));
 }
 
 #else
