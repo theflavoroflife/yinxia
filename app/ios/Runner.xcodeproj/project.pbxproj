@@ -387,10 +387,6 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",
-					"-framework",
-					Security,
-					"-framework",
-					CoreFoundation,
 					"-force_load",
 					"$(SRCROOT)/Frameworks/YinxiaCore/$(PLATFORM_NAME)/libyinxia_core.a",
 				);
@@ -579,10 +575,6 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",
-					"-framework",
-					Security,
-					"-framework",
-					CoreFoundation,
 					"-force_load",
 					"$(SRCROOT)/Frameworks/YinxiaCore/$(PLATFORM_NAME)/libyinxia_core.a",
 				);
@@ -612,10 +604,6 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",
-					"-framework",
-					Security,
-					"-framework",
-					CoreFoundation,
 					"-force_load",
 					"$(SRCROOT)/Frameworks/YinxiaCore/$(PLATFORM_NAME)/libyinxia_core.a",
 				);

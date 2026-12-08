@@ -73,6 +73,15 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/006_mailbox_sync.sql YIN
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/007_roots_rev.sql YINXIA_MIGRATION_007_SQL)
 configure_file(src/db/migrations/migrations_data.h.in generated/db/migrations_data.h @ONLY)
 
+# iOS 的 HTTPS 根证书（§20.3）：iOS 读不到系统 CA 目录，也没有公开接口能枚举系统
+# 信任库，所以把 Mozilla 的根证书包（third_party/cacert/cacert.pem，MPL 2.0）在
+# 配置期嵌进核心，http_client.cpp 再经 CURLOPT_CAINFO_BLOB 交给 curl。做法同上。
+# 换行统一成 LF：Windows 上 autocrlf 会把这个文件检出成 CRLF。所有平台都生成——
+# 运行时只有 iOS 读它，但验它的用例在 Windows 的 ctest 里也要跑。
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cacert/cacert.pem YINXIA_CA_PEM)
+string(REPLACE "\r\n" "\n" YINXIA_CA_PEM "${YINXIA_CA_PEM}")
+configure_file(src/download/ca_bundle_pem.h.in generated/download/ca_bundle_pem.h @ONLY)
+
 # ---- 可选依赖 ----
 # TagLib（标签读写，§14.4）与 libcurl（下载，§14.6）都已 vendor
 # （third_party/taglib、third_party/curl）。
@@ -196,8 +205,9 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
     # 目录，运行时在 http_client.cpp 里按 CURLOPT_CAPATH 指过去。
     # iOS（§20.3）同理用 yx_mbedtls：这份 vendored 的 curl 8.23 已经没有
     # Secure Transport 后端，CURL_CA_FALLBACK 又只支持 OpenSSL、随仓库的
-    # ca bundle 也裁掉了。证书另走一条路——iOS 没有可读的系统 CA 目录，
-    # 运行时在 http_client.cpp 里把系统信任库导出成 PEM 交给 curl。
+    # ca bundle 也裁掉了。证书另走一条路——iOS 没有可读的系统 CA 目录，也没有
+    # 公开接口能枚举系统信任库，所以用配置期嵌进来的 Mozilla 根证书包（见本文件
+    # 「iOS 的 HTTPS 根证书」那一段），http_client.cpp 经 CURLOPT_CAINFO_BLOB 交给 curl。
     set(CURL_USE_MBEDTLS ON)
     set(CURL_USE_OPENSSL OFF)
     # curl 的 FindMbedTLS：四个变量预先给定就不去搜，库名直接写 target 名。
@@ -212,11 +222,6 @@ if(YINXIA_WITH_CURL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/curl/CMak
     # CURL_CA_BUNDLE / CURL_CA_PATH 别碰：交叉编译时 curl 本来就不探测，
     # 留空正好（运行时指 CAPATH，见上）。设成普通变量 none 反而会被当成
     # 文件名编进去（CMP0126 NEW 下它挺过了 curl 的 unset CACHE，踩过）。
-    #
-    # iOS 导出证书要调 Security.framework，静态库自己不链框架，所以是这个库
-    # 的使用方链：App 在 app/ios/Runner.xcodeproj 的 OTHER_LDFLAGS 里
-    # （-framework Security -framework CoreFoundation），iOS 上的用例在
-    # core/tests/CMakeLists.txt 里。改这里时那两处要一起改。
   endif()
   add_subdirectory(third_party/curl EXCLUDE_FROM_ALL)
   unset(BUILD_TESTING)

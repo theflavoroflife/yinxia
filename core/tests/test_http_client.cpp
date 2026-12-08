@@ -33,9 +33,12 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #include "download/ca_bundle.h"
+#endif
+#endif
 #include "util/base64.h"
-#endif
-#endif
+
+// 配置期嵌进来的根证书包（所有平台都生成，所以这条包含不挑平台）。
+#include "generated/download/ca_bundle_pem.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -460,14 +463,13 @@ TEST_CASE("shouldAbort stops a stalled transfer without waiting for data",
   CHECK(elapsed < std::chrono::seconds(5));
 }
 
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-TEST_CASE("iOS: the system trust store exports into a PEM bundle mbed TLS can parse",
-          "[download][http][ios]") {
-  // 这条只在 iOS 的用例构建里存在（CI 的模拟器那一档跑，design.md §20.3）。
-  // 不发真请求：这里只验导出来的东西在形状上是对的——每一段都是完整的
-  // PEM、base64 能解回来、解出来是 DER 证书（开头 0x30）。握手那一半由
-  // 同一档里的一次真 HTTPS 请求盖（CI 脚本，不是用例）。
-  const std::string& pem = yinxia::download::systemCaBundlePem();
+TEST_CASE("the embedded Mozilla root bundle is a PEM that parses back into certificates",
+          "[download][http][ca-bundle]") {
+  // 根证书包是配置期从 third_party/cacert/cacert.pem 嵌进来的（core/CMakeLists.txt），
+  // 运行时只有 iOS 读它（design.md §20.3）。这条在哪个平台都跑：验嵌进来的东西在
+  // 形状上是对的——每一段都是完整的 PEM、base64 能解回来、解出来是 DER 证书（开头
+  // 0x30）。真的拿它去握手由下面 [ios][live] 那条盖（CI 的模拟器那一档）。
+  const std::string pem(kYinxiaCaBundlePem);
 
   constexpr std::string_view kBegin = "-----BEGIN CERTIFICATE-----\n";
   constexpr std::string_view kEnd = "-----END CERTIFICATE-----\n";
@@ -481,8 +483,12 @@ TEST_CASE("iOS: the system trust store exports into a PEM bundle mbed TLS can pa
     std::string base64;
     for (size_t i = body; i < end; ++i) {
       const char c = pem[i];
-      REQUIRE(c == '\n' || std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '+' ||
-              c == '/' || c == '=');
+      // 先算成 bool、整体再加括号才断言：Catch2 会把「c == '\n' || x」拆成两个
+      // 操作数分别记录，而它不接受这样拼出来的比较。
+      const bool isBase64 = std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '+' ||
+                            c == '/' || c == '=';
+      const bool allowed = c == '\n' || isBase64;
+      REQUIRE(allowed);
       if (c != '\n') base64 += c;
     }
     const auto der = yinxia::util::base64Decode(base64);
@@ -491,7 +497,7 @@ TEST_CASE("iOS: the system trust store exports into a PEM bundle mbed TLS can pa
     REQUIRE(static_cast<unsigned char>((*der)[0]) == 0x30);
     ++certificates;
   }
-  // iOS 的系统信任库有一百多张根证书；少于 50 张说明导出中途断了。
+  // 包里有一百多张根证书；少于 50 张说明嵌入时被截断了。
   CHECK(certificates >= 50);
   size_t endMarkers = 0;
   for (size_t pos = pem.find(kEnd); pos != std::string::npos;
@@ -501,9 +507,10 @@ TEST_CASE("iOS: the system trust store exports into a PEM bundle mbed TLS can pa
   CHECK(endMarkers == certificates);
 }
 
-TEST_CASE("iOS: a real HTTPS request verifies against the exported system roots",
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+TEST_CASE("iOS: a real HTTPS request verifies against the embedded root bundle",
           "[download][http][ios][live]") {
-  // 真握手：导出的根证书 + Mbed TLS 后端能不能过一张公网证书。要外网，所以缺省
+  // 真握手：嵌入的根证书 + Mbed TLS 后端能不能过一张公网证书。要外网，所以缺省
   // 跳过，只有 CI 的模拟器那一档设了 YINXIA_LIVE_HTTPS=1 才跑（design.md §20.3）。
   if (std::getenv("YINXIA_LIVE_HTTPS") == nullptr) {
     SKIP("set YINXIA_LIVE_HTTPS=1 to run (needs network)");

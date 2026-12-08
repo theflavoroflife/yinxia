@@ -1,0 +1,15 @@
+Mozilla 根证书包（cacert.pem）vendored
+上游: https://curl.se/ca/cacert.pem——curl 项目用 mk-ca-bundle 从 Mozilla 的 NSS
+      根证书库（certdata.txt）抽出来的 PEM 版，说明见
+      https://curl.se/docs/caextract.html
+快照: Certificate data from Mozilla as of: Thu Dec  3 04:12:02 2026 GMT（113 张）
+许可: MPL 2.0（和 Mozilla 的源文件 certdata.txt 同一许可，与 taglib/ 一样）
+用途: 只有 iOS 在运行时用它。iOS 读不到系统 CA 目录，也没有公开接口能枚举系统
+      信任库（SecTrustCopyAnchorCertificates 只有 macOS 有），所以 core/CMakeLists.txt
+      在配置期把它嵌进核心（src/download/ca_bundle.h）。Windows 的 curl 走 Schannel、
+      Android 读系统的 cacerts 目录，都不读这个文件；两边的单测会验一遍嵌进来的
+      内容（core/tests/test_http_client.cpp）。
+升级: curl -sSL -o core/third_party/cacert/cacert.pem https://curl.se/ca/cacert.pem
+      然后把上面的快照日期和张数改掉（张数：grep -c "BEGIN CERTIFICATE" 这个文件）。
+      Mozilla 大约每两个月更新一次根证书库。平时不升级也能用，区别只是新加的根
+      证书要等升级后才有、已经被移除的根证书还会继续被信任。

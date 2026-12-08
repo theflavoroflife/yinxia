@@ -1,0 +1,8 @@
+// 由 core/CMakeLists.txt 在配置期从 third_party/cacert/cacert.pem 生成，不要手改。
+// 根证书包的来源、版本和升级方法见 third_party/cacert/CACERT_VERSION.txt。
+#pragma once
+
+// 用原始字符串字面量：PEM 里只有 base64、换行和几行 ## 注释，不会出现结束标记。
+static const char kYinxiaCaBundlePem[] = R"yxca(
+@YINXIA_CA_PEM@
+)yxca";

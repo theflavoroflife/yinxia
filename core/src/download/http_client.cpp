@@ -50,11 +50,9 @@ const char* androidCaPath() {
 
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 // iOS 的根证书见 ca_bundle.h。curl 在 setopt 时把 blob 拷一份（CURL_BLOB_COPY），
-// 所以这里的内存活多久都无所谓；导不出证书就返回 nullptr，请求照发、只是会以
-// 证书校验失败收场，错误信息和别的证书问题一样。
+// 所以这里的内存活多久都无所谓。
 const curl_blob* iosCaBlob() {
-  const std::string& pem = yinxia::download::systemCaBundlePem();
-  if (pem.empty()) return nullptr;
+  const std::string& pem = yinxia::download::bundledCaBundlePem();
   static const curl_blob blob = {const_cast<char*>(pem.data()), pem.size(), CURL_BLOB_COPY};
   return &blob;
 }
@@ -157,7 +155,8 @@ class CurlHttpClient final : public HttpClient {
 #ifdef __ANDROID__
     if (const char* ca = androidCaPath()) curl_easy_setopt(curl, CURLOPT_CAPATH, ca);
 #elif defined(__APPLE__) && TARGET_OS_IPHONE
-    if (const curl_blob* ca = iosCaBlob()) curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, ca);
+    const curl_blob* ca = iosCaBlob();
+    curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, ca);
 #endif
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS,
                      static_cast<long>(request.connectTimeoutMs));
