@@ -130,7 +130,10 @@ jobs:
           # 路径会报「No such file or directory」（第五轮就是这样）。
           TESTS="$GITHUB_WORKSPACE/app/ios/Frameworks/YinxiaCore/.build/iphonesimulator/core/tests/yinxia_core_tests.app/yinxia_core_tests"
           test -x "$TESTS" || { echo "找不到单测可执行文件：$TESTS"; exit 1; }
-          YINXIA_LIVE_HTTPS=1 xcrun simctl spawn "$UDID" "$TESTS" 2>&1 | tee core-tests.log
+          # 环境变量不会自动传进模拟器：要给模拟器里的进程带变量，得用
+          # SIMCTL_CHILD_ 前缀（直接写在命令前面是给 simctl 自己的，第六轮里
+          # 那条真握手用例因此被跳过了）。
+          SIMCTL_CHILD_YINXIA_LIVE_HTTPS=1 xcrun simctl spawn "$UDID" "$TESTS" 2>&1 | tee core-tests.log
           test "${PIPESTATUS[0]}" -eq 0 || { echo "核心单测在 iOS 模拟器里失败了。"; exit 1; }
 
       - name: 上传单测日志
