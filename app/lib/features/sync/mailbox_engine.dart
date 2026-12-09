@@ -15,13 +15,15 @@
 //      写一段推进一格进度，写失败这个位置本轮到此为止；最后写 device.yxs；
 //   3. 拉取：够得着的位置的 devices/ 目录求并集，去掉自己和旧身份；每个对端按
 //      位置顺序找，有缺口先读快照（§19.10.6）；读 device.yxs / cursors.yxs 记进
-//      对端台账；一份文件解不开只记一行、跳过；
+//      对端台账，同时记下「在哪些位置上见过它」（§19.14，mergePeerLocations）；
+//      一份文件解不开只记一行、跳过；
 //   4. retryPending；每个够得着的位置写 cursors.yxs（对端进度有变化时）；
 //   5. 至少一个位置成功才记 lastSyncAt；所有位置都连不上连续 3 轮 → 黄色状态。
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show ChangeNotifier, debugPrint;
+import 'package:flutter/foundation.dart'
+    show ChangeNotifier, debugPrint, listEquals;
 
 import '../../app_version.dart';
 import '../../config/app_config.dart';
@@ -400,6 +402,9 @@ class MailboxEngine implements SyncRunner {
     // 本机以前的身份发过的目录也是「自己」，不读。
     final skip = {me, ...retired};
     final byPeer = <String, List<SyncLocation>>{};
+    // 这一轮列到了设备目录的位置。只有在这些位置上「没列出某台设备」才算数；
+    // 列目录失败的和根本没去列的（连不上、没授权、没勾用于同步）一概不下结论。
+    final checked = <String>{};
     for (final loc in locations) {
       final devicesDir = MailboxLayout.devicesDir(
           MailboxLayout.libraryDir(loc.home, libraryId));
@@ -410,6 +415,7 @@ class MailboxEngine implements SyncRunner {
         debugPrint('投递箱：列「${loc.displayName}」的设备目录失败：$e');
         continue;
       }
+      checked.add(loc.id);
       for (final e in entries) {
         if (!e.isDir) continue;
         final name = MailboxLayout.nameOf(devicesDir, e.path);
@@ -417,18 +423,46 @@ class MailboxEngine implements SyncRunner {
         byPeer.putIfAbsent(name, () => []).add(loc);
       }
     }
+    // 台账里「在哪些位置上见过它」每轮整份维护（§19.14）：这一轮列到了的位置按
+    // 实际结果改写，其余位置原先记着的留着。已经在台账里的设备先写这一条，
+    // 后面读它的文件出什么错都不丢；新看到的设备等读到元信息再建行。
+    for (final peer in {...peers.keys, ...byPeer.keys}) {
+      final known = peers[peer];
+      if (known == null) continue;
+      final merged = mergePeerLocations(
+          known.locations,
+          [for (final l in byPeer[peer] ?? const <SyncLocation>[]) l.id],
+          checked);
+      if (listEquals(merged, known.locations)) continue;
+      try {
+        await _repo.touchPeer(peer, locations: merged);
+      } on Object catch (e) {
+        // 只是记不下来这一条，不该连带这一轮的拉取都不做。
+        debugPrint('投递箱：记对端 $peer 出现在哪些位置上失败：$e');
+      }
+    }
     final ids = byPeer.keys.toList()..sort();
     for (final peer in ids) {
+      final known = peers[peer];
+      final merged = mergePeerLocations(known?.locations ?? const [],
+          [for (final l in byPeer[peer]!) l.id], checked);
       try {
-        await _pullPeer(peer, byPeer[peer]!, libraryId, me, peers[peer], tally);
+        await _pullPeer(
+            peer, byPeer[peer]!, merged, libraryId, me, known, tally);
       } on Object catch (e) {
         debugPrint('投递箱：读对端 $peer 失败：$e');
       }
     }
   }
 
-  Future<void> _pullPeer(String peer, List<SyncLocation> locs, String libraryId,
-      String me, SyncPeer? known, _Tally tally) async {
+  Future<void> _pullPeer(
+      String peer,
+      List<SyncLocation> locs,
+      List<String> locations,
+      String libraryId,
+      String me,
+      SyncPeer? known,
+      _Tally tally) async {
     final last = known?.lastSeq ?? 0;
     var metaRead = false;
     List<({RemoteEntry entry, String name, int from, int to})>? gapSegments;
@@ -445,7 +479,7 @@ class MailboxEngine implements SyncRunner {
       if (files.isEmpty) continue;
       if (!metaRead) {
         metaRead = true;
-        await _readPeerMeta(provider, peer, me, files);
+        await _readPeerMeta(provider, peer, me, files, locations);
       }
       final segments = [
         for (final f in files)
@@ -519,9 +553,14 @@ class MailboxEngine implements SyncRunner {
   }
 
   /// device.yxs（名字 / 平台 / 最后出现）和 cursors.yxs（它读到了本机哪里）→
-  /// 对端台账。读不到、解不开都只记一行。
-  Future<void> _readPeerMeta(StorageProvider provider, String peer, String me,
-      List<({RemoteEntry entry, String name})> files) async {
+  /// 对端台账。读不到、解不开都只记一行。[locations] 是这一轮算出来的「在哪些
+  /// 位置上见过它」，跟着元信息一起写——新看到的设备到这里才建行。
+  Future<void> _readPeerMeta(
+      StorageProvider provider,
+      String peer,
+      String me,
+      List<({RemoteEntry entry, String name})> files,
+      List<String> locations) async {
     String? name, platform;
     int? lastSeenAt, ackedSeq;
     for (final f in files) {
@@ -553,7 +592,8 @@ class MailboxEngine implements SyncRunner {
           name: name,
           platform: platform,
           lastSeenAt: lastSeenAt,
-          ackedSeq: ackedSeq);
+          ackedSeq: ackedSeq,
+          locations: locations);
     }
   }
 
@@ -574,6 +614,18 @@ class MailboxEngine implements SyncRunner {
     _cursorsWritten[loc.id] = Map.of(peers);
   }
 }
+
+/// 对端台账里「本机在哪些同步位置上见过这台设备」每轮这样维护（design.md
+/// §19.14）：[checked] 是这一轮列到了设备目录的位置，只在它们上面按 [seen] 改写
+/// ——列到了就记上，没列出就删掉；没列到的位置（连不上、没授权、没勾「用于
+/// 同步」）原先记着的原样留着，不然断一次网就把记录冲掉了。结果按账号 id 排序。
+List<String> mergePeerLocations(
+        List<String> known, Iterable<String> seen, Set<String> checked) =>
+    {
+      ...known.where((id) => !checked.contains(id)),
+      ...seen,
+    }.toList()
+      ..sort();
 
 bool _samePeers(Map<String, int>? a, Map<String, int> b) {
   if (a == null || a.length != b.length) return false;

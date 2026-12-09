@@ -91,6 +91,18 @@ final mailboxLocationsProvider = Provider<SyncLocationSource>(
   (ref) => AccountSyncLocations(ref.watch(accountRepositoryProvider)),
 );
 
+/// 全部账号当同步位置看的样子——含没勾「用于同步」的，带不带连接（没授权的
+/// `provider` 为 null）。设置页据此判断「这台设备所在的同步位置本机现在读得到
+/// 吗」（mailbox_peer_hint.dart，§19.14）。每轮同步、账号变动之后设置卡
+/// invalidate 它。不是网盘模式时为空列表，不碰账号。
+final mailboxAllLocationsProvider =
+    FutureProvider<List<SyncLocation>>((ref) async {
+  if (ref.watch(appConfigProvider).syncMode != SyncMode.mailbox) {
+    return const [];
+  }
+  return ref.watch(mailboxLocationsProvider).locations(includeUnused: true);
+});
+
 final mailboxSetupProvider = Provider<MailboxSetupApi>(
   (ref) => MailboxSetup(
     repo: ref.watch(mailboxRepositoryProvider),

@@ -232,6 +232,7 @@ class SyncPeer {
     this.ackedSeq = 0,
     this.lastSeenAt = 0,
     this.hidden = false,
+    this.locations = const [],
   });
 
   factory SyncPeer.fromJson(Map<String, dynamic> j) => SyncPeer(
@@ -242,6 +243,10 @@ class SyncPeer {
         ackedSeq: j['ackedSeq'] as int? ?? 0,
         lastSeenAt: j['lastSeenAt'] as int? ?? 0,
         hidden: j['hidden'] == true,
+        locations: [
+          for (final id in (j['locations'] as List? ?? const []))
+            if (id is String) id,
+        ],
       );
 
   final String deviceId;
@@ -257,6 +262,10 @@ class SyncPeer {
   /// 它 device.yxs 里的 lastSeenAt。
   final int lastSeenAt;
   final bool hidden;
+
+  /// 本机在哪些同步位置（账号 id）上见过它的目录，由引擎每轮维护（design.md
+  /// §19.14）。空 = 不知道；设置页据此提示「本机读不到它所在的位置」。
+  final List<String> locations;
 }
 
 /// `sync.changes` / 服务器 `GET /sync/pull` 的返回。

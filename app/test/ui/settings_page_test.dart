@@ -579,6 +579,79 @@ void main() {
           ?.stop();
     });
 
+    testWidgets('设备只在别的同步位置上：那一行下面和列表前面各有一句提醒', (tester) async {
+      config.syncMode = SyncMode.mailbox;
+      await config.save();
+      final engine = _FakeMailboxEngine(config);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      SyncLocation account(String id, String name, {bool authorized = true}) =>
+          SyncLocation(
+              id: id,
+              displayName: name,
+              kind: 'webdav',
+              config: const {},
+              provider: authorized ? FakeStorageProvider() : null);
+      await pumpPage(tester, overrides: [
+        mailboxEngineProvider.overrideWithValue(engine),
+        mailboxSetupProvider.overrideWithValue(_FakeMailboxSetup(config)
+          ..libraryJson = '{"format":"yinxia-sync","libraryId":"lib-x"}'),
+        mailboxAllLocationsProvider.overrideWith((ref) async => [
+              account('nas', '客厅NAS'),
+              account('usb', 'U盘'),
+              account('cloud', '云端硬盘', authorized: false),
+            ]),
+        mailboxPeersProvider.overrideWith((ref) async => [
+              SyncPeer(
+                  deviceId: 'p1',
+                  name: '书房的电脑',
+                  platform: 'windows',
+                  lastSeenAt: now,
+                  locations: const ['nas']),
+              SyncPeer(
+                  deviceId: 'p2',
+                  name: '手机',
+                  platform: 'android',
+                  lastSeenAt: now,
+                  locations: const ['cloud']),
+              SyncPeer(
+                  deviceId: 'p3',
+                  name: '笔记本',
+                  platform: 'windows',
+                  lastSeenAt: now,
+                  locations: const ['usb']),
+            ]),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 还没跑过一轮：只看账号——手机只在本机没授权的「云端硬盘」上；书房的电脑
+      // 和手机没有共同的同步位置。
+      const cloudHint = '本机还没授权「云端硬盘」，收不到这台设备的更新。';
+      expect(find.text(cloudHint), findsOneWidget);
+      expect(
+          find.text('按本机看得到的位置：「书房的电脑」只出现在「客厅NAS」，'
+              '「手机」只出现在「云端硬盘」。它们没有共同的同步位置，互相看不到对方的改动。'),
+          findsOneWidget);
+      expect(find.textContaining('收不到这台设备的更新'), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.ancestor(
+                  of: find.text(cloudHint), matching: find.byType(ListTile)),
+              matching: find.text('手机')),
+          findsOneWidget,
+          reason: '提示写在那一台设备自己的那一行里');
+
+      // 立即同步：假引擎的账里「U盘」连不上 → 笔记本那一行也多一句。
+      await tester.tap(find.widgetWithText(FilledButton, '立即同步'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('本机这次连不上「U盘」，收不到这台设备的更新。'), findsOneWidget);
+      expect(find.textContaining('收不到这台设备的更新'), findsNWidgets(2));
+      ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
+          .read(syncSchedulerProvider)
+          ?.stop();
+    });
+
     testWidgets('清理旧同步数据：先列出要删的和没检查到的位置，确认了才删', (tester) async {
       config.syncMode = SyncMode.mailbox;
       await config.save();

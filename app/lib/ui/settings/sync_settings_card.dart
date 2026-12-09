@@ -17,6 +17,8 @@ import '../../core/models/sync.dart' show SyncPeer;
 import '../../features/sync/data/sync_server.dart';
 import '../../features/sync/mailbox_cleanup.dart';
 import '../../features/sync/mailbox_engine.dart';
+import '../../features/sync/mailbox_locations.dart';
+import '../../features/sync/mailbox_peer_hint.dart';
 import '../../features/sync/mdns_discovery.dart';
 import '../../features/sync/providers.dart';
 import '../theme/theme.dart';
@@ -196,6 +198,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     container.invalidate(syncEngineProvider);
     container.invalidate(mailboxEngineProvider);
     container.invalidate(mailboxPeersProvider);
+    container.invalidate(mailboxAllLocationsProvider);
     container.invalidate(mailboxSetUpProvider);
     container.invalidate(mailboxLeftBehindProvider);
     container.invalidate(syncSchedulerProvider);
@@ -504,6 +507,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     if (!mounted) return;
     setState(() {});
     ref.invalidate(mailboxPeersProvider);
+    // 账号可能在别的页面上增删过：位置读得到读不到要按现状算。
+    ref.invalidate(mailboxAllLocationsProvider);
   }
 
   // —— 自动同步（两种模式共用）——
@@ -770,13 +775,26 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
 
   /// 同步库里的其他设备（`sync.peers.list`）：名称 / 平台 / 上次出现；可以隐藏
   /// 不想再看到的（换掉的旧设备）。隐藏的收在「显示已隐藏的设备」后面。
+  ///
+  /// 设备只在别的同步位置上时这里给两句提醒（mailbox_peer_hint.dart，§19.14）：
+  /// 某台设备所在的位置本机现在全都读不到 → 写在它那一行下面；两台设备各用
+  /// 各的位置、没有交集 → 写在列表前面。
   Widget _peersSection(TextStyle secondary) {
     final colors = YxColors.of(context);
+    // 「这个位置本机现在读得到吗」要看账号的现状和上一轮的账；账号还没取到时
+    // 先不提示。
+    final accounts = ref.watch(mailboxAllLocationsProvider).valueOrNull ??
+        const <SyncLocation>[];
+    final report = _listened?.lastReport;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     return ref.watch(mailboxPeersProvider).when(
           data: (peers) {
             final hidden = peers.where((p) => p.hidden).toList();
             final visible = peers.where((p) => !p.hidden).toList();
             final showHidden = _showHiddenPeers ? hidden : const <SyncPeer>[];
+            final split =
+                splitLocationsHint(peers, accounts: accounts, nowMs: nowMs);
+            final warning = TextStyle(color: colors.warning);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -787,6 +805,11 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                     child: Text('还没有看到其他设备。在另一台设备上用同一个同步库启用同步后，这里会列出来。',
                         style: secondary),
                   ),
+                if (split != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(split, style: warning),
+                  ),
                 for (final p in [...visible, ...showHidden])
                   ListTile(
                     dense: true,
@@ -794,10 +817,21 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                     leading: Icon(_platformIcon(p.platform),
                         size: 18, color: colors.textSecondary),
                     title: Text(p.name.isEmpty ? '未命名设备' : p.name),
-                    subtitle: Text(
-                      '${_platformLabel(p.platform)} · 上次出现 ${p.lastSeenAt == 0 ? '还没出现过' : _lastSyncText(p.lastSeenAt)}'
-                      '${p.hidden ? ' · 已隐藏' : ''}',
-                      style: secondary,
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${_platformLabel(p.platform)} · 上次出现 ${p.lastSeenAt == 0 ? '还没出现过' : _lastSyncText(p.lastSeenAt)}'
+                          '${p.hidden ? ' · 已隐藏' : ''}',
+                          style: secondary,
+                        ),
+                        if (peerLocationHint(p,
+                                accounts: accounts,
+                                lastReport: report,
+                                nowMs: nowMs)
+                            case final hint?)
+                          Text(hint, style: warning),
+                      ],
                     ),
                     trailing: IconButton(
                       tooltip: p.hidden ? '取消隐藏' : '不再显示这台设备',

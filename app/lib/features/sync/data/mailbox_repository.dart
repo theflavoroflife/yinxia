@@ -140,14 +140,20 @@ class MailboxRepository {
   }
 
   /// 有则更新（只覆盖给了值的字段），没有则建一行。不动它读到了哪里。
+  /// [locations] 给了就整份替换「在哪些同步位置上见过它」（空列表 = 清掉）。
   Future<void> touchPeer(String deviceId,
-      {String? name, String? platform, int? lastSeenAt, int? ackedSeq}) async {
+      {String? name,
+      String? platform,
+      int? lastSeenAt,
+      int? ackedSeq,
+      List<String>? locations}) async {
     await _core.call(CoreMethods.syncPeersTouch, {
       'deviceId': deviceId,
       if (name != null) 'name': name,
       if (platform != null) 'platform': platform,
       if (lastSeenAt != null) 'lastSeenAt': lastSeenAt,
       if (ackedSeq != null) 'ackedSeq': ackedSeq,
+      if (locations != null) 'locations': locations,
     });
   }
 

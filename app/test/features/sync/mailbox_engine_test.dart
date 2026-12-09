@@ -1,7 +1,8 @@
 // 投递箱引擎（design.md §19.10.10）对着真核心 + 内存网盘跑：两台设备怎么经同一个
-// 位置同步、位置连不上怎么记、对端整理后留下的缺口怎么补、库还原后怎么换身份。
-// 创建 / 加入（§19.10.3）顺带跑一遍。合并规则本身在 mailbox_repository_test
-// 和 core/tests/test_sync_mailbox.cpp。
+// 位置同步、位置连不上怎么记、对端整理后留下的缺口怎么补、库还原后怎么换身份、
+// 台账里「在哪些位置上见过这台设备」怎么维护（§19.14）。创建 / 加入（§19.10.3）
+// 顺带跑一遍。合并规则本身在 mailbox_repository_test 和
+// core/tests/test_sync_mailbox.cpp。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -152,6 +153,7 @@ void main() {
       expect(peer.platform, 'windows');
       expect(peer.lastSeq, greaterThan(0));
       expect(peer.lastSeenAt, greaterThan(0));
+      expect(peer.locations, ['acct-nas'], reason: '在 NAS 上见到它的');
       final devB = (await b.repo.status()).deviceId;
       expect(nas.names(_deviceDir(libraryId, devB)), contains('cursors.yxs'));
 
@@ -166,8 +168,63 @@ void main() {
       final peerB = (await a.repo.peers()).single;
       expect(peerB.deviceId, devB);
       expect(peerB.ackedSeq, peer.lastSeq);
+      expect(peerB.locations, ['acct-nas']);
       expect(a.config.syncLastSyncAt, greaterThan(0));
       expect(again.summary(), '已是最新，没有需要同步的变更。');
+    });
+
+    test('对端台账记下「在哪些位置上见过这台设备」；没列到的位置上原先记着的留着', () async {
+      // A 只往 NAS 上发布，C 只往 U 盘上发布，B 两处都用：B 得记得 A 在 NAS、
+      // C 在 U 盘，设置页才能提示「它们没有共同的同步位置」。
+      final nas = FakeStorageProvider();
+      final usb = FakeStorageProvider();
+      final locNas = _location('acct-nas', nas, name: 'NAS');
+      final locUsb = _location('acct-usb', usb, name: 'U盘');
+      final a = await _Device.open();
+      final c = await _Device.open();
+      final b = await _Device.open();
+      final libraryId = await a.setup.create(_passphrase, [locNas, locUsb]);
+      expect(await c.setup.join(_passphrase, [locUsb]), isTrue);
+      expect(await b.setup.join(_passphrase, [locNas]), isTrue);
+      await a.playlists.setFavorite(a.song, true);
+      await c.playlists.setFavorite(c.song, true);
+      await a.engine([locNas]).syncOnce();
+      await c.engine([locUsb]).syncOnce();
+      final devA = (await a.repo.status()).deviceId;
+      final devC = (await c.repo.status()).deviceId;
+      Future<Map<String, List<String>>> seenAt() async => {
+            for (final p in await b.repo.peers()) p.deviceId: p.locations,
+          };
+
+      final engine = b.engine([locNas, locUsb]);
+      await engine.syncOnce();
+      expect(await seenAt(), {
+        devA: ['acct-nas'],
+        devC: ['acct-usb']
+      });
+
+      // U 盘这一轮连不上：没去列它的设备目录，C 的记录原样留着。
+      usb.offline = true;
+      await engine.syncOnce();
+      expect(await seenAt(), {
+        devA: ['acct-nas'],
+        devC: ['acct-usb']
+      });
+
+      // U 盘回来了、上面已经没有 C 的目录（C 退出时清掉了）：记录删掉，台账行留着。
+      usb.offline = false;
+      final dirC = _deviceDir(libraryId, devC);
+      usb.files.removeWhere((path, _) => path.startsWith('$dirC/'));
+      usb.dirs.remove(dirC);
+      await engine.syncOnce();
+      final gone = (await b.repo.peers()).firstWhere((p) => p.deviceId == devC);
+      expect(gone.locations, isEmpty);
+      expect(gone.name, '音匣', reason: '台账行本身不清');
+
+      // C 又回来发布：重新记上。
+      await c.engine([locUsb]).syncOnce();
+      await engine.syncOnce();
+      expect((await seenAt())[devC], ['acct-usb']);
     });
 
     test('一个位置连不上只记到它头上；全部连不上三轮 → 黄色，恢复后清掉', () async {
@@ -333,6 +390,26 @@ void main() {
       final engine = a.engine([_location('acct', FakeStorageProvider())]);
       await expectLater(engine.syncOnce(), throwsA(isA<MailboxNotSetUp>()));
       expect(a.config.syncLastSyncAt, 0);
+    });
+  });
+
+  group('mergePeerLocations', () {
+    test('列到了的位置按实际结果改写，没列到的位置原先记着的留着', () {
+      const known = ['nas', 'usb'];
+      // 两处都列到了：NAS 上有、U 盘上没了。
+      expect(mergePeerLocations(known, ['nas'], {'nas', 'usb'}), ['nas']);
+      // 只列到了 U 盘（NAS 连不上）：NAS 上的记录不动，U 盘上这次没见到。
+      expect(mergePeerLocations(known, [], {'usb'}), ['nas']);
+      // 只列到了 NAS，U 盘上这次见到的不可能发生，但 NAS 上见到了就该在。
+      expect(mergePeerLocations(known, ['nas'], {'nas'}), ['nas', 'usb']);
+      // 一处都没列到：原样。
+      expect(mergePeerLocations(known, [], {}), known);
+    });
+
+    test('新见到的位置加进去，结果按账号 id 排序、不重复', () {
+      expect(mergePeerLocations(['usb'], ['nas', 'usb'], {'nas', 'usb'}),
+          ['nas', 'usb']);
+      expect(mergePeerLocations(['b', 'a'], ['c'], {'c'}), ['a', 'b', 'c']);
     });
   });
 }

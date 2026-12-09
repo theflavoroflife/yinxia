@@ -2086,6 +2086,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §20.4 落地注「计费网络」 | iOS 上「仅 Wi-Fi 下载」怎么算计费网络 | 移动数据和个人热点（`isExpensive`）算，**开了低数据模式的 Wi-Fi 也算**（`isConstrained`）：用户开了低数据模式，就是不想让 App 悄悄下大文件。比 Android 的判法多这一种。还没收到过网络状态时当不计费（2026-12-09） |
 | design.md §19.10.3 落地注「同步密钥的 id」 | 投递箱同步的密钥在系统凭证存储里用哪个 id | `00000000-0000-4000-8000-000000000001`（UUID 的形状；三端的原生端只认这个形状）。不在 iOS 上放宽校验：账号 id 本来就是 UUID，固定这个形状三端一致，也不用重编原生端（2026-12-09） |
 | design.md §19.10.3「重新创建」、§19.14「清理旧同步数据」 | 「清理旧同步数据」到底删哪些：重新创建同步库之后旧库的目录；位置上的 `library.json` 还指着旧库时怎么办；本机退出同步后留下的目录；别的设备的目录；删完要不要动发布进度 | **只删两类**：① 以前的同步库 `v1/lib-<旧id>/` 整个目录，**且只在那个位置的 `library.json` 已经不指向它时**——还指着它，说明那里仍是那个库的地盘、别的设备可能还在用，这时只删本机自己的目录；② 本机自己的设备目录（现在的 id 和轮换以前的 id）。别的设备的目录、`library.json`、`v1/` 和不认识的目录永远不碰；没授权 / 只读 / 连不上的位置跳过并在清单里说明，不挡别的位置；每次都先列清单、确认后才删。删的里面有本机在「最后加入的那个库」里的目录时**顺手把发布进度清零**（不然重新加入同一个库时，核心以为自己发过的那一段还在，其实文件已经删了）。不做「定时自动清理」：删东西必须由用户点了确认（2026-12-09） |
+| design.md §19.14「设备只在别的同步位置上时的提示」 | 某台设备只往本机读不到的同步位置上发布时，设置页要不要提示、怎么提示 | **只提示本机确知的两种情况**（2026-12-09）：① 台账里记着的它所在的同步位置**全都**读不到——在设备列表里它那一行下面写原因（没授权 / 没用作同步位置 / 这一轮连不上 / 账号已移除）；② 两台 30 天内出现过的设备记着的位置没有交集——在设备列表前面说一句。只对 30 天内出现过、没隐藏的设备提示；读得到其中任何一个位置就不提示。「这台设备还用了本机读得到的位置」时什么都不说——它本来就能收到更新。依据只有本机看得到的位置，所以措辞留余地，记着的位置里有已经移除的账号（叫不出名字）时不下结论。不做「把缺的位置自动补上」之类的动作：该勾哪个位置由用户决定（§19.14 落地注有完整规则） |
 | design.md §20.4 阶段 2 落地注「Google 登录」 | iOS 上 Google Drive 登录用哪个 OAuth 客户端、怎么弹授权页 | **复用桌面那套流程和「桌面应用」那份 OAuth JSON**（回环地址 + PKCE + refresh token），授权页由系统的授权窗口（`ASWebAuthenticationSession`）弹出；**不另外在 Google Cloud 注册 iOS 客户端**，`Info.plist` 不加 URL scheme，也不加构建期变量。真机上这一条走不通的话再换成「iOS 客户端 + 反写 Bundle ID 的回调 scheme」（§20.6 #16）（2026-12-09） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
@@ -2322,7 +2323,7 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 |---|---|
 | `fractional_index.h/.cpp` | ✅ 已实现（`core/src/db/`），`core/tests/test_fractional_index.cpp` 8 条用例覆盖基本语义、非法参数、1000 次随机插入的顺序/长度不变式性质测试 |
 | `connection.h/.cpp` | ✅ 已实现（`Database`/`Statement`/`Transaction` RAII 封装；`open()` 设置 `PRAGMA journal_mode=WAL`/`busy_timeout=5000`/`foreign_keys=ON`；`Transaction` 用 BEGIN IMMEDIATE，析构时未 commit 自动 ROLLBACK），`core/tests/test_connection.cpp` 5 条用例覆盖增删查改、NULL 绑定、事务未提交自动回滚、提交后持久化、外键约束生效 |
-| `migrations.h/.cpp` + `migrations/001_init.sql` | ✅ 已实现（§5.2 的建表语句经 CMake `configure_file` 嵌入成 `generated/db/migrations_data.h`；`migrate()` 按 `PRAGMA user_version` 顺序执行，库版本比本构建内置的最新版本还新时拒绝启动），`core/tests/test_migrations.cpp` 4 条用例覆盖全新库迁移、幂等重跑、targetVersion 不降级、库版本过新时拒绝 |
+| `migrations.h/.cpp` + `migrations/001_init.sql` | ✅ 已实现（§5.2 的建表语句经 CMake `configure_file` 嵌入成 `generated/db/migrations_data.h`；`migrate()` 按 `PRAGMA user_version` 顺序执行，库版本比本构建内置的最新版本还新时拒绝启动），`core/tests/test_migrations.cpp` 5 条用例覆盖全新库迁移、幂等重跑、targetVersion 不降级、库版本过新时拒绝、v7 升到 v8 时已有的 `sync_peers` 行保留（2026-12-09 补） |
 | `repo_changelog.h/.cpp` | ✅ 已实现（`append()` 只负责写一行 `change_log`，不开启/提交事务——由调用方把它和业务表的写入包进同一个 `Transaction`；`rev`/`updatedAt` 都由调用方传入，内部不取"现在"，保持可测试），`core/tests/test_repo_changelog.cpp` 5 条用例覆盖字段写入、`ChangeOp` 到 TEXT 的映射、payload 为空/JSON 往返、未提交随事务回滚、多条追加的 seq 顺序 |
 | `repo_tracks.h/.cpp` | ✅ 已实现（`upsertFromScan` 按 (root_id, path) 复用/新建一行，旧行复用原 id 且 rev+1、顺带把 deleted_at 清回 NULL；`softDeleteMissing` 把这次扫描没见到的 path 打墓碑；`getById`/`queryPage` 给 FFI 的 `library.tracks.get`/`library.tracks.query` 预留了现成实现，`queryPage` 的 search 目前是朴素 LIKE 子串匹配，FTS5 留作后续）。两个写操作都在内部调用 `repo_changelog::append`，`core/tests/test_repo_tracks.cpp` 10 条用例覆盖新建/复用/复活、墓碑范围（`softDeleteMissing` 按路径、`softDeleteBySource` 按 (source_id, remote_id)——后者只命中下载导入的行，用户扫进来的行 `source_id` 是 NULL 永远不会误伤；`removeAlbum` 靠它把库里的行一起收掉，墓碑可被同路径重下撤销，§6.5）、按 id 查找、过滤+排序+分页、loadScanIndex |
 | `repo_playlists.h/.cpp` | ✅ 已实现（歌单与歌单项的增删改查，`sort_key` 一律由调用方传入——不在内部用 `fractional_index` 反推排序位置；`renamePlaylist`/`movePlaylist`/`deletePlaylist`/`removeItem`/`moveItem` 查不到对应 id 时抛 `std::runtime_error`；`addItem` 的 `trackId`/`trackRef` 两者都为空时抛 `std::invalid_argument`；`deletePlaylist` 软删歌单本身、不级联软删 `playlist_items`），`core/tests/test_repo_playlists.cpp` 9 条用例覆盖增删改查、未知 id 报错、软删不级联、排序与过滤 |
@@ -3376,6 +3377,21 @@ CREATE TABLE sync_root_tombstones (
 - `sync_root_tombstones` 是根的墓碑：`playlists` / `favorites` 靠行上的 `deleted_at` 挡住更早的改名，`roots` 行却是物理删的（path 带 UNIQUE，留着删掉的行同一个文件夹就挂不回来），所以另记一张。根很少，**不清理**。谁写它：`library.removeRoot` 删一个正在同步的远程根；`applyRoot` 处理 delete（不论本机是删了行还是标 `removed_elsewhere`，以及本机根本没有这个根的时候）。谁读它：`applyRoot` 的 LWW——变更比墓碑旧就 `stale`，一样就 `duplicate`；比墓碑新的 upsert（没见过这次删除的第三台设备改的名）照常落地并删掉墓碑，和歌单 delete 之后再收到改名同一个语义。
 - `db::RootRecord` 多了 `rev`、`deviceId` 两个字段（`kRootColumns` 末尾追加，`listRoots` 的 `track_count` 列序相应后移）。
 
+**008_peer_locations.sql**
+
+```sql
+-- design.md §19.14「<设备> 只出现在 <位置>」：对端台账记下「本机在哪些同步位置上
+-- 见过这台设备」——账号 id 的 JSON 数组，由 Dart 引擎每轮维护（这一轮读得到的位置上
+-- 没有它就删掉，读不到的位置上原先记着的留着）。空数组 = 不知道。
+-- 某台设备的目录只在某个本机现在读不到的位置上时，设置页据此提示收不到它的更新。
+ALTER TABLE sync_peers ADD COLUMN locations TEXT NOT NULL DEFAULT '[]';
+```
+
+**落地注（2026-12-09，迁移 008）**
+
+- 文件 `core/src/db/migrations/008_peer_locations.sql`，`kLatestVersion = 8`。这一列只由 Dart 引擎整组改写（`sync.peers.touch` 的 `locations`），核心自己不推它；空的含义是「不知道」，不是「哪儿都没有」。`sync.peers.list` 每项多了 `locations`，`PeerRecord` / `PeerInfo` 相应多一个字段，别处的读写不受影响。它解决什么问题、引擎怎么维护、设置页怎么提示，见 §19.14 落地注「设备只在别的同步位置上时的提示」。
+- 新旧库混用时注意：0.3.0 及更早的版本打不开 schema 8 的库（它只认到 7）。
+
 ### 19.4 存储源层（Dart，`app/lib/features/sources/`）
 
 ```dart
@@ -3966,7 +3982,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - 网盘同步未启用：「启用同步」→ 向导：勾选同步位置 → 检测到已有同步库 → 「加入」（输入口令）/ 没有 → 「创建」（口令输两次 + 提示「忘了只能重新创建」）。
   - 已启用：本机名称、上次同步、立即同步、各同步位置状态、设备列表（名称 / 平台 / 最后出现 / 隐藏）、「本机播放记录不上传」、自动同步间隔、「重新创建同步」「清理旧同步数据」。
   - 没在同步库里（关闭，或网盘模式还没加入）而本机在各位置上还留有自己的设备目录时：一句说明 + 「清理本机留下的同步数据」（和「清理旧同步数据」是同一个动作，2026-12-09 补）。
-  - 所有设备没有共同同步位置的风险：设备列表里某对端只出现在部分位置时，提示「<设备> 只用了 <位置>，本机没授权那里」。
+  - 所有设备没有共同同步位置的风险（2026-12-09 落地，见下方落地注「设备只在别的同步位置上时的提示」）：某台设备所在的同步位置本机现在全都读不到时，在设备列表里它那一行下面写明原因；两台还在出现的设备没有共同的同步位置时，在设备列表前面提示一句。
 - **歌单**：新建对话框加「仅本机」复选框；侧栏与详情头部对仅本机歌单显示一个小图标（`Icons.phonelink_lock` 一类，tooltip「仅本机，不同步」）；右键菜单「设为仅本机」（确认文案：「其他设备上的这个歌单会保留，但从此不再同步」）/「开始同步」。
 - **曲目行**：来源小标、已缓存标、源不可用时整行降低不透明度（沿用「不可用条目」样式）；右键「下载到本机 / 移除缓存 / 查看所有来源」。
 - **下载页**：新增「离线缓存」分区（§19.8.3）。
@@ -3977,7 +3993,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - 顶部是 `SegmentedButton<SyncMode>`：「关闭」/「网盘同步」/「自建服务器」。点哪个就把 `sync.mode` 写进去并让同步相关的 provider 重建（`syncServerProvider` / `syncEngineProvider` / `mailboxEngineProvider` / `mailboxPeersProvider` / `mailboxSetUpProvider` / `syncSchedulerProvider`——AppConfig 是可变对象，不重建界面不会变）。老配置没有 `sync.mode` 但有 `syncToken` 的，`syncMode` getter 按 yinxiad 算，所以已配对老用户升级后看到的还是「自建服务器」。
   - 「网盘同步」那一半看 `mailboxSetUpProvider`（系统安全存储里有没有密钥）：没有 → 一段说明 + 「启用同步」开向导；有 → 「本机名称」（改了出现「保存」）、「上次同步：…」、「立即同步」、每个同步位置一行（`MailboxEngine.lastReport.locations`：✓ 正常 / ✕ 连不上：原因）、设备列表、「本机播放记录不上传」开关（写 `sync.shareHistory` 取反）、自动同步行、「同步位置…」（再开一遍向导：改勾选后本机已在库里、位置上没有别的库 → 走「铺过去」，新勾的位置顺手补上 library.json）、「重新创建同步库」「退出同步」。**引擎每跑完一轮会 `rounds.tick()`**，卡在 build 里 `_trackEngine(ref.watch(mailboxEngineProvider))` 盯着它，收到就 setState + invalidate 设备列表——定时跑的那几轮 widget 本来不会重建。
   - 黄色状态：`engine.unreachable`（所有位置连续 3 轮连不上，§19.10.10）→ `Card` 底色 `YxColors.of(context).warning` 14% 透明 + 一行「所有同步位置都连不上好几轮了…」。`warning` 是这次加进 `YxPalette` 的令牌（亮 `#FFC53D` / 暗 `#E09A1B`）。
-  - 设备列表（`mailboxPeersProvider`）：名字 / 「平台 · 上次出现 …」；隐藏的（`hidden`）默认不显示，「显示已隐藏的设备（N）」展开；每行尾部有「不再显示这台设备」/「取消隐藏」（`sync.peers.hide`）。平台名 windows / android / linux / macos / ios 映射成中文。
+  - 设备列表（`mailboxPeersProvider`）：名字 / 「平台 · 上次出现 …」；隐藏的（`hidden`）默认不显示，「显示已隐藏的设备（N）」展开；每行尾部有「不再显示这台设备」/「取消隐藏」（`sync.peers.hide`）。平台名 windows / android / linux / macos / ios 映射成中文。某台设备所在的同步位置本机现在全都读不到时，它那一行下面多一句警告色的说明（见下面「设备只在别的同步位置上时的提示」）。
   - 「高级（自建 yinxiad 服务器）」是一个 `ExpansionTile`，里面就是原来的配对 UI（§6.7 落地注那一套，文案没动）；已配对或在 yinxiad 模式时缺省展开，副标题显示「已配对 · 上次同步 … 证书指纹 …」。**注意**：`ExpansionTile` 要带自己的 `PageStorageKey`，并且它的内容包在一层独立的 `PageStorage` 里——Expansible 会把「展没展开」按 key 链写进页存储，而设置页的 ListView 本身带 `PageStorageKey('settings-overview')`，不隔开的话展开一次之后卡里每个输入框都会把这个 bool 当滚动位置读出来直接崩（settings_page_test 的配对用例抓到的，`type 'bool' is not a subtype of type 'double?'`）。
 - **向导**（`ui/settings/sync_wizard.dart`，`showDialog<SyncWizardResult>`）：第一步列出**全部**存储账号（`mailboxLocationsProvider.locations(includeUnused: true)`），没勾「用作同步位置」的也列；能写的缺省勾上（先按账号上有的标记，一个都没有就全勾）；不能写的（`provider.writeBlocked?.message`，比如升级前连的 Google Drive「需要重新授权」）和没在本机授权的灰着不能选，副标题说明原因。一个账号都没有 → 文案 + 「去连接存储账号」，`SyncWizardResult.openSources` 让设置页切到音乐源页。
   - 「下一步」先逐个探所选位置上的 `library.json`（`MailboxSetupApi.libraryJsonAt`，连不上的这一次挡住不让往下走，下次点「下一步」会重试）：没有一处有、本机也没加入过 → **创建**（口令 ≥ 8 位、输两遍；位置上已有别人的库 / 「重新创建」时要勾「我知道会覆盖…」）；只有一套别人的库 → **加入**（输它的口令，`join` 返回 false 显示「口令不对」；本机已在另一个库里时给一行警告，可以点「改为创建新的同步库」）；不止一套 → 挡住提示只留一套；位置上都没有但本机已加入 → **直接铺过去**（`propagateLibraryJson`，不问口令）。`recreate: true`（设置卡「重新创建同步库」）跳过探测直接走创建 + 覆盖确认。
@@ -3996,7 +4012,21 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - 扫描和删除期间卡片显示忙；对话框开着时不占忙状态（卡片上的转圈在对话框后面一直转，用例里 `pumpAndSettle` 也过不去）。
   - 用例：`app/test/features/sync/mailbox_cleanup_test.dart`（对着内存网盘的 5 条：旧库整个删 / `library.json` 还指着旧库时只删本机的 / 退出后的清理和发布进度 / 跳过的位置 / 服务器不肯整棵删；对着真核心的 1 条：退出 → 清理 → 重新加入同一个库会把以前的变更重新发布）、`settings_page_test.dart` 的同步卡 2 条（清单和确认、退出后的提示和「清理过」）、`app_config_test.dart`、`mailbox_layout_test.dart`。
   - **没验证的**：只对着内存网盘和真核心跑过；没有对真实的 WebDAV / Google Drive / 百度网盘删过东西（三种服务对「删一个非空目录」的实际行为只有代码层面的把握），也没有在真窗口里看过这个对话框。
-- **刻意没做**：「<设备> 只用了 <位置>」的提示（`sync.peers.list` 不带「它出现在哪些位置」，要加字段）；从「加入歌单…」对话框里就地新建的那个入口没加「仅本机」复选框（按同步歌单建，要仅本机去歌单页菜单改）。
+- **设备只在别的同步位置上时的提示**（2026-12-09；核心是迁移 008，§19.3 落地注；Dart 是 `features/sync/mailbox_peer_hint.dart`、`mailbox_engine.dart` 的 `mergePeerLocations` 和设置卡的 `_peersSection`；什么时候提示是 §13.1 的默认值）：
+  - **台账先记下「在哪些位置上见过这台设备」**。投递箱里位置之间不转发，本机读不到的位置上有什么无从知道，所以能记住的只有「本机在哪些位置上见过它的目录」：`sync_peers.locations` 是一个 JSON 数组（账号 id），`sync.peers.list` 每项带 `locations`，`sync.peers.touch` 认可选的 `locations`（整组替换，`[]` 清空，不传不动）。
+  - 引擎每轮拉取时维护它（`_pull` 里列各个位置的 `devices/` 之后）：**这一轮列到了设备目录的位置**才改写记录——在那里见到就加上、没见到就删掉；列目录失败的和根本没去列的（连不上、没授权、没勾「用于同步」）这一轮不下结论，那里原先记着的原样保留（`mergePeerLocations(known, seen, checked)`），断一次网不会把记录冲掉。已经在台账里的对端在读它的文件之前先 `touchPeer(locations:)`，记失败只打一行日志、不挡这一轮的拉取；新看到的对端照旧等读到元信息文件才建行（空目录不留行），这时一并写 `locations`。换同步库（`sync.key.set` 带不同的 libraryId）时整张 `sync_peers` 清空，记录跟着没了。
+  - **单台设备的提示**（`peerLocationHint`）：对端没隐藏、30 天内出现过（`kPeerActiveWindow`，和整理分段时「近 30 天出现过的对端」同一个窗口）、台账里记着至少一个位置，而这些位置**本机现在全都读不到**（`locationUnreadable`）→ 在设备列表里它那一行下面用警告色写一句，按原因分四种：
+    - 账号在、凭证没了：「本机还没授权「X」，收不到这台设备的更新。」
+    - 账号上没勾「用作同步位置」：「本机没有把「X」用作同步位置，收不到这台设备的更新。」
+    - 用作同步位置、上一轮连不上：「本机这次连不上「X」，收不到这台设备的更新。」（看的是上一轮的账 `MailboxEngine.lastReport`）
+    - 账号已经从本机移除：「本机已经移除了这台设备所在的同步位置，收不到这台设备的更新。」——账号 id 是核心生成的一串 UUID，账号删了就对不上名字，所以这一句不带位置名。
+    
+    几个位置都读不到时按账号顺序取第一个还叫得出名字的（已移除的排最后，「没授权」「没用作同步位置」比「账号已经移除了」更有可操作性）。读得到其中任何一个位置就不提示；还没跑过一轮（没有账）时「授权了、勾了用于同步」算读得到。
+  - **两台设备没有共同的同步位置**（`splitLocationsHint`）：两台都 30 天内出现过、没隐藏、各自记着的位置都不为空且没有交集 → 设备列表前面一句「按本机看得到的位置：「A」只出现在「N」、「Q」，「B」只出现在「G」。它们没有共同的同步位置，互相看不到对方的改动。」（只报按设备顺序的第一对；没有名字的设备叫「未命名设备」）。它们互相看不到对方的改动，哪怕本机两处都看得到。措辞留余地，是因为依据只有本机看得到的位置——它们也许还共用着一个本机没加的位置；记着的位置里有本机已经移除的账号（叫不出名字）时干脆不下结论。这一句不看位置现在读不读得到。
+  - **设置卡怎么拿到「本机现在读得到哪些位置」**：`mailboxAllLocationsProvider`（全部账号当同步位置看的样子，含没勾「用于同步」的；没授权的 `provider` 为 null），不是网盘模式时为空列表。账号可能在别的页面上增删过，所以每轮同步（`_onRound`）和手动刷新连接时都 invalidate 它。上一轮的账取 `_listened?.lastReport`。用例里不是网盘模式时它是空列表；是网盘模式而用例既没覆盖它、也没有核心时，它进错误状态，设置卡按「没有账号」继续画（`valueOrNull`）。
+  - 用例：`app/test/features/sync/mailbox_peer_hint_test.dart`（9 条纯函数：四种读不到的原因、按账号顺序挑原因、读得到一个就不提示、隐藏 / 超过 30 天 / 没记位置不提示、成对提示的三种情况和「叫不出名字不下结论」）；`mailbox_engine_test.dart` 多 1 条（两个位置、三台设备：A 只往 NAS 发布、C 只往 U 盘发布、B 两处都用 → B 的台账里 A 记 `['acct-nas']`、C 记 `['acct-usb']`；U 盘离线时记录不动；U 盘回来、上面已经没有 C 的目录 → 记录清空、台账行留着；C 重新发布 → 记回来）和 `mergePeerLocations` 2 条；`settings_page_test.dart` 的同步卡多 1 条（没授权的那一句在那一行下面、成对的那一句在列表前面、点「立即同步」后出现「这次连不上」的那一句）。核心：`test_migrations.cpp` 多 1 条（v7 里已有一台设备的行，升级到 v8 后行还在、新列是 `[]`），`test_sync_mailbox.cpp` 里 `listPeers` / `sync.peers.list|touch` 对 `locations` 的往返和形状不对回 `invalid_arg`。
+  - **没验证的**：界面只在 widget 用例里看过，没在真窗口里看过；引擎只对着内存网盘和真核心跑过，没有对真实的 WebDAV / Google Drive / 百度网盘跑过。
+- **刻意没做**：从「加入歌单…」对话框里就地新建的那个入口没加「仅本机」复选框（按同步歌单建，要仅本机去歌单页菜单改）。
 
 ### 19.15 与现有代码的关系
 
@@ -4110,10 +4140,10 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - WebDAV / Drive / 百度适配器：各起一个 `HttpServer` 假服务端（回环端口）按 §19.5 的报文对打，覆盖分页、Range、401 刷新、429 退避、原子写。
   - `media_proxy_test.dart`：Range / HEAD / 断开取消 / 上游 502。
   - `remote_scanner_test.dart`：真核心 + 假 provider（`tester.runAsync` 或纯 `test()`，见 AGENTS.md 的坑）。
-  - `mailbox_engine_test.dart` ✅（5 条）：**两个真核心** + 共享的假 provider（`_Device.open()` 开一个 `CoreFixture`、放一首歌、扫完）：双机经同一个位置同步收藏 / 歌单、仅本机不出现、对端台账与 `cursors.yxs`；一个位置离线只记它头上、全部离线三轮 → 黄色、恢复后清掉；对端整理后的缺口用快照补齐；库还原 → 换设备 id（两条规则各验一次）；没加入抛 `MailboxNotSetUp`。**没盖的**：并发改同一歌单的合并（核心 `test_sync_mailbox.cpp` 盖了合并规则）、整理（`_compact`）的删旧文件——要凑 64 段或拨 30 天时钟，留给真机验收。
+  - `mailbox_engine_test.dart` ✅（引擎 7 条 + `mergePeerLocations` 的 2 条纯函数用例）：**两个真核心** + 共享的假 provider（`_Device.open()` 开一个 `CoreFixture`、放一首歌、扫完）：双机经同一个位置同步收藏 / 歌单、仅本机不出现、对端台账与 `cursors.yxs`；对端台账记下「在哪些位置上见过这台设备」——两个位置三台设备，连不上的位置上记录不动、位置上目录没了记录清空（2026-12-09，§19.14）；Google Drive 位置落在 `appDataFolder/yinxia-sync` 下（§19.5.2）；一个位置离线只记它头上、全部离线三轮 → 黄色、恢复后清掉；对端整理后的缺口用快照补齐；库还原 → 换设备 id（两条规则各验一次）；没加入抛 `MailboxNotSetUp`。提示本身（什么时候出、出哪一句）在 `mailbox_peer_hint_test.dart` 的 9 条纯函数用例里。**没盖的**：并发改同一歌单的合并（核心 `test_sync_mailbox.cpp` 盖了合并规则）、整理（`_compact`）的删旧文件——要凑 64 段或拨 30 天时钟，留给真机验收。
   - UI ✅（`fakePlayerOverrides()`，同步相关的 provider 全换假的不碰网 / 安全存储）：
     - `test/ui/sync_wizard_test.dart`（8 条）：`MailboxSetupApi` / `SyncLocationSource` / `syncLocationToggleProvider` 换成记一笔的假货——创建（口令两遍、至少 8 位、连不上的位置挡住、勾选写回账号）、加入（口令不对留在原地；回上一步看得到「已有同步库」）、本机已有库直接铺过去、两套别人的库挡住、别人的库 + 本机已有库 → 警告并可改为创建（要确认覆盖）、只读网盘不能选、一个账号都没有 → 「去连接存储账号」、重新创建不探测直接创建但要确认覆盖。
-    - `test/ui/settings_page_test.dart` 同步卡那组：模式切换落盘、「网盘同步」未加入给「启用同步」/ 向导交回打开音乐源页、已加入的状态（上次同步、位置 ✓/✕、设备列表与隐藏、全部连不上变黄、「退出同步」回关闭）——假引擎 `_FakeMailboxEngine` 继承 `MailboxEngine`，`syncOnce` 回一份两个位置的账并 `rounds.tick()`；mDNS 的两条用例先展开「高级」；配对 / 解除配对两条各多断一句 `syncMode`。
+    - `test/ui/settings_page_test.dart` 同步卡那组：模式切换落盘、「网盘同步」未加入给「启用同步」/ 向导交回打开音乐源页、已加入的状态（上次同步、位置 ✓/✕、设备列表与隐藏、全部连不上变黄、设备只在别的同步位置上时的两句提醒、退出后「本机还留着同步数据」的提示、「退出同步」回关闭）——假引擎 `_FakeMailboxEngine` 继承 `MailboxEngine`，`syncOnce` 回一份两个位置的账并 `rounds.tick()`；mDNS 的两条用例先展开「高级」；配对 / 解除配对两条各多断一句 `syncMode`。
     - `test/ui/playlist_pages_test.dart`：同步关着时新建对话框没有「仅本机」、行菜单 / 详情页没有歌单菜单；同步开着时勾「仅本机」→ 侧栏与详情的小锁、「开始同步」换 id 后壳还停在这个歌单（`syncSchedulerProvider.overrideWithValue(null)`，不建调度器）。
     - **没盖的**：设置卡在真窗口里的样子（长列表滚动、向导对话框的尺寸）、SnackBar 的文案时序——都靠人工看。
 - **人工验收**：每阶段的「完成标准」列进 handoff.md「待人工验收」。

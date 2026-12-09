@@ -177,11 +177,12 @@ abstract final class CoreMethods {
   static const syncPubCursorClear = 'sync.pubCursor.clear';
 
   /// `{}` -> `{items:[{deviceId, name, platform, lastSeq, ackedSeq, lastSeenAt,
-  /// hidden}]}`。
+  /// hidden, locations:[accountId…]}]}`。locations = 本机在哪些同步位置上见过它。
   static const syncPeersList = 'sync.peers.list';
 
-  /// `{deviceId, name?, platform?, lastSeenAt?, ackedSeq?}` -> `{ok}`。有则更新
-  /// 给了值的字段，没有则建一行；不动 last_seq。
+  /// `{deviceId, name?, platform?, lastSeenAt?, ackedSeq?, locations?}` -> `{ok}`。
+  /// 有则更新给了值的字段，没有则建一行；不动 last_seq。locations 给了就整份
+  /// 替换（空数组 = 清掉）。
   static const syncPeersTouch = 'sync.peers.touch';
 
   /// `{deviceId, hidden}` -> `{ok}`。只是不在列表里显示，目录不删。
