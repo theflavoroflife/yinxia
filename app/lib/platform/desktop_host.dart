@@ -397,8 +397,9 @@ class DesktopHost {
   /// 和发现页「查看来源」的曲源页面（Jamendo、Internet Archive，§7.2）。原生端
   /// 只放行这几个已知的地址前缀，别的网址一律 invalid_url → 这里回 false；
   /// 没有浏览器能接（Android 上没装浏览器）也回 false，调用方据此提示「请手动
-  /// 打开 …」。两个原生端都实现了，按 [mediaSupported] 放行（Windows 的 runner
-  /// + Android 的 MediaBridge.kt）；白名单两端各有一份，改了一起改。
+  /// 打开 …」。三个原生端都实现了，按 [mediaSupported] 放行（Windows 的 runner、
+  /// Android 的 MediaBridge.kt、iOS 的 MediaBridge.swift）；白名单三端各有一份，
+  /// 改了一起改。
   Future<bool> openUrl(Uri url) async =>
       await _invoke<bool>('openUrl', {'url': '$url'}, true) ?? false;
 

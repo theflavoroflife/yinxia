@@ -2078,6 +2078,10 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §6.1 落地注「移除对话框的措辞」 | 设置页「音乐目录」里移除一个目录时，要不要另给一个「只停用、不移除」的选项（歌留在本机曲库里、不再扫描） | **不加**（2026-12-08）：现在只有「移除」，两个选项的区别只是要不要同步给其他设备（§6.1 的补充说明）。想停用某个目录又把歌留住的需求还没人提过；真要加，核心仓库层已有 `db::setRootEnabled`，只差一个 FFI 方法和设置页一个开关。别把「保留曲目」的文案加回去——它和实际行为对不上 |
 | requirements D14 / design.md §20 | iOS 的各项缺省（在哪编译、怎么签名和安装、屏幕方向、本地音乐怎么进来、下载和缓存放哪、iPad 要不要单独做） | 全部见 **§20.2** 的表（2026-12-08）；与本表冲突时以 §20.2 为准 |
 | requirements FR-1.10 | iOS 上要不要读 `MPMediaLibrary`（系统音乐库） | **不做**（2026-12-08）：只做「文件」App 导入——选一个文件夹，把里面的音频文件复制进 App 沙盒再登记成音乐目录。`MPMediaLibrary` 要多弹一次授权，而且只看得到用电脑同步进手机的歌。用户要的话再补（Swift 侧在 `app/ios/Runner/`） |
+| design.md §20.4 落地注「从『文件』导入」 | iOS 导入时的三个取舍：源文件夹和 App 里已有的同名文件夹合成一个还是另起一个；复制还是移动；移除音乐目录时删不删「文件」App 里用户那一份 | **同名合成一个**（再导一次不产生副本；只有和下载目录 `Yinxia` 重名时加后缀「（导入）」）；**只复制不移动**；**移除目录只删 App 里复制进来的这一份**，「文件」里原来那份不动（2026-12-09） |
+| design.md §20.4 落地注「系统播放控制」 | iOS 上拔耳机 / 断蓝牙要不要暂停；来电这类打断结束后接不接着播 | 拔耳机**跟着设置页「拔耳机时暂停」**（和 Windows 一致，和 Android 的「固定暂停」略有不同）；打断**之前正在播、系统也说可以接着播才接着播**（和 Android 同一条规矩）（2026-12-09） |
+| design.md §20.5 落地注「容器搬家」 | iOS 重装后容器换了目录名，启动时自动搬绝对路径的这一步失败了怎么办 | **不挡启动**：只记一行日志，配置里留着旧值，下次启动整件事再来一遍（核心那一步可以重复调用）。第一次启动只记下容器、不搬（2026-12-09） |
+| design.md §20.5 落地注「导出和日志」 | iOS 上「导出日志」放到哪 | `Documents/Logs`（「文件」App → 我的 iPhone → 音匣 → Logs），覆盖同名文件、不清目录；系统分享面板留到阶段 2（2026-12-09） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -4115,18 +4119,18 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 ---
 
-## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」已完成，下一步是阶段 1）
+## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」和阶段 1「能播本地音乐」的代码已完成，下一步是阶段 2）
 
-第三个平台。需求依据是 requirements D1（iOS 放 P1）、D7（个人自用，iOS 原生端保留）、D14（没有 Mac、用免费 Apple ID）、FR-1.10（本地音乐导入）、FR-3.7 / FR-3.8（仅 Wi-Fi、导出到「文件」）。**这一节是 iOS 这条线的唯一入口**：规划在 §20.1，已经定了的做法在 §20.2，构建和链接在 §20.3；后面四个小节是还没动的部分（原生通道对照、Dart 侧要改的分支、风险、进度）。换模型接着做，先读 §20.1 的表和 §20.7。
+第三个平台。需求依据是 requirements D1（iOS 放 P1）、D7（个人自用，iOS 原生端保留）、D14（没有 Mac、用免费 Apple ID）、FR-1.10（本地音乐导入）、FR-3.7 / FR-3.8（仅 Wi-Fi、导出到「文件」）。**这一节是 iOS 这条线的唯一入口**：规划在 §20.1，已经定了的做法在 §20.2，构建和链接在 §20.3；原生通道对照在 §20.4、Dart 侧的分支在 §20.5（这两节各带阶段 1 的落地注），风险在 §20.6，每一步的记录在 §20.7。换模型接着做，先读 §20.1 的表和 §20.7。
 
-核心（C++）三个平台是同一份源码，业务代码里没有 iOS 专属分支（只有 HTTPS 根证书那一处，见 §20.3）。要做的是两件事：**让它在 Apple 的工具链上编出来并链进 App**（阶段 0），以及**把 Android 那六个 Kotlin 桥接用 Swift 再写一遍**（阶段 1–2）。Dart 侧只有十来处「只在 Android 上做」的判断要跟着改（§20.5）。
+核心（C++）三个平台是同一份源码，业务代码里没有 iOS 专属分支（只有 HTTPS 根证书那一处，见 §20.3；`library.rebasePaths` 是给 iOS 用的新方法，哪个平台都能调）。要做的是两件事：**让它在 Apple 的工具链上编出来并链进 App**（阶段 0，已完成），以及**把 Android 那六个 Kotlin 桥接用 Swift 再写一遍**（阶段 1 做了播放控制和导入两个，阶段 2 做剩下的）。Dart 侧只有十来处「只在 Android 上做」的判断要跟着改（§20.5）。
 
 ### 20.1 规划与进度
 
 | 阶段 | 做什么 | 做完的标准 | 预计 | 状态 |
 |---|---|---|---|---|
 | 0 打通编译 | iOS 工程骨架；核心交叉编成静态库；libmpv 的 iOS 版；CI 在 GitHub 的 macOS 机器上出未签名的 IPA、在模拟器里冒烟 | CI 三档全绿：IPA 能下载；模拟器里 App 启动 30 秒后进程还在、停在界面上；核心单测在模拟器里全过（含一次真的 HTTPS 握手） | 3–5 个工作日 | **已完成**（2026-12-08，第十轮 CI 三档全绿，`a7d486c`；过程见 §20.7） |
-| 1 能播本地音乐 | Swift 写系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机暂停 / 后台播放）；「添加音乐文件夹」改成从「文件」App 导入；Dart 侧的 Android 分支按能力改写 | 手机上能把一首本地歌从头放到尾；锁屏上有封面和按键，按暂停真的暂停；锁屏或切到别的 App 时继续播 | 6–10 个工作日 | 未开始 |
+| 1 能播本地音乐 | Swift 写系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机暂停 / 后台播放）；「添加音乐文件夹」改成从「文件」App 导入；Dart 侧的 Android 分支按能力改写 | 手机上能把一首本地歌从头放到尾；锁屏上有封面和按键，按暂停真的暂停；锁屏或切到别的 App 时继续播 | 6–10 个工作日 | **代码已完成**（2026-12-09，`3b395b6`、`6f9ab8a`、`9fe6ea2`、`c80ae36`；落地注在 §20.4 / §20.5，CI 的结果见 §20.7）。**真机上的那一半没验**——做完的标准要用户在 iPhone 上验（handoff.md 待人工验收） |
 | 2 补齐联网功能 | 钥匙串存密码和令牌（WebDAV / 百度 / 同步口令都靠它）；导出日志走系统分享面板；仅 Wi-Fi 下载；Google Drive 登录放最后（要在 Google Cloud 另外注册 iOS 客户端） | WebDAV 能加、能扫、能播；同步口令重启后还在 | 5–8 个工作日 | 未开始 |
 | 3 真机验收和修问题 | 用户按 handoff.md 的清单在 iPhone / iPad 上验，有问题回来修 | 清单打勾 | 3–5 个工作日 | 未开始 |
 
@@ -4145,7 +4149,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 | 核心怎么进 App | 静态库，`-force_load` 进可执行文件 | §20.3 |
 | HTTPS 根证书 | 编译期把 Mozilla 的根证书包（`core/third_party/cacert/cacert.pem`）嵌进核心，运行时经 `CURLOPT_CAINFO_BLOB` 交给 curl 的 Mbed TLS 后端。iOS 没有公开接口能读系统信任库，所以不走系统 | §20.3 |
 | 本地音乐怎么进来 | 从「文件」App 选文件夹，把里面的音频文件**复制**进 App 沙盒的 `Documents/Music/<文件夹名>/`，再登记成音乐目录；**`MPMediaLibrary` 默认不做** | FR-1.10 两样都提了。`MPMediaLibrary` 要多弹一次授权，只看得到用电脑同步进手机的歌曲；「文件」App 导入对个人自用更直接。这是默认值（§13.1），用户要再补。复制而不是原地读：iOS 对沙盒外的文件夹只在用户选完的那一刻有读权限，后台扫描和 libmpv 都读不到 |
-| 下载目录和导出 | 下载落 `Documents/Music/Yinxia`，`Info.plist` 开启 `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`（阶段 1 加），「文件」App 里直接看得到，导出就是在「文件」里拖走 | requirements §10 的路径表、FR-3.8 |
+| 下载目录和导出 | 下载落 `Documents/Music/Yinxia`，`Info.plist` 开启 `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`（阶段 1 已加），「文件」App 里直接看得到，导出就是在「文件」里拖走 | requirements §10 的路径表、FR-3.8 |
 | 离线缓存 | `Library/Caches/Yinxia/Cache`（系统在空间紧张时可能清理），缓存上限缺省和 Android 一样 2 GB | iOS 的惯例：能重建的东西放 `Caches` |
 | 系统播放控制 | `AVAudioSession`（`playback` 类别）+ `MPNowPlayingInfoCenter`（锁屏上的封面、标题、进度）+ `MPRemoteCommandCenter`（播放 / 暂停 / 上下首 / 拖进度）；来电和拔耳机靠 `AVAudioSession` 的中断 / 设备变化通知暂停；`Info.plist` 加 `UIBackgroundModes: audio` 才能后台播 | iOS 没有前台服务，后台播放只有「后台音频」这一条路 |
 | 转码、标签写回文件 | 不提供（和 Android 一样） | iOS 不允许 App 启动子进程，`yinxia-convert` 跑不了；Dart 侧已经把 `isIOS` 和 `isAndroid` 归在一起（`transcodeAvailable`、`writeFile`） |
@@ -4180,9 +4184,11 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 |---|---|---|
 | `ipa` | 编核心（真机 + 模拟器两个切片）→ `flutter build ios --release --no-codesign` → 核对五个符号 → 把 `Runner.app` 打包 | `yinxia-<版本>-ios-unsigned-ipa` |
 | `core-tests` | 只编模拟器切片和单测（脚本带 `--tests --simulator-only`；编单测时 `-k 0`，一轮把编不过的文件都列出来）→ 起一台 iPhone 模拟器 → `simctl spawn` 跑全部核心单测，开真握手用例 | `yinxia-ios-core-tests`（单测日志） |
-| `simulator` | 只编模拟器切片 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志） |
+| `simulator` | 先跑 Swift 桥接逻辑单测 + 类型检查（阶段 1 加的：`swiftc` 把 `Runner/MediaState.swift`、`MusicImport.swift` 和 `bridge_tests/` 编成命令行程序跑用例，再拿 Flutter 框架把 Runner 的全部 Swift 文件类型检查一遍，三五分钟出结果）→ 只编模拟器切片 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志） |
 
 三档各跑各的：单测编不过的时候，App 起不起得来照样有结论。Dart 用例在 Windows 那份 workflow 里跑，这里不重复。macOS 机器偶尔会出和代码无关的故障（2026-12-08 第五轮 `ipa` 在克隆 nlohmann/json 时连不上 github.com；第六、八轮有作业排队十五分钟左右被平台取消——arm64 机器容量紧张，所以换成了 `macos-15-intel`）：重跑一次失败的作业即可。
+
+**Swift 这一侧怎么验**（阶段 1 起）：`Runner/` 里的 Swift 只有 Foundation 能编的那部分（`MediaState.swift`、`MusicImport.swift`）和 `bridge_tests/` 一起用 `swiftc` 编成命令行程序，在 macOS 主机上跑（不用 XCTest：`xcodebuild test` 要等核心交叉编译完才能跑）。类型检查是 `swiftc -typecheck` 加模拟器 SDK：`-F` 要指到**装着 `Flutter.framework` 的那一层目录**（`bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-x86_64-simulator`），指到框架自己会报 `'Flutter/Flutter.h' file not found`；`ios-profile` 下的 `extension_safe` 是给 App 扩展用的精简版，不要拿来做主程序的类型检查。类型检查只是提前，最后以 `flutter build ios` 为准。作业失败后要等整个作业结束才看得到日志，所以「收集 App 日志」在模拟器没启动过时直接跳过（阶段 1 第一轮它挂了十几分钟）。
 
 **装到手机上（免费 Apple ID）**：到仓库的 Actions 页面打开一次成功的 iOS 运行，下载 `yinxia-<版本>-ios-unsigned-ipa`，解压出 `yinxia-ios-unsigned.ipa`；用 Sideloadly（Windows 上可装）或 AltStore 连上 iPhone，填 Apple ID 重签安装。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。7 天后 App 打不开，重装一次即可；重装前先把手机上「设置 → 隐私与安全性 → 开发者模式」打开（iOS 16 起才有这一项）。重签时 Bundle ID 不变，App 沙盒里的数据应当保留——**这一点还没有在真机上确认**（§20.6）。
 
@@ -4194,27 +4200,85 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 
 | Android（行数） | 通道和方法 | iOS 上要写的 | 阶段 |
 |---|---|---|---|
-| `MediaBridge.kt`（387）+ `PlaybackService.kt`（115） | `yinxia/desktop`：`media`（播放 / 暂停 / 上一首 / 下一首 / 停止，来自通知栏和耳机键）、`moveTaskToBack`（返回键退到后台）、`openUrl` | `AVAudioSession` + `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter`，按键回调照样调 Dart 的同一个入口；来电（`AVAudioSessionInterruptionNotification`）和拔耳机（`RouteChangeNotification`，原因 `oldDeviceUnavailable`）也交回 Dart 暂停；`openUrl` 用 `UIApplication.open(url)`，白名单同 Android；`moveTaskToBack` 在 iOS 上没有等价物，回 `false`（Dart 侧据此什么都不做） | 1 |
-| `StorageBridge.kt`（308） | `yinxia/storage`：`pickMusicFolder`、`requestAudioPermission`、`requestExportPermission`、`exportToMusic`、`shareFiles`、`isMeteredNetwork` | `pickMusicFolder` 用 `UIDocumentPickerViewController` 选文件夹，逐个文件复制进 `Documents/Music/<文件夹名>/`，再登记成音乐目录（§20.2）；两个权限方法在 iOS 上直接回 `true`（读沙盒里的文件不需要授权）；`exportToMusic` 回「已导出」（下载目录本来就在「文件」里看得到）；`shareFiles` 用 `UIActivityViewController`；`isMeteredNetwork` 用 `NWPathMonitor` 的 `isExpensive` | 1（导入）/ 2（分享、计费网络） |
+| `MediaBridge.kt`（387）+ `PlaybackService.kt`（115） | `yinxia/desktop`：`media`（播放 / 暂停 / 上一首 / 下一首 / 停止，来自通知栏和耳机键）、`moveTaskToBack`（返回键退到后台）、`openUrl` | `AVAudioSession` + `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter`，按键回调照样调 Dart 的同一个入口；来电（`AVAudioSessionInterruptionNotification`）和拔耳机（`RouteChangeNotification`，原因 `oldDeviceUnavailable`）也交回 Dart 暂停；`openUrl` 用 `UIApplication.open(url)`，白名单同 Android；`moveTaskToBack` 在 iOS 上没有等价物，回空（Dart 侧只在 Android 上调它） | 1 |
+| `StorageBridge.kt`（308） | `yinxia/storage`：`pickMusicFolder`、`requestAudioPermission`、`requestExportPermission`、`exportToMusic`、`shareFiles`、`isMeteredNetwork` | `pickMusicFolder` 用 `UIDocumentPickerViewController` 选文件夹，逐个文件复制进 `Documents/Music/<文件夹名>/`，再登记成音乐目录（§20.2）；两个权限方法在 iOS 上直接回 `true`（读沙盒里的文件不需要授权）；`exportToMusic` 回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它）；`shareFiles` 用 `UIActivityViewController`；`isMeteredNetwork` 用 `NWPathMonitor` 的 `isExpensive` | 1（导入）/ 2（分享、计费网络） |
 | `CredentialBridge.kt`（86） | `yinxia/credentials`：`read` / `write` / `delete` | 钥匙串（通用密码项；`kSecAttrAccessibleAfterFirstUnlock`，后台播放时同步也要读得到）。**这一项不做，iOS 上就存不住任何密码**——Windows 上这一条通道也是由原生侧实现的（`windows/runner`），Dart 侧 `SecureCredentialStore` 在所有平台都走它 | 2（最早做） |
 | `GoogleAuthBridge.kt`（209） | `yinxia/google_auth`：`available` / `authorize` / `revoke` | `ASWebAuthenticationSession` 走 Google 的 OAuth。要先在 Google Cloud 里给同一个项目加一个 **iOS** 类型的 OAuth 客户端（回调 scheme 用反写的 Bundle ID） | 2（最后做） |
 | `MainActivity.kt`（59） | 注册上面各通道、权限回调 | `AppDelegate.swift` / `SceneDelegate.swift`（模板已经生成）里注册 | 随上面各项 |
 
+**阶段 1 的落地注（2026-12-09，`3b395b6`）——前两行的 iOS 一半已经写好**
+
+**文件**：`app/ios/Runner/` 下四个新文件，按「碰不碰 UIKit」分开：
+
+| 文件 | 管什么 | import |
+|---|---|---|
+| `MediaState.swift` | 把 Dart 推过来的 `media` 参数解成值类型（`MediaState`）、锁屏进度条要的数（`playbackRate` / `elapsedSeconds`）、合一键和来电打断之后该发哪个按钮（`InterruptionPolicy`）、`openUrl` 的白名单（`OpenUrlPolicy`） | 只有 Foundation |
+| `MediaBridge.swift` | 通道 `yinxia/desktop` 的 iOS 一半：`AVAudioSession`、`MPNowPlayingInfoCenter`、`MPRemoteCommandCenter`、打断和设备变化的通知、`openUrl` | AVFoundation、MediaPlayer、Flutter、UIKit |
+| `MusicImport.swift` | 「复制进 App」的纯逻辑：哪个文件拷不拷（`ImportDecision`）、目标文件夹叫什么、真的拷过去（`MusicImport.importFolder`） | 只有 Foundation |
+| `StorageBridge.swift` | 通道 `yinxia/storage` 的 iOS 一半：弹「文件」App 的文件夹选择器、起后台任务、把进度发回 Dart | Flutter、UIKit、UniformTypeIdentifiers |
+
+只有 Foundation 的两个文件能在 macOS 上用 `swiftc` 单独编出来跑用例——用例在 `app/ios/bridge_tests/`（`main.swift` 是自己数通过和失败的小 runner，不用 XCTest：XCTest 要等核心交叉编译完才能跑，晚十几分钟）。`AppDelegate.swift` 在 `didInitializeImplicitFlutterEngine` 里注册两个桥，并且**用属性拿着它们**：通道的回调里只留弱引用，没人拿着的话发完第一个调用就被回收了。`project.pbxproj` 里加了这四个文件；`Info.plist` 加了三项：`UIBackgroundModes = audio`（后台出声）、`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`（「文件」App 的「我的 iPhone → 音匣」里看得到 `Documents`）。Dart 侧只改了一处：`DesktopHost` 的 `mediaSupported` 在 iOS 上为真（`platform/desktop_host.dart`）。
+
+**系统播放控制**（`MediaBridge.swift`）
+
+- **音频会话**：启动时就 `setCategory(.playback)`——静音键不再压掉音乐，配合 `UIBackgroundModes` 才能后台出声（media_kit 自己不配音频会话，不配的话切到后台声音就停）。**激活**留到真正开始播放的时候（`isPlaying && !wasPlaying`）：没在播就占着会话的话，别的 App 的歌停了却轮不到我们出声。收到 `closed` 时把锁屏卡片撤掉（`nowPlayingInfo = nil`、`playbackState = .stopped`）并用 `.notifyOthersOnDeactivation` 把会话还回去。
+- **锁屏 / 控制中心的信息**：`MPNowPlayingInfoCenter.default().nowPlayingInfo` 里放标题、歌手、专辑、时长、已播时间、速率。**暂停时速率必须是 0**（`MediaState.playbackRate`），否则系统按「已播时间 + 速率 × 流逝时间」自己走的那条进度条会接着往前走。封面按路径缓存（Dart 每次状态变化都推一遍，不能每回都解码）：后台线程解码 → 主线程做成 `MPMediaItemArtwork` 再推一次。
+- **按键 → Dart**：`play` / `pause` / `next` / `previous` 四个命令直接发同名的 `mediaButton`；`togglePlayPauseCommand`（锁屏、控制中心、耳机线控上那一个合一键）系统不替我们按「正在播」拆成两个，按上次推过来的状态自己拆（`MediaState.toggleButton`）；`changePlaybackPositionCommand`（拖锁屏进度条）发 `mediaSeek`，单位是毫秒。上一首 / 下一首两个命令的 `isEnabled` 跟着 `canPrevious` / `canNext`，没有的时候系统把按钮画灰。Dart 那边 `MediaControlsController._onButton` 还会再判一次「要的状态和现在不同才动」，所以连按不抖。
+- **来电 / Siri / 别的 App 抢声音**（`AVAudioSessionInterruptionNotification`）：开始时**总是发「暂停」**——mpv 不知道自己被打断了，不暂停的话歌会继续默默往前走；结束（`ended`）时系统说可以接着播（`.shouldResume`）、而且打断之前正在播，才发「播放」（`InterruptionPolicy`，和 Android 的 `resumeOnFocusGain` 同一条规矩）。
+- **拔耳机 / 断蓝牙**（`AVAudioSessionRouteChangeNotification`，原因 `.oldDeviceUnavailable`）：**只在正在播的时候**发 `audioDeviceChanged`，停不停由 Dart 那边「拔耳机时暂停」的设置定（`MediaControlsController`，和 Windows 走同一条路）。Android 那边是固定发「暂停」，不看设置——两端略有不同，以 iOS 跟随设置为准（§13.1）。
+- **`openUrl`**：`UIApplication.open`，白名单（`OpenUrlPolicy`）和 Android 的 `MediaBridge.kt` 同一张。参数的形状是 `{url: …}`、不是裸字符串（`OpenUrlPolicy.allowedUrl`；第一版把整个参数当字符串读，永远回 `invalid_url`——类型检查查不出这种错，所以解析挪进了有用例的那一半）。`moveTaskToBack` 在 iOS 上没有等价物，回空（Dart 侧只在 Android 上调它）。
+- 线程：通知和按键不一定从主线程来，`MediaBridge` 里的状态只在主线程上改（`onMain`）。
+
+**从「文件」导入**（`StorageBridge.swift` + `MusicImport.swift`）
+
+- Dart 那边的调用不变（`AndroidStorage.pickMusicFolder`），只是多了两个参数：`extensions`（核心认的音频扩展名 `library.scan.extensions`——**iOS 上一定要传**，不传的话原生只会拷歌词和封面）和进度回调。`requestAudioPermission` / `requestExportPermission` 在 iOS 上恒回 `true`（读沙盒里的文件不需要授权）。
+- 流程：`UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)` 选一个文件夹 → `startAccessingSecurityScopedResource()`（选择器给的读取权只在这一回有效，复制完之前不能松）→ 申请一段后台时间（`beginBackgroundTask`，用户中途切走也尽量拷完）→ 后台线程 `MusicImport.importFolder` → 回 `{uri, path, copied, skipped, failed, encrypted, total}`。每拷完一个文件经 `importProgress` 事件发一次 `{done, total}`。同时只允许开一个选择器（第二个调用回 `busy`）。
+- **拷什么**（`MusicImport.decision`）：音频（按扩展名）、`.lrc`、许可 sidecar（`<完整文件名>.license.json`）、文件夹封面（`cover` / `folder` / `album` + `jpg/jpeg/png/webp`，和 `core/src/scan/walker` 同一张名单）。加密文件（`.ncm`、`.qmc*`、`.mflac*`、`.mgg*`，和核心的 `scan::isEncryptedExtension` 同一张名单）只数不拷。隐藏文件和 `__MACOSX` 不拷，符号链接不跟（文件提供器给的链接可能指到外面）。保留子目录结构。
+- **拷到哪**：`Documents/Music/<源文件夹的名字>/`（不能当目录名的字符换成 `-`；空名字叫「音乐」；和下载目录重名的 `Yinxia` 加后缀「（导入）」——两个合成一个的话，下载的歌会被当成这个文件夹里的）。**同名同大小的文件已经在 App 里就不重拷**（重复导入同一个文件夹不会多出副本）；同名不同大小的换成新的。先拷到 `.<名字>.part` 再改名，拷一半被打断不会留下「看着完整」的坏文件（下次导入也不会因为同大小把它当成已经导入）。
+- 源文件夹里**一首歌都没有**（只有封面之类）时，把刚建出来的空目录收掉，回 `total = 0`——Dart 那边据此当成「导入失败」并说明原因。读不到最外层的源文件夹时整个失败（`import_failed`）；里层的子目录读不到当空目录；单个文件拷失败只记账（`failed`）。
+- **还没做**（阶段 2）：`shareFiles`（系统分享面板）、`isMeteredNetwork`（`NWPathMonitor`）、`yinxia/credentials`（钥匙串）、`yinxia/google_auth`。`exportToMusic` 在 iOS 上回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它——真调到了说明哪边漏改了）。
+
 ### 20.5 Dart 侧要跟着改的分支
 
-下面这些地方现在只判断 `Platform.isAndroid`，iOS 的原生实现到位后要一起放行（或者换成「问原生有没有这个能力」）：
+下面这些地方原来只判断 `Platform.isAndroid`，iOS 的原生实现到位后要一起放行（或者换成「问原生有没有这个能力」）。带 ✅ 的是阶段 1 已经改完的（落地注在表后面）：
 
 | 位置 | 现在 Android 上做什么 | iOS 上 |
 |---|---|---|
-| `platform/desktop_host.dart`（`DesktopHost` 构造时的 `mediaSupported`：决定收不收系统媒体控制的回调、放不放行 `openUrl`） | Windows / Android 为真 | Swift 侧写好之后把 `isIOS` 加进去 |
-| `ui/common/actions.dart`（「添加音乐文件夹」「分享诊断」） | 走 `yinxia/storage` 的 `pickMusicFolder` / `shareFiles` | 阶段 1 / 2 |
-| `ui/app_shell.dart`（返回键） | 调 `moveTaskToBack` | 阶段 1：返回 `false` 时不做事 |
-| `features/downloads/album_export.dart`、`ui/downloads/downloads_page.dart`（三处提示文字） | 经 MediaStore 导出到公共音乐目录 | 阶段 1：提示改成「在『文件』App 里」 |
-| `features/downloads/providers.dart`（下载成功的提示带「导出」） | 同上 | 阶段 1 |
-| `features/sources/offline_cache.dart`（仅 Wi-Fi） | `isMeteredNetwork` | 阶段 2 |
+| `platform/desktop_host.dart`（`DesktopHost` 构造时的 `mediaSupported`：决定收不收系统媒体控制的回调、放不放行 `openUrl`） | Windows / Android 为真 | ✅ 阶段 1：`isIOS` 加进去了 |
+| `ui/common/actions.dart`（「添加音乐文件夹」） | 走 `yinxia/storage` 的 `pickMusicFolder`，登记选到的路径 | ✅ 阶段 1：同一个调用，原生把歌复制进 App；多了进度框和「导入了多少首」的提示 |
+| `ui/common/actions.dart`（「分享诊断」） | 走 `shareFiles` 弹系统分享面板 | 阶段 1 先改成拷进 `Documents/Logs`；系统分享面板留到阶段 2 |
+| `ui/app_shell.dart`（返回键） | 调 `moveTaskToBack` | 不用改：那段只在 Android 上跑（iOS 没有返回键，也没有这个手势） |
+| `features/downloads/album_export.dart`、`ui/downloads/downloads_page.dart`、`ui/playback/player_page.dart`（提示文字和导出按钮） | 经 MediaStore 导出到公共音乐目录 | ✅ 阶段 1：下载目录本来就在「文件」App 里看得到，导出按钮不显示，提示改成位置 |
+| `features/sources/offline_cache.dart`（仅 Wi-Fi） | `isMeteredNetwork` | 阶段 2（`NWPathMonitor`）。在 iOS 上 `meteredNetworkProvider` 现在恒回「不计费」，也就是不拦 |
 | `features/sources/providers.dart`、`account_repository.dart`（Google Drive） | 用 Google Play 服务授权 | 阶段 2，换成 iOS 的授权方式 |
+| 新增：`main.dart` 启动时、`core/paths.dart`、`config/ios_rebase.dart`（容器搬家） | — | ✅ 阶段 1：iOS 特有，见下面的落地注 |
 
 已经把 `isIOS` 和 `isAndroid` 归在一起、不用再动的：转码入口（`transcodeAvailable`）、标签写回文件（`writeFile`）、歌词「保存到歌曲旁边」、监视文件夹缺省关、缓存上限缺省 2 GiB（`cacheMaxBytes`，2026-12-08 改）、设置页的桌面 / 手机分组、`library_loader.dart`（iOS 用 `DynamicLibrary.process()`）。
+
+**阶段 1 的落地注（2026-12-09，`9fe6ea2`、`c80ae36`）**
+
+**iOS 重装之后把绝对路径搬到新容器下**（`core/paths.dart`、`config/ios_rebase.dart`、`main.dart` 的 `_rebaseIosPaths`、核心的 `library.rebasePaths`）
+
+- **问题**：App 容器是 `/var/mobile/Containers/Data/Application/<UUID>`，**每次重装都换一个 UUID**（免费 Apple ID 每 7 天重签一次，每次都是重装），数据目录 `Library/Application Support` 跟着搬家。库里存着的绝对路径有三处会变成死路径：核心的根（`roots.path`，本地根是绝对路径）、核心的下载任务（`downloads.file_path`）、Dart 的账本 `saved-downloads.json` 里的 `path`，外加配置里的 `download.dir` / `cache.dir`。（`tracks.path` 是相对所属根的，封面缓存是相对数据目录的，这两样不受影响。）
+- **怎么认出容器**：容器 = `Documents` 目录的上一层，而且数据目录必须在它里面；两条有一条不成立（不是 iOS 的布局）就什么都不做（`iosContainerHome`）。
+- **什么时候搬**：启动时比对这次的容器和配置里记着的上一次（配置键 `ios.containerHome`）。**第一次启动只记不搬**；没变就什么都不做、也不写盘；变了依次搬核心（`library.rebasePaths`）、账本（`SavedDownloadStore.rebasePaths`）、配置（`AppConfig.rebaseAbsolutePaths`），三步都过了才记下新容器并保存。**中途失败不挡启动**，只记一行日志，配置里留着旧值，下次启动整件事再来一遍（核心那一步可以重复调用：搬过之后旧前缀下已经没有东西，再搬一次两边都是 0）。
+- **排在哪**：必须在 `download.configure` **之前**——那一步会把下载目录登记成音乐库根，先登记的话搬过来的那个根就和它撞上了（`roots.path` 带 UNIQUE；核心在撞上时留新登记的那个、删掉搬过来的旧根，歌不丢，但白折腾一趟）。
+- **前缀怎么比**：按整个路径段比，`/a/bc` 不算在 `/a/b` 之下；`/` 和 `\` 都认。核心的 `db::rebasePaths`（`core/src/db/repo_roots.cpp`，只动 `kind = local` 的根和下载文件路径，远程根的 path 是 URI、不碰）和 Dart 的 `rebaseAbsolutePath` 是同一条规则，两边的用例各写了一遍边界。用例：`core/tests/test_repo_roots.cpp`（`[rebase]` 四条）、`test_ffi_library.cpp`、`app/test/core/paths_test.dart`、`app/test/config/ios_rebase_test.dart`、`saved_downloads_test.dart` 里的一条。
+- **怎么测的 / 没怎么测的**：全部是 Windows 上的纯逻辑用例（`Platform.isIOS` 在主机用例里翻不过来，所以逻辑都写成可以注入参数的函数，`main.dart` 里只留接线的几行）。**真机上「重签安装一次之后歌还在、能播」没验**（§20.6 第 4 条）。
+
+**从「文件」导入音乐的 Dart 一侧**（`platform/android_storage.dart`、`ui/common/actions.dart`）
+
+- `AndroidStorage.pickMusicFolder` 多了 `extensions` 和 `onProgress` 两个参数（Android 用不到，传了也没关系）。返回值 `FolderPicked` 带 `imported / skipped / failed / encrypted` 四个可空的数（iOS 的复制导入才有，Android 的选择器都是 null），`isImport` 据此区分两种结局。源文件夹里一首歌都没有（原生回 `total = 0`）算 `FolderPickRejected`，加密文件单独说一句。
+- `addMusicFolder` 在两个手机平台上都走 `addMobileMusicFolder`：iOS 上先把核心的扩展名名单取出来交给原生。**进度框第一次收到进度才弹**（Android 的选择器不发进度，也就不弹）；没有关闭按钮（导入只有一次机会拿到读取权，中途关掉的话已经拷了一半）；原生回话之后收走。导完报账（`importSummaryMessage`）：「已导入 3 首（另有 1 首之前已经在音匣里），正在扫描。」「这 2 首之前已经在音匣里了，没有新导入的歌。」没拷成功的和加密文件各带一句。复制到一半失败说「导入不了：…」（`import_failed`），选择器本身打不开是另一句；加根失败说「加不进来：…」。
+- 等「系统对话框 / 复制」的这一阵里发起导入的页面可能已经不在了，所以 `navigator` / `messenger` 都在 `await` 之前同步取好（`use_build_context_synchronously`），之后不再隔着 `await` 用 `context`；页面没了的话提示从根 messenger 照样出得来，进度框用 `navigator.removeRoute` 收走、不会卡在屏幕上。
+- 按钮文字在 iOS 上是「从『文件』导入音乐」（`addMusicFolderLabel`），「歌曲」页和设置页的空状态也照这个说法。设置页「音乐目录」的每一行只写 `Documents` 以下的那一段（`Music/<文件夹>`，和「文件」App 里看到的层级对得上——完整路径又长、每次重装还变），副标题多一句「导入的副本 · 在「文件」App → 我的 iPhone → 音匣 → Music 里」；「移除音乐目录」的对话框说明「导入时复制进来的文件不会被删除，不需要的话可以在「文件」App 里删掉」（§13.1）。
+- 用例：`app/test/platform/android_storage_test.dart`（iOS 导入一组：进度、账、空文件夹、原生失败）、`app/test/ui/common/actions_import_test.dart`（进度框先弹后收、各种结局的提示语）。**原生那一半（选择器、复制）在模拟器里没法自动验**，只有 `bridge_tests` 里的纯逻辑和 CI 的类型检查。
+
+**导出和日志**
+
+- iOS 的下载目录是 `Documents/Music/Yinxia`（`main.dart` 的 `defaultDownloadDir`），「文件」App 里直接看得到。所以 `albumExportTargetProvider` 在 iOS 上回一个抛 `ExportTargetUnavailable` 的实现，消息里写明位置（`platform/ios_files.dart` 的 `iosMusicInFiles`：「文件」App → 我的 iPhone → 音匣 → Music）；下载页顶上写「下载到：…」，页面上几个导出按钮在 iOS 上不显示，唱盘页下载成功的提示改成「已下载：…（在…里）」。
+- **`file_selector` 在 iOS 上没有目录选择器**（`getDirectoryPath` 用不了；`file_selector_ios` 0.5.3 只实现了选文件）。所以凡是 iOS 上点得到的 `getDirectoryPath` 都改了分支：导出日志拷进 `Documents/Logs`（`exportDiagnosticsToFiles`，覆盖同名文件、不清目录——用户可能还没来得及把上一份发走），提示语带位置（`iosLogsInFiles`）；缓存 / 下载目录的选择器本来就只在桌面上有；转码和 MFLAC 导入在 iOS 上不提供。系统分享面板（`UIActivityViewController`）留到阶段 2。
+- `openUrl` 的放行跟着 `mediaSupported` 走，所以发现页「查看来源」在 iOS 上也通了（原生白名单和 Android 同一张）。
 
 ### 20.6 风险与待核实
 
@@ -4223,13 +4287,15 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | 1 | ~~核心（curl、TagLib、Mbed TLS、SQLite 等）在 Apple 的工具链上编得过~~ **已核实（2026-12-08 第三轮 CI 起）** | CI 的 `simulator` / `ipa` 两档 | 逐个看报错改；依赖都是自己 vendor 的，可以改它们的 CMake |
 | 2 | ~~嵌入的根证书包 + Mbed TLS 能过公网证书~~ **已核实（2026-12-08 第九轮 CI）**：`[ios][live]` 用例在模拟器里通过 | `[ios][live]` 用例（CI 模拟器里跑） | 看 curl 的错误码：缺某个根就更新 `cacert.pem`（`CACERT_VERSION.txt` 有命令）；Mbed TLS 本身的问题再看 |
 | 3 | libmpv 的 iOS 版在 iOS 17 / 18 的模拟器和真机上能出声 | 模拟器截图只能看出「界面起来了、没崩」，**出不出声要真机听** | 换 `media_kit_libs_ios_video` 或自己编 libmpv |
-| 4 | 免费重签后 App 的数据（曲库、设置）还在 | 用户重装一次后看 | 把数据目录也放进 `Documents`（备份时能带走） |
+| 4 | 免费重签后 App 的数据（曲库、设置）还在，**而且启动时的「容器搬家」能把绝对路径都对上**（§20.5 落地注）。重装后容器目录名会变，数据跟着走；搬家的逻辑只用 Windows 上的用例验过 | 用户重装一次后看：歌还在、点开能播，下载过的歌在下载页里还在 | 按实际现象补：搬家没覆盖到的绝对路径（照 `grep` `file_path` / `path` 的办法再查一遍）；最坏情况把数据目录也放进 `Documents`（备份时能带走） |
 | 5 | 后台播放、来电暂停、拔耳机暂停在真机上的行为 | 用户真机验 | 按实际现象补 Swift 侧的处理 |
 | 6 | 带侧边栏的桌面布局在 iPad 触屏上好不好用 | 用户在 iPad 上看 | iPad 也只用手机布局（把断点调大） |
 | 7 | 用户自己装的证书（企业网络、自签的 WebDAV）不在 Mozilla 的根证书包里 | 有这种需求再说 | 和 Android 一样不认；需要时在设置里加「信任这张证书」，或者改成用 `SecTrust` 逐条校验服务端的证书链（要改 vendored curl 的 Mbed TLS 后端，让它把校验交出来） |
 | 8 | ~~模拟器里跑核心单测时，临时目录和假的 ffmpeg 能不能正常用~~ **已核实（2026-12-08 第九轮 CI）**：都能用；替身要关掉 `.app` 包装，见 §20.3 | CI 的单测日志 | 给测试加 iOS 分支 |
 | 9 | 根证书包会过时：Mozilla 每两个月左右增删一批根证书，包里的快照不会自己更新 | 升级时对比 `CACERT_VERSION.txt` 里的日期 | 不升级也能用，只是新加的根要等升级后才有、已被移除的根还会继续被信任；隔一阵子按 `CACERT_VERSION.txt` 里的命令换一次 |
 | 10 | GitHub 的 macOS 机器不稳：arm64 机器容量紧张会取消排队久的作业，新启动的机器头几秒 DNS 不通 | 看作业的注释和日志 | 已换成 Intel 机器、配置加了重试（§20.3）；再遇到就重跑失败的作业 |
+| 11 | 从「文件」导入时选的是 iCloud 云盘 / 别的 App 的文件夹（不在本机）：`NSFileCoordinator` 要先把文件下载下来，几百首无损可能很久、流量也不小；选「我的 iPhone」下的文件夹则都是本地的 | 用户试一次云盘上的文件夹 | 进度框里加上「正在从 iCloud 下载」的说法；或者只认本地的文件夹，云盘上的提示用户先下载 |
+| 12 | 阶段 1 的 Swift 代码只在 CI 上编过（`ipa` 一档的真编、`bridge_tests` 里不碰 UIKit 的那部分逻辑），**运行时的行为一行都没验**（锁屏卡片、耳机线控、后台播放、来电暂停、拔耳机、导入时的文件夹选择器——模拟器里验不了这些） | 用户在 iPhone 上按 handoff.md 的清单验 | 按实际现象改 `MediaBridge.swift` / `StorageBridge.swift`；每一处的改法都写在对应函数的注释里 |
 
 ### 20.7 进度与落地注
 
@@ -4245,3 +4311,8 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - **2026-12-08 第九轮**（`727c8ab`，Intel 机器，三档都不用排队）：`core-tests` **全绿**——627 条用例、194685 条断言全过，含一次真的 HTTPS 握手：嵌入的 Mozilla 根证书包 + Mbed TLS 在 iOS 上能过公网证书（§20.6 的第 2 条），临时目录和替身 ffmpeg 在模拟器里也都能用（第 8 条）。`simulator` **全绿**（x86_64 的模拟器里是同一张画面）。`ipa` 挂在配置时克隆 nlohmann/json 上：刚启动的机器 DNS 还没通（第五轮也是这个位置，那次是连接超时），脚本给配置这一步加了重试（`a7d486c`）。
 - **2026-12-08 第十轮**（`a7d486c`）：**三档第一次全绿**（`ipa`、`core-tests`、`simulator`，Intel 机器，一轮约 17 分钟，不用排队）。产物：`yinxia-0.3.0-ios-unsigned-ipa`（约 14 MB）、`yinxia-ios-simulator`（截图 + App 日志）、`yinxia-ios-core-tests`（单测日志，627 条全过）。阶段 0 到此完成；真机上的安装和启动由用户来做（handoff.md 待人工验收第 22 条）。
 - **刻意没做**：任何 Swift 代码（阶段 1 才开始写）；`MPMediaLibrary`（§20.2 的默认值）；签名（CI 只出未签名的包）。
+- **2026-12-09 阶段 1「能播本地音乐」的代码**（`3b395b6` 原生桥接、`6f9ab8a` 核心的 `library.rebasePaths`、`9fe6ea2` Dart 的容器搬家、`c80ae36` 导入和导出的界面；落地注在 §20.4 / §20.5）。本机：Dart 731 条通过（另 1 条原生 mpv 回归缺省跳过），核心 `ctest` 657 条全过。iOS 的 CI 跑了两轮，第二轮（`6ff5a0a`）**三档全绿**：
+  - **第一轮**（`c80ae36`）：`ipa` 绿——Swift 桥接第一次真编过（`Runner.app` 34.1 MB，未签名的 IPA 约 14 MB）；`core-tests` 绿（632 条用例、201149 条断言，含 `library.rebasePaths` 的 5 条新用例）；`simulator` 挂在这一档新加的「Swift 桥接逻辑单测 + 类型检查」上：单测 100 条断言全过，类型检查报 `'Flutter/Flutter.h' file not found`——`swiftc` 的 `-F` 指到了 `Flutter.framework` 自己，应该指它所在的目录（`6ff5a0a`，见 §20.3「Swift 这一侧怎么验」）。回看这一轮的代码还查出一个类型检查查不出的错：`openUrl` 的参数是 `{url: …}`，第一版当成裸字符串读，永远回 `invalid_url`（`b1545c9`，解析挪进有用例的 `OpenUrlPolicy.allowedUrl`）。
+  - **第二轮**（`6ff5a0a`）：三档全绿（这次四个平台的 workflow 同时跑，`core-tests` 排在最后，整轮约 29 分钟）。`simulator`：Swift 桥接逻辑单测 103 条断言全过、Runner 的 Swift 文件类型检查通过，App 装进 iPhone 16 Pro 模拟器启动 30 秒后进程还在，App 日志里没有崩溃关键字；`core-tests`：632 条用例、216596 条断言全过；`ipa`：照常出包。
+  - **没验的**：真机上的一切（§20.6 第 12 条）——导入、出声、锁屏、后台、来电、拔耳机、重装后数据还在，都要用户按 handoff.md「待人工验收」第 23–27 条来验。
+- **阶段 1 刻意没做**（留给阶段 2）：钥匙串（`yinxia/credentials`）、系统分享面板（`shareFiles`）、计费网络（`isMeteredNetwork`）、Google Drive 登录（`yinxia/google_auth`）、`MPMediaLibrary`。

@@ -12,6 +12,7 @@
 - 2026-12-08（续）：对照 Android 和 Windows 的完整度之后补齐了三处（「待人工验收」第 18–20 条）——在线曲源下载的歌在手机上进得了曲库（`52fc12b`，核心 `download_manager.cpp` + 设置页那一行）、窄屏上的扫描进度（`549fce3`）、发现页「查看来源」在手机上打开系统浏览器（`28cabf9`，两端原生白名单补了 Jamendo / Internet Archive）。重跑的数字：C++ `ctest` 651 条全过；Dart `flutter test` 696 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue；Kotlin `gradlew :app:compileDebugKotlin` 通过。同样不在 `v0.3.0` 的包里，真机 / 真窗口上都还没验。
 - 2026-12-08（再续）：把设置页「移除音乐目录」对话框的文案改成和实际行为一致（以前写着「保留曲目：已入库的歌还在」，其实两个选项都会让本机的歌从曲库里消失），见 design.md §6.1 落地注和「待人工验收」第 21 条。只改 Dart，重跑的数字：`flutter test` 697 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。
 - 2026-12-08（iOS 开工）：用户确认手上没有 Mac、用免费 Apple ID（requirements D14），iOS 从阶段 0「打通编译」做起，见下面「iOS 端」一节。重跑的数字：C++ `ctest` 652 条全过（多的一条验编译期嵌入的根证书包）；Dart `flutter test` 697 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。iOS 自己的编译和模拟器冒烟只在 GitHub 的 macOS 机器上跑（`ios.yml`），结果记在 design.md §20.7。
+- 2026-12-09（iOS 阶段 1「能播本地音乐」的代码，`3b395b6`…`c80ae36`，加两处修补 `b1545c9`、`6ff5a0a`）：Swift 写了系统播放控制和「从『文件』导入音乐」，核心加了 `library.rebasePaths`，Dart 侧放行了 iOS 的分支并加了「重装后把绝对路径搬到新容器下」的启动步骤。重跑的数字：C++ `ctest` 657 条全过；Dart `flutter test` 731 条通过（另 1 条原生 mpv 回归缺省跳过）；`flutter analyze` 零 issue。iOS 的 CI 第二轮三档全绿（Swift 桥接逻辑单测 103 条断言、核心 632 条用例在模拟器里全过、App 在模拟器里启动后不崩），过程记在 design.md §20.7。**真机上没有一条验过**（「待人工验收」第 23–27 条）。
 - CI：到 `518dd8a` 为止 Windows、Android、yinxiad 三条 workflow 全绿；之后那六个提交的结果接手后查一眼（命令在 `AGENTS.md`「提交与 CI」；连续推送时 CI 会取消同分支上还在跑的旧检查，显示 cancelled 是这个原因，不是失败）。
 - 下列基线时间为 2026-12-02。之后的阶段 1–3 改动已提交到 `main`，见下面两节。
 
@@ -83,15 +84,16 @@
 - **用户要做（不然入口是灰的）**：到 pan.baidu.com/union 建一个应用（要实名认证；要当同步位置的话确认应用有上传权限），把 AppKey / SecretKey / 应用名填进 `app/dart_defines.local.json`（照 `dart_defines.example.json` 的键名；这个文件不进仓库），再用 `tools/build-windows.ps1` / `tools/build-android.ps1` 重新打包。没带这个文件的构建里「连接百度网盘」禁用并写「此构建未配置」。CI 要在仓库 secrets 里配 `YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME`。
 - 2026-12-04 提交前复验：`ctest` 640 条全过（新增百度账号 / 根校验 2 条），`flutter analyze` 无 issue，`flutter test` 686 条全过（新增 `baidu_provider_test.dart` 11 条、`baidu_auth_test.dart` 4 条、`account_repository_baidu_test.dart` 10 条、音乐源页 2 条；另 1 条原生 mpv 回归缺省跳过）；Kotlin 用 `gradlew.bat :app:compileDebugKotlin` 编过。**没验证的**：全部——设备码授权在真浏览器里能不能走通、`listall` / dlink / 上传的真实行为、频控数值、应用目录要不要显式建、非会员到底多慢，都要有应用凭证 + 真账号才能试；Windows / Android 整包没编（`desktop_host.cpp` 只改了 `openUrl` 那一段，CI 的 windows.yml 会编）。
 
-## iOS 端（2026-12-08 开工，阶段 0「打通编译」已完成，下一步是阶段 1）
+## iOS 端（2026-12-08 开工，阶段 0「打通编译」和阶段 1「能播本地音乐」的代码已完成，下一步是阶段 2）
 
 规划、已定的做法、构建方法和每一步的落地注都在 design.md §20（iOS 这条线的唯一入口）；需求依据是 requirements D14。这里只记「现在到哪了、接下来谁做什么」。
 
 - **约束**：开发者手上没有 Mac、没有 iPhone。iOS 的代码在这台开发机上编不了，只能推上去让 `.github/workflows/ios.yml` 在 GitHub 的 macOS 机器上编（一轮约十七分钟），所以改动要攒着推；**真机上的每一步都由用户来做**。
 - **安装方式**：CI 只出**未签名**的 IPA，用户在 Windows 上用 Sideloadly 或 AltStore 拿免费 Apple ID 重签后安装，每 7 天重装一次（步骤在 design.md §20.3）。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。
-- **现在到哪了**：阶段 0 **做完了**（2026-12-08 第十轮 CI 三档全绿，`a7d486c`）：`ipa` 出未签名的 IPA（`yinxia-<版本>-ios-unsigned-ipa`，约 14 MB）；`core-tests` 在 iPhone 模拟器里跑完核心的全部单测（627 条，含一次真的 HTTPS 握手）；`simulator` 把 App 装进模拟器启动 30 秒后进程还在，截图是手机布局的音乐库页。这一版还**没有任何 iOS 的原生桥接**：不能从「文件」导入音乐、没有锁屏 / 耳机控制、存不住密码，能看的只是界面起得来。已经顺手改好的：离线缓存上限在手机上的缺省值 2 GiB 现在对 iOS 也生效（`app_config.dart` 的 `cacheMaxBytes`，以前只认 Android）；`yx_init` 在非 Windows 平台上忽略 SIGPIPE。
-- **用户要做（现在就可以）**：「待人工验收」第 22 条——装到 iPhone 上看能不能起来、7 天后重装一次看数据还在不在。
-- **下一步（design.md §20.1 的阶段 1）**：Swift 写系统播放控制（`AVAudioSession` + `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter`，对照表在 design.md §20.4 第一行）、「添加音乐文件夹」改成从「文件」App 选文件夹并复制进沙盒、Dart 侧的 Android 分支按 design.md §20.5 放行 iOS。iPad 不单独开发（design.md §20.1）。
+- **现在到哪了**：阶段 0 **做完了**（2026-12-08 第十轮 CI 三档全绿，`a7d486c`）。**阶段 1 的代码写完了**（2026-12-09，`3b395b6`…`c80ae36`，落地注在 design.md §20.4 / §20.5）：iOS 的原生桥接有了两个——系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机 / 后台播放）和「从『文件』导入音乐」（选一个文件夹，复制进 App）；Dart 侧的 Android 分支按 design.md §20.5 放行了 iOS；另外加了「重装之后把库里的绝对路径搬到新容器下」的启动步骤（重装后歌还在）。CI 的结果记在 design.md §20.7。
+- **还没有的**：钥匙串（**iOS 上现在存不住任何密码**，WebDAV / 百度 / 同步口令都加不了）、导出日志的系统分享面板、「仅 Wi-Fi 下载」、Google Drive 登录——都是阶段 2（design.md §20.4 表的后三行）。
+- **用户要做**：「待人工验收」第 22 条（装得上、起得来）和第 23–27 条（导入一首歌从头放到尾、锁屏 / 耳机、后台、重装后歌还在、导出日志的位置）。
+- **下一步（design.md §20.1 的阶段 2）**：先写钥匙串桥接（`yinxia/credentials`，没有它 iOS 上一个密码都存不住）→ 分享面板（`UIActivityViewController`）和计费网络（`NWPathMonitor`）→ Google Drive 登录放最后（要先在 Google Cloud 注册 iOS 类型的 OAuth 客户端）。iPad 不单独开发（design.md §20.1）。
 
 这一轮从「界面像网易云」开始，一共六个提交，都在 `main` 上：
 
@@ -147,6 +149,7 @@
 | **自绘标题栏（2026-12-02，Windows，缺省开）**：窗口没有系统标题栏，标志、搜索框、主题 / 设置、最小化 / 最大化 / 关闭在同一条上；拖动 / 双击最大化 / 右键菜单 / 贴边分屏仍由 Windows 做，设置页「桌面」卡可关。**顺带修了一个 v0.1.0 就有的闪退**：有读屏 / 自动化类程序查询窗口的机器上，启动后改窗口大小进程直接没（两个滑块落进同一个语义节点 → 引擎的无障碍树建坏） | ✅（交互项待验收，见第 8 条） | design.md §7.1 落地注、§15.8 |
 | **桌面悬浮歌词（2026-12-02，Windows，缺省关）**：照网易云的桌面歌词——置顶透明的小窗显示正在唱的一句，逐字变色，可拖动、可锁定（锁定后鼠标穿透）、右键菜单切单 / 双行和字号；不占任务栏、不抢焦点、播放器缩到托盘后还在。设置页「歌词」卡和播放页标题栏都有开关 | ✅（交互项待验收，见第 9 条） | design.md §7.8 |
 | **导入性能：同一张封面只让一个 worker 写（2026-12-08）**：起因是「导入 1000 首歌会不会卡」。实测按专辑存的库（封面同专辑共用）首次导入 1000 首要 2.7–3.0 秒，其中六成是几个扫描线程各自把同一张封面解码、落盘了一遍；改成 `CoverCache::put` 按 cover_id 排队 + 一批文件按目录交错派给 worker 之后是 0.72–0.84 秒。导入在后台线程上跑，界面线程最长被挡的一下（等一批 200 条的写库事务）从 8–14 ms 降到 2 ms 以内 | ✅ 代码 + 单测 + 基准；**没测**：机械盘冷缓存、Android 真机、正式版（AOT）的帧时间 | design.md §6.1「实测」、§14.5 落地注「同一张封面只让一个 worker 写」、§13.1 |
+| **iOS 阶段 1「能播本地音乐」（2026-12-09）**：Swift 写了系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机 / 后台播放，`app/ios/Runner/MediaBridge.swift`）和「从『文件』导入音乐」（选文件夹 → 复制进 `Documents/Music/<文件夹名>`，`StorageBridge.swift` + `MusicImport.swift`）；Dart 侧放行了 iOS 的分支，加了进度框和「导入了多少首」的提示；下载目录改成 `Documents/Music/Yinxia`（「文件」App 里看得到），导出按钮换成位置提示；启动时把库里、账本和配置里的绝对路径搬到新容器下（重装后歌还在） | ✅ 本机 Dart 731 条、核心 657 条全过；iOS 的 CI 三档全绿（Swift 桥接真编过、纯逻辑单测 103 条断言、类型检查、核心 632 条用例在模拟器里全过、App 在模拟器里启动后不崩）；**没测**：真机上的一切——导入、出声、锁屏、后台、来电、拔耳机、重装后数据都在（待人工验收第 23–27 条） | design.md §20.4 / §20.5 落地注、§13.1 |
 
 ## 待人工验收（代码已完成，需要用户在真机上看/听）
 
@@ -181,7 +184,12 @@
 19. **手机上的扫描进度（2026-12-08 补，design.md §7.1 落地注「扫描进度在窄屏上的位置」）**：用新的构建 →「添加音乐文件夹」选一个歌比较多的目录 →「音乐库」标题上面出现一条「扫描中 n/m」+ 进度条 + 取消按钮，切到「发现」「播放列表」「我的」它还在 → 扫完自动消失；扫描途中点右侧的 × 能取消。以前手机上扫描时界面上没有任何进度（那一条只挂在桌面版的侧边栏底部）。**没验证的**：真机上的样子（我只在无窗口的测试里渲染过 360 宽的一张图，并验了位置和出现 / 消失）。
 20. **发现页的「查看来源」（2026-12-08 修，design.md §6.4 落地注「查看来源」）**：手机上「发现」里点一条结果行尾的「方框加箭头」图标（电脑上鼠标停上去的提示是「查看来源」）→ 系统浏览器打开这首歌的 Jamendo 页面；Internet Archive 的结果点开是 archive.org 的条目页；专辑行点进去之后右上角那个同样的图标也一样。修复前手机上点了没有任何反应。手机上没装浏览器时应该看到「没能打开浏览器，请手动打开：…」。Windows 上顺手看一眼：同样的位置点下去浏览器照常打开（这一版把打开方式从 `cmd /c start` 换成了系统调用）。**没验证的**：以上全部（开发机不能模拟点击；我只验了 Dart 侧把地址交给了原生通道，并读了两端原生白名单的代码，Kotlin 只验了能编译）。
 21. **「移除音乐目录」的对话框（2026-12-08 改措辞，design.md §6.1 落地注）**：「我的 → 设置 → 音乐目录」里点某个目录右侧的删除图标 → 对话框写着「这个目录下的 N 首歌会从这台设备的曲库里移除，硬盘上的文件不会被删除」，按钮是「取消 / 仅本机移除 / 所有设备移除」。以前两个按钮叫「保留曲目 / 删除曲目」，而「保留曲目」其实同样会让本机的歌从曲库里消失，文案是错的（行为没变，这次只改文案和按钮名）。点「仅本机移除」后这个目录从列表里消失、歌曲列表里不再有它下面的歌，硬盘上的文件还在；配了同步的话，别的设备上这些歌不受影响。**没验证的**：真窗口里的样子，以及在真目录上点一次的实际效果（我只在无窗口的测试里验了对话框的文字，和两个按钮分别传了哪个 `deleteTracks`）。
-22. **iPhone 上装得上、起得来（2026-12-08 iOS 阶段 0；`ios.yml` 已全绿，Actions 里已有 `yinxia-<版本>-ios-unsigned-ipa` 这个产物，现在就可以做）**：按 design.md §20.3 的步骤用 Sideloadly / AltStore 重签安装 → 手机「设置 → 隐私与安全性 → 开发者模式」打开 → 点开「音匣」，应该停在界面上不闪退（这一版还没有 iOS 的原生桥接：不能从「文件」导入音乐、没有锁屏控制，能看的只是界面起得来、设置页打得开、切主题和滚动正常）→ 7 天后 App 打不开时重签安装一次，再点开：设置还在（曲库这一版还没有内容可验）。把现象和截图告诉接手的人。
+22. **iPhone 上装得上、起得来（2026-12-08 iOS 阶段 0；用 Actions 里最新一次**成功**的 iOS 运行的 `yinxia-<版本>-ios-unsigned-ipa`——2026-12-09 之后的那几次已经带着阶段 1 的代码，下面第 23–27 条用同一个包；现在就可以做）**：按 design.md §20.3 的步骤用 Sideloadly / AltStore 重签安装 → 手机「设置 → 隐私与安全性 → 开发者模式」打开 → 点开「音匣」，应该停在界面上不闪退，设置页打得开、切主题和滚动正常。把现象和截图告诉接手的人。
+23. **iPhone 上导入并播放本地音乐（2026-12-09 iOS 阶段 1；design.md §20.4 / §20.5 的落地注）**：先往手机上放几首歌（用「文件」App 建一个文件夹，比如「我的 iPhone → 测试歌」，从电脑用 iTunes / 爱思助手之类的工具拷几首 MP3 或 FLAC 进去；放在 iCloud 云盘里的也行，见最后一句）→ 音匣「音乐库 → 歌曲」点「从『文件』导入音乐」→ 系统的文件夹选择器里选中那个文件夹 → 应该出现「导入音乐」的进度框，几秒后收走，底部提示「已导入 N 首，正在扫描」→ 扫描结束后歌曲出现在列表里，封面、专辑都有 → 点一首：**出声，从头放到尾不中断**，拖进度、上一首 / 下一首都正常。再导一次同一个文件夹：提示「这 N 首之前已经在音匣里了，没有新导入的歌」，库里不多出副本。到「文件」App → 我的 iPhone → 音匣 → Music 里看一眼：有那个文件夹，里面是拷进来的歌（原来那份还在）。**没验证的**：以上全部（选择器和复制只能在真机上跑；我只在 CI 的 macOS 机器上验了「拷哪些文件、拷到哪」的纯逻辑和 Swift 能编过）。选 iCloud 云盘上的文件夹时，没下载到手机的歌要先下载，会比较慢——如果卡住或失败，告诉接手的人。
+24. **iPhone 上的锁屏和控制中心（2026-12-09 iOS 阶段 1）**：放一首歌 → 锁屏：有封面、歌名、歌手，进度条在走；按暂停真的暂停（进度条停住）、按播放接着放，上一首 / 下一首能用，拖进度条能跳；没有上一首 / 下一首的时候那两个按钮是灰的。解锁后从右上角下拉的控制中心里同样试一遍。插上有线耳机或连上蓝牙耳机，用线控 / 耳机上的按键播放暂停、切歌。**没验证的**：以上全部。
+25. **iPhone 上的后台播放、来电和拔耳机（2026-12-09 iOS 阶段 1）**：放一首歌 → 锁屏或切到别的 App（微信、Safari）：**歌继续播**；回切到音匣，进度是对的。放歌时打一个电话进来：歌停；挂断后**自己接着播**。放歌时拔掉耳机（或断开蓝牙）：按设置页「拔耳机时暂停」的开关，开着就暂停、关着就继续播（默认开着）。**没验证的**：以上全部（模拟器里验不了）。
+26. **iPhone 重装之后歌还在（2026-12-09 iOS 阶段 1；design.md §20.5「容器搬家」）**：导入几首歌之后，重新用 Sideloadly / AltStore 重签安装一次（7 天后反正要重装）→ 点开音匣：设置还在，歌曲列表里歌还在，**点开能播**；下载页里「已保存的曲目」还在。如果歌在列表里但点了报「找不到文件」，告诉接手的人——那是启动时的路径搬家没覆盖到的地方。**没验证的**：以上全部（搬家的逻辑只在 Windows 上的用例里验过）。
+27. **iPhone 上的下载和导出日志（2026-12-09 iOS 阶段 1）**：「发现」里下载一首在线歌（Jamendo）→ 下完后歌在曲库里，下载页顶上写着「下载到：「文件」App → 我的 iPhone → 音匣 → Music」；到「文件」App 里看，音匣 → Music → Yinxia 下有这首歌（可以从那里转发到别的 App）。设置页「导出日志」→ 提示「已导出 N 个文件到…」，「文件」App → 音匣 → Logs 里有日志文件；没有日志时提示「还没有可导出的日志文件」。**没验证的**：以上全部（下载这一条在 iOS 上能不能走通还取决于 libmpv 之外的在线曲源，出问题就告诉接手的人）。
 
 ## 剩余工作（按建议顺序）
 
@@ -215,7 +223,7 @@
 - **NAS 服务模式**（可选，Flutter Web 前端访问 `http://nas:port`）：`yinxiad` 已有 `--web <dir>` 挂静态目录和 `GET /api/v1/tracks`，缺 Web 前端本身和 `/api/v1/library/...` 浏览路由。
 - ~~**L2 音频文件同步**（requirements §8.4）~~ **已做（2026-12-01）**：歌单详情页「随身携带」开关 → `features/sync/l2_sync.dart`（`yinxiad` 模式用）。新方案下由「远程音乐源 + 离线缓存 + 随身携带钉住」取代（design.md §19.8.3）。
 - ~~**共享模式**~~ → **并入「多源音乐库」（design.md §19 阶段 1–3、5）**：NAS 走 WebDAV（Windows 上 SMB 仍作为 UNC 本地根），连同 Google Drive / 百度网盘统一接入。
-- **iOS**：~~签名决策要用户先拍板~~ **已开工（2026-12-08，D14）**：没有 Mac，编译全在 CI 上；免费 Apple ID 重签安装。阶段 0（打通编译）已完成，剩下阶段 1–3（能播本地音乐 → 补齐联网功能 → 真机验收），见上面「iOS 端」一节和 design.md §20.1。
+- **iOS**：~~签名决策要用户先拍板~~ **已开工（2026-12-08，D14）**：没有 Mac，编译全在 CI 上；免费 Apple ID 重签安装。阶段 0（打通编译）和阶段 1（能播本地音乐）的代码已完成，剩下阶段 2（钥匙串 → 分享面板 / 计费网络 → Google Drive）和阶段 3（真机验收），见上面「iOS 端」一节和 design.md §20.1。
 - **更多曲源**（Musopen / Pixabay）：没有公开 API，接之前先找到可用接口（§13.1）。
 
 ### 3. PC 端 P2 清单（2026-12-01 和用户定下的顺序：标签编辑 → 浅色主题 → 无缝 + 均衡器 → 备份恢复）
@@ -282,6 +290,13 @@
 - **Apple 的 clang 把列表初始化里的窄化当错误**（`{0, size - span}` 里无符号数进了带符号的成员，`-Wc++11-narrowing`），GCC 只给警告。本机预检的办法：从 Ninja 里取出单测的编译命令（`ninja -C build -t commands yinxia_core_tests`），把 `-o … -c` 换成 `-fsyntax-only -Werror=narrowing` 逐个跑一遍，一轮就能把同类问题找全。
 - **CMake 在 iOS 上缺省把可执行文件包成 `.app`**：单测程序在 `core/tests/yinxia_core_tests.app/yinxia_core_tests`；假的 ffmpeg / ffprobe 关掉了 `MACOSX_BUNDLE`（否则 `ffprobeFor()` 找不到同目录的兄弟）。`xcrun simctl spawn` 只认绝对路径；要给模拟器里的进程传环境变量得用 `SIMCTL_CHILD_` 前缀。
 - **POSIX 上往已断开的连接里写是 SIGPIPE，会直接结束进程**（Windows 上只是 `send` 返回错误，所以本机从没见过）：`yx_init` 在非 Windows 平台上忽略它；单测里自己起服务器的文件（`test_http_client.cpp`）也要自己忽略，否则客户端 abort 的用例会看运气把整个测试程序带走。
+- **`Platform.isIOS` / `Platform.isAndroid` 在主机跑的用例里翻不过来**：iOS 特有的逻辑写成「数据目录、两个搬运动作都可以注入」的函数（`rebaseIosPaths`、`addMobileMusicFolder`、`exportDiagnosticsToFiles`），`main.dart` / 页面里只留判断平台和接线的几行；用例直接调那个函数（design.md §20.5 落地注）。
+- **`file_selector` 在 iOS 上没有目录选择器**（`getDirectoryPath` 用不了，`file_selector_ios` 只实现了选文件）：凡是 iOS 上点得到的「选个目录」都要另写分支（导出日志改成拷进 `Documents/Logs`）；桌面的缓存 / 下载目录选择器本来就只在桌面上有。
+- **widget 用例里「先弹后收」的进度框**：被测的异步流程要是在同一串微任务里把路由 push 了又 pop（假的存储桥同步回结果时就是这样），`pump()` 之后什么也看不到。让假实现停在一个 `Completer` 上，用例看完弹出来的框再 `complete`（`test/ui/common/actions_import_test.dart`）。
+- **Swift 桥接的写法**：不碰 UIKit 的逻辑单独放一个只 import Foundation 的文件（`MediaState.swift`、`MusicImport.swift`），CI 的 `ios.yml` 用 `swiftc` 把它和 `app/ios/bridge_tests` 编成命令行程序跑一遍（不用 XCTest——那要等核心交叉编译完才能跑），再对 Runner 的全部 Swift 做一次类型检查。这两个开发机上都跑不了，改了 Swift 只能等 CI（一轮约十七到三十分钟）。
+- **类型检查只能证明编得过，证明不了「两边说的是同一种话」**：`MediaBridge.swift` 第一版把 `openUrl` 的参数当裸字符串读，Dart 传的其实是 `{url: …}`，编译、类型检查全过，运行起来永远回 `invalid_url`。新加一个通道方法时，把「Dart 传什么、原生怎么解」对着 `desktop_host.dart` / `android_storage.dart` 的调用处核一遍，能挪的解析挪进有用例的那一半（`OpenUrlPolicy.allowedUrl`）。
+- **`swiftc` 的 `-F` 要指到装着 `Flutter.framework` 的那一层目录**（指到框架自己会报 `'Flutter/Flutter.h' file not found`）；`ios-profile` 下的 `extension_safe` 是给 App 扩展用的精简版，别拿来 typecheck 主程序。另外作业还在跑的时候拿不到它的日志（`/actions/jobs/<id>/logs` 报 `BlobNotFound`），要等整个作业结束；所以 `ios.yml` 里「收集 App 日志」在模拟器没启动过时直接跳过，否则出错之后还要多等十几分钟。取 job 的 id 时别从 `jobs` 列表里按名字往下找 `"id"`——每个作业对象里 `id` 在 `name` 前面，这样找到的是下一个作业的。
+- **本地 Flutter SDK 的引擎头文件**在 `C:\flutter\engine\src\flutter\shell\platform\darwin\…`（iOS 的 `Flutter.xcframework` 本机没缓存）：要查 `FlutterImplicitEngineBridge` 这类接口叫什么，去那里 `grep`。
 
 ## 架构速览（接手先建立的心智模型）
 
@@ -304,7 +319,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 ### FFI 方法全表（`core/src/ffi/handlers_*.cpp`，Dart 常量在 `core/ffi/core_methods.dart`）
 
 - app：`app.info`
-- library：`library.addRoot / removeRoot / roots / stats / scan.start / scan.cancel / scan.status / tracks.query / tracks.get / tracks.getMany / albums.query / artists.query / folders.query`
+- library：`library.addRoot / removeRoot / roots / stats / scan.start / scan.cancel / scan.status / tracks.query / tracks.get / tracks.getMany / albums.query / artists.query / folders.query`、`library.rebasePaths`（把本地根和下载文件的绝对路径换到新前缀下，iOS 重装后用，design.md §20.5）
 - 封面/歌词：`cover.get`、`lyrics.get`、`lyrics.parse`（在线歌词取回的文本交给核心解析，§6.2「在线歌词」）
 - 收藏/歌单/历史/断点：`favorite.set / list`、`playlist.create / rename / delete / list / items / addItems / removeItems / moveItem / setLocalOnly`（最后一个是「仅本机歌单」，design.md §19.11）、`history.record / list / clear`、`playstate.get / set`
 - 下载：`download.configure / enqueue / list / pause / resume / cancel / remove / removeAlbum`
@@ -320,7 +335,7 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 | 页面 / 导航 | `ui/app_shell.dart`（宽屏：`ui/shell/sidebar.dart` 侧栏 + `ui/shell/top_bar.dart` 顶栏；窄屏四 Tab）、`ui/<区>/*_page.dart`；曲目列表的行和表头在 `ui/common/track_table.dart` |
 | 配色 / 字号 / 组件样式 | 只改 `ui/theme/theme.dart`（令牌 `YxPalette`，design.md §7.3）；页面里用 `YxColors.of(context).xxx`，别写死色值 |
 | 播放行为、倍速、音量 | `playback/player_service.dart`、`playback/audio_backend.dart`、`ui/playback/player_bar.dart` |
-| 系统媒体控制 | `platform/media_controls.dart` + `windows/runner/media_session.cpp` / `MediaBridge.kt` |
+| 系统媒体控制 | `platform/media_controls.dart` + `windows/runner/media_session.cpp` / `MediaBridge.kt` / `ios/Runner/MediaBridge.swift`（iOS 的纯逻辑在同目录的 `MediaState.swift`） |
 | 曲源 | `features/discover/data/*_source.dart`、契约 design.md §13.2/§13.5 |
 | 歌词 | 解析核心 `meta/lyrics.cpp`（§6.2「歌词」）；在线 `features/lyrics/*`、契约 design.md §13.6；显示 `ui/playback/lyrics_view.dart`（§7.1 落地注） |
 | 下载 | 核心 `download/*`；页面 `ui/downloads/downloads_page.dart`、`features/downloads/*` |
@@ -330,7 +345,8 @@ Flutter UI (app/lib/ui) ──riverpod──> features/*/providers ──> featu
 | 窗口本身：自绘标题栏、拖动 / 缩放、桌面悬浮歌词 | 原生 `windows/runner/window_frame.{h,cpp}`、`floating_lyrics.{h,cpp}`、`desktop_host.cpp`（通道 `yinxia/desktop`）；Dart `ui/shell/window_frame.dart`、`playback/floating_lyrics.dart`、`platform/desktop_host.dart`；design.md §7.1 / §7.8 |
 | 真窗口上的自动检查 | `app/tool/window_frame_check.ps1`（只用窗口消息，不模拟鼠标键盘；用户开着音匣时不要跑） |
 | Android 原生 | `app/android/app/src/main/kotlin/com/yinxia/yinxia/`、清单 `AndroidManifest.xml`、design.md §18 |
-| iOS 原生 / 打包 | `app/ios/Runner/`、`app/ios/Runner.xcodeproj/project.pbxproj`（核心的链接选项）、`tools/build-ios-core.sh`、`.github/workflows/ios.yml`；design.md §20（开发机编不了，只能靠 CI） |
+| iOS 原生 / 打包 | `app/ios/Runner/`（桥接：`MediaBridge.swift`、`MediaState.swift`、`StorageBridge.swift`、`MusicImport.swift`；纯逻辑的用例在 `app/ios/bridge_tests/`）、`app/ios/Runner.xcodeproj/project.pbxproj`（核心的链接选项）、`tools/build-ios-core.sh`、`.github/workflows/ios.yml`；design.md §20（开发机编不了，只能靠 CI） |
+| iOS 的 Dart 分支（导入、下载目录、导出提示、容器搬家） | `platform/android_storage.dart`、`platform/ios_files.dart`、`ui/common/actions.dart`、`core/paths.dart`、`config/ios_rebase.dart`、`main.dart` 的 `_rebaseIosPaths`；design.md §20.5 |
 | 安装包 / 发版 | `app/installer/yinxia.iss`、`.github/workflows/*.yml`、`app/pubspec.yaml` 版本 |
 
 ### 用户偏好（与开发方式相关）
