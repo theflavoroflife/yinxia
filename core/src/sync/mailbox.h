@@ -143,6 +143,9 @@ struct PeerRecord {
   int64_t ackedSeq = 0;    // 它读到了本机发布流的哪里（来自它的 cursors.yxs）
   int64_t lastSeenAt = 0;  // 它 device.yxs 里的 lastSeenAt
   bool hidden = false;
+  // 本机在哪些同步位置（账号 id）上见过它的目录（§19.14「<设备> 只出现在 <位置>」）。
+  // 由 Dart 引擎每轮整份替换；空 = 不知道。
+  std::vector<std::string> locations;
 };
 
 // 按 device_id 升序。hidden 的也在里面，由 UI 决定显不显示。
@@ -154,6 +157,8 @@ struct PeerInfo {
   std::optional<std::string> platform;
   std::optional<int64_t> lastSeenAt;
   std::optional<int64_t> ackedSeq;
+  // 给了就整份替换 PeerRecord::locations（空数组也算给了：清掉）。
+  std::optional<std::vector<std::string>> locations;
 };
 
 // 有则更新（只覆盖给了值的字段），没有则建一行。不改变 last_seq。不开事务。

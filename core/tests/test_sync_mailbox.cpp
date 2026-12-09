@@ -677,6 +677,23 @@ TEST_CASE("mailbox: publish cursors, peer ledger and device id rotation", "[sync
   setPeerHidden(db, "dev-c", false);
   CHECK_FALSE(listPeers(db)[1].hidden);
 
+  // locations（§19.14）：给了就整份替换，没给不动；空数组是「不知道」。
+  CHECK(listPeers(db)[0].locations.empty());
+  touchPeer(db, PeerInfo{"dev-b", std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                         std::vector<std::string>{"acct-nas", "acct-drive"}});
+  CHECK(listPeers(db)[0].locations == std::vector<std::string>{"acct-nas", "acct-drive"});
+  touchPeer(db, PeerInfo{"dev-b", std::string("Pixel 2"), std::nullopt, std::nullopt, std::nullopt});
+  CHECK(listPeers(db)[0].locations == std::vector<std::string>{"acct-nas", "acct-drive"});
+  CHECK(listPeers(db)[0].name == "Pixel 2");
+  touchPeer(db, PeerInfo{"dev-b", std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                         std::vector<std::string>{}});
+  CHECK(listPeers(db)[0].locations.empty());
+  // 列里的内容坏了（不是 JSON 数组）也不抛：当「不知道」。
+  db.prepare("UPDATE sync_peers SET locations = '{oops' WHERE device_id = 'dev-b'").step();
+  CHECK(listPeers(db)[0].locations.empty());
+  db.prepare("UPDATE sync_peers SET locations = '[1, \"x\"]' WHERE device_id = 'dev-b'").step();
+  CHECK(listPeers(db)[0].locations == std::vector<std::string>{"x"});
+
   // 换设备 id：旧 id 进退役清单、发布进度清零、对端台账不动。
   {
     auto txn = db.begin();
@@ -835,6 +852,21 @@ TEST_CASE("ffi: sync library, key and mailbox round trip through base64", "[ffi]
   CHECK(data(b.ptr, "sync.peers.list")["items"][0]["hidden"] == true);
   CHECK(errorCode(b.ptr, "sync.peers.hide", json{{"deviceId", devA}}.dump()) == "invalid_arg");
   CHECK(errorCode(b.ptr, "sync.peers.touch", json{{"name", "x"}}.dump()) == "invalid_arg");
+  // locations：数组里的账号 id 原样存取；形状不对是 invalid_arg；空数组清掉。
+  CHECK(data(b.ptr, "sync.peers.list")["items"][0]["locations"].empty());
+  data(b.ptr, "sync.peers.touch",
+       json{{"deviceId", devA}, {"locations", {"acct-nas", "acct-drive"}}}.dump());
+  CHECK(data(b.ptr, "sync.peers.list")["items"][0]["locations"] == json({"acct-nas", "acct-drive"}));
+  data(b.ptr, "sync.peers.touch", json{{"deviceId", devA}, {"name", "Studio"}}.dump());
+  CHECK(data(b.ptr, "sync.peers.list")["items"][0]["locations"] == json({"acct-nas", "acct-drive"}));
+  CHECK(errorCode(b.ptr, "sync.peers.touch",
+                  json{{"deviceId", devA}, {"locations", "acct-nas"}}.dump()) == "invalid_arg");
+  CHECK(errorCode(b.ptr, "sync.peers.touch",
+                  json{{"deviceId", devA}, {"locations", {"acct-nas", ""}}}.dump()) == "invalid_arg");
+  CHECK(errorCode(b.ptr, "sync.peers.touch",
+                  json{{"deviceId", devA}, {"locations", {1, 2}}}.dump()) == "invalid_arg");
+  data(b.ptr, "sync.peers.touch", json{{"deviceId", devA}, {"locations", json::array()}}.dump());
+  CHECK(data(b.ptr, "sync.peers.list")["items"][0]["locations"].empty());
   data(a.ptr, "sync.pubCursor.set", json{{"accountId", "nas"}, {"seq", 5}}.dump());
   auto rotated = data(a.ptr, "sync.rotateDeviceId");
   CHECK(rotated["previous"] == devA);

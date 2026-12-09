@@ -26,6 +26,7 @@ constexpr Migration kMigrations[] = {
     {5, embedded::kMigration005StorageSources},
     {6, embedded::kMigration006MailboxSync},
     {7, embedded::kMigration007RootsRev},
+    {8, embedded::kMigration008PeerLocations},
 };
 
 void execScript(sqlite3* raw, const char* sql) {

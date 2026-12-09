@@ -278,6 +278,28 @@ Json metaHeader(const Mailbox& mb, std::string_view name) {
               {"schema", kMailboxSchema}};
 }
 
+// sync_peers.locations：账号 id 的 JSON 数组。写坏了（或老版本留下的别的形状）
+// 一律当「不知道」——它只是给设置页的提示用的，不值得为它让读台账失败。
+std::vector<std::string> parseLocations(std::string_view raw) {
+  std::vector<std::string> out;
+  if (raw.empty()) return out;
+  try {
+    Json arr = Json::parse(raw);
+    if (!arr.is_array()) return out;
+    for (const auto& v : arr) {
+      if (v.is_string()) out.push_back(v.get<std::string>());
+    }
+  } catch (const Json::exception&) {
+  }
+  return out;
+}
+
+std::string dumpLocations(const std::vector<std::string>& locations) {
+  Json arr = Json::array();
+  for (const auto& id : locations) arr.push_back(id);
+  return arr.dump();
+}
+
 } // namespace
 
 std::string segmentName(int64_t from, int64_t to) {
@@ -480,8 +502,8 @@ int64_t clearPublishCursors(Database& db) {
 
 std::vector<PeerRecord> listPeers(Database& db) {
   auto st = db.prepare(
-      "SELECT device_id, name, platform, last_seq, acked_seq, last_seen_at, hidden FROM sync_peers "
-      "ORDER BY device_id ASC");
+      "SELECT device_id, name, platform, last_seq, acked_seq, last_seen_at, hidden, locations "
+      "FROM sync_peers ORDER BY device_id ASC");
   std::vector<PeerRecord> out;
   while (st.step()) {
     PeerRecord r;
@@ -492,6 +514,7 @@ std::vector<PeerRecord> listPeers(Database& db) {
     r.ackedSeq = st.columnInt64(4);
     r.lastSeenAt = st.columnInt64(5);
     r.hidden = st.columnInt64(6) != 0;
+    r.locations = parseLocations(st.columnText(7));
     out.push_back(std::move(r));
   }
   return out;
@@ -512,6 +535,7 @@ void touchPeer(Database& db, const PeerInfo& info) {
   if (info.platform) add("platform = ?");
   if (info.lastSeenAt) add("last_seen_at = ?");
   if (info.ackedSeq) add("acked_seq = MAX(acked_seq, ?)"); // 它读到的进度只增不减
+  if (info.locations) add("locations = ?");
   if (sets.empty()) return;
   auto upd = db.prepare("UPDATE sync_peers SET " + sets + " WHERE device_id = ?");
   int col = 1;
@@ -519,6 +543,7 @@ void touchPeer(Database& db, const PeerInfo& info) {
   if (info.platform) upd.bindText(col++, *info.platform);
   if (info.lastSeenAt) upd.bindInt64(col++, *info.lastSeenAt);
   if (info.ackedSeq) upd.bindInt64(col++, *info.ackedSeq);
+  if (info.locations) upd.bindText(col++, dumpLocations(*info.locations));
   upd.bindText(col++, info.deviceId);
   upd.step();
 }

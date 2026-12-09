@@ -35,7 +35,7 @@ TEST_CASE("migrations: fresh database reaches latest version with expected table
 
   migrate(db);
 
-  CHECK(currentSchemaVersion(db) == 7);
+  CHECK(currentSchemaVersion(db) == 8);
   CHECK(tableExists(db, "meta"));
   CHECK(tableExists(db, "roots"));
   CHECK(tableExists(db, "tracks"));
@@ -74,8 +74,26 @@ TEST_CASE("migrations: smaller targetVersion than current is a no-op, not a down
   migrate(db); // -> 最新版本
 
   REQUIRE_NOTHROW(migrate(db, 0));
-  CHECK(currentSchemaVersion(db) == 7); // 没有被降级
+  CHECK(currentSchemaVersion(db) == 8); // 没有被降级
   CHECK(tableExists(db, "tracks"));     // 表还在
+}
+
+TEST_CASE("migrations: v7 with existing peers upgrades to v8 and keeps the rows", "[migrations]") {
+  // 008 给 sync_peers 加 locations 列：老库里的设备行要留着，新列是「不知道」。
+  Database db = Database::open(":memory:");
+  migrate(db, 7);
+  db.prepare("INSERT INTO sync_peers (device_id, name, platform, last_seq) VALUES ('dev-a', 'Studio', 'windows', 9)")
+      .step();
+
+  REQUIRE_NOTHROW(migrate(db));
+
+  CHECK(currentSchemaVersion(db) == 8);
+  auto st = db.prepare("SELECT name, platform, last_seq, locations FROM sync_peers WHERE device_id = 'dev-a'");
+  REQUIRE(st.step());
+  CHECK(st.columnText(0) == "Studio");
+  CHECK(st.columnText(1) == "windows");
+  CHECK(st.columnInt64(2) == 9);
+  CHECK(st.columnText(3) == "[]");
 }
 
 TEST_CASE("migrations: database newer than this build supports refuses to migrate", "[migrations]") {

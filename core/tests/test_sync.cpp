@@ -644,7 +644,7 @@ TEST_CASE("migrations: 003 backfills snapshots into change_log rows written befo
 
   REQUIRE(currentSchemaVersion(db) == 2);
   migrate(db);
-  CHECK(currentSchemaVersion(db) == 7);
+  CHECK(currentSchemaVersion(db) == 8);
 
   auto pulled = pullChanges(db, 0, 500);
   bool sawPlaylist = false, sawFavorite = false;

@@ -41,6 +41,26 @@ std::vector<std::string> excludeEntitiesArg(const Json& args) {
   return out;
 }
 
+// `sync.peers.touch` 的 locations：账号 id 的数组，整份替换对端台账里的记录。
+// 缺省 / null = 不动；空数组合法（清掉）；元素必须是**非空**字符串。
+std::optional<std::vector<std::string>> locationsArg(const Json& args) {
+  if (!args.is_object()) return std::nullopt;
+  auto it = args.find("locations");
+  if (it == args.end() || it->is_null()) return std::nullopt;
+  if (!it->is_array()) {
+    throw std::runtime_error("invalid_arg: locations must be an array of strings");
+  }
+  std::vector<std::string> out;
+  out.reserve(it->size());
+  for (const auto& v : *it) {
+    if (!v.is_string() || v.get<std::string>().empty()) {
+      throw std::runtime_error("invalid_arg: locations must be an array of strings");
+    }
+    out.push_back(v.get<std::string>());
+  }
+  return out;
+}
+
 std::string requireBase64(const Json& args, const char* key) {
   auto text = requireString(args, key);
   if (!util::base64Decode(text)) {
@@ -211,13 +231,16 @@ Json handleSyncPubCursorClear(CoreContext& ctx, const Json& /*args*/) {
 Json handleSyncPeersList(CoreContext& ctx, const Json& /*args*/) {
   Json items = Json::array();
   for (const auto& p : sync::listPeers(ctx.db())) {
+    Json locations = Json::array();
+    for (const auto& id : p.locations) locations.push_back(id);
     items.push_back(Json{{"deviceId", p.deviceId},
                          {"name", p.name},
                          {"platform", p.platform},
                          {"lastSeq", p.lastSeq},
                          {"ackedSeq", p.ackedSeq},
                          {"lastSeenAt", p.lastSeenAt},
-                         {"hidden", p.hidden}});
+                         {"hidden", p.hidden},
+                         {"locations", std::move(locations)}});
   }
   return Json{{"items", std::move(items)}};
 }
@@ -229,6 +252,7 @@ Json handleSyncPeersTouch(CoreContext& ctx, const Json& args) {
   info.platform = optString(args, "platform");
   info.lastSeenAt = optInt(args, "lastSeenAt");
   info.ackedSeq = optInt(args, "ackedSeq");
+  info.locations = locationsArg(args);
   auto txn = ctx.db().begin();
   sync::touchPeer(ctx.db(), info);
   txn.commit();
