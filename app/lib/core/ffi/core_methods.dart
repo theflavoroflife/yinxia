@@ -24,6 +24,10 @@ abstract final class CoreMethods {
   // —— library（§4.2 M2）——
   static const libraryAddRoot = 'library.addRoot';
   static const libraryRemoveRoot = 'library.removeRoot';
+
+  /// design.md §20.5：{from, to} -> {roots, downloads}。iOS 重装后容器换目录名，
+  /// 启动时把库里的绝对路径搬到新容器下；别的平台不调。
+  static const libraryRebasePaths = 'library.rebasePaths';
   static const libraryRoots = 'library.roots';
   static const libraryStats = 'library.stats';
   static const libraryTracksGet = 'library.tracks.get';
@@ -210,6 +214,7 @@ abstract final class CoreMethods {
     libraryRemoteFinish,
     libraryAddRoot,
     libraryRemoveRoot,
+    libraryRebasePaths,
     libraryRoots,
     libraryStats,
     libraryTracksGet,

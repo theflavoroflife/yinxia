@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../core/models/json.dart';
+import '../../core/paths.dart' show rebaseAbsolutePath;
 
 /// 一笔账：某个曲目的原文件被存到了 [path]。
 class SavedDownload {
@@ -141,6 +142,37 @@ class SavedDownloadStore {
         _items = remaining;
         await _persist();
         return true;
+      });
+
+  /// design.md §20.5：iOS 重装后 App 容器换目录名，把账上的绝对路径从 [from]
+  /// 之下搬到 [to] 之下。返回改了几笔；一笔没改就不写盘。
+  Future<int> rebasePaths(String from, String to) => _serial(() async {
+        await _load();
+        final items = <SavedDownload>[];
+        var changed = 0;
+        for (final item in _items!) {
+          final path = rebaseAbsolutePath(item.path, from, to);
+          if (path == item.path) {
+            items.add(item);
+            continue;
+          }
+          changed++;
+          items.add(SavedDownload(
+            trackId: item.trackId,
+            rootId: item.rootId,
+            title: item.title,
+            artist: item.artist,
+            album: item.album,
+            path: path,
+            bytes: item.bytes,
+            savedAt: item.savedAt,
+          ));
+        }
+        if (changed > 0) {
+          _items = items;
+          await _persist();
+        }
+        return changed;
       });
 
   Future<void> _load() async {

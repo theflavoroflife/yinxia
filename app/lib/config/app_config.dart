@@ -21,6 +21,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/paths.dart' show rebaseAbsolutePath;
 import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;
 import '../playback/playback_queue.dart';
 
@@ -431,6 +432,35 @@ class AppConfig {
   }
 
   set offlineCacheDir(String value) => _group('cache')['dir'] = value;
+
+  // —— iOS（design.md §20.5）：App 容器每次重装都换目录名，配置里记着的绝对
+  // 路径会指着旧容器。启动时拿这个键比对（main 的 _rebaseIosPaths）。别的
+  // 平台不读不写。 ——
+
+  /// 上次启动时 iOS 的 App 容器目录。空 = 没记过（第一次启动，或者老版本）。
+  String get iosContainerHome {
+    final v = _group('ios')['containerHome'];
+    return v is String ? v : '';
+  }
+
+  set iosContainerHome(String value) => _group('ios')['containerHome'] = value;
+
+  /// 把配置里的绝对路径（下载目录、离线缓存目录）从 [from] 之下搬到 [to]
+  /// 之下。返回有没有改动——改动过才需要 save()。
+  bool rebaseAbsolutePaths(String from, String to) {
+    var changed = false;
+    final download = rebaseAbsolutePath(downloadDir, from, to);
+    if (download != downloadDir) {
+      downloadDir = download;
+      changed = true;
+    }
+    final cache = rebaseAbsolutePath(offlineCacheDir, from, to);
+    if (cache != offlineCacheDir) {
+      offlineCacheDir = cache;
+      changed = true;
+    }
+    return changed;
+  }
 
   /// 离线音乐缓存上限；桌面缺省 8 GiB，Android / iOS 缺省 2 GiB（手机存储小，
   /// design.md §20.2）。

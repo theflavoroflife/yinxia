@@ -96,4 +96,27 @@ void main() {
     expect(all.single.path, isEmpty);
     expect(all.single.exists, isFalse);
   });
+
+  // design.md §20.5：iOS 重装后容器换目录名。
+  test('rebasePaths：只改旧容器之下的路径，改完落盘，别的条目原样', () async {
+    const oldHome = '/var/mobile/Containers/Data/Application/OLD';
+    const newHome = '/var/mobile/Containers/Data/Application/NEW';
+    final store = SavedDownloadStore(() async => file);
+    await store.put(item('a', path: '$oldHome/Documents/Music/Yinxia/a.mp3'));
+    await store.put(item('b', path: '/private/var/mobile/Media/b.mp3'));
+
+    expect(await store.rebasePaths(oldHome, newHome), 1);
+    final moved = (await store.find('a'))!;
+    expect(moved.path, '$newHome/Documents/Music/Yinxia/a.mp3');
+    expect(moved.title, '歌 a'); // 其余字段不动
+    expect((await store.find('b'))!.path, '/private/var/mobile/Media/b.mp3');
+    final stored = jsonDecode(file.readAsStringSync()) as Map;
+    expect((stored['items'] as List).map((e) => e['path'] as String),
+        contains('$newHome/Documents/Music/Yinxia/a.mp3'));
+
+    // 再搬一次没有可搬的：不写盘。
+    final before = file.lastModifiedSync();
+    expect(await store.rebasePaths(oldHome, newHome), 0);
+    expect(file.lastModifiedSync(), before);
+  });
 }

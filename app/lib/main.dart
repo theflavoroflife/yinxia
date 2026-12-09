@@ -13,14 +13,17 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'config/app_config.dart';
+import 'config/ios_rebase.dart';
 import 'config/providers.dart';
 import 'core/ffi/core_client.dart';
+import 'core/ffi/core_methods.dart';
 import 'core/models/download.dart';
 import 'features/discover/data/source_http.dart';
 import 'features/discover/data/throttled_http.dart';
 import 'features/discover/providers.dart' show lyricsHttpProvider;
 import 'features/downloads/data/download_repository.dart';
 import 'features/downloads/providers.dart';
+import 'features/downloads/saved_downloads.dart';
 import 'features/library/data/library_repository.dart';
 import 'features/library/providers.dart';
 import 'features/settings/diagnostics.dart';
@@ -46,10 +49,10 @@ Future<void> main() async {
   // config.json（§8.2）。读坏了也不致命：默认值先跑，第一次写盘修回来。
   AppConfig? appConfig;
   AccountRepository? storageAccounts;
-  String? sourceDataDir;
+  String? startupDataDir;
   try {
     final dataDir = await defaultDataDir();
-    sourceDataDir = dataDir;
+    startupDataDir = dataDir;
     // §7.4「崩溃」的 Dart 一半：装在核心初始化之前——核心起不起得来，
     // 未捕获错误都得先有地方落盘（<dataDir>\crash，§8.1）。用户可见的
     // 出口是设置页的「导出日志」。
@@ -81,6 +84,16 @@ Future<void> main() async {
   // 核心起来之后的几步各管各的：哪一步失败都不该把已经好好的核心判成
   // 「没起来」（那样错误页一挂，核心还泄漏着）。
   if (core != null && appConfig != null) {
+    // iOS：重装后 App 容器换目录名，先把库里的绝对路径搬到新容器下（design.md
+    // §20.5）。必须排在 download.configure 之前——那一步会把下载目录登记成
+    // 库根，先登记的话这里就把它当成「撞上了」。失败不挡启动：下次启动再搬。
+    if (Platform.isIOS) {
+      try {
+        await _rebaseIosPaths(core, appConfig, startupDataDir!);
+      } on Object catch (e) {
+        debugPrint('启动：iOS 容器路径校正失败：$e');
+      }
+    }
     final accounts = storageAccounts =
         AccountRepository.production(core, SecureCredentialStore());
     try {
@@ -106,7 +119,7 @@ Future<void> main() async {
     // 不扫：首启引导（§7.4 的「添加音乐文件夹」）自己会带起第一次扫描。
     if (appConfig.scanOnStart) {
       unawaited(_scanOnStart(LibraryRepository(core), accounts,
-          RemoteScanner(core, sourceDataDir!)));
+          RemoteScanner(core, startupDataDir!)));
     }
     // design.md §6.7：配对过的设备每次扫描完成后重试一遍同步的挂起队列——
     // 别的设备收藏的歌这时才刚进本机库。不挡启动，失败只记一行。启动 / 定时
@@ -158,6 +171,25 @@ Future<void> main() async {
   ));
 }
 
+/// iOS 启动期的路径校正（design.md §20.5）：比对这次和上次的 App 容器，换了就把
+/// 核心库、唱盘页下载的账本、配置里的绝对路径搬过去。比对和决定的逻辑在
+/// config/ios_rebase.dart（那里不碰 FFI，用例在 Windows 上跑）；这里只把两个
+/// 搬运动作接到核心和账本上。
+Future<void> _rebaseIosPaths(
+    CoreClient core, AppConfig config, String dataDir) async {
+  final moved = await rebaseIosPaths(
+    config: config,
+    dataDir: dataDir,
+    documentsDir: (await getApplicationDocumentsDirectory()).path,
+    rebaseCore: (from, to) =>
+        core.call(CoreMethods.libraryRebasePaths, {'from': from, 'to': to}),
+    rebaseLedger: (from, to) => SavedDownloadStore(() async =>
+            File('$dataDir${Platform.pathSeparator}saved-downloads.json'))
+        .rebasePaths(from, to),
+  );
+  if (moved) debugPrint('启动：iOS 的 App 容器换了，库里的路径已经搬到新容器下。');
+}
+
 Future<void> _scanOnStart(LibraryRepository library, AccountRepository accounts,
     RemoteScanner scanner) async {
   try {
@@ -207,9 +239,11 @@ Future<void> _scanOnStart(LibraryRepository library, AccountRepository accounts,
 }
 
 /// §6.5 的下载落盘目录：`Music\Yinxia`。Windows 上挂在用户主目录的
-/// 音乐文件夹下（和资源管理器里的「音乐」同一个位置）；别的平台没有
+/// 音乐文件夹下（和资源管理器里的「音乐」同一个位置）；iOS 放在 Documents
+/// 下（design.md §20.2）——开了 UIFileSharingEnabled，Documents 在「文件」App
+/// 的「我的 iPhone → 音匣」里看得见，下载的歌从那里就能拿走；别的平台没有
 /// 这么现成的公共目录约定（Android 的公共 Music 得走 MediaStore，§18），
-/// 先落在应用支持目录里。这个目录不在任何音乐目录之下时（Android 上一定
+/// 先落在应用支持目录里。这个目录不在任何音乐目录之下时（手机上一定
 /// 如此），核心会自己把它登记成音乐目录——下载的歌才进得了曲库（FR-3.1，
 /// design.md §18.8 落地注）。
 Future<String> defaultDownloadDir() async {
@@ -217,6 +251,10 @@ Future<String> defaultDownloadDir() async {
     final home = Platform.environment['USERPROFILE'];
     if (home != null && home.isNotEmpty) return '$home\\Music\\Yinxia';
     return 'Music\\Yinxia';
+  }
+  if (Platform.isIOS) {
+    final documents = await getApplicationDocumentsDirectory();
+    return '${documents.path}/Music/Yinxia';
   }
   final support = await getApplicationSupportDirectory();
   return '${support.path}${Platform.pathSeparator}Music'
@@ -235,7 +273,9 @@ Future<String> defaultDataDir() async {
     return '.yinxia';
   }
   // Android：/data/user/0/com.yinxia.app/files（就是 §8.1 写的
-  // /data/data/... 的多用户别名）；macOS：~/Library/Application Support/<…>。
+  // /data/data/... 的多用户别名）；iOS：<App 容器>/Library/Application Support
+  // （容器名每次重装都变，见上面的 _rebaseIosPaths）；macOS：
+  // ~/Library/Application Support/<…>。
   // 用 path_provider 而不是拼 /data/data 的字面量：工作资料夹（user 0 之外）
   // 里那个字面量是错的。
   return (await getApplicationSupportDirectory()).path;
