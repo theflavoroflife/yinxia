@@ -25,6 +25,7 @@ import '../../../features/sources/providers.dart'
 import '../../../features/sync/l2_sync.dart';
 import '../../../features/sync/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/playlist_cover.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -102,14 +103,22 @@ class PlaylistDetailPage extends ConsumerWidget {
           playable.add(track);
           totalMs += track.durationMs;
         }
+        // 头部没有封面时画在渐变块上的图标：仅本机的歌单换一把小锁（§19.14）。
+        final headerIcon = playlist.localOnly
+            ? Icons.phonelink_lock_outlined
+            : Icons.queue_music;
         return Column(
           children: [
             TrackListHeader(
               title: playlist.name,
-              // 仅本机歌单的头部换一把小锁（§19.14）。
-              icon: playlist.localOnly
-                  ? Icons.phonelink_lock_outlined
-                  : Icons.queue_music,
+              // 头几首的封面拼成歌单封面（§7.2 落地注「歌单封面」）；一张都
+              // 没有就退回渐变块 + 图标。仅本机的小锁画在封面角上。
+              cover: PlaylistCover(
+                trackIds: rows.map((row) => row.item.trackId).nonNulls.toList(),
+                icon: headerIcon,
+                locked: playlist.localOnly,
+              ),
+              icon: headerIcon,
               meta: '${playlist.localOnly ? '仅本机 · ' : ''}'
                   '${rows.length} 首 · 共 ${formatDuration(totalMs)}',
               actions: [

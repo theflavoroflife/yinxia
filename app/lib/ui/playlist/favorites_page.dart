@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../playback/player_providers.dart';
+import '../common/playlist_cover.dart';
 import '../common/track_cells.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
@@ -36,6 +37,10 @@ class FavoritesPage extends ConsumerWidget {
           children: [
             TrackListHeader(
               title: '我喜欢的',
+              // 最近收藏的几首的封面拼成头部那块封面（§7.2 落地注「歌单封面」）。
+              cover: PlaylistCover(
+                  trackIds: [for (final t in items) t.id],
+                  icon: Icons.favorite),
               icon: Icons.favorite,
               meta: '${items.length} 首 · 共 ${formatDuration(totalMs)}',
               actions: [

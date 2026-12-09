@@ -7,6 +7,13 @@
 // moveItem 的 before/after 语义在 repositories_test 的
 // 「playlists round-trip through create, add, move and remove」里
 // 已经按数据层验过；这里只管 UI 的接线。
+//
+// 末尾还有一条歌单封面的（§7.2 落地注「歌单封面」）：头几首的封面从核心里
+// 查出来、真的解码成图，所以要对着真核心和真的封面文件跑。
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,8 +28,10 @@ import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/features/playlist/data/playlist_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
+import 'package:yinxia/ui/common/playlist_cover.dart';
 import 'package:yinxia/ui/common/track_table.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
+import 'package:yinxia/ui/playlist/favorites_page.dart';
 import 'package:yinxia/ui/playlist/playlist_detail_page.dart';
 import 'package:yinxia/ui/shell/sidebar.dart';
 import 'package:yinxia/ui/shell/top_bar.dart';
@@ -381,5 +390,163 @@ void main() {
 
       await f.finishInBody();
     });
+
+    testWidgets('歌单头和「我喜欢的」的头是头几首封面的拼图（真核心、真的封面文件）', (tester) async {
+      // 封面文件要真的读出来、解码：整条用例跑在真事件循环上。
+      await tester.runAsync(() async {
+        final f = await CoreFixture.open(registerTeardown: false);
+        final sep = Platform.pathSeparator;
+        final music = f.sub('music');
+        // 两首歌要属于不同的专辑才有各自的封面：没有标签的歌在核心里都算
+        // 同一张（专辑名是空），会借到同一张。
+        writeWavWithAlbum('$music${sep}A${sep}01.wav', 'Alpha');
+        writeWavWithAlbum('$music${sep}B${sep}01.wav', 'Beta');
+        File('$music${sep}A${sep}cover.png').writeAsBytesSync(kOnePixelPng);
+        // 第二张封面要和第一张内容不同才算另一张（封面按内容算 id）。
+        await writeColorPng(
+            '$music${sep}B${sep}cover.png', const Color(0xFF3355AA));
+
+        final repo = LibraryRepository(f.core);
+        await repo.addRoot(music);
+        await repo.startScan();
+        await waitForScan(f.core);
+        final items = (await repo.queryTracks()).items;
+        expect(items, hasLength(2));
+        expect(
+          items.map((t) => t.album).toSet(),
+          {'Alpha', 'Beta'},
+          reason: '前提：两首歌的专辑标签要被核心读出来，否则它们共用一张封面',
+        );
+        expect(
+          {for (final t in items) await repo.coverPath(t.id, px: 160)},
+          hasLength(2),
+          reason: '前提：两首歌各有一张封面',
+        );
+        final playlists = PlaylistRepository(f.core);
+        final id = await playlists.create('夜跑');
+        await playlists.addItems(id, [for (final t in items) t.id]);
+        for (final t in items) {
+          await playlists.setFavorite(t.id, true);
+        }
+        final playlist =
+            (await playlists.list()).singleWhere((p) => p.id == id);
+
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        Future<void> pumpPage(Widget page) async {
+          await tester.pumpWidget(ProviderScope(
+            overrides: [
+              coreClientProvider.overrideWithValue(f.core),
+              ...fakePlayerOverrides(),
+            ],
+            child: MaterialApp(home: Scaffold(body: page)),
+          ));
+          // 歌单内容、封面路径都是异步查的：等拼图出来。
+          final collage = find.byType(CoverCollage);
+          for (var i = 0; i < 200 && collage.evaluate().isEmpty; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            await tester.pump();
+          }
+          expect(collage, findsOneWidget);
+
+          // 两格是两张不同的缩略图文件，左右各半。
+          final tiles =
+              find.descendant(of: collage, matching: find.byType(Image));
+          expect(tiles, findsNWidgets(2));
+          final paths = [
+            for (final image in tester.widgetList<Image>(tiles))
+              (image.image as FileImage).file.path,
+          ];
+          expect(paths.toSet(), hasLength(2));
+          for (final path in paths) {
+            expect(File(path).existsSync(), isTrue);
+          }
+          final box = tester.getRect(collage);
+          expect(box.size, const Size(160, 160));
+          expect(tester.getRect(tiles.at(0)),
+              Rect.fromLTWH(box.left, box.top, 80, 160));
+          expect(tester.getRect(tiles.at(1)),
+              Rect.fromLTWH(box.left + 80, box.top, 80, 160));
+
+          // 两张缩略图真的解码出来了（RawImage 手里有图，不是读不出文件时的
+          // 占位色）。
+          final raw =
+              find.descendant(of: collage, matching: find.byType(RawImage));
+          List<RawImage> images;
+          for (var i = 0;; i++) {
+            await tester.pump();
+            images = tester.widgetList<RawImage>(raw).toList();
+            if (images.length == 2 && images.every((r) => r.image != null)) {
+              break;
+            }
+            expect(i, lessThan(200), reason: '缩略图没有解码出来');
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        }
+
+        await pumpPage(PlaylistDetailPage(playlist: playlist));
+        await pumpPage(const FavoritesPage());
+
+        await f.finishInBody();
+      });
+    });
   });
+}
+
+/// 给 [writeWav] 写出来的 WAV 加一个 ID3v2.3 标签，只写「专辑」那一帧（TALB）。
+/// TagLib 认 WAV 里 `id3 ` 这一块。专辑名只用 ASCII。
+void writeWavWithAlbum(String path, String album) {
+  writeWav(path);
+  final text = [0, ...album.codeUnits]; // 编字节（0 = Latin-1）+ 文本
+  final frames = BytesBuilder()
+    ..add('TALB'.codeUnits)
+    ..add([0, 0, 0, text.length]) // 帧长（普通 32 位大端）
+    ..add([0, 0]) // 帧标志
+    ..add(text);
+  final body = frames.takeBytes();
+  final tag = BytesBuilder()
+    ..add('ID3'.codeUnits)
+    ..add([3, 0, 0]) // 版本 2.3、没有标志
+    ..add([
+      (body.length >> 21) & 0x7f,
+      (body.length >> 14) & 0x7f,
+      (body.length >> 7) & 0x7f,
+      body.length & 0x7f,
+    ]) // 标签长（syncsafe）
+    ..add(body);
+  final tagBytes = tag.takeBytes();
+  final pad = tagBytes.length.isOdd ? 1 : 0;
+
+  // writeWav 的布局固定：RIFF(4) + 长度(4) + WAVE(4) + fmt 块(8 + 16) + data。
+  final wav = File(path).readAsBytesSync();
+  const dataAt = 36;
+  expect(String.fromCharCodes(wav.sublist(36, 40)), 'data');
+  final out = BytesBuilder()
+    ..add(wav.sublist(0, dataAt))
+    ..add('id3 '.codeUnits)
+    ..add(_le32(tagBytes.length))
+    ..add(tagBytes)
+    ..add(List.filled(pad, 0))
+    ..add(wav.sublist(dataAt));
+  final bytes = out.takeBytes();
+  ByteData.sublistView(bytes)
+      .setUint32(4, bytes.length - 8, Endian.little); // RIFF 块长 = 文件长 - 8
+  File(path).writeAsBytesSync(bytes);
+}
+
+Uint8List _le32(int value) =>
+    (ByteData(4)..setUint32(0, value, Endian.little)).buffer.asUint8List();
+
+/// 画一块纯色图存成 PNG。
+Future<void> writeColorPng(String path, Color color) async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawPaint(Paint()..color = color);
+  final image = await recorder.endRecording().toImage(4, 4);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  File(path)
+    ..parent.createSync(recursive: true)
+    ..writeAsBytesSync(bytes!.buffer.asUint8List());
 }

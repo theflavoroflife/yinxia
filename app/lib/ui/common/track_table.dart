@@ -10,7 +10,9 @@
 // 手机端的那一行）：44px 小封面 + 标题 / 一行小字（来源 · 艺术家 · 时长，末尾
 // 一格的文字也并进来）+ 行尾按钮；序号、艺术家 / 专辑两列和时长格都不单独
 // 占位，表头不画。各页不用自己判断宽度。
-import 'dart:io';
+//
+// `TrackListHeader` 的封面格子里画的是 `playlist_cover.dart` 的东西：歌单、
+// 「我喜欢的」是头几首封面的拼图，其余是渐变块 + 图标。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +21,7 @@ import '../../core/models/track.dart';
 import '../../features/library/data/library_repository.dart';
 import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
+import 'playlist_cover.dart';
 import 'track_cells.dart';
 import 'track_cover.dart';
 import 'views.dart';
@@ -381,15 +384,16 @@ class TrackListHeader extends StatelessWidget {
 
   final String title;
 
-  /// 没有真封面（我喜欢的 / 最近播放 / 歌单）时画在渐变块上的图标。
+  /// 不给 [cover] 时（最近播放）画在渐变块上的图标。
   final IconData icon;
 
   /// 标题下面那行小字：「N 首 · 共多久」。
   final String meta;
   final List<Widget> actions;
 
-  /// 有真封面时给路径（歌单封面留以后用）。
-  final String? cover;
+  /// 封面格子里画的东西：歌单、「我喜欢的」给 `PlaylistCover`（头几首的封面
+  /// 拼图，没有封面时它自己退回渐变块）；不给就是渐变块 + [icon]。
+  final Widget? cover;
 
   @override
   Widget build(BuildContext context) {
@@ -409,15 +413,7 @@ class TrackListHeader extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: const BorderRadius.all(YxRadii.cover),
-        child: cover == null
-            ? Container(
-                width: 160,
-                height: 160,
-                decoration: BoxDecoration(gradient: colors.primaryGradient),
-                child: Icon(icon, size: 64, color: Colors.white),
-              )
-            : Image.file(File(cover!),
-                width: 160, height: 160, fit: BoxFit.cover),
+        child: cover ?? CoverPlaceholder(icon: icon),
       ),
     );
 
