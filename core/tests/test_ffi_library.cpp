@@ -232,6 +232,33 @@ TEST_CASE("library.removeRoot drops the root and its tracks", "[ffi][library]") 
   CHECK(errorCode(ctx.ptr, "library.removeRoot", "{}") == "invalid_arg");
 }
 
+TEST_CASE("library.rebasePaths rewrites stored absolute paths", "[ffi][library]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  // 先登记成「旧容器」里的路径，再模拟重装后的启动：整个前缀换成新容器。
+  const auto rootId = data(ctx.ptr, "library.addRoot", R"({"path":"/old/Documents/Music/x"})")["rootId"]
+                          .get<std::string>();
+  auto first = data(ctx.ptr, "library.rebasePaths", R"({"from":"/old","to":"/new"})");
+  CHECK(first["roots"] == 1);
+  CHECK(first["downloads"] == 0);
+
+  auto items = data(ctx.ptr, "library.roots")["items"];
+  REQUIRE(items.size() == 1);
+  CHECK(items[0]["id"] == rootId); // 根还是原来那个，只改了路径
+  CHECK(items[0]["path"] == "/new/Documents/Music/x");
+
+  // 旧前缀下已经没有东西了：再搬一次什么都不做。
+  auto again = data(ctx.ptr, "library.rebasePaths", R"({"from":"/old","to":"/new"})");
+  CHECK(again["roots"] == 0);
+
+  CHECK(errorCode(ctx.ptr, "library.rebasePaths", R"({"from":"","to":"/new"})") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "library.rebasePaths", R"({"from":"/old","to":""})") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "library.rebasePaths", "{}") == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "library.rebasePaths", R"({"from":1,"to":"/new"})") == "invalid_arg");
+}
+
 TEST_CASE("library.stats aggregates the library and a single root", "[ffi][library]") {
   TempDir dir;
   seed(dir);

@@ -192,6 +192,7 @@ void yx_string_free(char* s);
 | `app.info` | — | `{name,abiVersion,dataDir,dbPath}` | M1 |
 | `library.addRoot` | `{path}` | `{rootId}` | M2 |
 | `library.removeRoot` | `{rootId, deleteTracks:bool}` | `{ok}` | M2 |
+| `library.rebasePaths` | `{from,to}`（两个非空的绝对路径前缀） | `{roots,downloads}`（各改了几行） | iOS（§20.5） |
 | `library.roots` | — | `{items:[{id,path,enabled,count}]}` | M2 |
 | `library.scan.start` | `{rootIds?:[]}` | `{scanId}` | M2 |
 | `library.scan.cancel` | `{scanId}` | `{ok}` | M2 |

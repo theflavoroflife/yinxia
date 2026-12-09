@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "db/migrations.h"
+#include "db/repo_downloads.h"
 #include "db/repo_roots.h"
 #include "db/repo_tracks.h"
 
@@ -35,6 +36,19 @@ int64_t countChangeLog(Database& db) {
   auto st = db.prepare("SELECT COUNT(*) FROM change_log WHERE op = 'delete'");
   st.step();
   return st.columnInt64(0);
+}
+
+// 一个最小的下载任务，返回任务 id（state=queued，没有 file_path）。
+std::string basicDownload(Database& db, const std::string& remoteId) {
+  DownloadRequest req;
+  req.sourceId = "source";
+  req.remoteId = remoteId;
+  req.title = "Song";
+  req.artist = "Artist";
+  req.album = "Album";
+  req.url = "https://example.com/" + remoteId + ".mp3";
+  req.format = "mp3";
+  return enqueue(db, req, 1000);
 }
 
 } // namespace
@@ -130,5 +144,96 @@ TEST_CASE("repo_roots: removeRoot rejects an unknown id", "[repo_roots]") {
   auto db = makeDb();
   auto txn = db.begin();
   CHECK_THROWS_AS(removeRoot(db, "nope", true, 500, "dev"), std::runtime_error);
+  txn.commit();
+}
+
+// design.md §20.5：iOS 重装后 App 容器换目录名，启动时把库里的绝对路径搬过去。
+
+TEST_CASE("repo_roots: rebasePaths moves local roots and download files under the old prefix",
+          "[repo_roots][rebase]") {
+  auto db = makeDb();
+  auto txn = db.begin();
+  const std::string oldHome = "/var/mobile/Containers/Data/Application/OLD";
+  const std::string newHome = "/var/mobile/Containers/Data/Application/NEW";
+  auto moved = addRoot(db, oldHome + "/Documents/Music/Albums", 100);
+  auto untouched = addRoot(db, "/private/var/mobile/Media", 200);
+  // 前缀长得像但不是同一个路径段：OLD2 不算在 OLD 之下。
+  auto lookalike = addRoot(db, oldHome + "2/Documents/Music/x", 300);
+  addTrack(db, moved, "1.mp3");
+  addTrack(db, untouched, "2.mp3");
+  addTrack(db, lookalike, "3.mp3");
+
+  const auto inside = basicDownload(db, "a");
+  setFilePath(db, inside, oldHome + "/Documents/Music/Yinxia/a.mp3", 401);
+  const auto outside = basicDownload(db, "b");
+  setFilePath(db, outside, "/private/var/mobile/Media/b.mp3", 401);
+  const auto pending = basicDownload(db, "c");
+
+  const auto counts = rebasePaths(db, oldHome, newHome, 1000);
+  CHECK(counts.roots == 1);
+  CHECK(counts.downloads == 1);
+  CHECK(getRootById(db, moved)->path == newHome + "/Documents/Music/Albums");
+  CHECK(getRootById(db, untouched)->path == "/private/var/mobile/Media");
+  CHECK(getRootById(db, lookalike)->path == oldHome + "2/Documents/Music/x");
+  // tracks.path 相对根，不用动；三首都还在。
+  CHECK(countTracks(db) == 3);
+
+  const auto movedDownload = getDownloadById(db, inside);
+  REQUIRE(movedDownload.has_value());
+  CHECK(movedDownload->filePath == newHome + "/Documents/Music/Yinxia/a.mp3");
+  CHECK(movedDownload->updatedAt == 1000);
+  CHECK(getDownloadById(db, outside)->filePath == "/private/var/mobile/Media/b.mp3");
+  CHECK(getDownloadById(db, outside)->updatedAt == 401);
+  CHECK_FALSE(getDownloadById(db, pending)->filePath.has_value());
+  txn.commit();
+}
+
+TEST_CASE("repo_roots: rebasePaths keeps the existing root when the new path is taken",
+          "[repo_roots][rebase]") {
+  auto db = makeDb();
+  auto txn = db.begin();
+  const std::string oldHome = "/old";
+  const std::string newHome = "/new";
+  // 重装后、这个办法上线之前，用户把同一个文件夹又导入了一遍：新路径上已经有一行。
+  auto stale = addRoot(db, oldHome + "/Music/x", 100);
+  addTrack(db, stale, "1.mp3");
+  auto fresh = addRoot(db, newHome + "/Music/x", 200);
+  addTrack(db, fresh, "1.mp3");
+  addTrack(db, fresh, "2.mp3");
+
+  const auto counts = rebasePaths(db, oldHome, newHome, 300);
+  CHECK(counts.roots == 1); // 处理过一行：撞上被删掉的那个
+  CHECK(counts.downloads == 0);
+  CHECK_FALSE(getRootById(db, stale).has_value());
+  CHECK(getRootById(db, fresh)->path == newHome + "/Music/x");
+  // 旧根的曲目随它一起没了，新根自己扫出来的还在。
+  CHECK(countTracks(db) == 2);
+  CHECK(countChangeLog(db) == 0); // 不写 change_log：本机的路径搬家，别的设备不关心
+  txn.commit();
+}
+
+TEST_CASE("repo_roots: rebasePaths leaves remote roots alone", "[repo_roots][rebase]") {
+  auto db = makeDb();
+  auto txn = db.begin();
+  auto local = addRoot(db, "/old/Music", 100);
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at, kind) VALUES ('webdav', '/old/Remote', 1, 2, 'webdav')")
+      .step();
+
+  const auto counts = rebasePaths(db, "/old", "/new", 300);
+  CHECK(counts.roots == 1);
+  CHECK(getRootById(db, local)->path == "/new/Music");
+  CHECK(getRootById(db, "webdav")->path == "/old/Remote");
+  txn.commit();
+}
+
+TEST_CASE("repo_roots: rebasePaths with empty or equal prefixes changes nothing", "[repo_roots][rebase]") {
+  auto db = makeDb();
+  auto txn = db.begin();
+  auto id = addRoot(db, "/same/Music", 100);
+
+  CHECK(rebasePaths(db, "", "/new", 300).roots == 0);
+  CHECK(rebasePaths(db, "/same", "", 300).roots == 0);
+  CHECK(rebasePaths(db, "/same", "/same", 300).roots == 0);
+  CHECK(getRootById(db, id)->path == "/same/Music");
   txn.commit();
 }

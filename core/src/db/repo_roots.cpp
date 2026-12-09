@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <unordered_set>
+#include <utility>
 
 #include "db/repo_favorites.h"
 #include "db/repo_tracks.h"
@@ -33,6 +34,17 @@ RootRecord rowToRecord(const Statement& stmt) {
 constexpr const char* kRootColumns =
     "id, path, enabled, added_at, kind, account_id, display_name, locator, "
     "priority, sync_enabled, state, updated_at, last_scan_at, rev, device_id";
+
+// `path` 是不是落在 `base` 这一层或更深处。只认整个路径段：/a/bc 不算在 /a/b 之下。
+// iOS 上分隔符是 '/'，用例在 Windows 上跑会写 '\\'，两种都认。
+bool isUnder(std::string_view path, std::string_view base) {
+  if (path == base) return true;
+  if (path.size() <= base.size() || path.compare(0, base.size(), base) != 0) {
+    return false;
+  }
+  const char separator = path[base.size()];
+  return separator == '/' || separator == '\\';
+}
 
 } // namespace
 
@@ -132,6 +144,60 @@ std::vector<RootRecord> listRoots(Database& db) {
     out.push_back(std::move(r));
   }
   return out;
+}
+
+RebaseCounts rebasePaths(Database& db, std::string_view from, std::string_view to, int64_t now) {
+  RebaseCounts counts;
+  if (from.empty() || to.empty() || from == to) return counts;
+
+  // 先收齐再改：一边遍历 SELECT 一边改同一张表，没走到的那几行会不会被跳过没有保证。
+  // (id, 新路径)
+  std::vector<std::pair<std::string, std::string>> moves;
+  {
+    auto st = db.prepare("SELECT id, path FROM roots WHERE kind = 'local'");
+    while (st.step()) {
+      const auto path = st.columnText(1);
+      if (isUnder(path, from)) {
+        moves.emplace_back(st.columnText(0), std::string(to) + path.substr(from.size()));
+      }
+    }
+  }
+  for (const auto& [id, newPath] : moves) {
+    auto existing = db.prepare("SELECT id FROM roots WHERE path = ?");
+    existing.bindText(1, newPath);
+    if (existing.step() && existing.columnText(0) != id) {
+      // 撞上了，见头文件。曲目随外键 cascade 一起走，和 removeRoot(deleteTracks=false) 一样。
+      auto drop = db.prepare("DELETE FROM roots WHERE id = ?");
+      drop.bindText(1, id);
+      drop.step();
+    } else {
+      auto upd = db.prepare("UPDATE roots SET path = ? WHERE id = ?");
+      upd.bindText(1, newPath);
+      upd.bindText(2, id);
+      upd.step();
+    }
+    ++counts.roots;
+  }
+
+  moves.clear();
+  {
+    auto st = db.prepare("SELECT id, file_path FROM downloads WHERE file_path IS NOT NULL");
+    while (st.step()) {
+      const auto file = st.columnText(1);
+      if (isUnder(file, from)) {
+        moves.emplace_back(st.columnText(0), std::string(to) + file.substr(from.size()));
+      }
+    }
+  }
+  for (const auto& [id, newPath] : moves) {
+    auto upd = db.prepare("UPDATE downloads SET file_path = ?, updated_at = ? WHERE id = ?");
+    upd.bindText(1, newPath);
+    upd.bindInt64(2, now);
+    upd.bindText(3, id);
+    upd.step();
+    ++counts.downloads;
+  }
+  return counts;
 }
 
 Json rootSyncPayload(Database& db, const RootRecord& root) {

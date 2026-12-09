@@ -221,6 +221,19 @@ Json handleRemoveRoot(CoreContext& ctx, const Json& args) {
   return Json{{"ok", true}};
 }
 
+Json handleRootRebasePaths(CoreContext& ctx, const Json& args) {
+  const auto from = requireString(args, "from");
+  const auto to = requireString(args, "to");
+  if (from.empty() || to.empty()) {
+    throw std::runtime_error("invalid_arg: from / to must not be empty");
+  }
+  auto& db = ctx.db();
+  auto txn = db.begin();
+  const auto counts = db::rebasePaths(db, from, to, CoreContext::nowMs());
+  txn.commit();
+  return Json{{"roots", counts.roots}, {"downloads", counts.downloads}};
+}
+
 Json handleRoots(CoreContext& ctx, const Json& /*args*/) {
   Json items = Json::array();
   for (const auto& r : db::listRoots(ctx.db())) {

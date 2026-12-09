@@ -67,6 +67,22 @@ void removeRoot(Database& db,
 // 启用/停用一个根（停用的根不参与扫描，但曲目保留）。
 void setRootEnabled(Database& db, std::string_view rootId, bool enabled);
 
+// design.md §20.5：把库里记着的绝对路径从 `from` 之下搬到 `to` 之下。iOS 的 App
+// 容器每次重装都换目录名（/var/mobile/Containers/Data/Application/<UUID>），库里的
+// 路径还指着旧容器的话，重启后整个音乐库都是「文件不在了」。库里存绝对路径的只有
+// 两处：本地根的 roots.path、下载记录的 downloads.file_path（tracks.path 相对根、
+// track_cache.file 相对数据目录，都不用动）。远程根不碰。
+//   - 只搬「整个路径段」落在 from 之下的：/a/bc 不算在 /a/b 之下；
+//   - roots.path 是 UNIQUE：搬过去撞上已有的另一行（重装后、这个办法上线之前用户又
+//     导入过同一个文件夹），留下已有的那一行，旧的连它的曲目一起删掉——已有那一行
+//     自己扫描出来的曲目才是对的。
+// 不开事务：由调用方包（FFI handler 的惯例）。from / to 为空或相同时什么都不做。
+struct RebaseCounts {
+  int64_t roots = 0;      // 处理过的本地根数（含撞上而被删掉的那个）
+  int64_t downloads = 0;  // 改过路径的下载记录数
+};
+RebaseCounts rebasePaths(Database& db, std::string_view from, std::string_view to, int64_t now);
+
 std::optional<RootRecord> getRootById(Database& db, std::string_view id);
 std::optional<RootRecord> getRootByPath(Database& db, std::string_view path);
 

@@ -33,6 +33,10 @@ Json handleAddRoot(CoreContext& ctx, const Json& args);
 // {rootId, deleteTracks?:bool} -> {ok}。deleteTracks 的语义见 db/repo_roots.h。
 Json handleRemoveRoot(CoreContext& ctx, const Json& args);
 
+// design.md §20.5：{from, to} -> {roots, downloads}。把库里的绝对路径从 from 之下搬到
+// to 之下——iOS 重装后 App 容器换了目录名，App 启动时调一次。两个数是各改了多少行。
+Json handleRootRebasePaths(CoreContext& ctx, const Json& args);
+
 // — -> {items:[{id,path,enabled,addedAt,count}]}
 Json handleRoots(CoreContext& ctx, const Json& args);
 

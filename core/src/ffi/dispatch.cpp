@@ -47,6 +47,7 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"library.updateRoot", handleRootUpdate},
       {"library.addRoot", handleAddRoot},
       {"library.removeRoot", handleRemoveRoot},
+      {"library.rebasePaths", handleRootRebasePaths},
       {"library.roots", handleRoots},
       {"library.stats", handleStats},
       {"library.tracks.get", handleTracksGet},
