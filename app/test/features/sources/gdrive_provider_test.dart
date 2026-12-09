@@ -1,4 +1,6 @@
-// design.md §19.17：以回环假服务验证 Drive 分页、授权和区间播放链路。
+// design.md §19.17：以回环假服务验证 Drive 分页、授权和区间播放链路；iOS 的系统授权
+// 窗口（回环端口收到回调、窗口截下来的回调地址，§20.4 落地注）也在下面。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -112,6 +114,140 @@ void main() {
     }),
         throwsA(isA<StorageException>().having(
             (error) => error.code, 'code', StorageErrorCode.authRequired)));
+  });
+
+  // iOS：授权页由系统授权窗口弹出来（design.md §20.4 落地注）。回调多半是授权窗口里
+  // 的网页访问回环地址、由回环端口收到的；万一窗口把这一跳截下来了，地址交给
+  // intercepted。两种都换同一个令牌。换令牌和桌面完全一样。
+  group('系统授权窗口', () {
+    /// 假的 Google 令牌接口：记下收到的表单，回一对令牌。
+    Future<Uri> tokenServer(List<Map<String, String>> forms) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        forms
+            .add(Uri.splitQueryString(await utf8.decoder.bind(request).join()));
+        request.response.write(jsonEncode({
+          'access_token': 'access',
+          'refresh_token': 'refresh',
+          'expires_in': 3600
+        }));
+        await request.response.close();
+      });
+      return Uri.parse('http://127.0.0.1:${server.port}/token');
+    }
+
+    GoogleDesktopAuth auth(Uri tokenEndpoint) => GoogleDesktopAuth(
+        (id: 'test.apps.googleusercontent.com', secret: 'test'),
+        tokenEndpoint: tokenEndpoint);
+
+    test('窗口截下的回调地址交给 intercepted 之后，用同一个回环地址换到令牌', () async {
+      final forms = <Map<String, String>>[];
+      Uri? seenRedirect;
+      final session =
+          await auth(await tokenServer(forms)).authorizeWith((request) async {
+        expect(request.authorization.host, 'accounts.google.com');
+        expect(request.redirect.host, '127.0.0.1');
+        seenRedirect = request.redirect;
+        request.intercepted(request.redirect.replace(queryParameters: {
+          'state': request.authorization.queryParameters['state'],
+          'code': 'fake+code',
+        }));
+      });
+      expect(session.accessToken, 'access');
+      expect(session.refreshToken, 'refresh');
+      expect(forms.single['code'], 'fake+code');
+      expect(forms.single['redirect_uri'], '$seenRedirect');
+    });
+
+    test('交给窗口的授权页带着回环回调地址和 login_hint；窗口取消就不换令牌', () async {
+      final forms = <Map<String, String>>[];
+      await expectLater(
+          auth(await tokenServer(forms)).authorizeWith((request) async {
+            final query = request.authorization.queryParameters;
+            expect(request.authorization.host, 'accounts.google.com');
+            expect(query['redirect_uri'], '${request.redirect}');
+            expect(query['redirect_uri'], startsWith('http://127.0.0.1:'));
+            expect(query['code_challenge_method'], 'S256');
+            expect(query['login_hint'], 'a@gmail.com');
+            throw const StorageException(
+                StorageErrorCode.authRequired, '已取消 Google 授权');
+          }, loginHint: 'a@gmail.com'),
+          throwsA(isA<StorageException>()
+              .having((e) => e.message, 'message', '已取消 Google 授权')));
+      expect(forms, isEmpty);
+    });
+
+    test('state 不对的回调不收，等下一个对的', () async {
+      final forms = <Map<String, String>>[];
+      final session =
+          await auth(await tokenServer(forms)).authorizeWith((request) async {
+        request.intercepted(request.redirect
+            .replace(queryParameters: {'state': 'wrong', 'code': 'x'}));
+        request.intercepted(request.redirect.replace(queryParameters: {
+          'state': request.authorization.queryParameters['state'],
+          'code': 'real',
+        }));
+      });
+      expect(session.accessToken, 'access');
+      expect(forms.single['code'], 'real');
+    });
+
+    test('窗口没弹出来（prompt 抛错）：不换令牌，错误原样抛出', () async {
+      final forms = <Map<String, String>>[];
+      await expectLater(
+          auth(await tokenServer(forms)).authorizeWith((request) async {
+            throw const StorageException(
+                StorageErrorCode.unsupported, '无法弹出 Google 授权窗口');
+          }),
+          throwsA(isA<StorageException>()
+              .having((e) => e.code, 'code', StorageErrorCode.unsupported)
+              .having((e) => e.message, 'message', '无法弹出 Google 授权窗口')));
+      expect(forms, isEmpty);
+    });
+
+    test('回调到手之后窗口才报「取消」：不算失败', () async {
+      final forms = <Map<String, String>>[];
+      final session =
+          await auth(await tokenServer(forms)).authorizeWith((request) async {
+        request.intercepted(request.redirect.replace(queryParameters: {
+          'state': request.authorization.queryParameters['state'],
+          'code': 'late',
+        }));
+        throw const StorageException(
+            StorageErrorCode.authRequired, '已取消 Google 授权');
+      });
+      expect(session.accessToken, 'access');
+      expect(forms.single['code'], 'late');
+    });
+
+    // 系统没把那一跳当成回调、授权窗口真的访问了回环端口（design.md §20.6 #16）：
+    // 回环端口收得到，收到之后叫 whenFinished 让窗口收场，不等窗口那边回话就去换令牌。
+    test('窗口没截住跳转、真的访问了回环端口：照常换令牌，并叫 whenFinished 收场', () async {
+      final forms = <Map<String, String>>[];
+      var finished = 0;
+      final windowDone = Completer<void>();
+      final http = HttpClient();
+      addTearDown(() => http.close(force: true));
+      final session =
+          await auth(await tokenServer(forms)).authorizeWith((request) async {
+        request.whenFinished(() => finished++);
+        final page =
+            await http.getUrl(request.redirect.replace(queryParameters: {
+          'state': request.authorization.queryParameters['state'],
+          'code': 'from-loopback',
+        }));
+        final response = await page.close();
+        expect(await response.transform(utf8.decoder).join(),
+            contains('Return to Yinxia'));
+        // 窗口还开着（这个 future 还没完），换令牌不等它。
+        await windowDone.future;
+      }).timeout(const Duration(seconds: 5));
+      expect(session.accessToken, 'access');
+      expect(forms.single['code'], 'from-loopback');
+      expect(finished, 1);
+      windowDone.complete();
+    });
   });
 
   test('Drive 分页保留同名文件并在 401 后刷新一次，再读取指定区间', () async {

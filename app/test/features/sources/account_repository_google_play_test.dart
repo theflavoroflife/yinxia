@@ -1,7 +1,7 @@
 // design.md §19.6 Android 那一支：AccountRepository 拿 GoogleTokenSource 发的
 // 令牌连 Drive、落账号和占位凭证、过期换令牌、401 带着旧令牌强刷、换账号
-// 被拒、移除时撤销。Drive 用回环假服务，账号库是真的 libyinxia_core.dll
-// （理由见 playlist_pages_test 头部注释）。
+// 被拒、移除时撤销；最后一条是 iOS 的系统授权窗口（§20.4 落地注）。Drive 用回环
+// 假服务，账号库是真的 libyinxia_core.dll（理由见 playlist_pages_test 头部注释）。
 import 'dart:convert';
 import 'dart:io';
 
@@ -241,6 +241,57 @@ void main() {
           desktop.reconnectGoogle(account, (_) async {}),
           throwsA(isA<StorageException>()
               .having((e) => e.code, 'code', StorageErrorCode.authRequired)));
+    });
+
+    // iOS：授权页由系统授权窗口弹，仓库自带给它的办法（authorizationPrompt），
+    // connectGoogle 收到的 openBrowser 一次也不该被调到（design.md §20.4 落地注）。
+    test('带授权窗口的仓库：不开浏览器，凭证和桌面一个样（带 refresh token）', () async {
+      final tokens = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => tokens.close(force: true));
+      tokens.listen((request) async {
+        final form =
+            Uri.splitQueryString(await utf8.decoder.bind(request).join());
+        expect(form['grant_type'], 'authorization_code');
+        expect(form['client_secret'], 's');
+        expect(form['code'], 'from-window');
+        request.response.write(jsonEncode({
+          'access_token': 'access',
+          'refresh_token': 'refresh',
+          'expires_in': 3600
+        }));
+        await request.response.close();
+      });
+      final store = MemoryCredentialStore();
+      final accounts = AccountRepository(fixture.core, store,
+          authorizationPrompt: (request) async {
+        // 授权窗口截下了 Google 跳回回环地址的那一下。
+        request.intercepted(request.redirect.replace(queryParameters: {
+          'state': request.authorization.queryParameters['state'],
+          'code': 'from-window',
+        }));
+      },
+          driveEndpoint: drive.endpoint,
+          googleTokenEndpoint:
+              Uri.parse('http://127.0.0.1:${tokens.port}/token'));
+      expect(accounts.inAppGoogle, isTrue);
+      expect(
+          AccountRepository(fixture.core, MemoryCredentialStore()).inAppGoogle,
+          isFalse);
+
+      // 假 Drive 只认授权换回来的那个访问令牌。
+      drive.accept = 'access';
+      final id = await accounts.connectGoogle(
+          (id: 'test.apps.googleusercontent.com', secret: 's'),
+          (_) async => fail('iOS 上不该开浏览器'));
+      final linked = await accounts.list();
+      expect(linked.single.id, id);
+      expect(linked.single.identity, 'someone@gmail.com');
+      expect(
+          jsonDecode((await store.read(id))!.password)['refresh'], 'refresh');
+      // 之后要令牌和桌面一样走 refresh token，不再弹窗口（令牌还在有效期内，直接用）。
+      final provider = await accounts.providerFor(id) as GoogleDriveProvider;
+      expect(await provider.account(),
+          (email: 'someone@gmail.com', name: 'Someone'));
     });
   });
 }

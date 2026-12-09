@@ -1,8 +1,9 @@
 // design.md §19.4：账号查库、凭证访问和每个账号的连接池。Google 账号有两条
-// 授权路：桌面是 OAuth JSON + refresh token（§19.6 桌面流程），Android 是
-// Google Play 服务现发访问令牌（§19.6 AuthorizationClient）——构造时传不传
-// googlePlay 决定走哪条，文件夹选择、扫描、媒体代理两边共用。百度网盘是
-// 设备码授权（§19.5.3 落地注），两个平台同一条路，应用配置来自构建期。
+// 授权路：桌面和 iOS 是 OAuth JSON + refresh token（§19.6 桌面流程；iOS 的授权页
+// 换成系统授权窗口，§20.4 落地注），Android 是 Google Play 服务现发访问令牌
+// （§19.6 AuthorizationClient）——构造时传不传 googlePlay 决定走哪条，文件夹选择、
+// 扫描、媒体代理两边共用。百度网盘是设备码授权（§19.5.3 落地注），三个平台同一条
+// 路，应用配置来自构建期。
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,28 +24,41 @@ import 'webdav_provider.dart';
 class AccountRepository {
   AccountRepository(this._core, this._credentials,
       {GoogleTokenSource? googlePlay,
+      GoogleAuthorizationPrompt? authorizationPrompt,
       Uri? driveEndpoint,
+      Uri? googleTokenEndpoint,
       BaiduApp? baiduApp,
       Uri? baiduOauthEndpoint,
       Uri? baiduEndpoint,
       Uri? baiduLocateEndpoint})
       : _googlePlay = googlePlay,
+        _authorizationPrompt = authorizationPrompt,
         _driveEndpoint = driveEndpoint,
+        _googleTokenEndpoint = googleTokenEndpoint,
         _baiduApp = baiduApp ?? BaiduApp.environment,
         _baiduOauthEndpoint = baiduOauthEndpoint,
         _baiduEndpoint = baiduEndpoint,
         _baiduLocateEndpoint = baiduLocateEndpoint;
 
-  /// 生产环境用的那一份：Android 上 Google 授权走 Google Play 服务，其他
-  /// 平台走桌面 OAuth；百度网盘的应用配置来自构建期 dart-define。
+  /// 生产环境用的那一份：Android 上 Google 授权走 Google Play 服务；iOS 上授权页
+  /// 用系统的授权窗口弹（不用 openBrowser）；其他平台走桌面 OAuth（系统浏览器）。
+  /// 百度网盘的应用配置来自构建期 dart-define。
   factory AccountRepository.production(
           CoreClient core, CredentialStore credentials) =>
       AccountRepository(core, credentials,
-          googlePlay: Platform.isAndroid ? GooglePlayAuth() : null);
+          googlePlay: Platform.isAndroid ? GooglePlayAuth() : null,
+          authorizationPrompt:
+              Platform.isIOS ? SystemAuthorization().present : null);
 
   final CoreClient _core;
   final CredentialStore _credentials;
   final GoogleTokenSource? _googlePlay;
+
+  /// iOS 上非空：Google 授权页由系统授权窗口弹出来（SystemAuthorization）。
+  final GoogleAuthorizationPrompt? _authorizationPrompt;
+
+  /// Google 换令牌的接口地址；测试指向本地 HttpServer，生产留空走 Google。
+  final Uri? _googleTokenEndpoint;
 
   /// Drive 接口地址；测试指向本地 HttpServer，生产留空走 Google。
   final Uri? _driveEndpoint;
@@ -59,6 +73,10 @@ class AccountRepository {
 
   /// 这台设备上 Google 授权由 Google Play 服务完成（Android）。
   bool get onDeviceGoogle => _googlePlay != null;
+
+  /// 这台设备上 Google 授权页由系统授权窗口弹出来（iOS）：流程和桌面一样，只是
+  /// 不开浏览器。
+  bool get inAppGoogle => _authorizationPrompt != null;
 
   /// 这个构建能不能连百度网盘。
   bool get baiduConfigured => _baiduApp != null;
@@ -128,14 +146,21 @@ class AccountRepository {
     return id;
   }
 
+  /// 桌面和 iOS：选 OAuth JSON、走 GoogleDesktopAuth 那套流程拿 refresh token，
+  /// 拿它问 Drive 是哪个账号，然后落账号。[openBrowser] 是桌面开授权页的办法，iOS
+  /// 上不用（授权页由系统授权窗口弹，见 inAppGoogle）。[reconnect] 是「重新授权」的
+  /// 那个账号：换了账号会被拒绝，和 Android 一致。
   Future<String> connectGoogle(
       GoogleClient client, Future<void> Function(Uri) openBrowser,
       {StorageAccount? reconnect}) async {
-    final auth = GoogleDesktopAuth(client);
-    final session =
-        await auth.authorize(openBrowser, loginHint: reconnect?.identity);
+    final auth = GoogleDesktopAuth(client, tokenEndpoint: _googleTokenEndpoint);
+    final session = await (inAppGoogle
+        ? auth.authorizeWith(_authorizationPrompt!,
+            loginHint: reconnect?.identity)
+        : auth.authorize(openBrowser, loginHint: reconnect?.identity));
     final probe = GoogleDriveProvider(
-        ({required forceRefresh}) async => session.accessToken);
+        ({required forceRefresh}) async => session.accessToken,
+        endpoint: _driveEndpoint);
     final ({String email, String name}) identity;
     try {
       identity = await probe.account();
@@ -163,8 +188,8 @@ class AccountRepository {
       if (existing == null) {
         await _core.call(CoreMethods.accountRemove, {'id': id});
       }
-      throw const StorageException(StorageErrorCode.authRequired,
-          'Google 授权已完成，但无法将凭证保存到 Windows 凭证管理器');
+      throw const StorageException(
+          StorageErrorCode.authRequired, 'Google 授权已完成，但无法将凭证保存到系统凭证库');
     }
     _providers.remove(id)?.close();
     _providers[id] =
@@ -259,7 +284,7 @@ class AccountRepository {
   GoogleDriveProvider _googleProvider(
       String id, GoogleClient client, String refresh,
       {GoogleSession? session, bool canWrite = true}) {
-    final auth = GoogleDesktopAuth(client);
+    final auth = GoogleDesktopAuth(client, tokenEndpoint: _googleTokenEndpoint);
     Future<GoogleSession>? pending;
     Future<GoogleSession> renew() async {
       final token = await auth.refresh(refresh);
@@ -284,7 +309,7 @@ class AccountRepository {
       } finally {
         if (identical(pending, flight)) pending = null;
       }
-    }, canWrite: canWrite);
+    }, endpoint: _driveEndpoint, canWrite: canWrite);
   }
 
   /// Android 的 GoogleDriveProvider：令牌由 Google Play 服务现取，本地只

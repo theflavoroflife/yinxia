@@ -1,8 +1,8 @@
 // design.md §19.15：连接音乐源、选目录加入曲库并管理远程扫描。
-// Google Drive 的入口 Windows 和 Android 都有：Windows 选 OAuth JSON 走浏览器
-// 授权，Android 由 Google Play 服务弹授权页（§19.6），页面按
-// AccountRepository.onDeviceGoogle 分叉；没有 Google Play 服务的机型不显示
-// 入口（googleDriveSupportedProvider）。
+// Google Drive 的入口三个平台都有：Windows 选 OAuth JSON 走浏览器授权，iOS 选
+// 同一份 JSON、授权页由系统授权窗口弹（design.md §20.4 落地注），Android 由
+// Google Play 服务弹授权页（§19.6）。页面按 AccountRepository.onDeviceGoogle /
+// inAppGoogle 分叉；没有 Google Play 服务的机型不显示入口（googleDriveSupportedProvider）。
 // 百度网盘（§19.5.3 落地注）两个平台同一条路：设备码授权，对话框里显示用户码、
 // 系统浏览器打开授权页；应用配置（AppKey / SecretKey / 应用名）来自构建期，
 // 没带的构建入口禁用并说明「此构建未配置」（§19.2 #25）。
@@ -48,10 +48,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
-  /// Google Drive 的入口只在有授权实现、且这台设备能走通时露出：Windows
-  /// 恒可以；Android 要有 Google Play 服务（查完之前先不显示）。
+  /// Google Drive 的入口只在有授权实现、且这台设备能走通时露出：Windows 和
+  /// iOS 恒可以；Android 要有 Google Play 服务（查完之前先不显示）。
   bool _googleSupported() =>
-      ref.watch(googleDriveSupportedProvider).valueOrNull ?? Platform.isWindows;
+      ref.watch(googleDriveSupportedProvider).valueOrNull ??
+      (Platform.isWindows || Platform.isIOS);
 
   Future<void> _connect() async {
     final repo = ref.read(accountRepositoryProvider);
@@ -79,6 +80,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       }
     }
 
+    // 授权页在 App 里的那两个平台（Android 的 Google Play 服务、iOS 的系统授权窗口）
+    // 提示一样；桌面开的是浏览器。
+    final String notice = repo.onDeviceGoogle || repo.inAppGoogle
+        ? '请在弹出的 Google 窗口中完成授权'
+        : '请在浏览器中完成 Google 授权';
     try {
       if (repo.onDeviceGoogle) {
         // Android：Google Play 服务弹账号选择和授权页，不用选 JSON 文件。
@@ -90,7 +96,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         await repo.reconnectGoogle(account, openBrowser);
       } else {
         final file = await openFile(acceptedTypeGroups: [
-          const XTypeGroup(label: 'Google 桌面 OAuth JSON', extensions: ['json']),
+          googleOAuthJsonType,
         ]);
         if (file == null || !mounted) return;
         final GoogleClient client;
@@ -101,7 +107,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           return;
         }
         step = 'Google 授权';
-        _notice('请在浏览器中完成 Google 授权');
+        _notice(notice);
         await repo.connectGoogle(client, openBrowser);
       }
       if (mounted) {

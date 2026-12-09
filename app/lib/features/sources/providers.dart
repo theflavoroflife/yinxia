@@ -25,14 +25,15 @@ final accountRepositoryProvider = Provider<AccountRepository>((ref) {
 final storageAccountsProvider = FutureProvider.autoDispose(
     (ref) => ref.watch(accountRepositoryProvider).list());
 
-/// 这台设备能不能连 Google Drive：Windows 恒可以；Android 要有 Google Play
-/// 服务，没有的机型不显示入口（design.md §19.6 的缺省策略）。其他平台没有
-/// 授权实现，也不显示。
+/// 这台设备能不能连 Google Drive：Windows 和 iOS 恒可以（iOS 走系统授权窗口 +
+/// 桌面那套 OAuth 流程，design.md §20.4 落地注）；Android 要有 Google Play 服务，
+/// 没有的机型不显示入口（design.md §19.6 的缺省策略）。别的平台没有授权实现，
+/// 也不显示。
 final googleDriveSupportedProvider = FutureProvider<bool>((ref) async {
   if (Platform.isAndroid) {
     return ref.watch(accountRepositoryProvider).googleDriveAvailable();
   }
-  return Platform.isWindows;
+  return Platform.isWindows || Platform.isIOS;
 });
 
 /// 这个构建能不能连百度网盘：看带没带应用配置（AppKey / SecretKey / 应用名，

@@ -2,7 +2,7 @@
 //
 // 开发机是 Windows，这边的用例只在 CI 的 macOS 机器上跑：ios.yml 的 simulator 一档
 // 用 swiftc 把 Runner 里只依赖 Foundation（和 Security）的几个文件——MediaState.swift、
-// MusicImport.swift、CredentialStore.swift、StorageState.swift——和这个目录一起编成
+// MusicImport.swift、CredentialStore.swift、StorageState.swift、WebAuthState.swift——和这个目录一起编成
 // 一个命令行程序再执行（不用 xcodebuild test——那要等核心交叉编译完，晚十几分钟才
 // 知道 Swift 写没写对）。所以这里不用 XCTest，自己数通过和失败。
 //
@@ -38,7 +38,7 @@ func run(_ name: String, _ body: () throws -> Void) {
 }
 
 // 用例名和正文对照着看：MediaStateTests.swift、MusicImportTests.swift、
-// CredentialStoreTests.swift、StorageStateTests.swift。
+// CredentialStoreTests.swift、StorageStateTests.swift、WebAuthStateTests.swift。
 run("media 参数：正在播") { try testMediaStatePlaying() }
 run("media 参数：暂停时速率是 0") { try testMediaStatePaused() }
 run("media 参数：缺的键和类型不对的键") { try testMediaStateToleratesBadInput() }
@@ -53,6 +53,8 @@ run("凭证通道：钥匙串打不开") { try testCredentialKeychainFailure() }
 run("凭证：真的钥匙串存取删") { try testCredentialKeychainRoundTrip() }
 run("分享：收哪些文件") { try testShareRequest() }
 run("计费网络：怎么判") { try testMeteredNetworkState() }
+run("系统授权窗口：参数") { try testWebAuthRequest() }
+run("系统授权窗口：怎么结束的") { try testWebAuthReply() }
 
 print("swift bridge tests: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

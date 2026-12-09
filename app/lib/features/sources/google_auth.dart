@@ -1,5 +1,7 @@
-// design.md §19.6：Google 授权的两个平台实现。桌面上是 GoogleDesktopAuth：
-// 系统浏览器、回环地址和 PKCE，拿 refresh token。Android 上是 GooglePlayAuth：
+// design.md §19.6：Google 授权的三个平台实现。桌面上是 GoogleDesktopAuth：
+// 系统浏览器、回环地址和 PKCE，拿 refresh token。iOS 走同一条路，只是授权页由
+// 系统的授权窗口弹出来（SystemAuthorization，通道 yinxia/web_auth →
+// WebAuthBridge.swift；design.md §20.4 落地注）。Android 上是 GooglePlayAuth：
 // 访问令牌由 Google Play 服务的 AuthorizationClient 发（通道
 // yinxia/google_auth → GoogleAuthBridge.kt），没有 refresh token，过期后再要。
 import 'dart:async';
@@ -8,6 +10,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
 import 'http_factory.dart';
@@ -37,6 +40,47 @@ const googleDriveScopes = [
   'https://www.googleapis.com/auth/drive.appdata',
 ];
 
+/// 一次授权里，授权页那一侧要知道、能做的事（两种做法见 [GoogleAuthorizationPrompt]）。
+class GoogleAuthorizationRequest {
+  GoogleAuthorizationRequest({
+    required this.authorization,
+    required this.redirect,
+    required this.intercepted,
+  });
+
+  /// Google 的授权页（带 PKCE 和 state）。
+  final Uri authorization;
+
+  /// Google 授权完跳回来的地址（回环端口上的 /callback）。
+  final Uri redirect;
+
+  /// 授权窗口截下了跳向 [redirect] 的地址时，把那个地址交到这里（验 state、取
+  /// 授权码都在这边）。浏览器真的访问了 [redirect] 时不用调，回环端口自己收到了。
+  final void Function(Uri) intercepted;
+
+  final _finished = <void Function()>[];
+
+  /// 回调到手之后要叫一遍的事：iOS 的授权窗口借此把自己关掉。桌面没有要收场的东西。
+  void whenFinished(void Function() listener) => _finished.add(listener);
+
+  /// 回环端口收到回调时由 GoogleDesktopAuth 叫。
+  void notifyFinished() {
+    for (final listener in _finished) {
+      listener();
+    }
+  }
+}
+
+/// 授权页怎么给用户看（桌面和 iOS 共用 GoogleDesktopAuth 的那套流程）。桌面把
+/// request.authorization 交给系统浏览器，浏览器真的会去访问 request.redirect；iOS 用
+/// 系统的授权窗口打开同一个地址（SystemAuthorization）。按 Apple 的文档，回调 scheme
+/// 给 http 时授权窗口只认「和初始地址同 scheme 同主机」的跳转，Google 跳回 127.0.0.1
+/// 的那一下多半不算（design.md §20.6 #16）——所以**按窗口截不住来设计**：跳转真的落到
+/// 回环端口上，端口收到回调后调 whenFinished 让窗口收场；万一窗口截住了，把地址交给
+/// request.intercepted，也走得通。两条路收到回调之后都走同一个校验。
+typedef GoogleAuthorizationPrompt = Future<void> Function(
+    GoogleAuthorizationRequest request);
+
 /// 取 Google 访问令牌的来源。Android 由 GooglePlayAuth 实现；桌面那条路
 /// （refresh token 换访问令牌）留在 AccountRepository._googleProvider 里。
 abstract class GoogleTokenSource {
@@ -53,6 +97,16 @@ abstract class GoogleTokenSource {
   /// 页面不显示 Google Drive 入口（design.md §19.6 的缺省策略）。
   Future<bool> available() async => true;
 }
+
+/// 选 Google OAuth JSON 时交给文件选择器的类型组。iOS 的选择器**只认**
+/// uniformTypeIdentifiers（`file_selector_ios` 不拿扩展名去猜，只有 extensions 的组会
+/// 直接抛 ArgumentError——类型检查和 Windows 上的用例都发现不了），所以两个都写；
+/// Google Cloud 导出的「桌面应用」JSON 扩展名是 .json，对应的 UTI 是 public.json。
+const googleOAuthJsonType = XTypeGroup(
+  label: 'Google 桌面 OAuth JSON',
+  extensions: ['json'],
+  uniformTypeIdentifiers: ['public.json'],
+);
 
 GoogleClient googleDesktopClient(String json) {
   final document = jsonDecode(json);
@@ -83,7 +137,18 @@ class GoogleDesktopAuth {
     return _base64(List.generate(32, (_) => random.nextInt(256)));
   }
 
+  /// 桌面：[openBrowser] 把授权页交给系统浏览器，Google 跳回本机的回环端口。
   Future<GoogleSession> authorize(Future<void> Function(Uri) openBrowser,
+          {String? loginHint}) =>
+      authorizeWith((request) => openBrowser(request.authorization),
+          loginHint: loginHint);
+
+  /// 桌面和 iOS 共用的那一段：开回环端口、拼授权页（PKCE）、等授权码、换令牌。
+  /// [prompt] 负责把授权页给用户看（两种做法见 GoogleAuthorizationPrompt）。回环端口
+  /// 两个平台都开着、回调从哪里来都行：桌面上浏览器访问它；iOS 上多半也是授权窗口里
+  /// 的网页访问它（窗口截不住跳转，见 GoogleAuthorizationPrompt），收到之后叫
+  /// whenFinished 让窗口收场。
+  Future<GoogleSession> authorizeWith(GoogleAuthorizationPrompt prompt,
       {String? loginHint}) async {
     final HttpServer server;
     try {
@@ -92,56 +157,79 @@ class GoogleDesktopAuth {
       throw const StorageException(
           StorageErrorCode.offline, '无法打开本机 Google 授权回调端口');
     }
-    final redirect = 'http://127.0.0.1:${server.port}/callback';
+    final redirect = Uri.parse('http://127.0.0.1:${server.port}/callback');
     final verifier = _random();
     final state = _random();
     final result = Completer<String>();
-    final requests = server.listen((request) async {
-      final query = request.uri.queryParameters;
-      final valid = request.method == 'GET' &&
-          request.uri.path == '/callback' &&
-          query['state'] == state;
-      final code = query['code'];
-      request.response.statusCode = valid ? 200 : 400;
-      request.response.headers.set('Cache-Control', 'no-store');
-      request.response.headers.contentType = ContentType.text;
-      request.response.write(valid && code != null
-          ? 'Return to Yinxia to finish connecting.'
-          : 'Google Drive authorization was not completed.');
-      await request.response.close();
-      if (!valid || result.isCompleted) return;
+    late final GoogleAuthorizationRequest request;
+    // 回调地址对不对（路径和 state）；对的就把授权码收下。浏览器访问回环端口和
+    // 授权窗口截下跳转两条路都走这里。不对的不回话，等下一个。
+    void take(Uri uri) {
+      if (uri.path != '/callback' ||
+          uri.queryParameters['state'] != state ||
+          result.isCompleted) {
+        return;
+      }
+      final code = uri.queryParameters['code'];
       if (code == null || code.isEmpty) {
         result.completeError(const StorageException(
             StorageErrorCode.authRequired, 'Google 授权未完成'));
       } else {
         result.complete(code);
       }
+    }
+
+    request = GoogleAuthorizationRequest(
+      authorization: Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
+        'client_id': client.id,
+        'redirect_uri': '$redirect',
+        'response_type': 'code',
+        'scope': googleDriveScopes.join(' '),
+        'access_type': 'offline',
+        'prompt': 'consent',
+        'state': state,
+        'code_challenge': _base64(sha256.convert(ascii.encode(verifier)).bytes),
+        'code_challenge_method': 'S256',
+        if (loginHint != null) 'login_hint': loginHint,
+      }),
+      redirect: redirect,
+      intercepted: take,
+    );
+
+    final requests = server.listen((http) async {
+      final uri = http.uri;
+      final valid = http.method == 'GET' &&
+          uri.path == '/callback' &&
+          uri.queryParameters['state'] == state;
+      http.response.statusCode = valid ? 200 : 400;
+      http.response.headers.set('Cache-Control', 'no-store');
+      http.response.headers.contentType = ContentType.text;
+      http.response.write(valid && uri.queryParameters['code'] != null
+          ? 'Return to Yinxia to finish connecting.'
+          : 'Google Drive authorization was not completed.');
+      await http.response.close();
+      if (valid) {
+        take(uri);
+        request.notifyFinished();
+      }
     });
+    // 授权页那一侧：没打开 / 被取消时回调还没到手，这才是失败。到手之后它怎么收场
+    // 都不管——iOS 上授权窗口没截住跳转、回环端口先收到的话，窗口是靠 whenFinished
+    // 登记的办法关掉的，系统随后报的是「取消」。
+    unawaited(
+        Future<void>.sync(() => prompt(request)).catchError((Object error) {
+      if (!result.isCompleted) result.completeError(error);
+    }));
     try {
-      final code = await Future.wait<Object>([
-        result.future.timeout(const Duration(minutes: 3), onTimeout: () {
-          throw const StorageException(
-              StorageErrorCode.authRequired, 'Google 登录已超时');
-        }),
-        Future.sync(() =>
-            openBrowser(Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
-              'client_id': client.id,
-              'redirect_uri': redirect,
-              'response_type': 'code',
-              'scope': googleDriveScopes.join(' '),
-              'access_type': 'offline',
-              'prompt': 'consent',
-              'state': state,
-              'code_challenge':
-                  _base64(sha256.convert(ascii.encode(verifier)).bytes),
-              'code_challenge_method': 'S256',
-              if (loginHint != null) 'login_hint': loginHint,
-            }))).then<Object>((_) => true),
-      ], eagerError: true);
+      final code = await result.future.timeout(const Duration(minutes: 3),
+          onTimeout: () {
+        throw const StorageException(
+            StorageErrorCode.authRequired, 'Google 登录已超时');
+      });
       return await _exchange({
         'grant_type': 'authorization_code',
-        'code': code.first as String,
-        'redirect_uri': redirect,
+        'code': code,
+        'redirect_uri': '$redirect',
         'code_verifier': verifier,
       });
     } finally {
@@ -313,6 +401,66 @@ class GooglePlayAuth implements GoogleTokenSource {
       return false;
     } on MissingPluginException {
       return false;
+    }
+  }
+}
+
+/// iOS 的系统授权窗口（design.md §20.4 落地注；通道 yinxia/web_auth →
+/// WebAuthBridge.swift 的 ASWebAuthenticationSession）。它只做一件事：把 Google 的
+/// 授权页弹出来。授权窗口里的网页跳回回环地址时，回调多半是由 GoogleDesktopAuth 那边
+/// 的回环端口收到的（窗口截不住这一跳，见 GoogleAuthorizationPrompt）：它调
+/// whenFinished，这里就把窗口关掉（dismiss），省得用户看着「Return to Yinxia」那一页
+/// 自己点取消。万一窗口把这一跳截下来了，地址交给 request.intercepted，同样走得通。
+/// 验 state、换令牌都还在 GoogleDesktopAuth 里——所以和桌面用同一个 OAuth 客户端
+/// （「桌面应用」那份 JSON），同样拿 refresh token，不用另外在 Google Cloud 注册
+/// iOS 客户端。
+class SystemAuthorization {
+  SystemAuthorization({MethodChannel? channel})
+      : _channel = channel ?? const MethodChannel('yinxia/web_auth');
+
+  final MethodChannel _channel;
+
+  Future<void> present(GoogleAuthorizationRequest request) async {
+    request.whenFinished(() => unawaited(_dismiss()));
+    final String? callback;
+    try {
+      callback = await _channel.invokeMethod<String>('present', {
+        'url': '${request.authorization}',
+        'scheme': request.redirect.scheme,
+      });
+    } on PlatformException catch (e) {
+      throw StorageException(
+          switch (e.code) {
+            'unavailable' => StorageErrorCode.unsupported,
+            _ => StorageErrorCode.authRequired,
+          },
+          switch (e.code) {
+            'cancelled' => '已取消 Google 授权',
+            'unavailable' => '无法弹出 Google 授权窗口',
+            'busy' => 'Google 授权窗口已经开着',
+            _ => 'Google 授权失败${e.message == null ? '' : '（${e.message}）'}',
+          });
+    } on MissingPluginException {
+      throw const StorageException(
+          StorageErrorCode.authRequired, '系统授权窗口接口不可用');
+    }
+    final uri = callback == null ? null : Uri.tryParse(callback);
+    if (uri == null) {
+      // 窗口关掉了却没说为什么：当用户没完成授权。
+      throw const StorageException(
+          StorageErrorCode.authRequired, 'Google 授权未完成');
+    }
+    request.intercepted(uri);
+  }
+
+  /// 回调已经从回环端口收到了：授权窗口可以关了。没有窗口开着时原生侧什么都不做。
+  Future<void> _dismiss() async {
+    try {
+      await _channel.invokeMethod<void>('dismiss');
+    } on PlatformException {
+      // 关不掉就算了：用户自己点取消，Dart 那边不当成失败。
+    } on MissingPluginException {
+      // 同上。
     }
   }
 }
