@@ -1,6 +1,7 @@
 // ui/common/actions.dart 的手机导入流程（design.md §20.5）：进度框先弹后收、
 // 账怎么报、加根加没加、出错说什么。假的存储桥不碰通道，按剧本回放一次
-// pickMusicFolder。iOS 的原生那一半（StorageBridge.swift）只能在 CI / 真机上验。
+// pickMusicFolder；iOS 导出日志的那一段（拷进 Documents/Logs、再交给分享面板）
+// 分享面板也给假的。iOS 的原生那一半（StorageBridge.swift）只能在 CI / 真机上验。
 import 'dart:async';
 import 'dart:io';
 
@@ -8,6 +9,7 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/platform/android_storage.dart';
+import 'package:yinxia/platform/ios_files.dart' show iosLogsInFiles;
 import 'package:yinxia/ui/common/actions.dart';
 
 /// 剧本：拿到进度回调之后先报进度，然后停在 [hold] 上等用例放行——真机上复制
@@ -209,26 +211,98 @@ void main() {
     });
   });
 
-  // iOS 的「导出日志」：拷进 Documents/Logs。真异步 IO，用普通 test()（§15.7）。
-  test('exportDiagnosticsToFiles：日志拷到目标目录，返回文件数', () async {
-    final tmp = Directory.systemTemp.createTempSync('yinxia_ios_logs_');
-    try {
-      final dataDir = '${tmp.path}/data';
-      final dest = '${tmp.path}/Documents/Logs';
+  // iOS 的「导出日志」（design.md §20.5）：拷进 Documents/Logs，再交给系统分享
+  // 面板。真异步 IO，逻辑用普通 test()，提示用 testWidgets + runAsync（§15.7）。
+  // 分享面板在原生，这里一律给假的。
+  group('exportDiagnosticsToFiles', () {
+    late Directory tmp;
+    late String dataDir;
+    late String dest;
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('yinxia_ios_logs_');
+      dataDir = '${tmp.path}/data';
+      dest = '${tmp.path}/Documents/Logs';
       Directory('$dataDir/logs').createSync(recursive: true);
       Directory('$dataDir/crash').createSync(recursive: true);
       File('$dataDir/logs/yinxia.log').writeAsStringSync('log');
       File('$dataDir/logs/notes.txt').writeAsStringSync('不是日志');
       File('$dataDir/crash/flutter-1.txt').writeAsStringSync('crash');
+    });
 
-      expect(await exportDiagnosticsToFiles(null, dataDir, dest), 2);
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    test('日志拷到目标目录，拷出来的连同标题交给分享面板，返回文件数', () async {
+      List<String>? sharedPaths;
+      String? sharedTitle;
+      final count = await exportDiagnosticsToFiles(null, dataDir, dest,
+          share: (paths, {required String title}) async {
+        sharedPaths = paths;
+        sharedTitle = title;
+      });
+      expect(count, 2);
       expect(File('$dest/yinxia.log').readAsStringSync(), 'log');
       expect(File('$dest/crash/flutter-1.txt').existsSync(), isTrue);
       expect(File('$dest/notes.txt').existsSync(), isFalse);
+      expect(sharedPaths, ['$dest/yinxia.log', '$dest/crash/flutter-1.txt']);
+      expect(sharedTitle, '音匣日志');
+    });
 
-      expect(await exportDiagnosticsToFiles(null, '${tmp.path}/none', dest), 0);
-    } finally {
-      tmp.deleteSync(recursive: true);
-    }
+    test('分享面板打不开：文件已经在目标目录里，照样报数', () async {
+      final count = await exportDiagnosticsToFiles(null, dataDir, dest,
+          share: (_, {required String title}) async =>
+              throw PlatformException(code: 'unavailable', message: '没有可用的窗口'));
+      expect(count, 2);
+      expect(File('$dest/crash/flutter-1.txt').existsSync(), isTrue);
+    });
+
+    test('没有日志可导：不弹分享面板', () async {
+      var called = false;
+      final count =
+          await exportDiagnosticsToFiles(null, '${tmp.path}/none', dest,
+              share: (_, {required String title}) async {
+        called = true;
+      });
+      expect(count, 0);
+      expect(called, isFalse);
+    });
+
+    testWidgets('提示：分享过说「也存了一份」；没弹出来带「文件」App 里的位置', (tester) async {
+      final key = GlobalKey<ScaffoldMessengerState>();
+      await tester.pumpWidget(MaterialApp(
+        scaffoldMessengerKey: key,
+        home: const Scaffold(body: SizedBox.expand()),
+      ));
+
+      /// 导出一次、读提示、让提示自己退场。SnackBar 的计时器要等入场动画走完
+      /// 那一帧才建，所以先送入场、再送 5 秒（downloads_page_test.dart 的
+      /// letSnackBarGo 有细说）。
+      Future<void> expectNotice(
+        Future<void> Function(List<String> paths, {required String title})
+            share,
+        String text,
+      ) async {
+        await tester.runAsync(() => exportDiagnosticsToFiles(
+            key.currentState, dataDir, dest,
+            share: share));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(text), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(SnackBar), findsNothing);
+      }
+
+      await expectNotice(
+          (_, {required String title}) async {}, '日志也存了一份在$iosLogsInFiles。');
+      await expectNotice(
+          (_, {required String title}) async =>
+              throw PlatformException(code: 'unavailable'),
+          '分享不出去，日志已经存在$iosLogsInFiles。');
+      File('$dataDir/logs/yinxia.log').deleteSync();
+      File('$dataDir/crash/flutter-1.txt').deleteSync();
+      await expectNotice((_, {required String title}) async {}, '还没有可导出的日志文件。');
+    });
   });
 }

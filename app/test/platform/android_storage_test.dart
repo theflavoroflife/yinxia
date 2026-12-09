@@ -1,6 +1,7 @@
 // §18.8 Android 选目录：权限 → 选择器 → 真实路径的三种结局。原生那一半
 // （StorageBridge.kt 的 URI → 路径还原）要在设备上验，这里只测 Dart 的分支。
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:yinxia/platform/android_storage.dart';
@@ -99,6 +100,20 @@ void main() {
       throw PlatformException(code: 'boom');
     });
     expect(await AndroidStorage().isMeteredNetwork(), isFalse);
+  });
+
+  // design.md §20.5：Android、iOS 去问原生；别的平台（跑用例的这台 Windows 机
+  // 就是）恒「不计费」、不碰通道——桌面上没有「仅 Wi-Fi 下载」这回事。
+  test('meteredNetworkProvider：不是手机的平台上不问原生，恒不计费', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return true;
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect(await container.read(meteredNetworkProvider)(), isFalse);
+    expect(calls, isEmpty);
   });
 
   // design.md §20.5：iOS 是从「文件」App 选文件夹、原生把歌复制进 App。

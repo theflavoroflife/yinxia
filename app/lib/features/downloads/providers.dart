@@ -83,8 +83,8 @@ final libraryTrackDownloadProvider = Provider<LibraryTrackDownload>((ref) {
       }
     },
     remoteFile: ref.read(trackResolverProvider).remoteFile,
+    // 只在手机上拦：[meteredNetworkProvider] 在别的平台恒回「不计费」。
     wifiOnlyBlocked: () async =>
-        Platform.isAndroid &&
         ref.read(appConfigProvider).downloadWifiOnly &&
         await ref.read(meteredNetworkProvider)(),
   );

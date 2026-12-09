@@ -2,7 +2,8 @@
 // 设置页的「添加音乐文件夹」、壳的 Ctrl+O §7.5 是同一件事——选目录、
 // 加根、开扫，错误上一条 SnackBar）和导出诊断文件（§7.2 设置页的日志
 // 卡、§7.4 启动崩溃提示是同一件事——选目录、exportLogs、SnackBar 报数；
-// Android 走系统分享面板，iOS 拷进「文件」App 里看得见的 Documents/Logs）。
+// Android 走系统分享面板，iOS 先拷进「文件」App 里看得见的 Documents/Logs、再弹
+// 系统分享面板，design.md §20.5）。
 //
 // 「添加音乐目录」在三个平台上不是一回事：桌面弹目录选择器，登记一个路径；
 // Android 走 SAF 选择器 + 音频权限（§18.8）；iOS 的沙盒读不到别的 App 的文件夹，
@@ -220,7 +221,11 @@ Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final documents = await getApplicationDocumentsDirectory();
     return exportDiagnosticsToFiles(
-        messenger, dataDir, '${documents.path}/Logs');
+      messenger,
+      dataDir,
+      '${documents.path}/Logs',
+      share: AndroidStorage().shareFiles,
+    );
   }
   final dest = await getDirectoryPath(confirmButtonText: '导出到这里');
   if (dest == null) return 0; // 用户取消。
@@ -240,24 +245,47 @@ Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
 }
 
 /// iOS 版的导出（design.md §20.5）：file_selector 在 iOS 上没有目录选择器，
-/// 数据目录又在 App 容器深处、「文件」App 里看不见。拷进 `Documents/Logs`
-/// （[destDir]，调用方给——要问 path_provider，用例给一个临时目录）——开了
-/// UIFileSharingEnabled 之后它在「文件」App（我的 iPhone → 音匣）里看得见，
-/// 从那里可以转发（存到 iCloud、发邮件）。系统分享面板是阶段 2 的事。
-/// 覆盖上一次导出的文件，不清目录：用户可能还没来得及把上一份发走。
-/// [messenger] 用来报数；null（或者已经不在了）就只拷文件不出提示。
+/// 数据目录又在 App 容器深处、「文件」App 里看不见。分两步：
+/// ① 拷进 `Documents/Logs`（[destDir]，调用方给——要问 path_provider，用例给一个临时
+/// 目录）——开了 UIFileSharingEnabled 之后它在「文件」App（我的 iPhone → 音匣）里看得见；
+/// ② 把拷出来的文件交给系统分享面板（[share]，线上是 `AndroidStorage.shareFiles`，
+/// 用例传假的）——发微信、发邮件、存网盘都由用户挑，面板关掉之后才回话。
+///
+/// ① 在 ② 之前做，所以分享面板打不开（抛 [PlatformException]）也不算白做：文件已经在
+/// 「文件」App 里了，提示里带位置。覆盖上一次导出的文件，不清目录：用户可能还没来得及
+/// 把上一份发走。[messenger] 用来报数；null（或者已经不在了）就只拷文件、只分享，不出
+/// 提示。返回拷出来的文件数（和分享成没成无关）。
 Future<int> exportDiagnosticsToFiles(
-    ScaffoldMessengerState? messenger, String dataDir, String destDir) async {
+  ScaffoldMessengerState? messenger,
+  String dataDir,
+  String destDir, {
+  required Future<void> Function(List<String> paths, {required String title})
+      share,
+}) async {
   final files = await exportLogs(
     logsDir: '$dataDir/logs',
     crashDir: '$dataDir/crash',
     destDir: destDir,
   );
+  var shared = false;
+  if (files.isNotEmpty) {
+    try {
+      // exportLogs 给的名字在 Windows 上是 crash\名字，拼路径时统一成 `/`。
+      await share(
+          [for (final f in files) '$destDir/${f.replaceAll('\\', '/')}'],
+          title: '音匣日志');
+      shared = true;
+    } on PlatformException {
+      // 面板没弹出来：文件还在「文件」App 里，下面照这个说。
+    }
+  }
   if (messenger != null && messenger.mounted) {
     messenger.showSnackBar(SnackBar(
         content: Text(files.isEmpty
             ? '还没有可导出的日志文件。'
-            : '已导出 ${files.length} 个文件到$iosLogsInFiles。')));
+            : shared
+                ? '日志也存了一份在$iosLogsInFiles。'
+                : '分享不出去，日志已经存在$iosLogsInFiles。')));
   }
   return files.length;
 }

@@ -13,10 +13,10 @@
 //                             failed, encrypted, total}。
 //   importProgress          原生 → Dart：{done, total}。iOS 复制期间每拷完一个文件
 //                             发一次（Android 不发）。
-//   shareFiles              → bool（导出日志走系统分享面板）
+//   shareFiles              → bool（导出日志走系统分享面板；Android、iOS 都有）
 //   requestExportPermission → bool（FR-3.8 导出；10+ 恒 true）
 //   exportToMusic           → bool（拷进公共 Music/Yinxia，§18.12；false = 已存在）
-//   isMeteredNetwork        → bool（计费网络，仅 Wi-Fi 下载用）
+//   isMeteredNetwork        → bool（计费网络，仅 Wi-Fi 下载用；Android、iOS 都有）
 // Android 拿到真实路径 + 音频读取权限后，核心按桌面那一套 walk / 读标签，mpv 按
 // 路径播——不需要 content:// 那条 fd 路线。iOS 的沙盒里读不到别的 App 的文件夹，
 // 所以只能复制一份进来。
@@ -146,8 +146,12 @@ class AndroidStorage {
     );
   }
 
-  /// 把 [paths]（必须在 `<filesDir>/log-export/` 下，share_paths.xml）交给
-  /// 系统分享面板。面板弹出来就算成功——用户最后发没发出去 App 不知道。
+  /// 把 [paths] 交给系统分享面板。Android：必须在 `<filesDir>/log-export/` 下
+  /// （share_paths.xml），面板弹出来就算成功——用户最后发没发出去 App 不知道。
+  /// iOS：必须在 App 的 Documents 或临时目录下（StorageState.swift 的 ShareRequest），
+  /// **面板关掉之后**才回话，所以调用方等它回来再出提示，提示不会被面板盖住
+  /// （design.md §20.5）。两端的错误码相同：`bad_args`（一个文件都没给）、`bad_path`
+  /// （路径不在允许的目录里）。
   Future<void> shareFiles(List<String> paths, {required String title}) =>
       _channel
           .invokeMethod<bool>('shareFiles', {'paths': paths, 'title': title});
@@ -185,9 +189,9 @@ class AndroidStorage {
 final androidStorageProvider =
     Provider<AndroidStorage>((_) => AndroidStorage());
 
-/// 「现在是不是计费网络」（§18.9 仅 Wi-Fi 下载）。只有 Android 去问，别的平台
-/// 恒 false。函数而不是值：每次点下载现问，网络随时在变。用例 override。
+/// 「现在是不是计费网络」（§18.9 仅 Wi-Fi 下载）。Android 和 iOS 去问原生（各有
+/// 实现），别的平台恒 false。函数而不是值：每次点下载现问，网络随时在变。用例 override。
 final meteredNetworkProvider = Provider<Future<bool> Function()>((ref) {
-  if (!Platform.isAndroid) return () async => false;
+  if (!Platform.isAndroid && !Platform.isIOS) return () async => false;
   return ref.read(androidStorageProvider).isMeteredNetwork;
 });

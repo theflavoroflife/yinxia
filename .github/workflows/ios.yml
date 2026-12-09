@@ -165,7 +165,7 @@ jobs:
           cache: true
 
       # Swift 桥接里不碰 UIKit 的那部分（Runner/MediaState.swift、MusicImport.swift、
-      # CredentialStore.swift）先单独验：swiftc 编成命令行程序跑
+      # CredentialStore.swift、StorageState.swift）先单独验：swiftc 编成命令行程序跑
       # app/ios/bridge_tests 的用例，再拿 Flutter 框架把 Runner 的全部 Swift 文件做一次
       # 类型检查。放在交叉编译核心之前——Swift 写错了三五分钟就能知道，不用等十几分钟。
       # 类型检查只是提前，最后还是以 flutter build 为准（它才是真编）。
@@ -174,7 +174,7 @@ jobs:
           set -e
           xcrun swiftc -swift-version 5 -o bridge-tests \
             app/ios/Runner/MediaState.swift app/ios/Runner/MusicImport.swift \
-            app/ios/Runner/CredentialStore.swift \
+            app/ios/Runner/CredentialStore.swift app/ios/Runner/StorageState.swift \
             app/ios/bridge_tests/*.swift
           ./bridge-tests
           echo "Swift 桥接逻辑单测通过。"
