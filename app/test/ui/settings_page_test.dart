@@ -462,6 +462,79 @@ void main() {
       expect(find.textContaining('上次同步'), findsOneWidget);
     });
 
+    testWidgets('已配对 yinxiad 的老配置升级后照旧；关掉之后还能改回来（§19.16 阶段 6）', (tester) async {
+      // v0.3.0 及更早的配置文件：有服务器地址和 token，没有 sync.mode 这个键。
+      File('${dir.path}${Platform.pathSeparator}config.json')
+          .writeAsStringSync('{"version":1,"sync":{"server":"http://nas:8720",'
+              '"token":"tok-old","deviceName":"书房"}}');
+      config = await AppConfig.load(dir.path);
+      _FakeEngine.calls = 0;
+      await pumpPage(tester, overrides: [
+        syncEngineProvider.overrideWithValue(_FakeEngine(config))
+      ]);
+      Finder segment(String label) => find.descendant(
+          of: find.byType(SegmentedButton<SyncMode>),
+          matching: find.text(label));
+      Finder advancedSubtitle() => find.descendant(
+          of: find.byType(SyncSettingsCard),
+          matching: find.textContaining('已配对'));
+
+      // 不用迁移：syncMode 按「配对过」推成 yinxiad，行为和升级前一样。
+      expect(config.syncMode, SyncMode.yinxiad);
+      expect(find.text('自建服务器'), findsNothing, reason: '不再在选择里');
+      expect(
+          tester
+              .widget<SegmentedButton<SyncMode>>(
+                  find.byType(SegmentedButton<SyncMode>))
+              .selected,
+          isEmpty,
+          reason: '经 yinxiad 同步时两档都不选中');
+      expect(advancedSubtitle(), findsOneWidget);
+      expect(tester.widget<Text>(advancedSubtitle()).data,
+          startsWith('已配对 · 上次同步'),
+          reason: '正在用它同步，没有「当前没有经它同步」');
+      expect(find.text('改用这台服务器同步'), findsNothing);
+      // 启动时调度器立刻跑了一轮，定时器也在。
+      final container = ProviderScope.containerOf(
+          tester.element(find.byType(SyncSettingsCard)));
+      expect(container.read(syncSchedulerProvider)?.isRunning, isTrue);
+      final startupRounds = _FakeEngine.calls;
+      expect(startupRounds, greaterThan(0));
+
+      // 选「关闭」：配对留着，只是不再经它同步；给出改回来的入口。
+      await tester.tap(segment('关闭'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final off = await AppConfig.load(dir.path);
+      expect(off.syncMode, SyncMode.off);
+      expect(off.syncToken, 'tok-old', reason: '配对不受影响');
+      expect(
+          tester
+              .widget<SegmentedButton<SyncMode>>(
+                  find.byType(SegmentedButton<SyncMode>))
+              .selected,
+          {SyncMode.off});
+      expect(container.read(syncSchedulerProvider), isNull, reason: '不再定时同步');
+      expect(_FakeEngine.calls, startupRounds, reason: '关掉之后没有再同步');
+      expect(advancedSubtitle(), findsOneWidget);
+      expect(tester.widget<Text>(advancedSubtitle()).data,
+          startsWith('已配对，当前没有经它同步'));
+      expect(find.text('已经和这台服务器配对，但现在没有经它同步。'), findsOneWidget);
+      expect(find.text('改用这台服务器同步'), findsOneWidget);
+
+      // 改回来：又是 yinxiad，调度器重新起来。
+      await tester.tap(find.text('改用这台服务器同步'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((await AppConfig.load(dir.path)).syncMode, SyncMode.yinxiad);
+      expect(find.text('改用这台服务器同步'), findsNothing);
+      expect(advancedSubtitle(), findsOneWidget);
+      expect(tester.widget<Text>(advancedSubtitle()).data,
+          startsWith('已配对 · 上次同步'));
+      expect(container.read(syncSchedulerProvider)?.isRunning, isTrue);
+      expect(_FakeEngine.calls, greaterThan(startupRounds));
+    });
+
     testWidgets('模式：网盘同步未加入时给「启用同步」；没有账号时向导交回「去连接」', (tester) async {
       var openedSources = false;
       await tester.pumpWidget(ProviderScope(
@@ -489,7 +562,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect((await AppConfig.load(dir.path)).syncMode, SyncMode.mailbox);
       expect(find.text('启用同步'), findsOneWidget);
-      expect(find.text('自建服务器'), findsOneWidget);
+      // 自建的 yinxiad 服务器不在选择里：收在「高级」里（§19.16 阶段 6）。
+      expect(find.text('自建服务器'), findsNothing);
 
       // 向导里一个账号都没有 → 「去连接存储账号」→ 设置页切到音乐源。
       await tester.tap(find.text('启用同步'));

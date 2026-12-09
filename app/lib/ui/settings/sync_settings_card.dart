@@ -4,7 +4,8 @@
 // 网盘同步：没加入同步库 → 「启用同步」向导（sync_wizard.dart）；已加入 →
 // 本机名称、上次同步、各同步位置的状态、设备列表、播放记录开关、退出 / 重新创建 /
 // 清理旧同步数据（mailbox_cleanup.dart）；退出之后留下的目录在这里清理。
-// yinxiad 的配对 UI 收在「高级」里（展开后是原来的那一套）。
+// yinxiad 的配对 UI 收在「高级」里（展开后是原来的那一套）：卡顶上只有「关闭 /
+// 网盘同步」两档，在「高级」里配对上了就按 yinxiad 走（§19.16 阶段 6）。
 // AppConfig 是可变对象、provider 不会自己重建，所以配对 / 解除 / 切模式 / 创建、
 // 加入或退出同步库之后都要 invalidate（providers.dart 文件头）；本卡自己
 // setState 刷新。
@@ -210,7 +211,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     config.syncMode = next;
     await config.save();
     _refreshConnection();
-    // 选了「自建服务器」：把配对那一套展开给用户看。
+    // 改用自建的 yinxiad 服务器（入口在「高级」里，两档选择里没有它）：把那一套展开。
     if (next == SyncMode.yinxiad && !_advanced.isExpanded) _advanced.expand();
     if (mounted) setState(() {});
   }
@@ -287,6 +288,9 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       _toast('已解除配对。本机的收藏和歌单保留。');
     });
   }
+
+  /// 已配对、模式却是关闭或网盘同步时，「改用这台服务器同步」。
+  Future<void> _useServer() => _setMode(SyncMode.yinxiad);
 
   // —— 网盘同步 ——
 
@@ -587,22 +591,27 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                 SyncMode.off => '收藏、歌单和播放记录可以在各设备间保持一致。用「网盘同步」放在自己的 NAS / 网盘上，'
                     '不经过第三方服务器；自建了 yinxiad 的在「高级」里配对。',
                 SyncMode.mailbox => '加密的同步数据放在你勾选的网盘 / NAS 上，各设备经它交换。',
-                SyncMode.yinxiad => '经局域网里的 yinxiad 服务器同步（design.md §6.7）。',
+                SyncMode.yinxiad =>
+                  '正在经自建的 yinxiad 服务器同步。地址、配对和「立即同步」都在下面「高级」里。',
               },
               style: secondary,
             ),
             const SizedBox(height: 12),
             SegmentedButton<SyncMode>(
+              // 只有「关闭」和「网盘同步」两档：自建的 yinxiad 服务器收在下面的
+              // 「高级」里，配对上了就是它，这时两档都不选中。
               segments: const [
                 ButtonSegment(value: SyncMode.off, label: Text('关闭')),
                 ButtonSegment(
                     value: SyncMode.mailbox,
                     label: Text('网盘同步'),
                     icon: Icon(Icons.cloud_outlined, size: 18)),
-                ButtonSegment(value: SyncMode.yinxiad, label: Text('自建服务器')),
               ],
-              selected: {mode},
-              onSelectionChanged: (selection) => _setMode(selection.first),
+              selected: mode == SyncMode.yinxiad ? const <SyncMode>{} : {mode},
+              emptySelectionAllowed: true,
+              // 再点一下已经选中的那一档会报「空选」：模式不变。
+              onSelectionChanged: (selection) =>
+                  _setMode(selection.isEmpty ? mode : selection.first),
             ),
             const SizedBox(height: 12),
             if (mode == SyncMode.mailbox)
@@ -954,6 +963,20 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         ),
       ] else ...[
         const SizedBox(height: 12),
+        // 配对还在、但模式不是 yinxiad（在两档里选了别的）：说明现状，给一个改回来的
+        // 入口——不然只能解除配对再配一次。
+        if (config.syncMode != SyncMode.yinxiad) ...[
+          Text('已经和这台服务器配对，但现在没有经它同步。', style: secondary),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton(
+              onPressed: _busy ? null : _useServer,
+              child: const Text('改用这台服务器同步'),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Row(
           children: [
             FilledButton.icon(
@@ -997,7 +1020,9 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       title: Text('高级（自建 yinxiad 服务器）',
           style: Theme.of(context).textTheme.bodyMedium),
       subtitle: paired
-          ? Text('已配对 · 上次同步：${_lastSyncText(config.syncLastSyncAt)}'
+          ? Text(
+              '${config.syncMode == SyncMode.yinxiad ? '已配对' : '已配对，当前没有经它同步'}'
+              ' · 上次同步：${_lastSyncText(config.syncLastSyncAt)}'
               '${config.syncFingerprint.isEmpty ? '' : '\n证书指纹 ${_shortFingerprint(config.syncFingerprint)}（和 NAS 终端打的对得上就对）'}')
           : Text('自己搭了 yinxiad 的在这里配对；没有服务器用上面的「网盘同步」。', style: secondary),
       children: [
