@@ -175,14 +175,20 @@ jobs:
           xcrun swiftc -swift-version 5 -o bridge-tests \
             app/ios/Runner/MediaState.swift app/ios/Runner/MusicImport.swift app/ios/bridge_tests/*.swift
           ./bridge-tests
+          echo "Swift 桥接逻辑单测通过。"
           # 类型检查要 Flutter 框架，和 flutter pub get 生成的插件登记文件
           # （Runner/GeneratedPluginRegistrant.h，不进仓库）。
           (cd app && flutter pub get >/dev/null)
           flutter precache --ios
           # Flutter.xcframework 里给模拟器用的那一格叫 ios-x86_64-simulator 或
-          # ios-arm64_x86_64-simulator（Flutter 工具的 artifacts.dart 两种都认）。
-          FRAMEWORK=$(find "$FLUTTER_ROOT/bin/cache/artifacts/engine" -type d -name Flutter.framework \
-            -path '*-simulator/*' | head -n 1)
+          # ios-arm64_x86_64-simulator（Flutter 工具的 artifacts.dart 两种都认）。-F 要的是
+          # 装着 Flutter.framework 的那一层目录，不是框架自己。engine/ios 是调试版的那一份，
+          # 优先用它；ios-profile 下的 extension_safe 是给 App 扩展用的精简版，不要。
+          FLUTTER_HOME=$(cd "$(dirname "$(command -v flutter)")/.." && pwd -P)
+          CANDIDATES=$(find "$FLUTTER_HOME/bin/cache/artifacts/engine" -type d -name Flutter.framework \
+            -path '*-simulator/*' -not -path '*extension_safe/*')
+          FRAMEWORK=$(echo "$CANDIDATES" | grep '/engine/ios/' | head -n 1)
+          [ -n "${FRAMEWORK}" ] || FRAMEWORK=$(echo "$CANDIDATES" | head -n 1)
           if [ -z "${FRAMEWORK}" ]; then
             echo "找不到模拟器用的 Flutter.framework：跳过类型检查（后面 flutter build 还会编一遍）。"
             exit 0
@@ -191,9 +197,10 @@ jobs:
           if [ -f app/ios/Runner/GeneratedPluginRegistrant.h ]; then
             HEADER=(-import-objc-header app/ios/Runner/Runner-Bridging-Header.h)
           fi
+          echo "类型检查用的框架：${FRAMEWORK}"
           xcrun swiftc -typecheck -swift-version 5 \
             -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-            -target x86_64-apple-ios15.0-simulator -F "${FRAMEWORK}" \
+            -target x86_64-apple-ios15.0-simulator -F "$(dirname "${FRAMEWORK}")" \
             "${HEADER[@]}" app/ios/Runner/*.swift
           echo "Runner 的 Swift 文件类型检查通过。"
 
@@ -239,6 +246,12 @@ jobs:
       - name: 收集 App 日志
         if: always()
         run: |
+          # 前面的步骤失败时模拟器可能压根没启动（UDID 为空）：这时没有 App 日志可收，
+          # 硬跑 log show 会一直挂着（阶段 1 第一轮挂了十来分钟，看不到出错那一步的日志）。
+          if [ -z "$UDID" ]; then
+            echo "模拟器没有启动过，没有 App 日志可收（看上面哪一步红了）。"
+            exit 0
+          fi
           xcrun simctl spawn "$UDID" log show --last 5m --predicate 'process == "Runner"' --style compact \
             > runner.log 2>&1 || true
           echo "--- 关键字扫描（核心起不来的那几种说法）---"
