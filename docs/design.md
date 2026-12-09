@@ -2049,7 +2049,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 > **§19 多源音乐库 + 无服务器同步**（requirements D9–D12）。阶段 1 已接入 WebDAV，验收进度见 §19.16；§19.2 是缺省值表，§19.18 是适配器动手前要核实的事项。
 
-> **§20 iOS 端**（2026-12-08 开工，阶段 0「打通编译」当天完成，下一步是阶段 1「能播本地音乐」）。开发机是 Windows，iOS 的编译和验证全在 CI（`.github/workflows/ios.yml`）。§20.2 是已定的做法（没有 Mac、免费 Apple ID 每 7 天重签、iPhone 只留竖屏、不做 `MPMediaLibrary`），§20.3 是核心怎么交叉编、怎么链进 App、在模拟器里怎么跑单测，§20.7 是进度。动 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之前先读 §20.3。
+> **§20 iOS 端**（2026-12-08 开工；2026-12-09 阶段 0–2 的代码全部完成，下一步是阶段 3「真机验收」——清单在 handoff.md「待人工验收」）。开发机是 Windows，iOS 的编译和验证全在 CI（`.github/workflows/ios.yml`）。§20.2 是已定的做法（没有 Mac、免费 Apple ID 每 7 天重签、iPhone 只留竖屏、不做 `MPMediaLibrary`），§20.3 是核心怎么交叉编、怎么链进 App、在模拟器里怎么跑单测，§20.7 是进度。动 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之前先读 §20.3。
 
 > 2026-12-02 新增、换模型后容易漏掉的三处，接手前过一遍：**§7.1 落地注末尾**（自绘
 > 标题栏——尤其是「Flutter 视图要让路」「上面盖着别的页面时，整条顶栏让出来」两条，
@@ -2085,6 +2085,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §20.4 落地注「系统分享面板」、§20.5 阶段 2 的落地注 | iOS 上导出日志：系统分享面板关掉之前 Dart 的调用回不回话；面板打不开算不算失败 | **面板关掉之后才回话**（Dart 的提示不会被面板盖住）；**面板打不开不算失败**，文件已经拷进 `Documents/Logs`，提示里带位置。`Documents/Logs` 里那一份始终留着，「文件」App 里随时能取（2026-12-09） |
 | design.md §20.4 落地注「计费网络」 | iOS 上「仅 Wi-Fi 下载」怎么算计费网络 | 移动数据和个人热点（`isExpensive`）算，**开了低数据模式的 Wi-Fi 也算**（`isConstrained`）：用户开了低数据模式，就是不想让 App 悄悄下大文件。比 Android 的判法多这一种。还没收到过网络状态时当不计费（2026-12-09） |
 | design.md §19.10.3 落地注「同步密钥的 id」 | 投递箱同步的密钥在系统凭证存储里用哪个 id | `00000000-0000-4000-8000-000000000001`（UUID 的形状；三端的原生端只认这个形状）。不在 iOS 上放宽校验：账号 id 本来就是 UUID，固定这个形状三端一致，也不用重编原生端（2026-12-09） |
+| design.md §20.4 阶段 2 落地注「Google 登录」 | iOS 上 Google Drive 登录用哪个 OAuth 客户端、怎么弹授权页 | **复用桌面那套流程和「桌面应用」那份 OAuth JSON**（回环地址 + PKCE + refresh token），授权页由系统的授权窗口（`ASWebAuthenticationSession`）弹出；**不另外在 Google Cloud 注册 iOS 客户端**，`Info.plist` 不加 URL scheme，也不加构建期变量。真机上这一条走不通的话再换成「iOS 客户端 + 反写 Bundle ID 的回调 scheme」（§20.6 #16）（2026-12-09） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -3496,10 +3497,10 @@ class StorageException implements Exception { final StorageErrorCode code; final
 
 ### 19.6 授权
 
-| 存储 | 桌面（Windows） | Android |
-|---|---|---|
-| WebDAV | 表单：地址 + 用户名 + 密码；点「测试连接」做一次 `PROPFIND Depth:0` | 同左 |
-| Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | 注册 Android OAuth 客户端，通过 Google Play 服务的 `AuthorizationClient` 获取 Drive 访问令牌。访问令牌到期时再次请求授权。无 GMS 机型暂不提供 Drive 源，另行验证受支持的授权方式（§19.18）。（2026-12-04 落地，通道契约和注册步骤见 §19.16「阶段 3 Android 授权」；无 GMS 机型不显示入口。） |
+| 存储 | 桌面（Windows） | iOS | Android |
+|---|---|---|---|
+| WebDAV | 表单：地址 + 用户名 + 密码；点「测试连接」做一次 `PROPFIND Depth:0` | 同左 | 同左 |
+| Google Drive | OAuth「桌面应用」客户端，**回环重定向** `http://127.0.0.1:<随机端口>/` + PKCE(S256)，`url_launcher` 开系统浏览器；拿 refresh token，存凭证 | **和桌面同一条流程、同一份 OAuth JSON**，只是授权页由系统的授权窗口弹出来（`ASWebAuthenticationSession`，通道 `yinxia/web_auth`），不开系统浏览器；凭证存钥匙串。2026-12-09 落地，设计取舍和没核实的地方见 §20.4 阶段 2 落地注「Google 登录」、§20.6 #16 | 注册 Android OAuth 客户端，通过 Google Play 服务的 `AuthorizationClient` 获取 Drive 访问令牌。访问令牌到期时再次请求授权。无 GMS 机型暂不提供 Drive 源，另行验证受支持的授权方式（§19.18）。（2026-12-04 落地，通道契约和注册步骤见 §19.16「阶段 3 Android 授权」；无 GMS 机型不显示入口。） |
 | 百度网盘 | **设备码模式**：`GET https://openapi.baidu.com/oauth/2.0/device/code?response_type=device_code&client_id=<AppKey>&scope=basic,netdisk` → 显示 `user_code` 与 `verification_url`（可附二维码）→ 按 `interval` 轮询 `oauth/2.0/token?grant_type=device_token`。（2026-12-04 落地，细节见 §19.5.3 落地注；二维码没做，用户看用户码手输；授权页由原生 `openUrl` 打开。） | 同左（同一条路，没有平台分叉） |
 
 - **令牌刷新**：`ensureAuthorized()` 在过期前 2 分钟刷新；刷新失败（refresh token 失效）→ 账号状态 `needs_auth`，该账号下的根显示「需要重新授权」，不删任何数据。
@@ -4122,9 +4123,9 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 ---
 
-## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」、阶段 1「能播本地音乐」和阶段 2 的前三项代码已完成，阶段 2 剩 Google Drive 登录）
+## 20. iOS 端（P1；2026-12-08 开工，阶段 0–2 的代码在 2026-12-09 全部完成，剩阶段 3 的真机验收）
 
-第三个平台。需求依据是 requirements D1（iOS 放 P1）、D7（个人自用，iOS 原生端保留）、D14（没有 Mac、用免费 Apple ID）、FR-1.10（本地音乐导入）、FR-3.7 / FR-3.8（仅 Wi-Fi、导出到「文件」）。**这一节是 iOS 这条线的唯一入口**：规划在 §20.1，已经定了的做法在 §20.2，构建和链接在 §20.3；原生通道对照在 §20.4、Dart 侧的分支在 §20.5（这两节各带阶段 1 的落地注），风险在 §20.6，每一步的记录在 §20.7。换模型接着做，先读 §20.1 的表和 §20.7。
+第三个平台。需求依据是 requirements D1（iOS 放 P1）、D7（个人自用，iOS 原生端保留）、D14（没有 Mac、用免费 Apple ID）、FR-1.10（本地音乐导入）、FR-3.7 / FR-3.8（仅 Wi-Fi、导出到「文件」）。**这一节是 iOS 这条线的唯一入口**：规划在 §20.1，已经定了的做法在 §20.2，构建和链接在 §20.3；原生通道对照在 §20.4、Dart 侧的分支在 §20.5（这两节各带阶段 1、阶段 2 的落地注），风险在 §20.6，每一步的记录在 §20.7。换模型接着做，先读 §20.1 的表和 §20.7；**现在的状态是「代码写完了、真机上一项都没验」**，接下来做的是按用户在 iPhone 上报回的现象改，验收清单在 handoff.md「待人工验收」。
 
 核心（C++）三个平台是同一份源码，业务代码里没有 iOS 专属分支（只有 HTTPS 根证书那一处，见 §20.3；`library.rebasePaths` 是给 iOS 用的新方法，哪个平台都能调）。要做的是两件事：**让它在 Apple 的工具链上编出来并链进 App**（阶段 0，已完成），以及**把 Android 那六个 Kotlin 桥接用 Swift 再写一遍**（阶段 1 做了播放控制和导入两个，阶段 2 做剩下的）。Dart 侧只有十来处「只在 Android 上做」的判断要跟着改（§20.5）。
 
@@ -4134,8 +4135,8 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 |---|---|---|---|---|
 | 0 打通编译 | iOS 工程骨架；核心交叉编成静态库；libmpv 的 iOS 版；CI 在 GitHub 的 macOS 机器上出未签名的 IPA、在模拟器里冒烟 | CI 三档全绿：IPA 能下载；模拟器里 App 启动 30 秒后进程还在、停在界面上；核心单测在模拟器里全过（含一次真的 HTTPS 握手） | 3–5 个工作日 | **已完成**（2026-12-08，第十轮 CI 三档全绿，`a7d486c`；过程见 §20.7） |
 | 1 能播本地音乐 | Swift 写系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机暂停 / 后台播放）；「添加音乐文件夹」改成从「文件」App 导入；Dart 侧的 Android 分支按能力改写 | 手机上能把一首本地歌从头放到尾；锁屏上有封面和按键，按暂停真的暂停；锁屏或切到别的 App 时继续播 | 6–10 个工作日 | **代码已完成**（2026-12-09，`3b395b6`、`6f9ab8a`、`9fe6ea2`、`c80ae36`；落地注在 §20.4 / §20.5，CI 的结果见 §20.7）。**真机上的那一半没验**——做完的标准要用户在 iPhone 上验（handoff.md 待人工验收） |
-| 2 补齐联网功能 | 钥匙串存密码和令牌（WebDAV / 百度 / 同步口令都靠它）；导出日志走系统分享面板；仅 Wi-Fi 下载；Google Drive 登录放最后（要在 Google Cloud 另外注册 iOS 客户端） | WebDAV 能加、能扫、能播；同步口令重启后还在 | 5–8 个工作日 | **进行中**（2026-12-09：钥匙串 `639379e`、系统分享面板和计费网络 `d77bc5a` 的代码已完成，落地注在 §20.4 / §20.5；只剩 Google Drive 登录。**做完的标准要用户在 iPhone 上验**——handoff.md 待人工验收） |
-| 3 真机验收和修问题 | 用户按 handoff.md 的清单在 iPhone / iPad 上验，有问题回来修 | 清单打勾 | 3–5 个工作日 | 未开始 |
+| 2 补齐联网功能 | 钥匙串存密码和令牌（WebDAV / 百度 / 同步口令都靠它）；导出日志走系统分享面板；仅 Wi-Fi 下载；Google Drive 登录放最后（复用桌面那套流程，不用另外注册客户端，§13.1） | WebDAV 能加、能扫、能播；同步口令重启后还在 | 5–8 个工作日 | **代码已完成**（2026-12-09：钥匙串 `639379e`、系统分享面板和计费网络 `d77bc5a`、Google Drive 登录 `ca80377`；落地注在 §20.4 / §20.5，CI 的结果见 §20.7）。**做完的标准要用户在 iPhone 上验**——handoff.md 待人工验收 |
+| 3 真机验收和修问题 | 用户按 handoff.md 的清单在 iPhone / iPad 上验，有问题回来修 | 清单打勾 | 3–5 个工作日 | 未开始（代码已齐，等用户装机） |
 
 合计 17–28 个工作日；只要「能听本地歌」的话是阶段 0 + 1，9–15 个工作日。开发者这边没有 Mac、也没有设备：每个阶段的代码只能靠 CI 验证「编得过、在模拟器里起得来」，**真机上的每一步都由用户来做**。
 
@@ -4187,11 +4188,11 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 |---|---|---|
 | `ipa` | 编核心（真机 + 模拟器两个切片）→ `flutter build ios --release --no-codesign` → 核对五个符号 → 把 `Runner.app` 打包 | `yinxia-<版本>-ios-unsigned-ipa` |
 | `core-tests` | 只编模拟器切片和单测（脚本带 `--tests --simulator-only`；编单测时 `-k 0`，一轮把编不过的文件都列出来）→ 起一台 iPhone 模拟器 → `simctl spawn` 跑全部核心单测，开真握手用例 | `yinxia-ios-core-tests`（单测日志） |
-| `simulator` | 先跑 Swift 桥接逻辑单测 + 类型检查（阶段 1 加的：`swiftc` 把 `Runner/MediaState.swift`、`MusicImport.swift`、`CredentialStore.swift`、`StorageState.swift` 和 `bridge_tests/` 编成命令行程序跑用例，再拿 Flutter 框架把 Runner 的全部 Swift 文件类型检查一遍，三五分钟出结果）→ 只编模拟器切片 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志） |
+| `simulator` | 先跑 Swift 桥接逻辑单测 + 类型检查（阶段 1 加的：`swiftc` 把 `Runner/MediaState.swift`、`MusicImport.swift`、`CredentialStore.swift`、`StorageState.swift`、`WebAuthState.swift` 和 `bridge_tests/` 编成命令行程序跑用例，再拿 Flutter 框架把 Runner 的全部 Swift 文件类型检查一遍，三五分钟出结果）→ 只编模拟器切片 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志） |
 
-三档各跑各的：单测编不过的时候，App 起不起得来照样有结论。Dart 用例在 Windows 那份 workflow 里跑，这里不重复。macOS 机器偶尔会出和代码无关的故障（2026-12-08 第五轮 `ipa` 在克隆 nlohmann/json 时连不上 github.com；第六、八轮有作业排队十五分钟左右被平台取消——arm64 机器容量紧张，所以换成了 `macos-15-intel`）：重跑一次失败的作业即可。
+三档各跑各的：单测编不过的时候，App 起不起得来照样有结论。Dart 用例在 Windows 那份 workflow 里跑，这里不重复。macOS 机器偶尔会出和代码无关的故障（2026-12-08 第五轮 `ipa` 在克隆 nlohmann/json 时连不上 github.com；第六、八轮有作业排队十五分钟左右被平台取消——arm64 机器容量紧张，所以换成了 `macos-15-intel`）：重跑一次失败的作业即可。机器特别慢的时候（2026-12-09 有过一次：「启动一台 iPhone 模拟器」花了 5 分钟）`core-tests` 里等子进程的用例也可能超时——先看同一轮别的步骤耗时，是机器慢就重跑；`test_ffi_transcode.cpp` 里的等待上限已经放到 60 秒（`a14d55d`，见 §20.7）。
 
-**Swift 这一侧怎么验**（阶段 1 起）：`Runner/` 里的 Swift 只有 Foundation 能编的那部分（`MediaState.swift`、`MusicImport.swift`、`CredentialStore.swift`、`StorageState.swift`）和 `bridge_tests/` 一起用 `swiftc` 编成命令行程序，在 macOS 主机上跑（不用 XCTest：`xcodebuild test` 要等核心交叉编译完才能跑）。`CredentialStore.swift` 还依赖 Security 框架——macOS 上也有，所以用例能在主机上用**真的钥匙串**存取删一遍（没有可用钥匙串的机器上那一条会跳过，并在日志里说明）。碰 UIKit 的那几个（`MediaBridge.swift`、`StorageBridge.swift`、`CredentialBridge.swift`）只能靠类型检查和最后的 `flutter build`。**新增 Swift 文件要登记两处**：`project.pbxproj` 的四段（PBXBuildFile、PBXFileReference、Runner 的 PBXGroup、PBXSourcesBuildPhase）和 `ios.yml` 里 `swiftc` 那一行（只依赖 Foundation 的才加）。类型检查是 `swiftc -typecheck` 加模拟器 SDK：`-F` 要指到**装着 `Flutter.framework` 的那一层目录**（`bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-x86_64-simulator`），指到框架自己会报 `'Flutter/Flutter.h' file not found`；`ios-profile` 下的 `extension_safe` 是给 App 扩展用的精简版，不要拿来做主程序的类型检查。类型检查只是提前，最后以 `flutter build ios` 为准。作业失败后要等整个作业结束才看得到日志，所以「收集 App 日志」在模拟器没启动过时直接跳过（阶段 1 第一轮它挂了十几分钟）。
+**Swift 这一侧怎么验**（阶段 1 起）：`Runner/` 里的 Swift 只有 Foundation 能编的那部分（`MediaState.swift`、`MusicImport.swift`、`CredentialStore.swift`、`StorageState.swift`、`WebAuthState.swift`）和 `bridge_tests/` 一起用 `swiftc` 编成命令行程序，在 macOS 主机上跑（不用 XCTest：`xcodebuild test` 要等核心交叉编译完才能跑）。`CredentialStore.swift` 还依赖 Security 框架——macOS 上也有，所以用例能在主机上用**真的钥匙串**存取删一遍（没有可用钥匙串的机器上那一条会跳过，并在日志里说明）。碰 UIKit 的那几个（`MediaBridge.swift`、`StorageBridge.swift`、`CredentialBridge.swift`、`WebAuthBridge.swift`）只能靠类型检查和最后的 `flutter build`——**授权窗口（`ASWebAuthenticationSession`）的全部运行时行为都在这一类里**，主机用例只验得到参数和回话的归类（§20.6 #16）。**新增 Swift 文件要登记两处**：`project.pbxproj` 的四段（PBXBuildFile、PBXFileReference、Runner 的 PBXGroup、PBXSourcesBuildPhase）和 `ios.yml` 里 `swiftc` 那一行（只依赖 Foundation 的才加）。类型检查是 `swiftc -typecheck` 加模拟器 SDK：`-F` 要指到**装着 `Flutter.framework` 的那一层目录**（`bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-x86_64-simulator`），指到框架自己会报 `'Flutter/Flutter.h' file not found`；`ios-profile` 下的 `extension_safe` 是给 App 扩展用的精简版，不要拿来做主程序的类型检查。类型检查只是提前，最后以 `flutter build ios` 为准。作业失败后要等整个作业结束才看得到日志，所以「收集 App 日志」在模拟器没启动过时直接跳过（阶段 1 第一轮它挂了十几分钟）。
 
 **装到手机上（免费 Apple ID）**：到仓库的 Actions 页面打开一次成功的 iOS 运行，下载 `yinxia-<版本>-ios-unsigned-ipa`，解压出 `yinxia-ios-unsigned.ipa`；用 Sideloadly（Windows 上可装）或 AltStore 连上 iPhone，填 Apple ID 重签安装。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。7 天后 App 打不开，重装一次即可；重装前先把手机上「设置 → 隐私与安全性 → 开发者模式」打开（iOS 16 起才有这一项）。重签时 Bundle ID 不变，App 沙盒里的数据应当保留——**这一点还没有在真机上确认**（§20.6）。
 
@@ -4206,7 +4207,7 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | `MediaBridge.kt`（387）+ `PlaybackService.kt`（115） | `yinxia/desktop`：`media`（播放 / 暂停 / 上一首 / 下一首 / 停止，来自通知栏和耳机键）、`moveTaskToBack`（返回键退到后台）、`openUrl` | `AVAudioSession` + `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter`，按键回调照样调 Dart 的同一个入口；来电（`AVAudioSessionInterruptionNotification`）和拔耳机（`RouteChangeNotification`，原因 `oldDeviceUnavailable`）也交回 Dart 暂停；`openUrl` 用 `UIApplication.open(url)`，白名单同 Android；`moveTaskToBack` 在 iOS 上没有等价物，回空（Dart 侧只在 Android 上调它） | 1 |
 | `StorageBridge.kt`（308） | `yinxia/storage`：`pickMusicFolder`、`requestAudioPermission`、`requestExportPermission`、`exportToMusic`、`shareFiles`、`isMeteredNetwork` | `pickMusicFolder` 用 `UIDocumentPickerViewController` 选文件夹，逐个文件复制进 `Documents/Music/<文件夹名>/`，再登记成音乐目录（§20.2）；两个权限方法在 iOS 上直接回 `true`（读沙盒里的文件不需要授权）；`exportToMusic` 回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它）；`shareFiles` 用 `UIActivityViewController`；`isMeteredNetwork` 用 `NWPathMonitor` 的 `isExpensive`（或 `isConstrained`） | 1（导入）/ 2（分享、计费网络） |
 | `CredentialBridge.kt`（86） | `yinxia/credentials`：`read` / `write` / `delete` | 钥匙串（通用密码项；`kSecAttrAccessibleAfterFirstUnlock`，后台播放时同步也要读得到）。**这一项不做，iOS 上就存不住任何密码**——Windows 上这一条通道也是由原生侧实现的（`windows/runner`），Dart 侧 `SecureCredentialStore` 在所有平台都走它 | 2（最早做） |
-| `GoogleAuthBridge.kt`（209） | `yinxia/google_auth`：`available` / `authorize` / `revoke` | `ASWebAuthenticationSession` 走 Google 的 OAuth。要先在 Google Cloud 里给同一个项目加一个 **iOS** 类型的 OAuth 客户端（回调 scheme 用反写的 Bundle ID） | 2（最后做） |
+| `GoogleAuthBridge.kt`（209） | `yinxia/google_auth`：`available` / `authorize` / `revoke` | **iOS 不用这条通道**（没有 Google Play 服务）。Google Drive 登录改走桌面那条流程（回环地址 + PKCE + refresh token，`GoogleDesktopAuth.authorizeWith`），授权页由 `ASWebAuthenticationSession` 弹出来——新通道 `yinxia/web_auth`（`present` / `dismiss`）。用的还是「桌面应用」那份 OAuth JSON，**不用**在 Google Cloud 另外注册 iOS 客户端（做法 2026-12-09 改过，见下面的落地注「Google 登录」和 §20.6 #16） | 2（最后做）✅ |
 | `MainActivity.kt`（59） | 注册上面各通道、权限回调 | `AppDelegate.swift` / `SceneDelegate.swift`（模板已经生成）里注册 | 随上面各项 |
 
 **阶段 1 的落地注（2026-12-09，`3b395b6`）——前两行的 iOS 一半已经写好**
@@ -4239,9 +4240,9 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - **拷什么**（`MusicImport.decision`）：音频（按扩展名）、`.lrc`、许可 sidecar（`<完整文件名>.license.json`）、文件夹封面（`cover` / `folder` / `album` + `jpg/jpeg/png/webp`，和 `core/src/scan/walker` 同一张名单）。加密文件（`.ncm`、`.qmc*`、`.mflac*`、`.mgg*`，和核心的 `scan::isEncryptedExtension` 同一张名单）只数不拷。隐藏文件和 `__MACOSX` 不拷，符号链接不跟（文件提供器给的链接可能指到外面）。保留子目录结构。
 - **拷到哪**：`Documents/Music/<源文件夹的名字>/`（不能当目录名的字符换成 `-`；空名字叫「音乐」；和下载目录重名的 `Yinxia` 加后缀「（导入）」——两个合成一个的话，下载的歌会被当成这个文件夹里的）。**同名同大小的文件已经在 App 里就不重拷**（重复导入同一个文件夹不会多出副本）；同名不同大小的换成新的。先拷到 `.<名字>.part` 再改名，拷一半被打断不会留下「看着完整」的坏文件（下次导入也不会因为同大小把它当成已经导入）。
 - 源文件夹里**一首歌都没有**（只有封面之类）时，把刚建出来的空目录收掉，回 `total = 0`——Dart 那边据此当成「导入失败」并说明原因。读不到最外层的源文件夹时整个失败（`import_failed`）；里层的子目录读不到当空目录；单个文件拷失败只记账（`failed`）。
-- **阶段 2 补上的**（落地注在下面）：`shareFiles`（系统分享面板）、`isMeteredNetwork`（`NWPathMonitor`）、`yinxia/credentials`（钥匙串）。`exportToMusic` 在 iOS 上回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它——真调到了说明哪边漏改了）。`yinxia/google_auth` 还没做。
+- **阶段 2 补上的**（落地注在下面）：`shareFiles`（系统分享面板）、`isMeteredNetwork`（`NWPathMonitor`）、`yinxia/credentials`（钥匙串）。`exportToMusic` 在 iOS 上回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它——真调到了说明哪边漏改了）。`yinxia/google_auth`（Android 的 Google Play 服务授权）在 iOS 上**没有对应物、也不需要有**：Google Drive 登录走的是桌面的流程加新通道 `yinxia/web_auth`（见下面「Google 登录」）。
 
-**阶段 2 的落地注（2026-12-09，`639379e` 钥匙串、`d77bc5a` 分享面板和计费网络）——上面这张表里还剩最后一行**
+**阶段 2 的落地注（2026-12-09，`639379e` 钥匙串、`d77bc5a` 分享面板和计费网络、`ca80377` Google 登录及两处修补 `ae9449f` / `be4a2b2`）——上面这张表里的行都做完了**
 
 **文件**：
 
@@ -4251,8 +4252,10 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | `CredentialBridge.swift` | 接通道：把 `CredentialReply` 翻译成 `FlutterResult` | Flutter、Foundation |
 | `StorageState.swift` | `ShareRequest.parse`（分享面板收哪些文件）和 `MeteredNetworkState`（计费网络怎么判） | 只有 Foundation |
 | `StorageBridge.swift`（改） | 多了 `shareFiles`（`UIActivityViewController`）和 `isMeteredNetwork`（常驻的 `NWPathMonitor`） | Flutter、UIKit、Network、UniformTypeIdentifiers |
+| `WebAuthState.swift` | 授权窗口收什么参数（`WebAuthRequest.parse`：第一页必须是 https、回调 scheme 的合法性）和窗口怎么结束的归类（`WebAuthReply.finish`） | 只有 Foundation |
+| `WebAuthBridge.swift` | 通道 `yinxia/web_auth`：`ASWebAuthenticationSession` 的开、等回话、关（`present` / `dismiss`） | Flutter、UIKit、AuthenticationServices |
 
-`AppDelegate.swift` 注册并拿着第三个桥（`CredentialBridge`）。用例在 `bridge_tests/CredentialStoreTests.swift`、`StorageStateTests.swift`。
+`AppDelegate.swift` 注册并拿着后两个桥（`CredentialBridge`、`WebAuthBridge`）。用例在 `bridge_tests/CredentialStoreTests.swift`、`StorageStateTests.swift`、`WebAuthStateTests.swift`。
 
 **钥匙串**（`CredentialStore.swift`）
 
@@ -4275,7 +4278,19 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - `NWPathMonitor` 常驻（`StorageBridge` 建出来就启动），在它自己的队列 `yinxia.network` 上记最近一次的两个标志；来问的时候主线程 `queue.sync` 过去取，立刻有结果。
 - `isExpensive`（移动数据、个人热点）或 `isConstrained`（**低数据模式**）都算计费，后者比 Android 的 `isActiveNetworkMetered` 多算了「Wi-Fi + 低数据模式」这一种（§13.1）。还没收到过更新时当不计费：拦错了比漏拦更烦人，真在计费网络上的话下一个下载动作就被拦了。不需要 `Info.plist` 里的任何权限。
 
-**怎么验的 / 没怎么验的**：`bridge_tests` 里验的是纯逻辑——参数和错误码的每条分支（内存实现）、真的钥匙串在 macOS 上存取删一遍、路径白名单、判定的真值表；碰 UIKit 的两处（面板、`NWPathMonitor`）只有类型检查。**运行时的行为都没验**（§20.6 第 13、14 条）。
+**Google 登录**（`WebAuthBridge.swift` + `WebAuthState.swift`，通道 `yinxia/web_auth`）
+
+- **iOS 不走 `yinxia/google_auth`**：那是 Google Play 服务的 `AuthorizationClient`，iOS 上没有。改成走桌面那条流程（`GoogleDesktopAuth`：回环地址 `http://127.0.0.1:<随机端口>/callback` + PKCE + `prompt=consent`，换到 refresh token），所以 **OAuth 客户端 JSON 和桌面是同一份**（Google Cloud 的「桌面应用」类型），用户在 iOS 上也要先选这个文件——从「文件」App 里选，所以要先把 JSON 放进「文件」（iCloud Drive 或「我的 iPhone」都行）。**不用**另外注册 iOS 类型的客户端，`Info.plist` 不加 `CFBundleURLTypes`，也没有构建期变量（§13.1）。
+- **通道契约**：`present {url: String, scheme: String}` → String（窗口截下来的回调地址）或 `FlutterError`；`dismiss {}` → nil（没窗口开着就什么都不做）。错误码四个：`bad_args`（`url` 不是 https、没有主机，或 `scheme` 不是 RFC 3986 的样子——`WebAuthRequest.parse`，用例里钉住了「回环的 http 地址不能当第一页」）、`busy`（已经开着一个窗口）、`cancelled`（用户点了取消，或者窗口关掉了没跳回来）、`unavailable`（`start()` 回 false，或窗口带着「不是用户取消」的错误结束——Apple 文档里叫 `presentationInvalid`）。后一种在代码里写成「错误是 `ASWebAuthenticationSessionError` 且 `code != .canceledLogin`」：CI 的 SDK 里 `ASWebAuthenticationSessionError.Code` **没有 `presentationInvalid` 这个成员**，按名字写编不过（`ca80377` 的 CI 类型检查挂在这里，`ae9449f` 改掉）。
+- **授权窗口**：`ASWebAuthenticationSession(url:callbackURLScheme:)`。`presentationContextProvider` 给当前的 key window（工程用的是 scene，从 `UIWindowScene.windows` 里找）。`prefersEphemeralWebBrowserSession = false`：授权窗口记住在里面登录过的 Google 账号，重新授权时少打一次密码（它和 Safari 不共享登录态）。同时只开一个（第二次 `present` 回 `busy`）；`session` 和等着回话的 `pending` 都由桥拿着——不拿着的话发完第一个调用它就被回收了。
+- **回调从哪里来——按「窗口截不住」设计**（§20.6 #16）：Apple 的文档写的是 `callbackURLScheme` 给 `http` / `https` 时，窗口只把「和初始地址同 scheme、同主机」的跳转当成回调。第一页是 `https://accounts.google.com`，Google 授权完跳的是 `http://127.0.0.1:端口/callback`，多半不算。所以设计上假定**窗口不截这一跳、照常加载**：网页连的是 Dart 那边一直开着的回环端口（`GoogleDesktopAuth.authorizeWith`）。端口收到回调 → 验 `state`、换令牌 → 调 `request.notifyFinished()` → `SystemAuthorization` 调 `dismiss` → 原生 `session.cancel()` 把窗口关掉（不用用户看着「Return to Yinxia」那一页自己点取消）。`cancel()` 会让窗口的 completion 报「取消」，`present` 随之抛 `cancelled`——**这时回调已经到手，不算失败**（`authorizeWith` 只在回调还没到的时候把授权页那一侧的错误当失败）。万一窗口真把这一跳截下来了：回调地址交给原生，原生原样交回 Dart，`SystemAuthorization` 交给 `request.intercepted`，同样走得通；这种情况窗口自己就关了，`dismiss` 是空操作。反过来，**没等到回调就收场**（三分钟超时、换令牌失败）时 `authorizeWith` 在 `finally` 里调 `request.notifyEnded()`，`SystemAuthorization` 给它登记的也是 `dismiss`：回环端口已经关了，窗口再开着也没有用——用户过一会儿才在窗口里登录的话，跳回来的地址已经没人收；而且不关的话下一次点「连接」原生会回 `busy`（`be4a2b2`）。桌面不登记这两样，不受影响。
+- **中途放弃的一版**：让窗口先打开回环端口上的一个入口页（`http://127.0.0.1:端口/start`，302 到 Google），主机就和回调地址相同、窗口一定会截。删掉的原因：入口页自己的地址也满足「同 scheme 同主机」，而 `callbackURLScheme` 只能给 scheme，窗口可能在入口页刚打开时就把「回调」交回来，Dart 拿到一个没有 `code` 的地址，当成「授权未完成」。真机上要是「不截」的假定不成立（用户授权完窗口停在一页上不走，回调却到了），再回头做这一版，并把回调的识别加严（Dart 那边只认带 `code` 的回调路径）。
+- **Dart 一侧**：`GoogleDesktopAuth.authorizeWith(prompt)` 把「授权页怎么给用户看」抽成参数——桌面照旧开浏览器（`authorize`），iOS 传 `SystemAuthorization().present`。`AccountRepository` 的构造函数多了 `authorizationPrompt` 和 `googleTokenEndpoint`，`AccountRepository.production` 只在 iOS 上注入前者（`inAppGoogle`）。`connectGoogle` 和 `reconnectGoogle`（「重新授权」）在 iOS 上都走授权窗口，`login_hint` 带原账号。Google Drive 的入口在 iOS 上显示（`googleDriveSupportedProvider`、设置页的 `_googleSupported`），提示是「请在弹出的 Google 窗口中完成授权」。
+- **选 OAuth JSON 的坑**：`file_selector_ios` 0.5.3 遇到只有 `extensions` 的 `XTypeGroup` 会**直接抛 `ArgumentError`**（它不拿扩展名去猜 UTI），类型检查和 Windows 上的用例都发现不了。现在的类型组是 `google_auth.dart` 里的 `googleOAuthJsonType`（`extensions: ['json']` + `uniformTypeIdentifiers: ['public.json']`）。
+- **顺手改的**：`connectGoogle` 里连完账号的那次 Drive 探测和 `_googleProvider` 现在也走仓库的 `driveEndpoint`（和 Android 那条路一样），用例换成回环假服务后不会连到真 Google；凭证存不进去的提示不再写死「Windows 凭证管理器」。
+- **怎么验的 / 没怎么验的**：`bridge_tests/WebAuthStateTests.swift` 验参数校验和结局归类；`app/test/features/sources/system_authorization_test.dart` 对着假的通道验传给原生的参数、`dismiss` 的时机、错误码到 `StorageException` 的映射、通道不在时的兜底；`gdrive_provider_test.dart` 的「系统授权窗口」一组验两条路（窗口截住了 / 窗口没截住、回环端口收到）都换得到令牌、回调到手之后的「取消」不算失败、`state` 不对的不收、换令牌失败之后也叫一声 `whenEnded`（超时走的是同一个 `finally`，三分钟等不起，用例里用后者代替）；`account_repository_google_play_test.dart` 里带授权窗口的仓库不开浏览器、凭证和桌面一个样。**运行时一行没验**（§20.6 #16）。
+
+**怎么验的 / 没怎么验的**：`bridge_tests` 里验的是纯逻辑——参数和错误码的每条分支（内存实现）、真的钥匙串在 macOS 上存取删一遍、路径白名单、判定的真值表；碰 UIKit 的几处（面板、`NWPathMonitor`、授权窗口）只有类型检查。**运行时的行为都没验**（§20.6 第 13、14、16 条）。
 
 ### 20.5 Dart 侧要跟着改的分支
 
@@ -4289,7 +4304,7 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | `ui/app_shell.dart`（返回键） | 调 `moveTaskToBack` | 不用改：那段只在 Android 上跑（iOS 没有返回键，也没有这个手势） |
 | `features/downloads/album_export.dart`、`ui/downloads/downloads_page.dart`、`ui/playback/player_page.dart`（提示文字和导出按钮） | 经 MediaStore 导出到公共音乐目录 | ✅ 阶段 1：下载目录本来就在「文件」App 里看得到，导出按钮不显示，提示改成位置 |
 | `features/downloads/providers.dart`、`ui/discover/discover_page.dart`、`features/sources/providers.dart`、`features/sync/providers.dart`（仅 Wi-Fi；四处都经 `meteredNetworkProvider` 问 `isMeteredNetwork`） | `isMeteredNetwork` | ✅ 阶段 2：`NWPathMonitor`。阶段 1 的时候 `meteredNetworkProvider` 在 iOS 上恒回「不计费」（不拦），现在和 Android 一样会拦 |
-| `features/sources/providers.dart`、`account_repository.dart`（Google Drive） | 用 Google Play 服务授权 | 阶段 2，**还没做**：换成 `ASWebAuthenticationSession`（要先在 Google Cloud 注册 iOS 类型的 OAuth 客户端） |
+| `features/sources/google_auth.dart`、`account_repository.dart`、`features/sources/providers.dart`、`ui/settings/sources_page.dart`（Google Drive） | 用 Google Play 服务授权 | ✅ 阶段 2：走桌面那条流程（回环地址 + PKCE + refresh token，同一份「桌面应用」OAuth JSON），授权页由系统的授权窗口弹出（`ASWebAuthenticationSession`）；不用另外注册 iOS 客户端。入口在 iOS 上显示 |
 | 新增：`main.dart` 启动时、`core/paths.dart`、`config/ios_rebase.dart`（容器搬家） | — | ✅ 阶段 1：iOS 特有，见下面的落地注 |
 
 已经把 `isIOS` 和 `isAndroid` 归在一起、不用再动的：转码入口（`transcodeAvailable`）、标签写回文件（`writeFile`）、歌词「保存到歌曲旁边」、监视文件夹缺省关、缓存上限缺省 2 GiB（`cacheMaxBytes`，2026-12-08 改）、设置页的桌面 / 手机分组、`library_loader.dart`（iOS 用 `DynamicLibrary.process()`）。
@@ -4319,12 +4334,13 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - **`file_selector` 在 iOS 上没有目录选择器**（`getDirectoryPath` 用不了；`file_selector_ios` 0.5.3 只实现了选文件）。所以凡是 iOS 上点得到的 `getDirectoryPath` 都改了分支：导出日志拷进 `Documents/Logs`（`exportDiagnosticsToFiles`，覆盖同名文件、不清目录——用户可能还没来得及把上一份发走），提示语带位置（`iosLogsInFiles`）；缓存 / 下载目录的选择器本来就只在桌面上有；转码和 MFLAC 导入在 iOS 上不提供。系统分享面板是阶段 2 补上的（见下面）。
 - `openUrl` 的放行跟着 `mediaSupported` 走，所以发现页「查看来源」在 iOS 上也通了（原生白名单和 Android 同一张）。
 
-**阶段 2 的落地注（2026-12-09，`d77bc5a`）**
+**阶段 2 的落地注（2026-12-09，`d77bc5a` 分享面板和仅 Wi-Fi，`ca80377` Google Drive）**
 
 - **导出日志**（`ui/common/actions.dart` 的 `exportDiagnosticsToFiles`）：先拷进 `Documents/Logs`，再把拷出来的文件交给 `shareFiles`（标题「音匣日志」）。**面板打不开（`PlatformException`）不算失败**——文件已经在「文件」App 里，提示是「分享不出去，日志已经存在…」；分享过是「日志也存了一份在…」；没有日志是「还没有可导出的日志文件。」，这时也不弹面板。提示等原生回话（面板关掉）之后才出。`share` 是参数（线上传 `AndroidStorage().shareFiles`，用例传假的），所以拷文件和提示的逻辑能在 Windows 上测：逻辑用普通 `test()`，提示用 `testWidgets` + `runAsync`（真异步 IO，§15.7）。
 - **仅 Wi-Fi 下载**：`meteredNetworkProvider` 在 iOS 上也去问原生（原来只有 Android 问），`features/downloads/providers.dart` 的 `wifiOnlyBlocked` 去掉了 `Platform.isAndroid &&`。用到它的四处（在线曲源下载、发现页、离线缓存、同步）自动跟着生效；设置页的开关本来就不分平台。`Platform.isIOS` 在主机用例里翻不过来，所以只钉住了「不是手机的平台上不问原生」这一条。
 - **凭证**：iOS 上不需要任何 Dart 改动（`SecureCredentialStore` 不看平台）。
-- 用例：`app/test/ui/common/actions_import_test.dart` 的 `exportDiagnosticsToFiles` 一组、`app/test/platform/android_storage_test.dart` 的 `meteredNetworkProvider`。
+- **Google Drive**（`ca80377`）：`GoogleDesktopAuth` 多了 `authorizeWith(prompt)`，「授权页怎么给用户看」是参数（桌面开浏览器，iOS 交 `SystemAuthorization`），回环端口、PKCE、换令牌那段两边共用。`AccountRepository` 的构造函数多了 `authorizationPrompt`（iOS 上是 `SystemAuthorization().present`）和 `googleTokenEndpoint`（给用例换假服务），`AccountRepository.production` 只在 iOS 上注入前者；`connectGoogle` 和 `reconnectGoogle` 据此选走哪条。授权窗口的开关靠 `GoogleAuthorizationRequest` 上的两个钩子：`whenFinished`（回调从回环端口收到了）和 `whenEnded`（这一轮授权收场，不论是成、超时还是换令牌失败——`be4a2b2`），`SystemAuthorization` 给两个都登记 `dismiss`。`googleDriveSupportedProvider` 和设置页的 `_googleSupported` 在 iOS 上回「支持」。选 OAuth JSON 的类型组带上了 `uniformTypeIdentifiers`（iOS 的文件选择器只认它，否则抛 `ArgumentError`）。原生的那一半和设计取舍在 §20.4 的落地注「Google 登录」，没核实的地方在 §20.6 #16。
+- 用例：`app/test/ui/common/actions_import_test.dart` 的 `exportDiagnosticsToFiles` 一组、`app/test/platform/android_storage_test.dart` 的 `meteredNetworkProvider`；Google Drive 的在 `app/test/features/sources/system_authorization_test.dart`（新）、`gdrive_provider_test.dart` 的「系统授权窗口」一组、`account_repository_google_play_test.dart` 的「带授权窗口的仓库」。`Platform.isIOS` 在主机用例里翻不过来，所以「iOS 上走授权窗口」是靠把 `authorizationPrompt` 传进仓库来验的，`AccountRepository.production` 里那一句 `Platform.isIOS ? … : null` 没有用例。
 
 ### 20.6 风险与待核实
 
@@ -4345,6 +4361,7 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | 13 | **钥匙串在重签安装的 App 上能用**：重签工具给的权限里带着 `keychain-access-groups`；重签之后以前存的条目还读得到（§20.4 的阶段 2 落地注）。换一个 Apple ID 重签会读不到，那是系统的隔离，不是 bug | 用户：添加一个 WebDAV 账号 → 重启 App → 账号还能用；创建或加入同步库 → 重启 → 同步口令还在；重签安装一次之后再试一遍 | 存不上（提示里带 OSStatus -34018）：工程里现在没有 entitlements 文件，加一个、写上 `keychain-access-groups`（`$(AppIdentifierPrefix)com.yinxia.app`），在 `project.pbxproj` 里登记到 Runner 目标（`CODE_SIGN_ENTITLEMENTS`）；换了 Apple ID 之后要重新登录，提示里说明 |
 | 14 | 阶段 2 的 Swift 代码只在 CI 上编过：系统分享面板（iPhone 上弹不弹、iPad 上 popover 的位置）、`NWPathMonitor` 的判定（蜂窝、个人热点、低数据模式）在运行时都没验过。（那条「真的钥匙串存取删」的用例 2026-12-09 在 CI 的 macOS 主机上真的跑过、过了，见 §20.7——它验的是 macOS 的钥匙串，iOS 上的看第 13 条） | 用户按 handoff.md 的清单验 | 按实际现象改 `StorageBridge.swift` / `StorageState.swift` |
 | 15 | 同步密钥的 id 修正（`3e234fb`）只在本机的 Dart 用例里验过：Windows / Android / iOS 上「创建或加入同步库 → 重启 → 口令还在」都没有真的走过 | 三个平台各做一遍 | 看设置页同步卡的报错（`invalid_arg` / `credential_error`），对一遍三端的 id 校验 |
+| 16 | **iOS 上 Google Drive 登录的三处假定**（`ca80377`，落地注在 §20.4「Google 登录」）。① 系统的授权窗口不把 Google 跳回 `127.0.0.1` 的那一下截下来、而是照常加载，页面连得上 App 开着的回环端口（回调由它收到）；② 收到回调后 `dismiss` 能把窗口关掉；③ Google 认这个授权窗口（`ASWebAuthenticationSession` 出面的系统浏览器进程，不是嵌在 App 里的 WKWebView）。`WebAuthBridge.swift` 只做过类型检查，运行时一行没验 | 用户：把桌面那份 OAuth JSON 放进「文件」App → 设置 → 曲源 → 连接 Google Drive → 选它 → 授权窗口里登录并同意。顺利的话窗口自己关掉、提示「Google Drive 已连接」；窗口如果停在「Return to Yinxia」那一页，点「取消」，**连接照样算成功**。再添加一个 Drive 文件夹，看能不能扫出歌、能不能播 | ① 不成立（授权完窗口报错、回调没到）：改成在 Google Cloud 注册 **iOS 类型**的 OAuth 客户端，回调 scheme 用反写的 Bundle ID（`com.yinxia.app`），`Info.plist` 加 `CFBundleURLTypes`，Dart 那边 `redirect` 换成这个自定义 scheme（`GoogleDesktopAuth` 的令牌请求跟着改）；客户端 JSON 也要换成 iOS 类型的，或者把这个 client id 做成构建期变量（`build_secrets.dart`）。② 不成立只是体验问题（用户手动点取消），不挡功能。③ 不成立（Google 的页面拒绝在这个窗口里登录）同 ① 的改法不一定能解决，先看窗口里显示的具体文案 |
 
 ### 20.7 进度与落地注
 
@@ -4366,4 +4383,10 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
   - **没验的**：真机上的一切（§20.6 第 12 条）——导入、出声、锁屏、后台、来电、拔耳机、重装后数据还在，都要用户按 handoff.md「待人工验收」第 23–27 条来验。
 - **阶段 1 刻意没做**（留给阶段 2）：钥匙串（`yinxia/credentials`）、系统分享面板（`shareFiles`）、计费网络（`isMeteredNetwork`）、Google Drive 登录（`yinxia/google_auth`）、`MPMediaLibrary`。
 - **2026-12-09 阶段 2 第一批**（`3e234fb` 同步密钥的 id、`639379e` 钥匙串、`d77bc5a` 系统分享面板和计费网络；落地注在 §20.4 / §20.5）。做钥匙串的时候对着三端的 id 校验查出：投递箱同步的密钥一直拿不合形的 id 去存，三个原生端都回 `invalid_arg`——Windows 和 Android 上「创建 / 加入同步库」其实也一直是失败的（用例里换成了内存实现，没发现）；改法是把 Dart 的常量换成 UUID 的形状。本机：Dart 738 条通过（另 1 条原生 mpv 回归缺省跳过）。iOS 的 CI（`d77bc5a`，Intel 机器，`simulator` 一档约 23 分钟）**三档全绿**：`simulator`——Swift 桥接逻辑单测 14 条用例、152 条断言全过（**其中「凭证：真的钥匙串存取删」在 macOS 主机上真的跑了**，没有跳过），Runner 的 Swift 文件类型检查通过，App 装进 iPhone 16 Pro 模拟器启动 30 秒后进程还在，App 日志里没有崩溃关键字；`core-tests`——632 条用例、187382 条断言在模拟器里全过；`ipa`——照常出包。同一次推送的 Windows、Android、yinxiad 三条 workflow 也都绿。
-- **阶段 2 还剩**：Google Drive 登录（见下一条）；`MPMediaLibrary` 不做（§20.2）。
+- **2026-12-09 阶段 2 第二批：Google Drive 登录**（`ca80377` 主体，两处修补 `ae9449f`、`be4a2b2`；落地注在 §20.4「Google 登录」和 §20.5）。iOS 没有 Google Play 服务，改走桌面那条流程（回环端口 + PKCE + refresh token，同一份「桌面应用」OAuth JSON），授权页由系统的授权窗口弹出来（`ASWebAuthenticationSession`，通道 `yinxia/web_auth`），不用另外在 Google Cloud 注册 iOS 客户端。本机：Dart 753 条通过（另 1 条原生 mpv 回归缺省跳过），`flutter analyze` 零 issue；核心没改（`ctest` 657 条是上一批的数字）。iOS 的 CI 跑了四轮：
+  - **第一轮**（`ca80377`）：`simulator` 挂在这一档的类型检查上——`ASWebAuthenticationSessionError.Code` 在 CI 的 SDK 里没有 `presentationInvalid` 这个成员（Apple 文档列了它），Swift 编不过；桥接逻辑单测本身 176 条断言全过。改法是只认 `canceledLogin`，其余都当「窗口没弹出来」（`ae9449f`，见 §20.4「Google 登录」）。同一轮的其余两档被下一次推送取消。
+  - **第二轮**（`ae9449f`）：Swift 桥接逻辑单测和类型检查通过，yinxiad、Android 两条 workflow 绿；Windows 和 iOS 被下一次推送取消（连续推送时 CI 会取消同分支上还在跑的旧检查）。
+  - **第三轮**（`be4a2b2`）：`ipa` 绿（照常出包）；`simulator` 绿——Swift 桥接逻辑单测 176 条断言全过、Runner 的 Swift 文件类型检查通过、App 装进 iPhone 16 Pro 模拟器启动 30 秒后进程还在、App 日志里没有崩溃关键字；`core-tests` 挂了一条：`transcode cancel stops a running job midway` 等第一个文件转完的 20 秒上限被耗光。**不是回归**（核心代码没动，上一批 `d77bc5a` 同一份核心代码是全绿的）：那一轮的 macOS 机器特别慢——同一台机器上 `simulator` 一档同时在装 App，「启动一台 iPhone 模拟器」两档各花了 5 分钟，测试程序从 `simctl spawn` 到打出第一行用了 43 秒。Windows、Android、yinxiad 三条 workflow 绿。
+  - **第四轮**（`a14d55d`，只改用例）：`test_ffi_transcode.cpp` 里等子进程的两处上限（`waitForJob` 的缺省值、「取消正在跑的任务」那一处）从 20 秒放宽到 60 秒——平时几百毫秒就到，上限只在机器卡住或真有 bug 时起作用。iOS 的 CI **三档全绿**（这一轮机器也不快，「启动一台 iPhone 模拟器」又花了五六分钟，没再超时）：`core-tests`——632 条用例、223305 条断言在模拟器里全过；`simulator`——Swift 桥接逻辑单测 176 条断言全过、Runner 的 Swift 文件类型检查通过、App 装进 iPhone 16 Pro 模拟器启动 30 秒后进程还在、App 日志里没有崩溃关键字；`ipa`——照常出包（`Runner.app` 34.2 MB，未签名的 IPA 约 14 MB）。Windows、Android、yinxiad 三条 workflow 也都绿。
+  - **没验的**：真机上的一切——从「文件」里选 JSON、授权窗口、回环回调、换令牌、列目录、播放（§20.6 第 16 条；handoff.md「待人工验收」第 31 条）。
+- **阶段 2 的代码到此做完**。`MPMediaLibrary` 不做（§20.2）。阶段 3 是真机验收，由用户来做（handoff.md「待人工验收」第 22–31 条）；在用户报回真机上的表现之前，iOS 这一侧没有排定要写的代码。

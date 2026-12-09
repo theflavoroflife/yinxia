@@ -376,7 +376,7 @@
 | 能力 | Windows/macOS | Android | iOS | Web |
 |---|---|---|---|---|
 | 本地扫描 | 任意目录 | 用户选中目录（SAF） | App 沙盒 + Files 导入 | 用户手选目录 |
-| 远程音乐源（4.7） | WebDAV / Drive / 百度；SMB 走 `\\nas\share` 路径（当本地源） | WebDAV / Drive / 百度（无 SMB） | WebDAV / 百度 / Drive（无 SMB）；iOS 的第三阶段接入（design.md §20.1） | ❌ |
+| 远程音乐源（4.7） | WebDAV / Drive / 百度；SMB 走 `\\nas\share` 路径（当本地源） | WebDAV / Drive / 百度（无 SMB） | WebDAV / Drive / 百度（无 SMB）；代码已接入、待真机验收（design.md §20.1）。iOS 上的 Google Drive 登录复用桌面的 OAuth 客户端 | ❌ |
 | 播放格式 | media_kit 全格式 | media_kit 全格式 | media_kit 全格式 | 浏览器原生（无 APE/WMA） |
 | 下载持久化 | ✅ | ✅ | ✅ | ❌（或仅 OPFS） |
 | 转码 | ✅（`yinxia-convert`） | ❌（FR-3.11：只在 PC 端） | ❌ | ❌ |
