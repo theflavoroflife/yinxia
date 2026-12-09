@@ -2081,7 +2081,10 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §20.4 落地注「从『文件』导入」 | iOS 导入时的三个取舍：源文件夹和 App 里已有的同名文件夹合成一个还是另起一个；复制还是移动；移除音乐目录时删不删「文件」App 里用户那一份 | **同名合成一个**（再导一次不产生副本；只有和下载目录 `Yinxia` 重名时加后缀「（导入）」）；**只复制不移动**；**移除目录只删 App 里复制进来的这一份**，「文件」里原来那份不动（2026-12-09） |
 | design.md §20.4 落地注「系统播放控制」 | iOS 上拔耳机 / 断蓝牙要不要暂停；来电这类打断结束后接不接着播 | 拔耳机**跟着设置页「拔耳机时暂停」**（和 Windows 一致，和 Android 的「固定暂停」略有不同）；打断**之前正在播、系统也说可以接着播才接着播**（和 Android 同一条规矩）（2026-12-09） |
 | design.md §20.5 落地注「容器搬家」 | iOS 重装后容器换了目录名，启动时自动搬绝对路径的这一步失败了怎么办 | **不挡启动**：只记一行日志，配置里留着旧值，下次启动整件事再来一遍（核心那一步可以重复调用）。第一次启动只记下容器、不搬（2026-12-09） |
-| design.md §20.5 落地注「导出和日志」 | iOS 上「导出日志」放到哪 | `Documents/Logs`（「文件」App → 我的 iPhone → 音匣 → Logs），覆盖同名文件、不清目录；系统分享面板留到阶段 2（2026-12-09） |
+| design.md §20.5 落地注「导出和日志」 | iOS 上「导出日志」放到哪 | `Documents/Logs`（「文件」App → 我的 iPhone → 音匣 → Logs），覆盖同名文件、不清目录；阶段 2 起拷完接着弹系统分享面板（见下面一行）（2026-12-09） |
+| design.md §20.4 落地注「系统分享面板」、§20.5 阶段 2 的落地注 | iOS 上导出日志：系统分享面板关掉之前 Dart 的调用回不回话；面板打不开算不算失败 | **面板关掉之后才回话**（Dart 的提示不会被面板盖住）；**面板打不开不算失败**，文件已经拷进 `Documents/Logs`，提示里带位置。`Documents/Logs` 里那一份始终留着，「文件」App 里随时能取（2026-12-09） |
+| design.md §20.4 落地注「计费网络」 | iOS 上「仅 Wi-Fi 下载」怎么算计费网络 | 移动数据和个人热点（`isExpensive`）算，**开了低数据模式的 Wi-Fi 也算**（`isConstrained`）：用户开了低数据模式，就是不想让 App 悄悄下大文件。比 Android 的判法多这一种。还没收到过网络状态时当不计费（2026-12-09） |
+| design.md §19.10.3 落地注「同步密钥的 id」 | 投递箱同步的密钥在系统凭证存储里用哪个 id | `00000000-0000-4000-8000-000000000001`（UUID 的形状；三端的原生端只认这个形状）。不在 iOS 上放宽校验：账号 id 本来就是 UUID，固定这个形状三端一致，也不用重编原生端（2026-12-09） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -3420,7 +3423,7 @@ class StorageException implements Exception { final StorageErrorCode code; final
 | `storage_provider.dart` | 上面的接口与类型 |
 | `rate_limiter.dart` | 每账号一个令牌桶；`rateLimited` 时按 `retryAfter`（缺省 2^n 秒，最多 5 次）退避 |
 | `http_factory.dart` | 造 `HttpClient`：超时（连 10s / 读 30s）、代理（§19.2 #23；`findProxy` 返回 `PROXY host:port`）、自签证书指纹固定（把 `features/sync/data/sync_server.dart` 的 `formatFingerprint` + `badCertificateCallback` 逻辑挪到 `core/net/cert_pin.dart` 共用） |
-| `credential_store.dart` | `CredentialStore` 接口 + `SecureCredentialStore`（`flutter_secure_storage`）+ `MemoryCredentialStore`（用例）。键 `yinxia/account/<accountId>` → JSON `{accessToken, refreshToken, expiresAt, username, password}`；`yinxia/sync/key` → 同步密钥 base64 |
+| `credential_store.dart` | `CredentialStore` 接口 + `SecureCredentialStore`（走通道 `yinxia/credentials`，三端的原生实现：Windows 凭据管理器、Android Keystore、iOS 钥匙串——设计初稿里的 `flutter_secure_storage` 没有采用，见 §19.16 的落地注）+ `MemoryCredentialStore`（用例）。id 是账号的 UUID（WebDAV 等的 `{username, password}`、百度的令牌都按账号存）；投递箱同步的密钥是一条固定 id 的凭证（§19.10.3）。**id 必须是 36 位十六进制加连字符**，三端的原生端都按这个形状校验 |
 | `account_repository.dart` | `account.*` FFI 的包装 + 按账号造 provider（`providerFor(accountId)`，带缓存） |
 | `root_uri.dart` | 远程根 URI 规范化（§19.3） |
 | `provider_health.dart` | 每账号最近一次成功 / 失败时间；失败后 60 秒内选播跳过它（§19.8.2） |
@@ -4021,7 +4024,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - 专辑 / 艺术家查询也支持 dedupe；新增 `library.tracks.alternates` Dart 仓库接口。`repo_favorites` 以 group_key 判断收藏状态，列表每组只呈现一个代表，取消时为组内活跃收藏行逐条写墓碑；`favorite.set` 对同组重复设置保持幂等。
 - 离线缓存已有 `cache.*` FFI 和 `features/sources/offline_cache.dart`：下载到 `.part` 后校验长度再改名，索引由核心维护，LRU 超限优先淘汰未钉住项；播放先查缓存，自动缓存可选；网络限制尊重 Wi-Fi-only。曲目行显示来源 / 缓存状态，右键可缓存或移除缓存，下载页展示用量与清理入口，随身携带开关会钉住远程曲目缓存，已配置 yinxiad 时也保留原来的随身携带入口。
 - `app/test/features/sources/offline_cache_test.dart` 使用真核心和内存存储源覆盖成功下载、命中缓存、移除缓存，以及长度校验失败时清理 `.part` 且不登记索引。阶段 2 尚未完成：重编核心 DLL 后，音乐源测试共 7 项通过，含这两条用例；播放、断网回退、缓存淘汰与歌单钉住仍需端到端 / 人工验收。Google Drive 的阶段 3 进度见下方落地注。
-- 凭证走 `yinxia/credentials` 通道。Windows 用 Credential Manager，Android 用 Keystore 的 AES-GCM 密钥和 `noBackupFilesDir` 的原子密文文件。两端共用 Dart `CredentialStore` 接口。此阶段用原生实现替代设计初稿里的 `flutter_secure_storage`，依赖新增 `xml`。SQLite 保存地址、身份与证书指纹，密码存于上述系统凭证存储。
+- 凭证走 `yinxia/credentials` 通道。Windows 用 Credential Manager，Android 用 Keystore 的 AES-GCM 密钥和 `noBackupFilesDir` 的原子密文文件，iOS 用系统钥匙串（2026-12-09 补，`app/ios/Runner/CredentialStore.swift`，design.md §20.4）。三端共用 Dart `CredentialStore` 接口。此阶段用原生实现替代设计初稿里的 `flutter_secure_storage`，依赖新增 `xml`。SQLite 保存地址、身份与证书指纹，密码存于上述系统凭证存储。三端都要求 id 是 36 位十六进制加连字符（账号 id 是 UUID）。
 - `media_proxy.dart` 在第一次远程播放时绑定随机 IPv4 回环端口，使用随机令牌和曲目 ID。支持 GET、HEAD、单 Range 和上游建流错误的 502 响应。WebDAV 忽略 Range 时按流丢弃所需前缀再送请求的区间，远距离跳转取决于上游速度。远程同名 UTF-8 LRC 为只读，沿用现有歌词解析及 provider 生命周期。远程曲目隐藏文件改标签、转换格式与保存歌词入口。
 - 入口为设置页「音乐源」。远程页可连接账号、逐层浏览文件夹、挂载和扫描远程根；本地目录仍用原卡片。启动扫描先本地、后到期的远程根。重扫和取消可从音乐源页操作。优先级拖拽、代理开关和同步位置开关随对应阶段补齐。
 - 主要回归用例见 `core/tests/test_ffi_scan.cpp`、`core/tests/test_sparse_stream.cpp`、`app/test/features/sources/`。真实 DSM、Windows 和 Android 的 500 首验收仍按阶段表执行。进入 Drive 和百度适配器前仍须完成 §19.18 对应的账号与设备实测。
@@ -4119,7 +4122,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 
 ---
 
-## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」和阶段 1「能播本地音乐」的代码已完成，下一步是阶段 2）
+## 20. iOS 端（P1；2026-12-08 开工，阶段 0「打通编译」、阶段 1「能播本地音乐」和阶段 2 的前三项代码已完成，阶段 2 剩 Google Drive 登录）
 
 第三个平台。需求依据是 requirements D1（iOS 放 P1）、D7（个人自用，iOS 原生端保留）、D14（没有 Mac、用免费 Apple ID）、FR-1.10（本地音乐导入）、FR-3.7 / FR-3.8（仅 Wi-Fi、导出到「文件」）。**这一节是 iOS 这条线的唯一入口**：规划在 §20.1，已经定了的做法在 §20.2，构建和链接在 §20.3；原生通道对照在 §20.4、Dart 侧的分支在 §20.5（这两节各带阶段 1 的落地注），风险在 §20.6，每一步的记录在 §20.7。换模型接着做，先读 §20.1 的表和 §20.7。
 
@@ -4131,7 +4134,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 |---|---|---|---|---|
 | 0 打通编译 | iOS 工程骨架；核心交叉编成静态库；libmpv 的 iOS 版；CI 在 GitHub 的 macOS 机器上出未签名的 IPA、在模拟器里冒烟 | CI 三档全绿：IPA 能下载；模拟器里 App 启动 30 秒后进程还在、停在界面上；核心单测在模拟器里全过（含一次真的 HTTPS 握手） | 3–5 个工作日 | **已完成**（2026-12-08，第十轮 CI 三档全绿，`a7d486c`；过程见 §20.7） |
 | 1 能播本地音乐 | Swift 写系统播放控制（锁屏 / 控制中心 / 耳机线控 / 来电暂停 / 拔耳机暂停 / 后台播放）；「添加音乐文件夹」改成从「文件」App 导入；Dart 侧的 Android 分支按能力改写 | 手机上能把一首本地歌从头放到尾；锁屏上有封面和按键，按暂停真的暂停；锁屏或切到别的 App 时继续播 | 6–10 个工作日 | **代码已完成**（2026-12-09，`3b395b6`、`6f9ab8a`、`9fe6ea2`、`c80ae36`；落地注在 §20.4 / §20.5，CI 的结果见 §20.7）。**真机上的那一半没验**——做完的标准要用户在 iPhone 上验（handoff.md 待人工验收） |
-| 2 补齐联网功能 | 钥匙串存密码和令牌（WebDAV / 百度 / 同步口令都靠它）；导出日志走系统分享面板；仅 Wi-Fi 下载；Google Drive 登录放最后（要在 Google Cloud 另外注册 iOS 客户端） | WebDAV 能加、能扫、能播；同步口令重启后还在 | 5–8 个工作日 | 未开始 |
+| 2 补齐联网功能 | 钥匙串存密码和令牌（WebDAV / 百度 / 同步口令都靠它）；导出日志走系统分享面板；仅 Wi-Fi 下载；Google Drive 登录放最后（要在 Google Cloud 另外注册 iOS 客户端） | WebDAV 能加、能扫、能播；同步口令重启后还在 | 5–8 个工作日 | **进行中**（2026-12-09：钥匙串 `639379e`、系统分享面板和计费网络 `d77bc5a` 的代码已完成，落地注在 §20.4 / §20.5；只剩 Google Drive 登录。**做完的标准要用户在 iPhone 上验**——handoff.md 待人工验收） |
 | 3 真机验收和修问题 | 用户按 handoff.md 的清单在 iPhone / iPad 上验，有问题回来修 | 清单打勾 | 3–5 个工作日 | 未开始 |
 
 合计 17–28 个工作日；只要「能听本地歌」的话是阶段 0 + 1，9–15 个工作日。开发者这边没有 Mac、也没有设备：每个阶段的代码只能靠 CI 验证「编得过、在模拟器里起得来」，**真机上的每一步都由用户来做**。
@@ -4184,11 +4187,11 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 |---|---|---|
 | `ipa` | 编核心（真机 + 模拟器两个切片）→ `flutter build ios --release --no-codesign` → 核对五个符号 → 把 `Runner.app` 打包 | `yinxia-<版本>-ios-unsigned-ipa` |
 | `core-tests` | 只编模拟器切片和单测（脚本带 `--tests --simulator-only`；编单测时 `-k 0`，一轮把编不过的文件都列出来）→ 起一台 iPhone 模拟器 → `simctl spawn` 跑全部核心单测，开真握手用例 | `yinxia-ios-core-tests`（单测日志） |
-| `simulator` | 先跑 Swift 桥接逻辑单测 + 类型检查（阶段 1 加的：`swiftc` 把 `Runner/MediaState.swift`、`MusicImport.swift` 和 `bridge_tests/` 编成命令行程序跑用例，再拿 Flutter 框架把 Runner 的全部 Swift 文件类型检查一遍，三五分钟出结果）→ 只编模拟器切片 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志） |
+| `simulator` | 先跑 Swift 桥接逻辑单测 + 类型检查（阶段 1 加的：`swiftc` 把 `Runner/MediaState.swift`、`MusicImport.swift`、`CredentialStore.swift`、`StorageState.swift` 和 `bridge_tests/` 编成命令行程序跑用例，再拿 Flutter 框架把 Runner 的全部 Swift 文件类型检查一遍，三五分钟出结果）→ 只编模拟器切片 → `flutter build ios --simulator` 装进一台 iPhone 模拟器并启动 → 等 30 秒，核对进程还在 → 截图、收集日志并扫「核心初始化失败 / 找不到符号 / 崩溃」几种关键字 | `yinxia-ios-simulator`（截图 + App 日志） |
 
 三档各跑各的：单测编不过的时候，App 起不起得来照样有结论。Dart 用例在 Windows 那份 workflow 里跑，这里不重复。macOS 机器偶尔会出和代码无关的故障（2026-12-08 第五轮 `ipa` 在克隆 nlohmann/json 时连不上 github.com；第六、八轮有作业排队十五分钟左右被平台取消——arm64 机器容量紧张，所以换成了 `macos-15-intel`）：重跑一次失败的作业即可。
 
-**Swift 这一侧怎么验**（阶段 1 起）：`Runner/` 里的 Swift 只有 Foundation 能编的那部分（`MediaState.swift`、`MusicImport.swift`）和 `bridge_tests/` 一起用 `swiftc` 编成命令行程序，在 macOS 主机上跑（不用 XCTest：`xcodebuild test` 要等核心交叉编译完才能跑）。类型检查是 `swiftc -typecheck` 加模拟器 SDK：`-F` 要指到**装着 `Flutter.framework` 的那一层目录**（`bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-x86_64-simulator`），指到框架自己会报 `'Flutter/Flutter.h' file not found`；`ios-profile` 下的 `extension_safe` 是给 App 扩展用的精简版，不要拿来做主程序的类型检查。类型检查只是提前，最后以 `flutter build ios` 为准。作业失败后要等整个作业结束才看得到日志，所以「收集 App 日志」在模拟器没启动过时直接跳过（阶段 1 第一轮它挂了十几分钟）。
+**Swift 这一侧怎么验**（阶段 1 起）：`Runner/` 里的 Swift 只有 Foundation 能编的那部分（`MediaState.swift`、`MusicImport.swift`、`CredentialStore.swift`、`StorageState.swift`）和 `bridge_tests/` 一起用 `swiftc` 编成命令行程序，在 macOS 主机上跑（不用 XCTest：`xcodebuild test` 要等核心交叉编译完才能跑）。`CredentialStore.swift` 还依赖 Security 框架——macOS 上也有，所以用例能在主机上用**真的钥匙串**存取删一遍（没有可用钥匙串的机器上那一条会跳过，并在日志里说明）。碰 UIKit 的那几个（`MediaBridge.swift`、`StorageBridge.swift`、`CredentialBridge.swift`）只能靠类型检查和最后的 `flutter build`。**新增 Swift 文件要登记两处**：`project.pbxproj` 的四段（PBXBuildFile、PBXFileReference、Runner 的 PBXGroup、PBXSourcesBuildPhase）和 `ios.yml` 里 `swiftc` 那一行（只依赖 Foundation 的才加）。类型检查是 `swiftc -typecheck` 加模拟器 SDK：`-F` 要指到**装着 `Flutter.framework` 的那一层目录**（`bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-x86_64-simulator`），指到框架自己会报 `'Flutter/Flutter.h' file not found`；`ios-profile` 下的 `extension_safe` 是给 App 扩展用的精简版，不要拿来做主程序的类型检查。类型检查只是提前，最后以 `flutter build ios` 为准。作业失败后要等整个作业结束才看得到日志，所以「收集 App 日志」在模拟器没启动过时直接跳过（阶段 1 第一轮它挂了十几分钟）。
 
 **装到手机上（免费 Apple ID）**：到仓库的 Actions 页面打开一次成功的 iOS 运行，下载 `yinxia-<版本>-ios-unsigned-ipa`，解压出 `yinxia-ios-unsigned.ipa`；用 Sideloadly（Windows 上可装）或 AltStore 连上 iPhone，填 Apple ID 重签安装。Apple ID 和密码只输进那个工具，不进仓库、不进聊天。7 天后 App 打不开，重装一次即可；重装前先把手机上「设置 → 隐私与安全性 → 开发者模式」打开（iOS 16 起才有这一项）。重签时 Bundle ID 不变，App 沙盒里的数据应当保留——**这一点还没有在真机上确认**（§20.6）。
 
@@ -4201,7 +4204,7 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | Android（行数） | 通道和方法 | iOS 上要写的 | 阶段 |
 |---|---|---|---|
 | `MediaBridge.kt`（387）+ `PlaybackService.kt`（115） | `yinxia/desktop`：`media`（播放 / 暂停 / 上一首 / 下一首 / 停止，来自通知栏和耳机键）、`moveTaskToBack`（返回键退到后台）、`openUrl` | `AVAudioSession` + `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter`，按键回调照样调 Dart 的同一个入口；来电（`AVAudioSessionInterruptionNotification`）和拔耳机（`RouteChangeNotification`，原因 `oldDeviceUnavailable`）也交回 Dart 暂停；`openUrl` 用 `UIApplication.open(url)`，白名单同 Android；`moveTaskToBack` 在 iOS 上没有等价物，回空（Dart 侧只在 Android 上调它） | 1 |
-| `StorageBridge.kt`（308） | `yinxia/storage`：`pickMusicFolder`、`requestAudioPermission`、`requestExportPermission`、`exportToMusic`、`shareFiles`、`isMeteredNetwork` | `pickMusicFolder` 用 `UIDocumentPickerViewController` 选文件夹，逐个文件复制进 `Documents/Music/<文件夹名>/`，再登记成音乐目录（§20.2）；两个权限方法在 iOS 上直接回 `true`（读沙盒里的文件不需要授权）；`exportToMusic` 回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它）；`shareFiles` 用 `UIActivityViewController`；`isMeteredNetwork` 用 `NWPathMonitor` 的 `isExpensive` | 1（导入）/ 2（分享、计费网络） |
+| `StorageBridge.kt`（308） | `yinxia/storage`：`pickMusicFolder`、`requestAudioPermission`、`requestExportPermission`、`exportToMusic`、`shareFiles`、`isMeteredNetwork` | `pickMusicFolder` 用 `UIDocumentPickerViewController` 选文件夹，逐个文件复制进 `Documents/Music/<文件夹名>/`，再登记成音乐目录（§20.2）；两个权限方法在 iOS 上直接回 `true`（读沙盒里的文件不需要授权）；`exportToMusic` 回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它）；`shareFiles` 用 `UIActivityViewController`；`isMeteredNetwork` 用 `NWPathMonitor` 的 `isExpensive`（或 `isConstrained`） | 1（导入）/ 2（分享、计费网络） |
 | `CredentialBridge.kt`（86） | `yinxia/credentials`：`read` / `write` / `delete` | 钥匙串（通用密码项；`kSecAttrAccessibleAfterFirstUnlock`，后台播放时同步也要读得到）。**这一项不做，iOS 上就存不住任何密码**——Windows 上这一条通道也是由原生侧实现的（`windows/runner`），Dart 侧 `SecureCredentialStore` 在所有平台都走它 | 2（最早做） |
 | `GoogleAuthBridge.kt`（209） | `yinxia/google_auth`：`available` / `authorize` / `revoke` | `ASWebAuthenticationSession` 走 Google 的 OAuth。要先在 Google Cloud 里给同一个项目加一个 **iOS** 类型的 OAuth 客户端（回调 scheme 用反写的 Bundle ID） | 2（最后做） |
 | `MainActivity.kt`（59） | 注册上面各通道、权限回调 | `AppDelegate.swift` / `SceneDelegate.swift`（模板已经生成）里注册 | 随上面各项 |
@@ -4236,21 +4239,57 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - **拷什么**（`MusicImport.decision`）：音频（按扩展名）、`.lrc`、许可 sidecar（`<完整文件名>.license.json`）、文件夹封面（`cover` / `folder` / `album` + `jpg/jpeg/png/webp`，和 `core/src/scan/walker` 同一张名单）。加密文件（`.ncm`、`.qmc*`、`.mflac*`、`.mgg*`，和核心的 `scan::isEncryptedExtension` 同一张名单）只数不拷。隐藏文件和 `__MACOSX` 不拷，符号链接不跟（文件提供器给的链接可能指到外面）。保留子目录结构。
 - **拷到哪**：`Documents/Music/<源文件夹的名字>/`（不能当目录名的字符换成 `-`；空名字叫「音乐」；和下载目录重名的 `Yinxia` 加后缀「（导入）」——两个合成一个的话，下载的歌会被当成这个文件夹里的）。**同名同大小的文件已经在 App 里就不重拷**（重复导入同一个文件夹不会多出副本）；同名不同大小的换成新的。先拷到 `.<名字>.part` 再改名，拷一半被打断不会留下「看着完整」的坏文件（下次导入也不会因为同大小把它当成已经导入）。
 - 源文件夹里**一首歌都没有**（只有封面之类）时，把刚建出来的空目录收掉，回 `total = 0`——Dart 那边据此当成「导入失败」并说明原因。读不到最外层的源文件夹时整个失败（`import_failed`）；里层的子目录读不到当空目录；单个文件拷失败只记账（`failed`）。
-- **还没做**（阶段 2）：`shareFiles`（系统分享面板）、`isMeteredNetwork`（`NWPathMonitor`）、`yinxia/credentials`（钥匙串）、`yinxia/google_auth`。`exportToMusic` 在 iOS 上回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它——真调到了说明哪边漏改了）。
+- **阶段 2 补上的**（落地注在下面）：`shareFiles`（系统分享面板）、`isMeteredNetwork`（`NWPathMonitor`）、`yinxia/credentials`（钥匙串）。`exportToMusic` 在 iOS 上回 `unsupported`（下载目录本来就在「文件」里看得到，Dart 侧在 iOS 上不调它——真调到了说明哪边漏改了）。`yinxia/google_auth` 还没做。
+
+**阶段 2 的落地注（2026-12-09，`639379e` 钥匙串、`d77bc5a` 分享面板和计费网络）——上面这张表里还剩最后一行**
+
+**文件**：
+
+| 文件 | 管什么 | import |
+|---|---|---|
+| `CredentialStore.swift` | 通道 `yinxia/credentials` 的全部逻辑：id 的校验、钥匙串的读 / 写 / 删（`KeychainCredentialVault`）、把 Security 框架的状态码归成 Dart 认的错误码（`CredentialChannel.reply`）。`CredentialVault` 是协议，用例换成内存实现 | Foundation、Security |
+| `CredentialBridge.swift` | 接通道：把 `CredentialReply` 翻译成 `FlutterResult` | Flutter、Foundation |
+| `StorageState.swift` | `ShareRequest.parse`（分享面板收哪些文件）和 `MeteredNetworkState`（计费网络怎么判） | 只有 Foundation |
+| `StorageBridge.swift`（改） | 多了 `shareFiles`（`UIActivityViewController`）和 `isMeteredNetwork`（常驻的 `NWPathMonitor`） | Flutter、UIKit、Network、UniformTypeIdentifiers |
+
+`AppDelegate.swift` 注册并拿着第三个桥（`CredentialBridge`）。用例在 `bridge_tests/CredentialStoreTests.swift`、`StorageStateTests.swift`。
+
+**钥匙串**（`CredentialStore.swift`）
+
+- **Dart 侧一行没改**：`SecureCredentialStore`（`lib/features/sources/credential_store.dart`）在所有平台上都走通道 `yinxia/credentials`——`read {id}` 回 JSON 文本或 null、`write {id, value}`、`delete {id}`。WebDAV 的用户名密码、投递箱同步的密钥、以后的百度和 Google 令牌都经它。
+- 钥匙串项是**通用密码**：`service = yinxia.credentials`、`account = id`、值是 UTF-8 的 JSON 文本。写是「先 `SecItemUpdate`，回 `errSecItemNotFound` 再 `SecItemAdd`」，同一个 id 不会出现两份；删的时候本来就没有也算成功（和另外两端一致）。
+- **可取性 `kSecAttrAccessibleAfterFirstUnlock`**：手机第一次解锁之后，锁屏着也读得到——后台同步、后台播放时的远程请求都要密码。缺省的 `WhenUnlocked` 在锁屏时读不了。
+- **id 的校验和另外两端一样**：36 位、只许十六进制和连字符（账号 id 是 UUID），不然回 `invalid_arg`。三端的这条校验是 2026-12-03 加的（`69f4531`），而投递箱同步的密钥一直拿 `sync-mailbox-key` 当 id（`1b5dfaa`）——三个原生端都回 `invalid_arg`，**Windows / Android 上「创建 / 加入同步库」在存密钥那一步其实一直是失败的**，用例里换成内存实现所以没发现。2026-12-09 把 id 改成 `00000000-0000-4000-8000-000000000001`（`3e234fb`；`mailbox_key_store_test.dart` 把形状钉住）。改 Dart 的常量而不是放宽三端的校验：一处改动、不用重编三个原生端。
+- 钥匙串打不开（状态码既不是成功也不是「没有这一条」）回 `credential_error`，提示里带 OSStatus。
+- **限制**：钥匙串按 App 的签名隔离。用另一个 Apple ID 重签安装之后，以前存的条目就看不到了——`read` 回 null，Dart 当作「没存过」，用户重新输一次 WebDAV 密码 / 同步口令即可（账号、曲库这些数据都还在，只是要重新登录）；同一个 Apple ID 重签不受影响。重签工具给的权限（entitlements）不完整的话，读写钥匙串可能报 `-34018`（`errSecMissingEntitlement`），表现为存不上密码、提示「iOS 无法访问钥匙串（OSStatus -34018）」，不会闪退。
+
+**系统分享面板**（`StorageBridge.swift` 的 `shareFiles`、`StorageState.swift` 的 `ShareRequest`）
+
+- Dart 传 `{paths: [String], title: String}`。原生只交出 **App 的 `Documents` 目录和临时目录下的普通文件**：路径先还原成真实位置（去掉 `..`、解开符号链接——iOS 上 `/var` 实际是 `/private/var`）再比，有一个不合格就整个拒绝。曲库数据库、配置不会因为传错一个路径被带出去。错误码和 Android 相同：`bad_args`（一个文件都没给）、`bad_path`。
+- 弹的是 `UIActivityViewController`。iPad 上它是 popover，必须给锚点（锚在当前窗口正中），不然一弹就崩。
+- **面板关掉之后才回话**（Android 是弹出来就回）：Dart 那边等这一句再出提示，提示不会被面板盖住。`present` 没成功（正有别的控制器在出场）时系统只打一行日志，所以下一轮检查面板有没有真的挂上去，没有就回 `unavailable`，不让 Dart 那边干等。
+- 没做「同时只开一个」的闸：闸要是在 `present` 失败时没人清，之后永远回 busy。
+
+**计费网络**（`StorageBridge.swift` 的 `isMeteredNetwork`、`StorageState.swift` 的 `MeteredNetworkState`）
+
+- `NWPathMonitor` 常驻（`StorageBridge` 建出来就启动），在它自己的队列 `yinxia.network` 上记最近一次的两个标志；来问的时候主线程 `queue.sync` 过去取，立刻有结果。
+- `isExpensive`（移动数据、个人热点）或 `isConstrained`（**低数据模式**）都算计费，后者比 Android 的 `isActiveNetworkMetered` 多算了「Wi-Fi + 低数据模式」这一种（§13.1）。还没收到过更新时当不计费：拦错了比漏拦更烦人，真在计费网络上的话下一个下载动作就被拦了。不需要 `Info.plist` 里的任何权限。
+
+**怎么验的 / 没怎么验的**：`bridge_tests` 里验的是纯逻辑——参数和错误码的每条分支（内存实现）、真的钥匙串在 macOS 上存取删一遍、路径白名单、判定的真值表；碰 UIKit 的两处（面板、`NWPathMonitor`）只有类型检查。**运行时的行为都没验**（§20.6 第 13、14 条）。
 
 ### 20.5 Dart 侧要跟着改的分支
 
-下面这些地方原来只判断 `Platform.isAndroid`，iOS 的原生实现到位后要一起放行（或者换成「问原生有没有这个能力」）。带 ✅ 的是阶段 1 已经改完的（落地注在表后面）：
+下面这些地方原来只判断 `Platform.isAndroid`，iOS 的原生实现到位后要一起放行（或者换成「问原生有没有这个能力」）。带 ✅ 的是已经改完的（括号里是哪个阶段；落地注在表后面）：
 
 | 位置 | 现在 Android 上做什么 | iOS 上 |
 |---|---|---|
 | `platform/desktop_host.dart`（`DesktopHost` 构造时的 `mediaSupported`：决定收不收系统媒体控制的回调、放不放行 `openUrl`） | Windows / Android 为真 | ✅ 阶段 1：`isIOS` 加进去了 |
 | `ui/common/actions.dart`（「添加音乐文件夹」） | 走 `yinxia/storage` 的 `pickMusicFolder`，登记选到的路径 | ✅ 阶段 1：同一个调用，原生把歌复制进 App；多了进度框和「导入了多少首」的提示 |
-| `ui/common/actions.dart`（「分享诊断」） | 走 `shareFiles` 弹系统分享面板 | 阶段 1 先改成拷进 `Documents/Logs`；系统分享面板留到阶段 2 |
+| `ui/common/actions.dart`（「分享诊断」） | 走 `shareFiles` 弹系统分享面板 | ✅ 阶段 2：拷进 `Documents/Logs` 之后接着弹系统分享面板 |
 | `ui/app_shell.dart`（返回键） | 调 `moveTaskToBack` | 不用改：那段只在 Android 上跑（iOS 没有返回键，也没有这个手势） |
 | `features/downloads/album_export.dart`、`ui/downloads/downloads_page.dart`、`ui/playback/player_page.dart`（提示文字和导出按钮） | 经 MediaStore 导出到公共音乐目录 | ✅ 阶段 1：下载目录本来就在「文件」App 里看得到，导出按钮不显示，提示改成位置 |
-| `features/sources/offline_cache.dart`（仅 Wi-Fi） | `isMeteredNetwork` | 阶段 2（`NWPathMonitor`）。在 iOS 上 `meteredNetworkProvider` 现在恒回「不计费」，也就是不拦 |
-| `features/sources/providers.dart`、`account_repository.dart`（Google Drive） | 用 Google Play 服务授权 | 阶段 2，换成 iOS 的授权方式 |
+| `features/downloads/providers.dart`、`ui/discover/discover_page.dart`、`features/sources/providers.dart`、`features/sync/providers.dart`（仅 Wi-Fi；四处都经 `meteredNetworkProvider` 问 `isMeteredNetwork`） | `isMeteredNetwork` | ✅ 阶段 2：`NWPathMonitor`。阶段 1 的时候 `meteredNetworkProvider` 在 iOS 上恒回「不计费」（不拦），现在和 Android 一样会拦 |
+| `features/sources/providers.dart`、`account_repository.dart`（Google Drive） | 用 Google Play 服务授权 | 阶段 2，**还没做**：换成 `ASWebAuthenticationSession`（要先在 Google Cloud 注册 iOS 类型的 OAuth 客户端） |
 | 新增：`main.dart` 启动时、`core/paths.dart`、`config/ios_rebase.dart`（容器搬家） | — | ✅ 阶段 1：iOS 特有，见下面的落地注 |
 
 已经把 `isIOS` 和 `isAndroid` 归在一起、不用再动的：转码入口（`transcodeAvailable`）、标签写回文件（`writeFile`）、歌词「保存到歌曲旁边」、监视文件夹缺省关、缓存上限缺省 2 GiB（`cacheMaxBytes`，2026-12-08 改）、设置页的桌面 / 手机分组、`library_loader.dart`（iOS 用 `DynamicLibrary.process()`）。
@@ -4277,8 +4316,15 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 **导出和日志**
 
 - iOS 的下载目录是 `Documents/Music/Yinxia`（`main.dart` 的 `defaultDownloadDir`），「文件」App 里直接看得到。所以 `albumExportTargetProvider` 在 iOS 上回一个抛 `ExportTargetUnavailable` 的实现，消息里写明位置（`platform/ios_files.dart` 的 `iosMusicInFiles`：「文件」App → 我的 iPhone → 音匣 → Music）；下载页顶上写「下载到：…」，页面上几个导出按钮在 iOS 上不显示，唱盘页下载成功的提示改成「已下载：…（在…里）」。
-- **`file_selector` 在 iOS 上没有目录选择器**（`getDirectoryPath` 用不了；`file_selector_ios` 0.5.3 只实现了选文件）。所以凡是 iOS 上点得到的 `getDirectoryPath` 都改了分支：导出日志拷进 `Documents/Logs`（`exportDiagnosticsToFiles`，覆盖同名文件、不清目录——用户可能还没来得及把上一份发走），提示语带位置（`iosLogsInFiles`）；缓存 / 下载目录的选择器本来就只在桌面上有；转码和 MFLAC 导入在 iOS 上不提供。系统分享面板（`UIActivityViewController`）留到阶段 2。
+- **`file_selector` 在 iOS 上没有目录选择器**（`getDirectoryPath` 用不了；`file_selector_ios` 0.5.3 只实现了选文件）。所以凡是 iOS 上点得到的 `getDirectoryPath` 都改了分支：导出日志拷进 `Documents/Logs`（`exportDiagnosticsToFiles`，覆盖同名文件、不清目录——用户可能还没来得及把上一份发走），提示语带位置（`iosLogsInFiles`）；缓存 / 下载目录的选择器本来就只在桌面上有；转码和 MFLAC 导入在 iOS 上不提供。系统分享面板是阶段 2 补上的（见下面）。
 - `openUrl` 的放行跟着 `mediaSupported` 走，所以发现页「查看来源」在 iOS 上也通了（原生白名单和 Android 同一张）。
+
+**阶段 2 的落地注（2026-12-09，`d77bc5a`）**
+
+- **导出日志**（`ui/common/actions.dart` 的 `exportDiagnosticsToFiles`）：先拷进 `Documents/Logs`，再把拷出来的文件交给 `shareFiles`（标题「音匣日志」）。**面板打不开（`PlatformException`）不算失败**——文件已经在「文件」App 里，提示是「分享不出去，日志已经存在…」；分享过是「日志也存了一份在…」；没有日志是「还没有可导出的日志文件。」，这时也不弹面板。提示等原生回话（面板关掉）之后才出。`share` 是参数（线上传 `AndroidStorage().shareFiles`，用例传假的），所以拷文件和提示的逻辑能在 Windows 上测：逻辑用普通 `test()`，提示用 `testWidgets` + `runAsync`（真异步 IO，§15.7）。
+- **仅 Wi-Fi 下载**：`meteredNetworkProvider` 在 iOS 上也去问原生（原来只有 Android 问），`features/downloads/providers.dart` 的 `wifiOnlyBlocked` 去掉了 `Platform.isAndroid &&`。用到它的四处（在线曲源下载、发现页、离线缓存、同步）自动跟着生效；设置页的开关本来就不分平台。`Platform.isIOS` 在主机用例里翻不过来，所以只钉住了「不是手机的平台上不问原生」这一条。
+- **凭证**：iOS 上不需要任何 Dart 改动（`SecureCredentialStore` 不看平台）。
+- 用例：`app/test/ui/common/actions_import_test.dart` 的 `exportDiagnosticsToFiles` 一组、`app/test/platform/android_storage_test.dart` 的 `meteredNetworkProvider`。
 
 ### 20.6 风险与待核实
 
@@ -4296,6 +4342,9 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | 10 | GitHub 的 macOS 机器不稳：arm64 机器容量紧张会取消排队久的作业，新启动的机器头几秒 DNS 不通 | 看作业的注释和日志 | 已换成 Intel 机器、配置加了重试（§20.3）；再遇到就重跑失败的作业 |
 | 11 | 从「文件」导入时选的是 iCloud 云盘 / 别的 App 的文件夹（不在本机）：`NSFileCoordinator` 要先把文件下载下来，几百首无损可能很久、流量也不小；选「我的 iPhone」下的文件夹则都是本地的 | 用户试一次云盘上的文件夹 | 进度框里加上「正在从 iCloud 下载」的说法；或者只认本地的文件夹，云盘上的提示用户先下载 |
 | 12 | 阶段 1 的 Swift 代码只在 CI 上编过（`ipa` 一档的真编、`bridge_tests` 里不碰 UIKit 的那部分逻辑），**运行时的行为一行都没验**（锁屏卡片、耳机线控、后台播放、来电暂停、拔耳机、导入时的文件夹选择器——模拟器里验不了这些） | 用户在 iPhone 上按 handoff.md 的清单验 | 按实际现象改 `MediaBridge.swift` / `StorageBridge.swift`；每一处的改法都写在对应函数的注释里 |
+| 13 | **钥匙串在重签安装的 App 上能用**：重签工具给的权限里带着 `keychain-access-groups`；重签之后以前存的条目还读得到（§20.4 的阶段 2 落地注）。换一个 Apple ID 重签会读不到，那是系统的隔离，不是 bug | 用户：添加一个 WebDAV 账号 → 重启 App → 账号还能用；创建或加入同步库 → 重启 → 同步口令还在；重签安装一次之后再试一遍 | 存不上（提示里带 OSStatus -34018）：工程里现在没有 entitlements 文件，加一个、写上 `keychain-access-groups`（`$(AppIdentifierPrefix)com.yinxia.app`），在 `project.pbxproj` 里登记到 Runner 目标（`CODE_SIGN_ENTITLEMENTS`）；换了 Apple ID 之后要重新登录，提示里说明 |
+| 14 | 阶段 2 的 Swift 代码只在 CI 上编过：系统分享面板（iPhone 上弹不弹、iPad 上 popover 的位置）、`NWPathMonitor` 的判定（蜂窝、个人热点、低数据模式）在运行时都没验过。（那条「真的钥匙串存取删」的用例 2026-12-09 在 CI 的 macOS 主机上真的跑过、过了，见 §20.7——它验的是 macOS 的钥匙串，iOS 上的看第 13 条） | 用户按 handoff.md 的清单验 | 按实际现象改 `StorageBridge.swift` / `StorageState.swift` |
+| 15 | 同步密钥的 id 修正（`3e234fb`）只在本机的 Dart 用例里验过：Windows / Android / iOS 上「创建或加入同步库 → 重启 → 口令还在」都没有真的走过 | 三个平台各做一遍 | 看设置页同步卡的报错（`invalid_arg` / `credential_error`），对一遍三端的 id 校验 |
 
 ### 20.7 进度与落地注
 
@@ -4316,3 +4365,5 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
   - **第二轮**（`6ff5a0a`）：三档全绿（这次四个平台的 workflow 同时跑，`core-tests` 排在最后，整轮约 29 分钟）。`simulator`：Swift 桥接逻辑单测 103 条断言全过、Runner 的 Swift 文件类型检查通过，App 装进 iPhone 16 Pro 模拟器启动 30 秒后进程还在，App 日志里没有崩溃关键字；`core-tests`：632 条用例、216596 条断言全过；`ipa`：照常出包。
   - **没验的**：真机上的一切（§20.6 第 12 条）——导入、出声、锁屏、后台、来电、拔耳机、重装后数据还在，都要用户按 handoff.md「待人工验收」第 23–27 条来验。
 - **阶段 1 刻意没做**（留给阶段 2）：钥匙串（`yinxia/credentials`）、系统分享面板（`shareFiles`）、计费网络（`isMeteredNetwork`）、Google Drive 登录（`yinxia/google_auth`）、`MPMediaLibrary`。
+- **2026-12-09 阶段 2 第一批**（`3e234fb` 同步密钥的 id、`639379e` 钥匙串、`d77bc5a` 系统分享面板和计费网络；落地注在 §20.4 / §20.5）。做钥匙串的时候对着三端的 id 校验查出：投递箱同步的密钥一直拿不合形的 id 去存，三个原生端都回 `invalid_arg`——Windows 和 Android 上「创建 / 加入同步库」其实也一直是失败的（用例里换成了内存实现，没发现）；改法是把 Dart 的常量换成 UUID 的形状。本机：Dart 738 条通过（另 1 条原生 mpv 回归缺省跳过）。iOS 的 CI（`d77bc5a`，Intel 机器，`simulator` 一档约 23 分钟）**三档全绿**：`simulator`——Swift 桥接逻辑单测 14 条用例、152 条断言全过（**其中「凭证：真的钥匙串存取删」在 macOS 主机上真的跑了**，没有跳过），Runner 的 Swift 文件类型检查通过，App 装进 iPhone 16 Pro 模拟器启动 30 秒后进程还在，App 日志里没有崩溃关键字；`core-tests`——632 条用例、187382 条断言在模拟器里全过；`ipa`——照常出包。同一次推送的 Windows、Android、yinxiad 三条 workflow 也都绿。
+- **阶段 2 还剩**：Google Drive 登录（见下一条）；`MPMediaLibrary` 不做（§20.2）。
