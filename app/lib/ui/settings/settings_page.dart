@@ -35,6 +35,7 @@ import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
 import '../../../platform/desktop_host.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
+import '../../../platform/ios_files.dart' show iosMusicInFiles;
 import '../theme/theme.dart';
 import '../transcode/mflac_import_dialog.dart';
 import '../transcode/transcode_dialog.dart' show transcodeAvailable;
@@ -135,7 +136,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     if (roots.requireValue.every((root) => root.isRemote))
                       Padding(
                         padding: const EdgeInsets.all(16),
-                        child: Text('还没有音乐目录。加一个，扫完就能听。',
+                        child: Text(
+                            // iOS 是从「文件」App 导入（design.md §20.5）。
+                            Platform.isIOS
+                                ? '还没有音乐。从「文件」App 导入一个文件夹，扫完就能听。'
+                                : '还没有音乐目录。加一个，扫完就能听。',
                             style: TextStyle(
                                 color: YxColors.of(context).textSecondary)),
                       ),
@@ -148,7 +153,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           // Ctrl+O（§7.5）共用一套（ui/common/actions.dart）。
                           onPressed: () => addMusicFolder(context, ref),
                           icon: const Icon(Icons.create_new_folder_outlined),
-                          label: const Text('添加音乐文件夹'),
+                          label: Text(addMusicFolderLabel),
                         ),
                       ),
                     ),
@@ -987,10 +992,13 @@ class _RootRow extends ConsumerWidget {
       leading: Icon(isDownloadDir
           ? Icons.cloud_download_outlined
           : Icons.folder_outlined),
-      title: Text(root.path, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(_rootLabel(root.path),
+          maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [
           if (isDownloadDir) '下载目录',
+          // iOS 上的目录都是从「文件」App 复制进来的（design.md §20.5）。
+          if (Platform.isIOS && !isDownloadDir) '导入的副本 · 在$iosMusicInFiles 里',
           if (!root.enabled) '已停用',
           '${root.trackCount} 首',
         ].join(' · '),
@@ -1006,6 +1014,17 @@ class _RootRow extends ConsumerWidget {
     );
   }
 
+  /// 这一行（和移除对话框）里目录怎么写。桌面 / Android 给完整路径；iOS 的
+  /// 路径是 /var/mobile/Containers/Data/Application/<UUID>/Documents/Music/…，
+  /// 又长、每次重装还变，只写 Documents 以下的那一段（Music/<文件夹>）——
+  /// 和「文件」App 里看到的层级对得上。
+  static String _rootLabel(String path) {
+    if (!Platform.isIOS) return path;
+    const marker = '/Documents/';
+    final at = path.indexOf(marker);
+    return at < 0 ? path : path.substring(at + marker.length);
+  }
+
   Future<void> _confirmRemove(BuildContext context, WidgetRef ref) async {
     // 两个选项都会让这个目录下的歌从本机曲库里消失（`tracks.root_id` 是
     // NOT NULL 外键，根一删曲目跟着删；硬盘上的文件不动），区别只在要不要
@@ -1015,13 +1034,14 @@ class _RootRow extends ConsumerWidget {
     final count = root.trackCount;
     final summary = count == 0
         ? '这个目录下没有已入库的歌，移除后不会再扫描它。'
-        : '这个目录下的 $count 首歌会从这台设备的曲库里移除，硬盘上的文件不会被删除。';
+        : '这个目录下的 $count 首歌会从这台设备的曲库里移除，'
+            '${Platform.isIOS ? '导入时复制进$iosMusicInFiles 的文件不会被删除，不需要的话可以在「文件」App 里删掉' : '硬盘上的文件不会被删除'}。';
     final deleteTracks = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('移除音乐目录'),
         content: Text(
-          '「${root.path}」\n\n'
+          '「${_rootLabel(root.path)}」\n\n'
           '$summary\n\n'
           '仅本机移除：其他同步设备上的歌不受影响。\n'
           '所有设备移除：其他同步设备上，这个目录里的歌也一并移除。',

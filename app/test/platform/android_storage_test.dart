@@ -100,4 +100,110 @@ void main() {
     });
     expect(await AndroidStorage().isMeteredNetwork(), isFalse);
   });
+
+  // design.md §20.5：iOS 是从「文件」App 选文件夹、原生把歌复制进 App。
+  group('iOS 导入', () {
+    /// 原生在 pickMusicFolder 返回之前发进度（真机上也这个顺序）。
+    void answerImport({
+      required List<(int, int)> progress,
+      required Map<String, Object?> picked,
+    }) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'requestAudioPermission') return true;
+        if (call.method != 'pickMusicFolder') return null;
+        // handlePlatformMessage 走的是「原生 → Dart」那条路，和真机一样。
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        for (final (done, total) in progress) {
+          await messenger.handlePlatformMessage(
+            'yinxia/storage',
+            const StandardMethodCodec().encodeMethodCall(MethodCall(
+                'importProgress',
+                <String, Object?>{'done': done, 'total': total})),
+            (_) {},
+          );
+        }
+        return picked;
+      });
+    }
+
+    test('扩展名名单交给原生，进度回调一路报上来，账映射成 imported 等', () async {
+      answerImport(
+        progress: [(0, 2), (1, 2), (2, 2)],
+        picked: {
+          'uri': 'file:///private/.../Documents/Music/%E4%B8%93%E8%BE%91',
+          'path':
+              '/var/mobile/Containers/Data/Application/NEW/Documents/Music/专辑',
+          'copied': 2,
+          'skipped': 1,
+          'failed': 3,
+          'encrypted': 4,
+          'total': 3,
+        },
+      );
+      final seen = <(int, int)>[];
+      final r = await AndroidStorage().pickMusicFolder(
+        extensions: ['mp3', 'flac'],
+        onProgress: (done, total) => seen.add((done, total)),
+      );
+      expect(seen, [(0, 2), (1, 2), (2, 2)]);
+      expect(calls, ['requestAudioPermission', 'pickMusicFolder']);
+      expect(r, isA<FolderPicked>());
+      final pick = r as FolderPicked;
+      expect(pick.path, contains('/Documents/Music/专辑'));
+      expect(pick.isImport, isTrue);
+      expect(pick.imported, 2);
+      expect(pick.skipped, 1);
+      expect(pick.failed, 3);
+      expect(pick.encrypted, 4);
+    });
+
+    test('Android 的选择器不带账：imported 等是 null，isImport 为 false', () async {
+      answer(picked: {'uri': 'content://x/tree/y', 'path': '/sdcard/Music'});
+      final pick = await AndroidStorage().pickMusicFolder() as FolderPicked;
+      expect(pick.isImport, isFalse);
+      expect(pick.imported, isNull);
+    });
+
+    test('没传扩展名就不带这个参数', () async {
+      Object? args;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'requestAudioPermission') return true;
+        args = call.arguments;
+        return {'path': '/sdcard/Music'};
+      });
+      await AndroidStorage().pickMusicFolder();
+      expect(args, isNot(contains('extensions')));
+    });
+
+    test('文件夹里一首歌都没有：拒绝，加密文件单独说', () async {
+      answerImport(progress: [], picked: {'path': '/x/Music/空', 'total': 0});
+      final empty =
+          await AndroidStorage().pickMusicFolder() as FolderPickRejected;
+      expect(empty.message, contains('没有能导入的歌'));
+
+      answerImport(
+          progress: [(1, 0)],
+          picked: {'path': '/x/Music/加密', 'total': 0, 'encrypted': 2});
+      final encrypted =
+          await AndroidStorage().pickMusicFolder() as FolderPickRejected;
+      expect(encrypted.message, contains('2 个加密文件'));
+    });
+
+    test('原生复制失败：PlatformException 原样抛给调用方', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'requestAudioPermission') return true;
+        throw PlatformException(code: 'import_failed', message: '磁盘满了');
+      });
+      await expectLater(
+        AndroidStorage().pickMusicFolder(),
+        throwsA(isA<PlatformException>()
+            .having((e) => e.code, 'code', 'import_failed')),
+      );
+    });
+  });
 }

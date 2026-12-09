@@ -1,52 +1,212 @@
 // 跨页共用的用户动作。两件：添加音乐目录（§7.4 首启引导的入口、
 // 设置页的「添加音乐文件夹」、壳的 Ctrl+O §7.5 是同一件事——选目录、
 // 加根、开扫，错误上一条 SnackBar）和导出诊断文件（§7.2 设置页的日志
-// 卡、§7.4 启动崩溃提示是同一件事——选目录、exportLogs、SnackBar 报数）。
+// 卡、§7.4 启动崩溃提示是同一件事——选目录、exportLogs、SnackBar 报数；
+// Android 走系统分享面板，iOS 拷进「文件」App 里看得见的 Documents/Logs）。
+//
+// 「添加音乐目录」在三个平台上不是一回事：桌面弹目录选择器，登记一个路径；
+// Android 走 SAF 选择器 + 音频权限（§18.8）；iOS 的沙盒读不到别的 App 的文件夹，
+// 改成从「文件」App 选一个文件夹、把里面的歌复制进 App 再登记（design.md §20.5）
+// ——复制要一阵子，中间有个进度框，完事报「导入了多少首」。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
+import '../../core/ffi/core_methods.dart';
 import '../../features/library/providers.dart';
 import '../../features/settings/diagnostics.dart';
 import '../../platform/android_storage.dart';
+import '../../platform/ios_files.dart';
+
+/// 出一条 SnackBar。[messenger] 由调用方在 await 之前取好（ScaffoldMessenger.maybeOf）：
+/// 这两个动作都是「等系统对话框 / 等复制」之后才报结果，那时发起动作的页面
+/// 可能已经不在了，context 不能隔着 await 用；messenger 不在就什么都不说。
+void _say(ScaffoldMessengerState? messenger, String text) {
+  if (messenger != null && messenger.mounted) {
+    messenger.showSnackBar(SnackBar(content: Text(text)));
+  }
+}
+
+/// 「添加音乐文件夹」在按钮上的说法。iOS 是从「文件」App 选文件夹、把歌复制
+/// 进来（design.md §20.5），按钮上直说「导入」，别让用户去找「添加文件夹」。
+String get addMusicFolderLabel => Platform.isIOS ? '从「文件」导入音乐' : '添加音乐文件夹';
 
 /// 选一个目录加入音乐库并开扫。用户取消（没选目录）静默返回。
-/// Android 上走 SAF 选择器 + 音频权限（§18.8），桌面走 file_selector。
+/// 桌面走 file_selector，手机走 [addMobileMusicFolder]。
 Future<void> addMusicFolder(BuildContext context, WidgetRef ref) async {
-  void say(String text) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-    }
+  if (Platform.isAndroid || Platform.isIOS) {
+    await addMobileMusicFolder(
+      context,
+      storage: ref.read(androidStorageProvider),
+      // 只有 iOS 的复制导入要知道「哪些扩展名算歌」；Android 的选择器不看参数。
+      scanExtensions: Platform.isIOS
+          ? () async {
+              final result = await ref
+                  .read(coreClientProvider)
+                  .call(CoreMethods.libraryScanExtensions);
+              return (result['extensions'] as List).cast<String>().toList();
+            }
+          : null,
+      addRoot: (path) async {
+        final library = ref.read(libraryRepositoryProvider);
+        await library.addRoot(path);
+        await library.startScan();
+      },
+    );
+    return;
   }
-
-  String? path;
-  if (Platform.isAndroid) {
-    try {
-      switch (await ref.read(androidStorageProvider).pickMusicFolder()) {
-        case FolderPicked(path: final picked):
-          path = picked;
-        case FolderPickRejected(:final message):
-          say(message);
-          return;
-        case FolderPickCancelled():
-          return;
-      }
-    } on PlatformException catch (e) {
-      say('打不开文件夹选择器：${e.message ?? e.code}');
-      return;
-    }
-  } else {
-    path = await getDirectoryPath(confirmButtonText: '加入音乐库');
-  }
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final path = await getDirectoryPath(confirmButtonText: '加入音乐库');
   if (path == null) return;
   try {
-    await ref.read(libraryRepositoryProvider).addRoot(path);
-    await ref.read(libraryRepositoryProvider).startScan();
+    final library = ref.read(libraryRepositoryProvider);
+    await library.addRoot(path);
+    await library.startScan();
   } on Object catch (e) {
-    say('加不进来：$e');
+    _say(messenger, '加不进来：$e');
+  }
+}
+
+/// 手机上的「添加音乐文件夹」。Android：选目录 → 登记那个路径。iOS：选文件夹 →
+/// 原生把歌复制进 App → 登记复制出来的目录，期间 [AndroidStorage.pickMusicFolder]
+/// 的进度回调每来一次就更新进度框（第一次来了才弹——Android 不发进度，也就不弹）。
+/// [scanExtensions] 给原生「哪些扩展名算歌」（iOS 用；null = 不传），[addRoot]
+/// 加根并开扫。
+Future<void> addMobileMusicFolder(
+  BuildContext context, {
+  required AndroidStorage storage,
+  required Future<List<String>> Function()? scanExtensions,
+  required Future<void> Function(String path) addRoot,
+}) async {
+  // 进度框和提示都是等一阵（选择器、复制）之后才用得上。navigator / messenger
+  // 在这里同步取好——之后不再隔着 await 去用 context；页面要是已经没了，
+  // 提示从根 messenger 照样出得来，进度框也不会卡在屏幕上。
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+
+  final progress = ValueNotifier<(int, int)>((0, 0));
+  DialogRoute<void>? dialog;
+
+  void showProgress() {
+    if (dialog != null) return;
+    // 对话框的主题要从一个活着的 context 里取；发起导入的那一页已经不在了
+    // 就不弹进度框，导入照常走完。
+    if (!context.mounted) return;
+    final route = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ImportProgressDialog(progress: progress),
+    );
+    dialog = route;
+    navigator.push(route);
+  }
+
+  Future<void> hideProgress() async {
+    final route = dialog;
+    dialog = null;
+    if (route == null) return;
+    navigator.removeRoute(route);
+    // 等对话框退场（它的 widget 不再听这个 notifier）再释放。
+    unawaited(route.completed.whenComplete(progress.dispose));
+  }
+
+  final FolderPick pick;
+  try {
+    pick = await storage.pickMusicFolder(
+      extensions: scanExtensions == null ? null : await scanExtensions(),
+      onProgress: (done, total) {
+        progress.value = (done, total);
+        showProgress();
+      },
+    );
+  } on PlatformException catch (e) {
+    await hideProgress();
+    // iOS 复制到一半失败是 import_failed（StorageBridge.swift）；别的都是选择器本身打不开。
+    _say(
+        messenger,
+        e.code == 'import_failed'
+            ? '导入不了：${e.message ?? e.code}'
+            : '打不开文件夹选择器：${e.message ?? e.code}');
+    return;
+  }
+  await hideProgress();
+
+  switch (pick) {
+    case FolderPicked(:final path):
+      try {
+        await addRoot(path);
+        // iOS 是复制导入，报一下账；Android 只是登记了用户选的目录，没什么可报的。
+        if (pick.isImport) _say(messenger, importSummaryMessage(pick));
+      } on Object catch (e) {
+        _say(messenger, '加不进来：$e');
+      }
+    case FolderPickRejected(:final message):
+      _say(messenger, message);
+    case FolderPickCancelled():
+      break;
+  }
+}
+
+/// iOS 导入完的提示语。
+String importSummaryMessage(FolderPicked pick) {
+  final imported = pick.imported ?? 0;
+  final skipped = pick.skipped ?? 0;
+  final failed = pick.failed ?? 0;
+  final encrypted = pick.encrypted ?? 0;
+  final text = StringBuffer();
+  if (imported > 0) {
+    text.write('已导入 $imported 首');
+    if (skipped > 0) text.write('（另有 $skipped 首之前已经在音匣里）');
+    text.write('，正在扫描。');
+  } else if (skipped > 0) {
+    text.write('这 $skipped 首之前已经在音匣里了，没有新导入的歌。');
+  } else {
+    text.write('没有导入任何歌曲。');
+  }
+  if (failed > 0) text.write('有 $failed 个文件没拷成功，可以再导一次。');
+  if (encrypted > 0) {
+    text.write('另有 $encrypted 个加密文件（.ncm / .mflac 这类）导入不了。');
+  }
+  return text.toString();
+}
+
+/// iOS 导入时的进度框。没有关闭按钮：导入只有一次机会拿到读取权，中途关掉的话
+/// 已经拷了一半。
+class _ImportProgressDialog extends StatelessWidget {
+  const _ImportProgressDialog({required this.progress});
+
+  final ValueListenable<(int, int)> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('导入音乐'),
+      content: ValueListenableBuilder<(int, int)>(
+        valueListenable: progress,
+        builder: (context, value, _) {
+          final (done, total) = value;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('正在把歌复制进音匣，请稍等。'),
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: total == 0 ? null : done / total),
+              if (total > 0) ...[
+                const SizedBox(height: 8),
+                Text('$done / $total'),
+              ],
+            ],
+          );
+        },
+      ),
+    );
   }
 }
 
@@ -55,6 +215,13 @@ Future<void> addMusicFolder(BuildContext context, WidgetRef ref) async {
 /// （比如「还没日志可导」换个说法）时用得上，不想用就忽略。
 Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
   if (Platform.isAndroid) return _shareDiagnostics(context, dataDir);
+  if (Platform.isIOS) {
+    // 先把 messenger 拿在手里：下面要 await path_provider，之后不再用 context。
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final documents = await getApplicationDocumentsDirectory();
+    return exportDiagnosticsToFiles(
+        messenger, dataDir, '${documents.path}/Logs');
+  }
   final dest = await getDirectoryPath(confirmButtonText: '导出到这里');
   if (dest == null) return 0; // 用户取消。
   final sep = Platform.pathSeparator;
@@ -68,6 +235,29 @@ Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
       content: Text(
           files.isEmpty ? '还没有可导出的日志文件。' : '已导出 ${files.length} 个文件到「$dest」。'),
     ));
+  }
+  return files.length;
+}
+
+/// iOS 版的导出（design.md §20.5）：file_selector 在 iOS 上没有目录选择器，
+/// 数据目录又在 App 容器深处、「文件」App 里看不见。拷进 `Documents/Logs`
+/// （[destDir]，调用方给——要问 path_provider，用例给一个临时目录）——开了
+/// UIFileSharingEnabled 之后它在「文件」App（我的 iPhone → 音匣）里看得见，
+/// 从那里可以转发（存到 iCloud、发邮件）。系统分享面板是阶段 2 的事。
+/// 覆盖上一次导出的文件，不清目录：用户可能还没来得及把上一份发走。
+/// [messenger] 用来报数；null（或者已经不在了）就只拷文件不出提示。
+Future<int> exportDiagnosticsToFiles(
+    ScaffoldMessengerState? messenger, String dataDir, String destDir) async {
+  final files = await exportLogs(
+    logsDir: '$dataDir/logs',
+    crashDir: '$dataDir/crash',
+    destDir: destDir,
+  );
+  if (messenger != null && messenger.mounted) {
+    messenger.showSnackBar(SnackBar(
+        content: Text(files.isEmpty
+            ? '还没有可导出的日志文件。'
+            : '已导出 ${files.length} 个文件到$iosLogsInFiles。')));
   }
   return files.length;
 }

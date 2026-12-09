@@ -9,6 +9,9 @@
 // 组同一条链路，Android 上这是它们出现在文件管理器里的唯一途径），能连文件
 // 一起删。
 //
+// iOS 上没有「导出」（design.md §20.2）：下载目录本来就在「文件」App 里（我的
+// iPhone → 音匣 → Music），最上面那行直接写这个位置，三个导出按钮不出。
+//
 // 事件驱动是这一页的骨架（§15.7 陷阱 3）：进度/完成/失败事件经原生端口
 // 消息回来，页开着时订阅三个流 → invalidate downloadsProvider 重查列表。
 // 页关了也没漏状态：队列真相在 downloads 表里，重开一次 list() 拿全量。
@@ -29,6 +32,7 @@ import '../../features/sources/providers.dart'
         cachedTrackIdsProvider,
         offlineCacheProvider,
         offlineCacheStatsProvider;
+import '../../platform/ios_files.dart';
 import '../common/export_snackbar.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -239,7 +243,10 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '下载到：$downloadDir',
+                    // iOS 的容器路径又长又没用（每次重装还变），说它在「文件」里的位置。
+                    Platform.isIOS
+                        ? '下载到：$iosMusicInFiles'
+                        : '下载到：$downloadDir',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context)
@@ -456,11 +463,22 @@ class _SavedHeader extends StatelessWidget {
               ],
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-            tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
-            onPressed: onExport,
-          ),
+          if (Platform.isIOS)
+            // 文件已经在「文件」App 里了，没有「导出」这一步；写一句位置。
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Text(
+                '在$iosMusicInFiles 里',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: YxColors.of(context).textSecondary),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.drive_file_move_outlined, size: 20),
+              tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              onPressed: onExport,
+            ),
         ],
       ),
     );
@@ -508,11 +526,12 @@ class _SavedTile extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-            tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
-            onPressed: onExport,
-          ),
+          if (!Platform.isIOS)
+            IconButton(
+              icon: const Icon(Icons.drive_file_move_outlined, size: 20),
+              tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              onPressed: onExport,
+            ),
           IconButton(
             icon: const Icon(Icons.delete_outline, size: 20),
             // 和任务行的「删除记录（文件保留）」区分开：这个连文件删。
@@ -573,8 +592,8 @@ class _AlbumHeader extends StatelessWidget {
               ],
             ),
           ),
-          // FR-3.8：没有下好的文件就没东西可导。
-          if (album.doneCount > 0)
+          // FR-3.8：没有下好的文件就没东西可导；iOS 上文件本来就在「文件」App 里。
+          if (album.doneCount > 0 && !Platform.isIOS)
             IconButton(
               icon: const Icon(Icons.drive_file_move_outlined, size: 20),
               tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',

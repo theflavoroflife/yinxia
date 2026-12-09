@@ -10,6 +10,9 @@
 //  · Android：经 MediaStore 写进公共 `Music/Yinxia/<艺术家>/<专辑>/`
 //    （原生 StorageBridge.exportToMusic，§18.12），系统媒体库立刻可见。
 //    MediaStore 的音频集合不收 json，sidecar 不跟（标签里本来就有版权字段）。
+//  · iOS：下载目录本来就在「文件」App 里（我的 iPhone → 音匣 → Music，design.md
+//    §20.2），没有「再拷一份到别处」这一步——下载页不出导出按钮，provider 抛
+//    ExportTargetUnavailable 说清楚歌在哪。
 //
 // 拷贝是**复制不是移动**：下载页的记录、库里的曲目都还指着原文件。
 // 目标已有同名同大小的文件算「已存在」跳过（重复导出不产生 `(1)` 副本）。
@@ -23,6 +26,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/download.dart';
 import '../../platform/android_storage.dart';
+import '../../platform/ios_files.dart';
 import 'album_groups.dart';
 import 'saved_downloads.dart';
 
@@ -175,6 +179,14 @@ final albumExportTargetProvider =
       }
       return AndroidMusicExportTarget(storage);
     };
+  }
+  if (Platform.isIOS) {
+    // iPhone 上下载目录本身就在「文件」App 里（我的 iPhone → 音匣 → Music），
+    // 歌从那儿直接能拿走，没有「再拷一份到别处」这一步；下载页的导出按钮在
+    // iOS 上不出（design.md §20.2）。分享面板（存到「文件」、发微信）是阶段 2 的事。
+    // 走到这里说明有入口漏了藏：给一句说得清楚的话，别去弹 iOS 上没有的目录选择器。
+    return () async => throw const ExportTargetUnavailable(
+        'iPhone 上下载的歌在$iosMusicInFiles 里，从那里可以直接转发。');
   }
   return () async {
     final dir = await getDirectoryPath(confirmButtonText: '导出到这里');

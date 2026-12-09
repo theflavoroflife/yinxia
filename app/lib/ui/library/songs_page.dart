@@ -11,7 +11,7 @@
 // 空状态走 §7.4：一个根目录都没有时给插画 + 「添加音乐文件夹」，点了
 // 直接弹系统目录选择框，加完立刻开扫描（进度在侧边栏底部）。
 import 'dart:async';
-
+import 'dart:io' show Platform;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -299,7 +299,11 @@ class _AddFirstFolderView extends ConsumerWidget {
           Text('曲库还是空的', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           Text(
-            '把装音乐的文件夹加进来，扫描之后这里就有内容了。',
+            // iOS 是从「文件」App 选文件夹、复制进来（design.md §20.5）。
+            Platform.isIOS
+                ? '从「文件」App 选一个装音乐的文件夹，音匣会把里面的歌复制进来；扫描之后这里就有内容了。'
+                : '把装音乐的文件夹加进来，扫描之后这里就有内容了。',
+            textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
@@ -310,7 +314,7 @@ class _AddFirstFolderView extends ConsumerWidget {
             // scan.done → library.changed → 各 provider 自动失效。
             onPressed: () => addMusicFolder(context, ref),
             icon: const Icon(Icons.create_new_folder_outlined),
-            label: const Text('添加音乐文件夹'),
+            label: Text(addMusicFolderLabel),
           ),
         ],
       ),

@@ -15,6 +15,7 @@ import '../../features/downloads/providers.dart'
 import '../../features/library/providers.dart';
 import '../../platform/desktop_host.dart'
     show FloatingLyricsOptions, desktopHostProvider;
+import '../../platform/ios_files.dart' show iosMusicInFiles;
 import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider, setFloatingLyricsLocked;
 import '../../playback/player_providers.dart';
@@ -346,7 +347,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   /// 下载结果通过提示显示。Android 的下载目录是 App 私有的（§18.8），提示里
   /// 直接给「导出到系统音乐目录」的入口（FR-3.8）——和下载页「已保存的曲目」
-  /// 走同一条链路（export_snackbar.dart）。
+  /// 走同一条链路（export_snackbar.dart）。iOS 的下载目录在「文件」App 里
+  /// （design.md §20.2），提示里只说它在哪。
   Future<void> _downloadTrack(Track track, LibraryRoot root) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _downloading.add(track.id));
@@ -373,6 +375,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             },
           );
         }
+      } else if (Platform.isIOS) {
+        // iOS 的下载目录在「文件」App 里（design.md §20.2）；容器路径又长又没用。
+        message = '已下载：${file.uri.pathSegments.last}（在$iosMusicInFiles 里）';
       } else {
         // 桌面的下载目录用户够得着，给全路径。
         message = '已下载：${file.path}';
