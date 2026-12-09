@@ -5,8 +5,9 @@
 #    见 requirements.md §9.1）；这个包不进 GitHub Release（没签名，分发出去也装不上）。
 #  · core-tests：核心单测在 iOS 模拟器里跑一遍（含一次真的 HTTPS 握手）——同一份源码，
 #    第一次在 Apple 的编译器和 libc++ 上过。
-#  · simulator：把 App 装进模拟器启动、截图——核心有没有真的被链进 App、界面能不能
-#    起来，看这一档。和 core-tests 各跑各的：单测编不过的时候，App 起不起得来照样有结论。
+#  · simulator：Swift 桥接的逻辑单测和类型检查（app/ios/bridge_tests），再把 App 装进
+#    模拟器启动、截图——核心有没有真的被链进 App、界面能不能起来，看这一档。和
+#    core-tests 各跑各的：单测编不过的时候，App 起不起得来照样有结论。
 # Dart 用例在 Windows 那份 workflow 里跑，这里不重复。
 name: iOS
 
@@ -162,6 +163,39 @@ jobs:
           channel: stable
           flutter-version: 3.50.1
           cache: true
+
+      # Swift 桥接里不碰 UIKit 的那部分（Runner/MediaState.swift、MusicImport.swift）先
+      # 单独验：swiftc 编成命令行程序跑 app/ios/bridge_tests 的用例，再拿 Flutter 框架
+      # 把 Runner 的全部 Swift 文件做一次类型检查。放在交叉编译核心之前——Swift 写错
+      # 了三五分钟就能知道，不用等十几分钟。类型检查只是提前，最后还是以 flutter build
+      # 为准（它才是真编）。
+      - name: Swift 桥接逻辑单测 + 类型检查
+        run: |
+          set -e
+          xcrun swiftc -swift-version 5 -o bridge-tests \
+            app/ios/Runner/MediaState.swift app/ios/Runner/MusicImport.swift app/ios/bridge_tests/*.swift
+          ./bridge-tests
+          # 类型检查要 Flutter 框架，和 flutter pub get 生成的插件登记文件
+          # （Runner/GeneratedPluginRegistrant.h，不进仓库）。
+          (cd app && flutter pub get >/dev/null)
+          flutter precache --ios
+          # Flutter.xcframework 里给模拟器用的那一格叫 ios-x86_64-simulator 或
+          # ios-arm64_x86_64-simulator（Flutter 工具的 artifacts.dart 两种都认）。
+          FRAMEWORK=$(find "$FLUTTER_ROOT/bin/cache/artifacts/engine" -type d -name Flutter.framework \
+            -path '*-simulator/*' | head -n 1)
+          if [ -z "${FRAMEWORK}" ]; then
+            echo "找不到模拟器用的 Flutter.framework：跳过类型检查（后面 flutter build 还会编一遍）。"
+            exit 0
+          fi
+          HEADER=()
+          if [ -f app/ios/Runner/GeneratedPluginRegistrant.h ]; then
+            HEADER=(-import-objc-header app/ios/Runner/Runner-Bridging-Header.h)
+          fi
+          xcrun swiftc -typecheck -swift-version 5 \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            -target x86_64-apple-ios15.0-simulator -F "${FRAMEWORK}" \
+            "${HEADER[@]}" app/ios/Runner/*.swift
+          echo "Runner 的 Swift 文件类型检查通过。"
 
       - name: 交叉编译 C++ 核心（模拟器切片）
         run: bash tools/build-ios-core.sh --simulator-only

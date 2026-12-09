@@ -24,7 +24,8 @@
 //     mediaButton   name(String)      媒体键 / 浮窗按钮：play/pause/stop/
 //                                     next/previous（别的按钮原生直接丢）
 //     mediaSeek     positionMs(int)   浮窗进度条拖动（Win11 才有进度条）
-//     audioDeviceChanged {}            默认音频输出设备变了（拔耳机等，FR-5.6；仅 Windows）
+//     audioDeviceChanged {}            默认音频输出设备变了（拔耳机等，FR-5.6；Windows，
+//                                     iOS 上拔耳机 / 断蓝牙也发这一条，只在播放中发）
 //     windowMaximized maximized(bool)  窗口在「最大化 / 不是」之间切换了（自绘标题栏）
 //   自绘标题栏（Windows，design.md §7.1 落地注；原生在 runner/window_frame.cpp）：
 //     setWindowFrame {enabled}         客户区铺满整个窗口、顶栏由 Flutter 画，还是
@@ -70,10 +71,12 @@
 // MissingPluginException）和非 Windows 平台走同一条「什么都不做」的路，
 // 调用方不用到处判平台。
 //
-// Android（§18.7）复用这个 channel 的 media / mediaButton / mediaSeek 三项，
-// 另加 moveTaskToBack 和 openUrl：
-// 原生端是 android/.../MediaBridge.kt（MediaSession + 前台服务的通知栏/锁屏
-// 卡片），协议一字不改，MediaControlsController 两个平台共用。
+// Android（§18.7）和 iOS（§20.4）复用这个 channel 的 media / mediaButton /
+// mediaSeek 三项，另加 moveTaskToBack 和 openUrl：
+// 原生端分别是 android/.../MediaBridge.kt（MediaSession + 前台服务的通知栏/锁屏
+// 卡片）和 ios/Runner/MediaBridge.swift（AVAudioSession + MPNowPlayingInfoCenter +
+// MPRemoteCommandCenter），协议一字不改，MediaControlsController 三个平台共用。
+// iOS 上拔耳机走 audioDeviceChanged（那边没有别的设备通知可发）。
 library;
 
 import 'dart:async';
@@ -249,7 +252,7 @@ class DesktopHost {
         supported = supported ?? Platform.isWindows,
         mediaSupported = mediaSupported ??
             supported ??
-            (Platform.isWindows || Platform.isAndroid) {
+            (Platform.isWindows || Platform.isAndroid || Platform.isIOS) {
     if (this.supported || this.mediaSupported) {
       _channel.setMethodCallHandler(_onCall);
     }
@@ -262,8 +265,9 @@ class DesktopHost {
   final bool supported;
 
   /// 有没有系统媒体控制（§7.7）：Windows 的 SMTC，Android 的 MediaSession +
-  /// 通知栏 / 锁屏卡片（§18.7，MediaBridge.kt）。Android 上只有这一半——同一
-  /// 个 channel，原生端只认 media，托盘那几个调用压根不会发过去。
+  /// 通知栏 / 锁屏卡片（§18.7，MediaBridge.kt），iOS 的锁屏 / 控制中心 / 耳机
+  /// 线控（§20.4，MediaBridge.swift）。手机上只有这一半——同一个 channel，原生
+  /// 端只认 media，托盘那几个调用压根不会发过去。
   final bool mediaSupported;
 
   final _menuSelections = StreamController<int>.broadcast();

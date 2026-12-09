@@ -1,0 +1,258 @@
+// iOS 的系统播放控制（design.md §20.4 / §20.7 阶段 1）：通道 `yinxia/desktop` 的 iOS
+// 一半，Android 那边是 MediaBridge.kt。协议不改（lib/platform/desktop_host.dart 的
+// 文件头）：Dart → 这里 media / openUrl / moveTaskToBack；这里 → Dart mediaButton /
+// mediaSeek / audioDeviceChanged。
+//
+// 管四件事：
+//  · AVAudioSession：播放类别 + 后台出声（Info.plist 的 UIBackgroundModes = audio）。
+//    media_kit 自己不配音频会话，不配的话切到后台声音就停。
+//  · 锁屏 / 控制中心 / 耳机线控：MPNowPlayingInfoCenter 的信息和 MPRemoteCommandCenter
+//    的按键。
+//  · 来电、Siri 这类打断：开始就暂停（mpv 不知道自己被打断了），结束后系统说可以
+//    接着播才接着播。
+//  · 拔耳机：通知 Dart（audioDeviceChanged），停不停由那边的「拔耳机时暂停」设置定。
+// 播放本身在 media_kit（libmpv）里，这一层只管「系统看到的样子」和把按键送回去。
+// 这边的状态只在主线程上改（通知和按键不一定从主线程来，进来看一眼是不是）。
+
+import AVFoundation
+import Flutter
+import Foundation
+import MediaPlayer
+import UIKit
+
+final class MediaBridge: NSObject {
+  private let channel: FlutterMethodChannel
+  private var state = MediaState()
+  private var interruption = InterruptionPolicy()
+  private var sessionActive = false
+  private var artworkPath: String?
+  private var artwork: MPMediaItemArtwork?
+
+  private init(channel: FlutterMethodChannel) {
+    self.channel = channel
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.handle(call, result: result)
+    }
+  }
+
+  static func register(messenger: FlutterBinaryMessenger) -> MediaBridge {
+    let bridge = MediaBridge(
+      channel: FlutterMethodChannel(name: "yinxia/desktop", binaryMessenger: messenger))
+    bridge.configureAudioSession()
+    bridge.installRemoteCommands()
+    bridge.installObservers()
+    return bridge
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  /// 启动时就定成播放类别：静音键不再压掉音乐，后台才能继续出声。激活留到真正
+  /// 开始播放的时候——没在播就占着会话，别的 App 的歌停了却轮不到我们出声。
+  private func configureAudioSession() {
+    do {
+      try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+    } catch {
+      NSLog("yinxia: AVAudioSession setCategory 失败：\(error.localizedDescription)")
+    }
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "media":
+      guard let next = MediaState(arguments: call.arguments) else {
+        result(FlutterError(code: "bad_args", message: "media: status missing or unknown", details: nil))
+        return
+      }
+      apply(next)
+      result(nil)
+    case "openUrl":
+      openUrl(call.arguments, result: result)
+    case "moveTaskToBack":
+      // Android 首页按返回键退到后台用的（§18.7）；iOS 没有这个手势，Dart 侧也只在
+      // Android 上调。真调到了就当成功。
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  // MARK: - 状态
+
+  private func apply(_ next: MediaState) {
+    let wasPlaying = state.isPlaying
+    state = next
+    if next.status == .closed {
+      // 播放器关了：锁屏上不再挂我们这张卡，音频会话也还回去（别的 App 可以接着响）。
+      MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+      MPNowPlayingInfoCenter.default().playbackState = .stopped
+      setSessionActive(false)
+      return
+    }
+    if next.isPlaying && !wasPlaying { setSessionActive(true) }
+    loadArtwork(next.coverPath)
+    pushNowPlayingInfo()
+  }
+
+  private func setSessionActive(_ active: Bool) {
+    guard active != sessionActive else { return }
+    let session = AVAudioSession.sharedInstance()
+    do {
+      if active {
+        try session.setActive(true)
+      } else {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+      }
+      sessionActive = active
+    } catch {
+      NSLog("yinxia: AVAudioSession setActive(\(active)) 失败：\(error.localizedDescription)")
+    }
+  }
+
+  private func pushNowPlayingInfo() {
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: state.title,
+      MPMediaItemPropertyArtist: state.artist,
+      MPMediaItemPropertyAlbumTitle: state.album,
+      MPMediaItemPropertyPlaybackDuration: state.durationSeconds,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: state.elapsedSeconds,
+      MPNowPlayingInfoPropertyPlaybackRate: state.playbackRate,
+    ]
+    if let artwork = artwork {
+      info[MPMediaItemPropertyArtwork] = artwork
+    }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    MPNowPlayingInfoCenter.default().playbackState = state.isPlaying ? .playing : .paused
+    let center = MPRemoteCommandCenter.shared()
+    center.previousTrackCommand.isEnabled = state.canPrevious
+    center.nextTrackCommand.isEnabled = state.canNext
+  }
+
+  /// 封面按路径缓存：Dart 每次状态变化都推 media，不能每回都解码一遍。
+  private func loadArtwork(_ path: String) {
+    if path == artworkPath { return }
+    artworkPath = path
+    artwork = nil
+    guard !path.isEmpty else { return }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let decoded = UIImage(contentsOfFile: path) else { return }
+      let image = decoded.preparingForDisplay() ?? decoded
+      DispatchQueue.main.async {
+        guard let self = self, self.artworkPath == path else { return }
+        self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        self.pushNowPlayingInfo()
+      }
+    }
+  }
+
+  // MARK: - 按键 → Dart
+
+  private func installRemoteCommands() {
+    let center = MPRemoteCommandCenter.shared()
+    _ = center.playCommand.addTarget { [weak self] _ in
+      self?.send("play")
+      return .success
+    }
+    _ = center.pauseCommand.addTarget { [weak self] _ in
+      self?.send("pause")
+      return .success
+    }
+    // 系统不替我们按「正在播」拆成播放 / 暂停，按上次推过来的状态自己拆。
+    _ = center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      guard let self = self else { return .success }
+      self.send(self.state.toggleButton)
+      return .success
+    }
+    _ = center.nextTrackCommand.addTarget { [weak self] _ in
+      self?.send("next")
+      return .success
+    }
+    _ = center.previousTrackCommand.addTarget { [weak self] _ in
+      self?.send("previous")
+      return .success
+    }
+    _ = center.changePlaybackPositionCommand.addTarget { [weak self] event in
+      if let event = event as? MPChangePlaybackPositionCommandEvent, event.positionTime.isFinite {
+        let milliseconds = Int(max(0, event.positionTime) * 1000)
+        self?.channel.invokeMethod("mediaSeek", arguments: milliseconds)
+      }
+      return .success
+    }
+  }
+
+  private func send(_ button: String) {
+    onMain { self.channel.invokeMethod("mediaButton", arguments: button) }
+  }
+
+  // MARK: - 系统通知
+
+  private func installObservers() {
+    let center = NotificationCenter.default
+    let session = AVAudioSession.sharedInstance()
+    center.addObserver(self, selector: #selector(handleInterruption(_:)),
+                       name: AVAudioSession.interruptionNotification, object: session)
+    center.addObserver(self, selector: #selector(handleRouteChange(_:)),
+                       name: AVAudioSession.routeChangeNotification, object: session)
+  }
+
+  @objc private func handleInterruption(_ notification: Notification) {
+    let info = notification.userInfo ?? [:]
+    guard let typeRaw = (info[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
+          let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+    onMain {
+      switch type {
+      case .began:
+        self.send(self.interruption.began(isPlaying: self.state.isPlaying))
+      case .ended:
+        let optionsRaw = (info[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
+        let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+        if let button = self.interruption.ended(shouldResume: options.contains(.shouldResume)) {
+          self.send(button)
+        }
+      @unknown default:
+        break
+      }
+    }
+  }
+
+  @objc private func handleRouteChange(_ notification: Notification) {
+    let info = notification.userInfo ?? [:]
+    guard let reasonRaw = (info[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue,
+          let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
+    // 拔耳机 / 断开蓝牙：停不停交给 Dart 的「拔耳机时暂停」设置（和 Windows 一致）。
+    guard reason == .oldDeviceUnavailable else { return }
+    onMain {
+      if self.state.isPlaying {
+        self.channel.invokeMethod("audioDeviceChanged", arguments: [String: Any]())
+      }
+    }
+  }
+
+  /// 通知和按键不一定从主线程来；上面的状态只在主线程上改。
+  private func onMain(_ body: @escaping () -> Void) {
+    if Thread.isMainThread {
+      body()
+    } else {
+      DispatchQueue.main.async(execute: body)
+    }
+  }
+
+  // MARK: - 打开网页
+
+  private func openUrl(_ arguments: Any?, result: @escaping FlutterResult) {
+    guard let url = arguments as? String, OpenUrlPolicy.isAllowed(url),
+          let target = URL(string: url) else {
+      result(FlutterError(code: "invalid_url", message: "this address is not allowed", details: nil))
+      return
+    }
+    UIApplication.shared.open(target, options: [:]) { opened in
+      result(opened)
+    }
+  }
+}

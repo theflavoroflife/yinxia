@@ -26,6 +26,20 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- 让「文件」App 的「我的 iPhone → 音匣」里看得到 App 的 Documents（design.md §20.5）：
+	     下载的歌在 Documents/Music/Yinxia，不用导出就能拿；也可以往里放歌再在音匣里
+	     「添加音乐文件夹」。这两项和下面 UIBackgroundModes 的 audio 是给系统看的，
+	     改之前对照 design.md §20.2。 -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- 锁屏 / 切到别的 App 时继续出声（design.md §20.1 阶段 1）。没有这一项的话一锁屏
+	     mpv 就被挂起。 -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
