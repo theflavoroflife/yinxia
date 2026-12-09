@@ -80,10 +80,12 @@ final class WebAuthBridge: NSObject, ASWebAuthenticationPresentationContextProvi
         guard let self = self, let result = self.pending else { return }
         self.pending = nil
         self.session = nil
-        // presentationInvalid 是「窗口没弹出来」；别的错误（用户点了取消）都当取消。
+        // canceledLogin 是用户点了取消；别的错误（窗口没弹出来，Apple 文档里的
+        // presentationInvalid）都当「没弹出来」。不按名字写 presentationInvalid：CI 的
+        // SDK 里 Swift 导入不到这个成员（编不过）， canceledLogin 是有的。
         var presentationFailed = false
         if let failure = error as? ASWebAuthenticationSessionError,
-          failure.code == .presentationInvalid
+          failure.code != .canceledLogin
         {
           presentationFailed = true
         }
