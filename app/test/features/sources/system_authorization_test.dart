@@ -1,7 +1,7 @@
 // design.md §20.4 落地注：iOS 的系统授权窗口（SystemAuthorization）对着假的
 // yinxia/web_auth 通道跑——传给原生的参数、截下来的回调地址怎么交回去、窗口没截住时
-// 怎么关窗口、原生错误码到 StorageException 的映射、通道不在时的兜底；选 OAuth JSON
-// 的类型组在 iOS 上要带 UTI。
+// 和这一轮没等到回调就收场时怎么关窗口、原生错误码到 StorageException 的映射、通道不在
+// 时的兜底；选 OAuth JSON 的类型组在 iOS 上要带 UTI。
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -87,6 +87,25 @@ void main() {
         presenting,
         throwsA(isA<StorageException>()
             .having((e) => e.message, 'message', '已取消 Google 授权')));
+  });
+
+  test('这一轮授权没等到回调就收场：也叫 dismiss 把窗口关掉', () async {
+    // 超时、换令牌失败都会走到这里：回环端口已经关了，窗口还开着的话下一次点「连接」
+    // 原生会回 busy。真实流程里是 GoogleDesktopAuth 在收场时叫 notifyEnded。
+    final window = Completer<Object?>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method == 'present' ? window.future : null;
+    });
+    final pending = request();
+    final presenting = SystemAuthorization().present(pending);
+    await Future<void>.delayed(Duration.zero);
+    pending.notifyEnded();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.map((call) => call.method), ['present', 'dismiss']);
+    // 窗口关掉后原生报取消；这一轮早就以别的理由收场了，这里抛的错没人当回事。
+    window.completeError(PlatformException(code: 'cancelled'));
+    await expectLater(presenting, throwsA(isA<StorageException>()));
   });
 
   test('选 OAuth JSON 的类型组带着 UTI：iOS 的文件选择器只认它', () {

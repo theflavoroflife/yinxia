@@ -59,13 +59,26 @@ class GoogleAuthorizationRequest {
   final void Function(Uri) intercepted;
 
   final _finished = <void Function()>[];
+  final _ended = <void Function()>[];
 
   /// 回调到手之后要叫一遍的事：iOS 的授权窗口借此把自己关掉。桌面没有要收场的东西。
   void whenFinished(void Function() listener) => _finished.add(listener);
 
+  /// 这一轮授权收场时叫一遍的事（成了、超时、换令牌失败都算）。回调到手的那条路上
+  /// 窗口已经由 [whenFinished] 关了，这里是给「没等到回调就收场」补的：不关的话窗口
+  /// 一直开着，用户下一次点「连接」原生会回「授权窗口已经开着」。
+  void whenEnded(void Function() listener) => _ended.add(listener);
+
   /// 回环端口收到回调时由 GoogleDesktopAuth 叫。
   void notifyFinished() {
     for (final listener in _finished) {
+      listener();
+    }
+  }
+
+  /// 这一轮授权收场时由 GoogleDesktopAuth 叫。
+  void notifyEnded() {
+    for (final listener in _ended) {
       listener();
     }
   }
@@ -77,7 +90,8 @@ class GoogleAuthorizationRequest {
 /// 给 http 时授权窗口只认「和初始地址同 scheme 同主机」的跳转，Google 跳回 127.0.0.1
 /// 的那一下多半不算（design.md §20.6 #16）——所以**按窗口截不住来设计**：跳转真的落到
 /// 回环端口上，端口收到回调后调 whenFinished 让窗口收场；万一窗口截住了，把地址交给
-/// request.intercepted，也走得通。两条路收到回调之后都走同一个校验。
+/// request.intercepted，也走得通。两条路收到回调之后都走同一个校验。没等到回调就收场的
+/// （超时、换令牌失败）由 GoogleDesktopAuth 调 whenEnded，窗口同样关掉。
 typedef GoogleAuthorizationPrompt = Future<void> Function(
     GoogleAuthorizationRequest request);
 
@@ -235,6 +249,8 @@ class GoogleDesktopAuth {
     } finally {
       await requests.cancel();
       await server.close(force: true);
+      // 回环端口关了，之后再来的回调没人收：授权窗口（如果有）也该关了。
+      request.notifyEnded();
     }
   }
 
@@ -422,6 +438,7 @@ class SystemAuthorization {
 
   Future<void> present(GoogleAuthorizationRequest request) async {
     request.whenFinished(() => unawaited(_dismiss()));
+    request.whenEnded(() => unawaited(_dismiss()));
     final String? callback;
     try {
       callback = await _channel.invokeMethod<String>('present', {
@@ -453,7 +470,8 @@ class SystemAuthorization {
     request.intercepted(uri);
   }
 
-  /// 回调已经从回环端口收到了：授权窗口可以关了。没有窗口开着时原生侧什么都不做。
+  /// 回调已经从回环端口收到了、或者这一轮授权没等到回调就收场了：授权窗口可以关了。
+  /// 没有窗口开着时原生侧什么都不做。
   Future<void> _dismiss() async {
     try {
       await _channel.invokeMethod<void>('dismiss');

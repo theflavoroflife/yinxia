@@ -120,13 +120,15 @@ void main() {
   // 的网页访问回环地址、由回环端口收到的；万一窗口把这一跳截下来了，地址交给
   // intercepted。两种都换同一个令牌。换令牌和桌面完全一样。
   group('系统授权窗口', () {
-    /// 假的 Google 令牌接口：记下收到的表单，回一对令牌。
-    Future<Uri> tokenServer(List<Map<String, String>> forms) async {
+    /// 假的 Google 令牌接口：记下收到的表单，回一对令牌（[status] 不是 200 时回一个失败）。
+    Future<Uri> tokenServer(List<Map<String, String>> forms,
+        {int status = 200}) async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen((request) async {
         forms
             .add(Uri.splitQueryString(await utf8.decoder.bind(request).join()));
+        request.response.statusCode = status;
         request.response.write(jsonEncode({
           'access_token': 'access',
           'refresh_token': 'refresh',
@@ -226,12 +228,14 @@ void main() {
     test('窗口没截住跳转、真的访问了回环端口：照常换令牌，并叫 whenFinished 收场', () async {
       final forms = <Map<String, String>>[];
       var finished = 0;
+      var ended = 0;
       final windowDone = Completer<void>();
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
       final session =
           await auth(await tokenServer(forms)).authorizeWith((request) async {
         request.whenFinished(() => finished++);
+        request.whenEnded(() => ended++);
         final page =
             await http.getUrl(request.redirect.replace(queryParameters: {
           'state': request.authorization.queryParameters['state'],
@@ -246,7 +250,30 @@ void main() {
       expect(session.accessToken, 'access');
       expect(forms.single['code'], 'from-loopback');
       expect(finished, 1);
+      expect(ended, 1, reason: '这一轮收场时也叫一声；窗口早就关了，再关是空操作');
       windowDone.complete();
+    });
+
+    // 超时也是同一条路（finally 里叫），只是三分钟等不起，这里用换令牌失败代替。
+    test('没等到回调就收场（换令牌失败）：也叫一声 whenEnded，让窗口关掉', () async {
+      final forms = <Map<String, String>>[];
+      var finished = 0;
+      var ended = 0;
+      await expectLater(
+          auth(await tokenServer(forms, status: 500))
+              .authorizeWith((request) async {
+            request.whenFinished(() => finished++);
+            request.whenEnded(() => ended++);
+            request.intercepted(request.redirect.replace(queryParameters: {
+              'state': request.authorization.queryParameters['state'],
+              'code': 'ok',
+            }));
+          }),
+          throwsA(isA<StorageException>()
+              .having((e) => e.message, 'message', 'Google 令牌请求失败（HTTP 500）')));
+      expect(forms.single['code'], 'ok');
+      expect(finished, 0, reason: '回调不是从回环端口来的');
+      expect(ended, 1);
     });
   });
 
