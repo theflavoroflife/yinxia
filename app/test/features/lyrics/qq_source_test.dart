@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/features/discover/data/source_http.dart';
 import 'package:yinxia/features/lyrics/lyric_match.dart';
+import 'package:yinxia/features/lyrics/online_lyrics.dart';
 import 'package:yinxia/features/lyrics/qq_source.dart';
 
 import 'fakes.dart';
@@ -64,6 +65,8 @@ void main() {
     expect(found?.providerName, 'QQ 音乐');
     expect(found?.text, '[00:29.26]故事的小黄花'); // 首尾空白去掉了
     expect(found?.translation, '');
+    expect(found?.candidateKey, 'RIGHT'); // 记着是搜索结果里的哪一条
+    expect(found?.manual, isFalse);
 
     expect(http.requests, hasLength(2));
     final (searchUri, searchHeaders) = http.requests[0];
@@ -137,5 +140,55 @@ void main() {
     ]);
     await expectLater(
         source.lookup(query), throwsA(isA<SourceHttpException>()));
+  });
+
+  test('candidates：搜索结果每条是一条候选，key 是 songmid；没有 songmid 的不要', () async {
+    http.responses.add(() => ok(searchResult([
+          song('A', '晴天', '周杰伦', 269),
+          '{"songname":"没有 mid","interval":100}',
+          song('B', '稻香', '周杰伦', 223),
+        ])));
+
+    final hits = await source.candidates(query);
+
+    expect(hits.map((c) => c.key), ['A', 'B']);
+    expect(hits.first.provider, 'qq');
+    expect(hits.first.providerName, 'QQ 音乐');
+    expect(hits.first.title, '晴天');
+    expect(hits.first.artists, ['周杰伦']);
+    expect(hits.first.album, '专辑');
+    expect(hits.first.durationMs, 269000);
+    expect(hits.first.synced, isNull); // 取了词才知道带不带时间轴
+    expect(hits.first.lyrics, isNull);
+    expect(http.requests, hasLength(1));
+  });
+
+  test('candidates：接口报错、不是 JSON 都是空列表；网络错误照抛', () async {
+    http.responses.addAll([
+      () => status(503),
+      () => ok('callback_xxx(not json)'),
+      () => ok('{"code":10001,"data":{}}'),
+    ]);
+    expect(await source.candidates(query), isEmpty);
+    expect(await source.candidates(query), isEmpty);
+    expect(await source.candidates(query), isEmpty);
+
+    http.responses.add(() => throw const SourceHttpException('网络错误'));
+    await expectLater(
+        source.candidates(query), throwsA(isA<SourceHttpException>()));
+  });
+
+  test('fetch：按候选的 songmid 取词，回来的时候记着是哪一条', () async {
+    http.responses
+        .add(() => ok('{"code":0,"lyric":"[00:29.26]故事的小黄花\\n","trans":""}'));
+
+    final found = await source.fetch(const OnlineLyricsCandidate(
+        title: '晴天', key: 'M', provider: 'qq', providerName: 'QQ 音乐'));
+
+    expect(found?.provider, 'qq');
+    expect(found?.text, '[00:29.26]故事的小黄花');
+    expect(found?.manual, isFalse);
+    expect(found?.candidateKey, 'M');
+    expect(http.requests.single.$1.queryParameters['songmid'], 'M');
   });
 }

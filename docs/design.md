@@ -579,12 +579,13 @@ commit（单写线程）
   - **来源**：两家，固定顺序 `qq`（QQ 音乐）→ `lrclib`（LRCLIB），接口契约见 §13.6。都是不用登录的公开接口：QQ 先搜歌拿 `songmid` 再取词，中文歌覆盖面最好，原文译文都有；LRCLIB 是开放社区库，欧美 / 独立音乐为主。**网易云试过没接**：它的搜索接口不带 cookie 时返回不相干的结果。
   - **匹配**（`features/lyrics/lyric_match.dart`，纯函数，三家通用）：搜索结果是模糊的，逐条打分——标题归一化（小写、全角转半角、去空白和标点）后整串相等 1.0、去掉括号部分（`(Live)` / `（Remastered）`）相等 0.8，否则淘汰；艺术家（`A / B`、`A feat. B` 拆成几个人）有相等的 1.0、包含 0.5，对不上淘汰；时长差 ≤2s 得 1.0、≤5s 得 0.5、≤15s 得 0、再大淘汰；候选比本地多出的版本词（live / 现场 / remix / 伴奏 / 翻自 / 钢琴 / dj / 版…，拉丁词要整词匹配，`Oliver` 不算）每个扣 0.8，伴奏 / instrumental / karaoke 直接淘汰；专辑相等 +0.2。本地没标艺术家时靠时长把关，核不了时长就不认。取分最高的，平分取搜索结果里靠前的。
   - **调度**（`features/lyrics/lyrics_service.dart` 的 `OnlineLyricsService`）：先查磁盘缓存；没有就按顺序问，谁先给出**带时间轴**的用谁（后面的不再问），某家只给得出纯文本的先攥着垫底；每家都明确说没有才记负缓存（7 天），有一家没问成（网络错误）不记、下次接着问。解析不在这儿——文本经 `lyrics.parse` 交回核心（`LibraryRepository.parseLyrics`），所以本地和在线是同一套语法。
+  - **手动换一条**（✅ 2026-12-09，§7.1 落地注「手动换一条」）：自动匹配找错了（同名不同人的、翻唱的、现场版）或者什么都没认出来时，用户可以从候选里自己挑一条。每家多给两个方法：`candidates(query)` 搜歌、`fetch(candidate)` 按候选取词；`lookup` 仍是「搜 + 打分 + 取词」一步到位，只是把最后取词的那一条的 key 也记下来。`OnlineLyricsService.candidates(query)` 把启用的各家搜到的合成一张列表，用**同一个打分**排序（`rankCandidates`：分高的在前，标题对不上本地这首歌的排最后，平分按各家给的先后）；某一家没问成就跳过它，一条都没搜到、而且有哪家没问成才抛网络错误——「没问成」不当成「没有」。`choose(query, hit)` 取词、交核心解析，解出了东西才**覆盖缓存**（原来记着「没找到」或者自动匹配那一条都盖掉），并标成手选（`OnlineLyrics.manual` + `candidateKey`，缓存文件里只在非缺省时写这两个键，老缓存读回来是 false / 空）；没取到、解不出一行东西都回 null，缓存不动。**手选的这条一直用到用户点「重新搜索」为止**（`forget` 清缓存，回到自动匹配）；重开 App 还是这条。候选的 key 各家自己定，见 §13.6。
   - **缓存**（`lyrics_cache.dart`）：`<数据目录>/lyrics/<sha256(归一化标题|艺术家)>.json`，存**原始文本**而不是解析结果（解析器以后改了，旧缓存自动跟着变好）；条目带当时的时长，读的时候核对，差 5 秒以上当不是同一首（键里不带时长：同一首歌换个编码会差零点几秒）。写入「临时文件 + rename」。不放歌曲旁边：手机上音乐目录多半没有写权限（SAF / MediaStore）。
   - **接线**：`lyricsOnlineProvider`（config `lyrics.online`）/ `lyricsServiceProvider`（缓存 + 启用的各家 + 解析入口，缓存目录问核心的 `app.info`）/ `lyricsHttpProvider(<id>)`（每家一道 ≤1 req/s 的限速闸，定义在 `features/discover/providers.dart`，**由 main override 注入**——没注入时 `lyricsServiceProvider` 退成一个空壳、`lookup` 恒 null，于是用例里的在线歌词天然是断的，不会真发请求）。`playback/player_providers.dart` 的 `lyricsProvider`：`lyrics.get` 带时间轴 → 直接用；否则在线开着就 `service.lookup(LyricsQuery.of(track))`；在线这条路上任何失败都退回本地那一份（可能是空）。
-  - **UI**（§7.1 落地注）：译文 / 音译行小一号不加粗；带逐字时间的行按字扫过去；在线歌词底部标「歌词来自 X」，带「重新搜索」（忘掉这首歌的缓存再读一遍）和桌面端的「保存到歌曲旁边」（`toLrcText` 写回同名 `.lrc`，已经有先问一声；存完它就是本地歌词了）。
+  - **UI**（§7.1 落地注）：译文 / 音译行小一号不加粗；带逐字时间的行按字扫过去；在线歌词底部标「歌词来自 X」（手选的多一个「（手动选择）」），带「换一条」（列候选让用户挑，`ui/playback/lyrics_pick_dialog.dart`）、「重新搜索」（忘掉这首歌的缓存再读一遍，也是「放弃手选」）和桌面端的「保存到歌曲旁边」（`toLrcText` 写回同名 `.lrc`，已经有先问一声；存完它就是本地歌词了）。自动匹配什么都没认出来时，空状态上除了「重新搜索」还有「选择歌词」。网上没找到、退回去显示本地的纯文本歌词时没有出处栏，也就没有这两个入口（§13.1）。
   - **设置**：设置页「歌词」卡（§8.2 `lyrics.*`）。在线歌词会把歌名 / 歌手 / 时长发给歌词接口——卡的副标题里写明，关了就不发。
   - 桌面悬浮歌词**已做**（2026-12-02，Windows，§7.8）；网易云源；在线歌词的音译（两家接口都不给，音译只认得出本地 `.lrc` 里自带的）；LRCLIB 的逐字歌词（它说 `hasWordSync`，但 `syncedLyrics` 里不带内联标记）。
-  - 探针：`app/tool/lyrics_probe.dart <标题> <艺术家> [时长秒] [专辑]` 对真接口跑一遍（逐家单问 + 调度 + 缓存）。用例：`core/tests/test_lyrics.cpp` 29 条（解析 25、`lyrics.get` / `lyrics.parse` 端到端 4）；Dart `test/features/lyrics/`（匹配 15、QQ 6、LRCLIB 8、缓存 6、调度 13、装配 7、保存 3）、`test/ui/lyrics_view_test.dart` 22、`test/core/models/lyrics_test.dart` 14。
+  - 探针：`app/tool/lyrics_probe.dart <标题> <艺术家> [时长秒] [专辑]` 对真接口跑一遍（逐家单问 + 「换一条」的候选列表和手选 + 调度 + 缓存）。用例：`core/tests/test_lyrics.cpp` 29 条（解析 25、`lyrics.get` / `lyrics.parse` 端到端 4）；Dart `test/features/lyrics/`（匹配 15、QQ 9、LRCLIB 12、缓存 7、调度 23（其中「换一条」10）、装配 8、保存 3）、`test/ui/lyrics_view_test.dart` 34（其中「换一条」12）、`test/core/models/lyrics_test.dart` 14。
 
 ### 6.3 播放（Dart 侧）
 
@@ -950,6 +951,42 @@ abstract class MusicSource {
 > **真事件循环**上，普通的 `tap` + `pumpAndSettle` 冲不走——对话框上的按钮也得在
 > `runAsync` 里点，否则按钮看着恢复了、其实还灰着，下一次点下去没反应（§15.7 陷阱
 > 4 的续篇）。
+>
+> **落地注（2026-12-09，手动换一条）**：自动匹配找错了歌词（同名不同人的、翻唱
+> 的、现场版），或者什么都没认出来时，用户可以从各家搜到的候选里自己挑一条
+> （§6.2「手动换一条」）。两个入口：在线歌词底部出处栏多一个「换一条」
+> （`_OnlineFooter` 的第三个图标按钮，`Icons.swap_horiz`）；自动匹配没认哪一条时的
+> 空状态上，「重新搜索」旁边多一个「选择歌词」。两个入口都走 `LyricsView._pick`：
+> 弹 `showLyricsCandidateDialog`（新文件 `ui/playback/lyrics_pick_dialog.dart`）→
+> 挑中一条后 `service.choose` → 成功了 `ref.invalidate(lyricsProvider(id))` 重读。
+> 对话框是一张 `AlertDialog`：先转圈，搜到了列候选（一行一首：标题、「艺术家 ·
+> 专辑 · 时长」、来源名；现在显示着的那一条标「当前」；最高 432，多了在框里滚），
+> 一条都没搜到写「没有搜到歌词」，没问成写「没搜到歌词，稍后再试」；顶上一行小字
+> 「按匹配程度排列。选中的会一直用到你点「重新搜索」为止。」。挑中的那条没取到
+> 或者解不出东西：底部提示「这条歌词没取到，换一条试试」，缓存不动；搜索本身失败
+> 提示「没能搜索歌词，稍后再试」；取消什么都不动。手选之后出处栏写「歌词来自
+> X（手动选择）」；「重新搜索」清掉缓存，回到自动匹配，这个标记跟着消失。
+> **对话框自己起搜索**：`showLyricsCandidateDialog` 收的是一个函数（`() =>
+> service.candidates(query)`）而不是已经起好的 Future，对话框是 StatefulWidget，在
+> `initState` 里起搜索、紧接着的 build 就交给 `FutureBuilder`。原因是搜索要联网、
+> 可能失败：调用方先 `await` 再弹对话框的话，出错的那一刻 `FutureBuilder` 还没建
+> 出来，这个错误没人接，漏成未处理异常（离线的 widget 用例就是这么红的，产品里
+> 也真会漏）。
+> **数据怎么流**：`OnlineLyricsProvider` 多了 `candidates` / `fetch`（`lookup` 的行为
+> 不变）；`OnlineLyricsService.candidates` 合并启用的各家并排序，`choose` 解析成功
+> 才写缓存。`OnlineLyrics` 多了 `manual` / `candidateKey`，`Lyrics` 上对应
+> `manual` / `candidateKey` / `refKey`（`<来源 id>:<key>`；对话框靠它认出「当前」
+> 那一行）。解析的闭包（`features/lyrics/providers.dart` 的 `lyricsServiceProvider`）
+> 要把这两个值带到 `withProvider` 里去——以后加字段，这条闭包和用例里的
+> `simpleParse` 都要跟着补。
+> **刻意没做**：① 网上没找到、退回去显示本地的纯文本歌词时，不给「换一条」和
+> 「选择歌词」——那时没有出处栏可放，要加得先想清楚入口放哪儿（§13.1）；② 不做
+> 逐首歌的「钉住」开关，手选只记在缓存里，靠「重新搜索」放弃；③ 不在 App 里改
+> 词（那是编辑 `.lrc`，另一件事）；④ 候选列表只有搜索接口给的那些，LRCLIB
+> `/api/get` 一字不差命中的那一条不在里面。真接口用 `tool/lyrics_probe.dart` 对
+> 真的 QQ 音乐 / LRCLIB 跑过一次（晴天 / 周杰伦：QQ 给 10 条、LRCLIB 给 20 条，
+> 手选 LRCLIB 的一条取到 44 行，重读走缓存）。对话框在 1280 宽和 360 宽的临时截图
+> 里看过；**真窗口 / 真机上没验**（handoff 待人工验收第 36 条）。用例见 §6.2 末行。
 >
 > **落地注（2026-12-02，桌面壳按网易云的路数重排）**：宽屏（≥900）不再用
 > `NavigationRail`，改成 `ui/shell/sidebar.dart` 的 `YxSidebar`（200 宽、通到窗口底，
@@ -2131,6 +2168,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §20.4 阶段 2 落地注「Google 登录」 | iOS 上 Google Drive 登录用哪个 OAuth 客户端、怎么弹授权页 | **复用桌面那套流程和「桌面应用」那份 OAuth JSON**（回环地址 + PKCE + refresh token），授权页由系统的授权窗口（`ASWebAuthenticationSession`）弹出；**不另外在 Google Cloud 注册 iOS 客户端**，`Info.plist` 不加 URL scheme，也不加构建期变量。真机上这一条走不通的话再换成「iOS 客户端 + 反写 Bundle ID 的回调 scheme」（§20.6 #16）（2026-12-09） |
 | design.md §19.16 阶段 6 | 已配对 yinxiad 的老配置升级时，`sync.mode` 要不要迁移（写回文件）；把 yinxiad 从卡顶的选择里拿掉之后，已配对但选了别的模式的用户怎么切回去 | **不做写回式迁移**：配置里没有 `sync.mode` 时按「有没有配对过」推（`AppConfig.syncMode` 的 getter），配对过就算 yinxiad、行为和升级前一样，用户第一次在「关闭 / 网盘同步」里做了选择才落盘。切回去的入口是「高级」里的「改用这台服务器同步」按钮，**不在卡顶恢复第三档**（2026-12-09） |
 | design.md §7.2 落地注「歌单封面」 | 歌单封面取哪几首的、要不要生成并缓存一张合成图；哪些页面用；要不要支持自选封面 | 按歌单顺序看开头 16 首，取最多 4 张**不同**的封面，**界面上直接拼、不生成合成文件**；歌单详情和「我喜欢的」用（最近收藏的在前），最近播放保持渐变块。自选封面暂不做，要做时先把「封面图存哪、随不随歌单同步」提给用户定（2026-12-09） |
+| design.md §6.2「手动换一条」 / §7.1 落地注「手动换一条」 | 在线歌词自动匹配错了怎么换；换完管多久；本地有纯文本歌词时给不给入口 | **列候选让用户挑**（出处栏的「换一条」，空状态的「选择歌词」），候选按自动匹配的同一套打分排序；选中的**一直用到点「重新搜索」为止**（只记在这首歌的缓存里，重开 App 还是这条），不做逐首歌的「钉住」开关；网上没找到、退回去显示本地纯文本歌词时**不给入口**（没有出处栏可放），有人提再加；不在 App 里改词（2026-12-09） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -2282,6 +2320,8 @@ GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase
 ```
 
 搜到的结果过一遍 §6.2「匹配」的打分再取词（头一条常是翻唱 / 伴奏）。它的 LRC 开头几行是制作人员名单（`词：` / `曲：`，带时间戳），照原样显示。
+
+**「换一条」用的两个方法**（2026-12-09，§6.2「手动换一条」）：没有新接口。`candidates` 就是上面的搜索接口——QQ 取 `song.list`，候选的 key 是 `songmid`（没有 songmid 的条目丢掉），取词 (`fetch`) 时按这个 `songmid` 再调一次取词接口；LRCLIB 取 `/api/search` 的数组，候选的 key 是条目的 `id`（两段歌词都没有的条目丢掉），搜索结果里每条自带 `syncedLyrics` / `plainLyrics`，所以它的 `fetch` 不再发请求（候选上 `synced` 标出这一条有没有时间轴；QQ 的搜索结果里看不出来，不标）。
 
 **LRCLIB**（`features/lyrics/lrclib_source.dart`，id `lrclib`，兜底；文档在 lrclib.net/docs）
 
@@ -2766,13 +2806,15 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
 - **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。（2026-11-30 起共享库在 MinGW 下 `-static` 链运行时，§9.2 落地注，dll 自己不再依赖这三个运行时 dll；PATH 照垫无妨，cmake 本来就要。）
 
-**testWidgets + 真 CoreClient 的五个 FakeAsync 陷阱**（2026-11-29/30 排查过，`CoreFixture.open` 的注释里有完整机制）：
+**testWidgets 的七个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后两个是之后写用例踩到的）：
 
 1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
 2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描要循环「`call` 查状态 + `tester.pump(50ms)`」——pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。
 3. **`NativeCallable.listener` 的事件不 pump**（2026-11-29 写转码对话框用例时踩到）。核心的 progress/done 事件经原生端口消息回到 Dart isolate，FakeAsync 只管 timer 和微任务，**端口消息要真实事件循环转一圈才送达**——`tester.pump` 一百次也等不到。要收事件的用例得在每个循环里 `await tester.runAsync(() => Future.delayed(50ms))` 让真实循环转起来，再 `pump` 送帧。此前所有 widget 用例都走「轮询查状态 + 手动 invalidate」，没踩过这条；M5 下载页的用例用这个模式。**M3 播放栏反而不需要**（2026-11-29 落地时确认）：假后端的事件是纯 Dart `StreamController`（微任务投递），FakeAsync 的 `pump` 就能收到——这条坑只锁原生端口消息，别把它扩大化。
 4. **真异步文件 IO 永远悬着**（2026-11-30 写设置页用例时踩到，陷阱 3 的近亲）。`await File.writeAsString(...)` / `File.rename(...)` 这类真异步 IO 在 FakeAsync 里**永远不完成**——它等的是真实事件循环的完成通知，`pump`/`pumpAndSettle` 都驱动不了。症状极具迷惑性：按钮回调全 fired、内存里的 config 断言全过，**挂死的偏偏是「重新 load 读回来」那一步**，而且 no-op（看起来什么都没发生）而不是超时红条。解法是釜底抽薪：`AppConfig.save()` 改用 `writeAsStringSync` + `renameSync`（`load` 同款，文件就几 KB 不构成卡顿）——于是 widget 用例可以直接断言「点了保存 → 盘上真的有」（`test/ui/settings_page_test.dart` 的重载断言就吃这个红利）。反过来说：**业务代码里要等真异步 IO 的路径，别指望 testWidgets 能等到**，要么同步化，要么用例里 `runAsync`。
 5. **`runAsync` 里点起来的流程，续体排在真事件循环上**（2026-12-01 写歌词「保存到歌曲旁边」用例时踩到，陷阱 4 的续篇）。`tester.runAsync(() => tap(按钮))` 里起的那次 `_save`，它后面每一步 `await` 的续体都挂在真事件循环上；`runAsync` 结束后普通的 `tester.tap` + `pumpAndSettle` 冲不走它们——按钮看着恢复了、其实还灰着（`_busy` 没来得及清），下一次点下去没反应。所以同一条流程后面的按钮（对话框上的「替换」之类）也得在 `runAsync` 里点。详见 §7.1 落地注。
+6. **同一个 `testWidgets` 里第二次 `pumpWidget` 换掉 `overrideWith` 的闭包，不生效**（2026-12-09 写歌词「换一条」的用例时踩到）。以为再 pump 一遍 `ProviderScope(overrides: [...])`、换一个新的 `lyricsServiceProvider.overrideWith(...)` 闭包，就能让同一个用例的后半段读到另一份服务——读到的还是第一遍那个（用一条临时探针确认过：第二遍 pump 之后新 provider 的计数不动，用例末尾读到的仍是第一遍的值）。被 override 的 provider 第一遍就已经按那个闭包建好了，Riverpod 不会因为闭包换了就重建它。**一个场景一个用例**；同一个用例里真要变行为，让 provider 依赖的那个 `Notifier` 的 state 变，别换 override。顺带：`find.byTooltip('…')` 找到的是包在外面的 `RawTooltip`，不是按钮本身，要按钮用 `find.widgetWithIcon(IconButton, icon)`。
+7. **会出错的 Future，交给 `FutureBuilder` 之前就得有人接**（2026-12-09，同一条用例顺带查出产品里的一个洞）。`final f = 起搜索(); await 别的; showDialog(... FutureBuilder(future: f))` 这种写法里，搜索在对话框建出来之前就失败了的话，这个错误没有人接，`testWidgets` 直接报未处理的异步异常（产品里对话框晚一拍也能显示出错的那句话，但这个错误照样会被当成未处理异常报上去，调试控制台里一条红字）。写法是**给 `FutureBuilder` 传函数、由它在 `initState` 里起 Future**，起完紧接着的 build 就接上了，中间不插微任务。样板：`ui/playback/lyrics_pick_dialog.dart` 的 `showLyricsCandidateDialog`。
 
 ### 15.8 语义树里的「孤儿节点」：滑块的浮层与 Windows 引擎的崩溃（2026-12-02）
 

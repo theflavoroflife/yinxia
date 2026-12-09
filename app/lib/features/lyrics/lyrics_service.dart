@@ -7,8 +7,15 @@
 //     的先攥着垫底，后面的源要是有带时间轴的就盖过它；
 //   · 「没找到」写负缓存，「没问成」（网络错误、返回的文本解不出东西）不写。
 //
+// 自动匹配挑错了，用户可以从候选里手选一条：[OnlineLyricsService.candidates]
+// 把各家搜到的列出来，[OnlineLyricsService.choose] 取词并记进缓存（标成手选，
+// [OnlineLyrics.manual]）。手选的和自动匹配的在缓存里是同一份东西、互相覆盖，
+// 所以规则只有一句：选中的会一直用到点「重新搜索」为止。
+//
 // 解析不在这儿做：文本交回 `lyrics.parse`（核心），本地 .lrc 和在线歌词
 // 同一个解析器。所以 parse 是注进来的一个函数，用例里可以换成不碰核心的。
+// 解析出来的 Lyrics 要带上 raw 上的出处 / 手选标记（lyricsServiceProvider
+// 里用 withProvider），播放页才知道出处栏怎么写。
 library;
 
 import '../discover/data/source_http.dart';
@@ -95,4 +102,56 @@ class OnlineLyricsService {
   /// 没有缓存可忘。
   Future<void> forget(LyricsQuery query) =>
       _providers.isEmpty ? Future.value() : _cache.remove(query.cacheKey);
+
+  /// 「换一条」的列表：启用的各家搜到的候选，像的排在前面（[rankCandidates]）。
+  /// 某家没问成（网络错误）跳过它，别家的结果照给。一家都没启用是空列表。
+  /// 一条都没有、又有谁没问成：抛网络错误，不当成「没有」（和 lookup 记不记
+  /// 负缓存是同一个道理）。
+  Future<List<LyricsCandidateHit>> candidates(LyricsQuery query) async {
+    var unreachable = false;
+    final found = <OnlineLyricsCandidate>[];
+    for (final provider in _providers) {
+      try {
+        found.addAll(await provider.candidates(query));
+      } on SourceHttpException {
+        unreachable = true;
+      }
+    }
+    if (found.isEmpty && unreachable) {
+      throw const SourceHttpException('歌词搜索没问成');
+    }
+    return rankCandidates(found, query);
+  }
+
+  /// 用户在「换一条」里选了 [hit]：取词、解析、记进缓存——标成手选，盖掉原来
+  /// 的自动匹配或「没找到」。之后 [lookup] 命中缓存，不再自动去搜；想回到
+  /// 自动匹配用 [forget]（「重新搜索」）。没取到、解不出一行东西返回 null，
+  /// 缓存不动。
+  Future<Lyrics?> choose(LyricsQuery query, LyricsCandidateHit hit) async {
+    final OnlineLyrics? fetched;
+    try {
+      fetched = await _providerOf(hit.candidate.provider)?.fetch(hit.candidate);
+      if (fetched == null) return null;
+    } on Object {
+      return null; // 取词这一步的网络错误等：当这条没取到
+    }
+    final chosen = fetched.asManual(hit.candidate.key);
+    final Lyrics lyrics;
+    try {
+      lyrics = await _parse(chosen);
+    } on Object {
+      return null; // 这份文本解不出东西：当这条没取到
+    }
+    if (lyrics.isEmpty) return null;
+    await _cache.writeHit(query.cacheKey,
+        durationMs: query.durationMs, lyrics: chosen);
+    return lyrics;
+  }
+
+  OnlineLyricsProvider? _providerOf(String id) {
+    for (final provider in _providers) {
+      if (provider.id == id) return provider;
+    }
+    return null;
+  }
 }

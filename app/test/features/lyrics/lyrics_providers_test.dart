@@ -222,6 +222,74 @@ void main() {
       expect(qq.requests, hasLength(1));
     });
 
+    test('自动匹配挑错了：从候选里手选一条，之后走缓存，出处带着手选标记', () async {
+      final f = await CoreFixture.open();
+      final (id, seconds) = await scannedTrack(f);
+      // 搜到两条一样像的：自动匹配取先出现的那条（错的）；按 songmid 取词，
+      // 两条的词不一样。
+      final qq = _ScriptedHttp((url) {
+        if (!url.path.contains('client_search_cp')) {
+          return SourceHttpResponse(
+              status: _ok,
+              body: jsonEncode({
+                'code': 0,
+                'lyric': url.queryParameters['songmid'] == 'RIGHT'
+                    ? '[00:01.00]the right one\n'
+                    : '[00:01.00]the wrong one\n',
+              }));
+        }
+        return SourceHttpResponse(
+          status: _ok,
+          body: jsonEncode({
+            'code': 0,
+            'data': {
+              'song': {
+                'list': [
+                  for (final mid in ['WRONG', 'RIGHT'])
+                    {
+                      'songmid': mid,
+                      'songname': 'Hello',
+                      'interval': seconds,
+                      'albumname': '25',
+                      'singer': [
+                        {'name': 'Adele'},
+                      ],
+                    },
+                ],
+              },
+            },
+          }),
+        );
+      });
+      final c = container(f,
+          config: AppConfig.forTesting(),
+          qq: qq,
+          lrclib: _ScriptedHttp((_) => _notFound));
+      final service = await c.read(lyricsServiceProvider.future);
+
+      final auto = await c.read(lyricsProvider(id).future);
+      expect(auto.lines.single.text, 'the wrong one');
+      expect(auto.manual, isFalse);
+      expect(auto.refKey, 'qq:WRONG');
+
+      final query =
+          LyricsQuery.of(await LibraryRepository(f.core).getTrack(id));
+      final hits = await service.candidates(query);
+      expect(hits.map((h) => h.candidate.key), ['WRONG', 'RIGHT']);
+      final chosen = await service.choose(query, hits[1]);
+      expect(chosen?.lines.single.text, 'the right one');
+
+      // 播放页重读（lyricsProvider 被 invalidate 之后）：走缓存，不再发请求。
+      final requestsSoFar = qq.requests.length;
+      c.invalidate(lyricsProvider(id));
+      final again = await c.read(lyricsProvider(id).future);
+      expect(again.lines.single.text, 'the right one');
+      expect(again.isOnline, isTrue);
+      expect(again.manual, isTrue);
+      expect(again.refKey, 'qq:RIGHT');
+      expect(qq.requests.length, requestsSoFar);
+    });
+
     test('在线开着但 HTTP 没注入：退回本地那一份', () async {
       final f = await CoreFixture.open();
       final (id, _) = await scannedTrack(f, withSidecar: true);

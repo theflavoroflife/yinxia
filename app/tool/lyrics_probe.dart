@@ -2,7 +2,8 @@
 // 一次性探针：拿真的 QQ 音乐 / LRCLIB 接口 + 真核心解析走一遍在线歌词
 // （design.md §6.2「在线歌词」）。跑法（app/ 下）：
 //   YINXIA_CORE_LIB=... dart run tool/lyrics_probe.dart <标题> <艺术家> [时长秒] [专辑]
-// 先逐家单问（看得清谁给了什么），再走一遍 OnlineLyricsService 的调度 + 缓存。
+// 先逐家单问（看得清谁给了什么），再看「换一条」的候选列表和手选，最后走一遍
+// OnlineLyricsService 的调度 + 缓存。
 // 输出是 UTF-8，GBK 控制台看中文要接 `| iconv -f utf-8 -t gbk -c`。
 import 'dart:io';
 
@@ -42,11 +43,21 @@ Future<void> main(List<String> args) async {
         translation: raw.translation,
         transliteration: raw.transliteration,
       )
-      .then((l) => l.withProvider(id: raw.provider, name: raw.providerName));
+      .then((l) => l.withProvider(
+            id: raw.provider,
+            name: raw.providerName,
+            manual: raw.manual,
+            candidateKey: raw.candidateKey,
+          ));
   final providers = <OnlineLyricsProvider>[
     QqLyricsSource(http: ThrottledSourceHttpClient(io), appVersion: appVersion),
     LrclibSource(http: ThrottledSourceHttpClient(io), appVersion: appVersion),
   ];
+  final service = OnlineLyricsService(
+    cache: LyricsCache('${dir.path}${Platform.pathSeparator}lyrics'),
+    providers: providers,
+    parse: parse,
+  );
 
   try {
     for (final p in providers) {
@@ -76,14 +87,42 @@ Future<void> main(List<String> args) async {
       }
     }
 
-    final service = OnlineLyricsService(
-      cache: LyricsCache('${dir.path}${Platform.pathSeparator}lyrics'),
-      providers: providers,
-      parse: parse,
-    );
+    // 「换一条」的列表（design.md §6.2 落地注「手动换一条」）：各家搜到的候选、
+    // 排好序的样子，再手选一条看看。
+    for (final p in providers) {
+      try {
+        final list = await p.candidates(query);
+        print('[${p.id}] 搜到 ${list.length} 条候选：');
+        for (final c in list.take(10)) {
+          final synced = c.synced;
+          print('    ${c.key}\t${c.title}\t${c.artists.join('/')}\t'
+              '${c.album}\t${c.durationMs}\t'
+              '${synced == null ? '' : (synced ? '同步' : '纯文本')}');
+        }
+      } on Object catch (e) {
+        print('[${p.id}] 搜歌失败：$e');
+      }
+    }
+    final hits = await service.candidates(query);
+    print('排好序的候选（换一条的列表）：');
+    for (final hit in hits.take(10)) {
+      print('    ${hit.score?.toStringAsFixed(1) ?? '不认'}\t'
+          '${hit.candidate.providerName}\t${hit.candidate.title}\t'
+          '${hit.candidate.key}');
+    }
+    final pick = hits.length > 1 ? hits[1] : null;
+    if (pick != null) {
+      final chosen = await service.choose(query, pick);
+      print(
+          '手选第 2 条 → ${chosen == null ? '没取到' : '${chosen.providerName}，${chosen.lines.length} 行，manual=${chosen.manual}，ref=${chosen.refKey}'}');
+      final reread = await service.lookup(query);
+      print('再读（走缓存）→ manual=${reread?.manual}，ref=${reread?.refKey}');
+      await service.forget(query);
+    }
+
     final first = await service.lookup(query);
     print(
-        'service → ${first == null ? '没找到' : '${first.providerName}，${first.lines.length} 行，synced=${first.synced}'}');
+        'service → ${first == null ? '没找到' : '${first.providerName}，${first.lines.length} 行，synced=${first.synced}，manual=${first.manual}'}');
     final again = await service.lookup(query);
     print(
         'service（走缓存）→ ${again == null ? '没找到' : '${again.providerName}，${again.lines.length} 行'}');

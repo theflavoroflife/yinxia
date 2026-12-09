@@ -10,6 +10,9 @@
 //   2. `/api/search`：模糊搜索，结果过一遍 lyric_match 的打分。
 // 只给纯文本（没有时间轴）的条目也收——_service 那头会拿它垫底，前面的源
 // 要是给出了带时间轴的就用前面的。
+//
+// 「换一条」的候选（candidates）来自 `/api/search`：每条结果自带歌词，手选
+// 时（fetch）不用再请求。精确匹配（`/api/get`）那一条不进候选列表。
 library;
 
 import 'dart:convert';
@@ -54,7 +57,19 @@ class LrclibSource implements OnlineLyricsProvider {
       if (plain != null) return plain;
     }
 
-    // 2) 模糊。
+    // 2) 模糊。带时间轴的优先；都只有纯文本时才拿纯文本的。
+    final hits = await candidates(query);
+    final best = bestCandidate(
+            hits.where((c) => c.synced == true), query, (c) => c.match) ??
+        bestCandidate(hits, query, (c) => c.match);
+    if (best == null) return null;
+    return fetch(best);
+  }
+
+  /// `/api/search` 的结果，每条自带歌词（所以 [OnlineLyricsCandidate.lyrics]
+  /// 是现成的，取词不用再请求）。没有歌词的条目不算候选。
+  @override
+  Future<List<OnlineLyricsCandidate>> candidates(LyricsQuery query) async {
     final search = await _http.get(
       Uri.parse('$base/api/search').replace(queryParameters: {
         if (query.artist.isNotEmpty) 'artist_name': query.artist,
@@ -62,35 +77,51 @@ class LrclibSource implements OnlineLyricsProvider {
       }),
       headers: _headers,
     );
-    if (search.status != 200) return null;
+    if (search.status != 200) return const [];
     List<dynamic> items;
     try {
       items = jsonArray(jsonDecode(search.body)) ?? const [];
     } on FormatException {
-      return null;
+      return const [];
     }
-    final usable = [
-      for (final item in items)
-        if (_hasLyrics(item)) item,
-    ];
-    // 带时间轴的优先；都只有纯文本时才拿纯文本的。
-    final synced = [
-      for (final item in usable)
-        if (jsonString(jsonObject(item)?['syncedLyrics']).trim().isNotEmpty)
-          item,
-    ];
-    final best = bestCandidate<dynamic>(synced, query, _describe) ??
-        bestCandidate<dynamic>(usable, query, _describe);
-    if (best == null) return null;
-    final map = jsonObject(best);
-    if (map == null) return null;
-    return OnlineLyrics(
+    final hits = <OnlineLyricsCandidate>[];
+    for (final item in items) {
+      final candidate = _candidate(item);
+      if (candidate != null) hits.add(candidate);
+    }
+    return hits;
+  }
+
+  /// 搜索结果的一条 → 候选；没有歌词的条目是 null。
+  OnlineLyricsCandidate? _candidate(dynamic item) {
+    final map = jsonObject(item);
+    if (map == null || !_hasLyrics(map)) return null;
+    final entryId = map['id'];
+    final key = entryId == null ? '' : '$entryId';
+    return OnlineLyricsCandidate(
+      title: jsonString(map['trackName']),
+      artists:
+          [jsonString(map['artistName'])].where((e) => e.isNotEmpty).toList(),
+      album: jsonString(map['albumName']),
+      durationMs: secondsToMs(map['duration']),
+      key: key,
       provider: id,
       providerName: name,
-      text: _firstNonBlank(map['syncedLyrics'], map['plainLyrics']),
-      translation: jsonString(map['translatedLyrics']).trim(),
+      synced: jsonString(map['syncedLyrics']).trim().isNotEmpty,
+      lyrics: OnlineLyrics(
+        provider: id,
+        providerName: name,
+        text: _firstNonBlank(map['syncedLyrics'], map['plainLyrics']),
+        translation: jsonString(map['translatedLyrics']).trim(),
+        candidateKey: key,
+      ),
     );
   }
+
+  /// 搜索结果里已经带着歌词，不用再请求。
+  @override
+  Future<OnlineLyrics?> fetch(OnlineLyricsCandidate candidate) async =>
+      candidate.lyrics;
 
   /// `/api/get`：200 是一个对象，404 是没找到。接口按它的规矩匹配（曲名艺人
   /// 一字不差 + 时长 ±2 秒），回来还要再过一遍打分——带专辑那次是靠专辑名
@@ -106,11 +137,13 @@ class LrclibSource implements OnlineLyricsProvider {
       final item = jsonObject(jsonDecode(response.body));
       if (item == null || !_hasLyrics(item)) return null;
       if (matchScore(query, _describe(item)) == null) return null;
+      final entryId = item['id'];
       return OnlineLyrics(
         provider: id,
         providerName: name,
         text: _firstNonBlank(item['syncedLyrics'], item['plainLyrics']),
         translation: jsonString(item['translatedLyrics']).trim(),
+        candidateKey: entryId == null ? '' : '$entryId',
       );
     } on FormatException {
       return null;
@@ -128,7 +161,7 @@ class LrclibSource implements OnlineLyricsProvider {
     return sa.isNotEmpty ? sa : jsonString(b).trim();
   }
 
-  /// 一条结果 → 候选。`duration` 是秒（浮点）。
+  /// `/api/get` 的一条结果 → 拿去打分的那一份。`duration` 是秒（浮点）。
   static LyricsCandidate _describe(dynamic item) {
     final map = jsonObject(item);
     final artists = jsonString(map?['artistName']);

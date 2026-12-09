@@ -9,7 +9,9 @@
 //
 // 歌词本地优先（同名 .lrc / 内嵌）；本地没有带时间轴的才去网上找（在线歌词，
 // features/lyrics，开关在设置页）。网上找来的在底部标出处，可以「重新搜索」，
-// 桌面端还能「保存到歌曲旁边」——存成 .lrc 之后就变成本地歌词了。
+// 桌面端还能「保存到歌曲旁边」——存成 .lrc 之后就变成本地歌词了。自动匹配
+// 找错了（或者没找到）可以从搜到的候选里手选一条（「换一条」，
+// lyrics_pick_dialog.dart）：选中的记进在线歌词的缓存，一直用到「重新搜索」。
 //
 // 行用 Column + GlobalKey 而不是 ListView.builder：要把「第 i 行」滚到
 // 正中得拿到它的 RenderObject，懒构建的列表里离得远的行根本不存在；
@@ -32,6 +34,7 @@ import '../../features/lyrics/providers.dart';
 import '../../playback/lyrics_timing.dart';
 import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
+import 'lyrics_pick_dialog.dart';
 
 /// 「保存到歌曲旁边」只在桌面端给：手机上音乐目录多半没有写权限。
 final _canSaveBeside = !(Platform.isAndroid || Platform.isIOS);
@@ -127,10 +130,20 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
               return _Message(
                 '暂无歌词',
                 hints: [if (online) '网上也没找到', _sidecarHint],
+                // 自动匹配没认哪一条，不等于没搜到：让用户自己从候选里挑。
                 action: online
-                    ? TextButton(
-                        onPressed: _busy ? null : _refresh,
-                        child: const Text('重新搜索'),
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: _busy ? null : _refresh,
+                            child: const Text('重新搜索'),
+                          ),
+                          TextButton(
+                            onPressed: _busy ? null : _pick,
+                            child: const Text('选择歌词'),
+                          ),
+                        ],
                       )
                     : null,
               );
@@ -147,8 +160,10 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                   bottom: 0,
                   child: _OnlineFooter(
                     providerName: lyrics.providerName ?? lyrics.provider ?? '',
+                    manual: lyrics.manual,
                     busy: _busy,
                     onRefresh: _refresh,
+                    onPick: _pick,
                     onSave: _canSaveBeside && !isRemote
                         ? () => _save(lyrics)
                         : null,
@@ -161,7 +176,8 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   }
 
   /// 丢掉这首歌的在线缓存（正负都算）再重读：歌词Provider 重新走一遍
-  /// 「本地 → 在线」。本地本来就有的歌词不受影响。
+  /// 「本地 → 在线」。本地本来就有的歌词不受影响。手选的那一份也是缓存的
+  /// 一部分——所以这一下同时是「回到自动匹配」。
   Future<void> _refresh() async {
     final id = widget.trackId;
     if (id == null || _busy) return;
@@ -178,6 +194,40 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       ref.invalidate(lyricsProvider(id));
     } on Object {
       if (mounted) _toast('没能重新搜索，稍后再试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 「换一条」/「选择歌词」：列出各家搜到的候选让用户挑一条；挑中的取词、
+  /// 记进缓存（标成手选），再重读一遍。取消什么都不动。
+  Future<void> _pick() async {
+    final id = widget.trackId;
+    if (id == null || _busy) return;
+    // 现在显示的那一条（在线的话）：列表里给它标「当前」。趁还没 await 先读。
+    final current = ref.read(lyricsProvider(id)).valueOrNull;
+    setState(() => _busy = true);
+    try {
+      final repo = ref.read(libraryRepositoryProvider);
+      final track = await repo.getTrack(id);
+      final query = LyricsQuery.of(track);
+      final service = await ref.read(lyricsServiceProvider.future);
+      if (!mounted) return;
+      final hit = await showLyricsCandidateDialog(
+        context,
+        search: () => service.candidates(query),
+        currentRef: current != null && current.isOnline ? current.refKey : null,
+      );
+      if (hit == null || !mounted) return;
+      final lyrics = await service.choose(query, hit);
+      if (!mounted) return;
+      if (lyrics == null) {
+        _toast('这条歌词没取到，换一条试试');
+        return;
+      }
+      ref.invalidate(lyricsProvider(id));
+    } on Object {
+      if (mounted) _toast('没能搜索歌词，稍后再试');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -594,19 +644,25 @@ class _KaraokeLineState extends State<_KaraokeLine>
   }
 }
 
-/// 网上找来的歌词：底部标出处，带「重新搜索」和（桌面端）「保存到歌曲旁边」。
-/// 压在滚动区的最下面，底下垫一层渐变，免得歌词从字缝里透出来。
+/// 网上找来的歌词：底部标出处，带「换一条」「重新搜索」和（桌面端）「保存到
+/// 歌曲旁边」。压在滚动区的最下面，底下垫一层渐变，免得歌词从字缝里透出来。
 class _OnlineFooter extends StatelessWidget {
   const _OnlineFooter({
     required this.providerName,
+    required this.manual,
     required this.busy,
     required this.onRefresh,
+    required this.onPick,
     required this.onSave,
   });
 
   final String providerName;
+
+  /// 这一份是用户手选的（不是自动匹配）：出处后面标「手动选择」。
+  final bool manual;
   final bool busy;
   final VoidCallback onRefresh;
+  final VoidCallback onPick;
   final VoidCallback? onSave;
 
   @override
@@ -626,9 +682,22 @@ class _OnlineFooter extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(
-            providerName.isEmpty ? '在线歌词' : '歌词来自 $providerName',
-            style: theme.textTheme.bodySmall?.copyWith(color: secondary),
+          Flexible(
+            child: Text(
+              providerName.isEmpty
+                  ? '在线歌词'
+                  : '歌词来自 $providerName${manual ? '（手动选择）' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: secondary),
+            ),
+          ),
+          IconButton(
+            tooltip: '换一条',
+            visualDensity: VisualDensity.compact,
+            iconSize: 18,
+            icon: const Icon(Icons.swap_horiz),
+            onPressed: busy ? null : onPick,
           ),
           IconButton(
             tooltip: '重新搜索',

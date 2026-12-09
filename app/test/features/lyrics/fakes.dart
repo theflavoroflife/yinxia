@@ -86,10 +86,25 @@ class FakeLyricsProvider implements OnlineLyricsProvider {
     this.answer, {
     this.id = 'fake',
     this.name = 'Fake',
+    this.list = const [],
+    this.onSearch,
+    this.onFetch,
   });
 
   final Future<OnlineLyrics?> Function(LyricsQuery query) answer;
   final calls = <LyricsQuery>[];
+
+  /// `candidates()` 回的那一串，原样（[onSearch] 没给时）。
+  final List<OnlineLyricsCandidate> list;
+
+  /// `candidates()` 整个换掉（要它慢慢回、或者抛网络错误时用）。
+  final Future<List<OnlineLyricsCandidate>> Function(LyricsQuery query)?
+      onSearch;
+
+  /// `fetch()`；不给就回候选自带的那份歌词（没带就是 null）。
+  final Future<OnlineLyrics?> Function(OnlineLyricsCandidate candidate)?
+      onFetch;
+  int searches = 0;
 
   @override
   final String id;
@@ -109,21 +124,68 @@ class FakeLyricsProvider implements OnlineLyricsProvider {
       text: found.text,
       translation: found.translation,
       transliteration: found.transliteration,
+      manual: found.manual,
+      candidateKey: found.candidateKey,
+    );
+  }
+
+  @override
+  Future<List<OnlineLyricsCandidate>> candidates(LyricsQuery query) async {
+    searches++;
+    if (onSearch != null) return onSearch!(query);
+    return list;
+  }
+
+  @override
+  Future<OnlineLyrics?> fetch(OnlineLyricsCandidate candidate) async {
+    final found = await (onFetch?.call(candidate) ??
+        Future<OnlineLyrics?>.value(candidate.lyrics));
+    if (found == null) return null;
+    return OnlineLyrics(
+      provider: id,
+      providerName: name,
+      text: found.text,
+      translation: found.translation,
+      transliteration: found.transliteration,
+      candidateKey: candidate.key,
     );
   }
 }
+
+/// 一条「Fake」家的候选，标题当 key。[lyrics] 不给就是「取词时才有」的那种
+/// （QQ）；给了就是搜的时候自带歌词的那种（LRCLIB）。
+OnlineLyricsCandidate fakeCandidate(
+  String title, {
+  String artist = 'Adele',
+  String album = '25',
+  int durationMs = 295000,
+  OnlineLyrics? lyrics,
+}) =>
+    OnlineLyricsCandidate(
+      title: title,
+      key: title,
+      provider: 'fake',
+      providerName: 'Fake',
+      artists: [artist],
+      album: album,
+      durationMs: durationMs,
+      synced: lyrics == null ? null : true,
+      lyrics: lyrics,
+    );
 
 OnlineLyrics onlineText(
   String text, {
   String provider = 'fake',
   String name = 'Fake',
   String translation = '',
+  String candidateKey = '',
 }) =>
     OnlineLyrics(
       provider: provider,
       providerName: name,
       text: text,
       translation: translation,
+      candidateKey: candidateKey,
     );
 
 final _lrcLine = RegExp(r'^\[(\d+):(\d+)(?:[.:](\d+))?\](.*)$');
@@ -162,6 +224,9 @@ Future<Lyrics> simpleParse(OnlineLyrics raw) async {
     lines: lines,
     provider: raw.provider,
     providerName: raw.providerName,
+    // 和 lyricsServiceProvider 里的解析一样：出处、手选标记都带到 Lyrics 上。
+    manual: raw.manual,
+    candidateKey: raw.candidateKey,
   );
 }
 

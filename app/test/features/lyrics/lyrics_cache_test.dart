@@ -48,6 +48,32 @@ void main() {
     expect(json['v'], 1);
   });
 
+  test('手选标记和候选 key 写得进去、读得回来；老缓存没有这两个键', () async {
+    await cache.writeHit('k',
+        durationMs: 269000,
+        lyrics: onlineText('[00:01.00]hi', provider: 'qq', name: 'QQ 音乐')
+            .asManual('M001'));
+    final entry = await cache.read('k', durationMs: 269000);
+    expect(entry?.lyrics?.manual, isTrue);
+    expect(entry?.lyrics?.candidateKey, 'M001');
+    final json =
+        jsonDecode(fileOf('k').readAsStringSync()) as Map<String, dynamic>;
+    expect(json['lyrics']['manual'], isTrue);
+    expect(json['lyrics']['candidateKey'], 'M001');
+
+    // 2026-12-09 之前写的条目没有这两个键：当自动匹配的。
+    fileOf('k').writeAsStringSync(jsonEncode({
+      'v': 1,
+      'miss': false,
+      'fetchedAt': 1,
+      'durationMs': 269000,
+      'lyrics': {'provider': 'qq', 'providerName': 'QQ 音乐', 'text': 'x'},
+    }));
+    final old = (await cache.read('k'))?.lyrics;
+    expect(old?.manual, isFalse);
+    expect(old?.candidateKey, '');
+  });
+
   test('负缓存：读得到 miss，过期就没了', () async {
     var now = 1000000;
     final clocked = LyricsCache(dir.path, nowMs: () => now);

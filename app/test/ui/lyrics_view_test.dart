@@ -12,11 +12,13 @@ import 'package:yinxia/core/ffi/core_client.dart';
 import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/core/models/lyrics.dart';
 import 'package:yinxia/core/models/track.dart';
+import 'package:yinxia/features/discover/data/source_http.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/features/lyrics/lyric_match.dart';
 import 'package:yinxia/features/lyrics/lyrics_service.dart';
+import 'package:yinxia/features/lyrics/online_lyrics.dart';
 import 'package:yinxia/features/lyrics/providers.dart';
 import 'package:yinxia/playback/player_providers.dart';
 import 'package:yinxia/ui/playback/lyrics_view.dart';
@@ -320,22 +322,30 @@ void main() {
     testWidgets('底部标出处，带「重新搜索」和「保存到歌曲旁边」', (tester) async {
       await pumpView(tester, lyrics: online, online: true);
       expect(find.text('歌词来自 QQ 音乐'), findsOneWidget);
+      expect(find.byTooltip('换一条'), findsOneWidget);
       expect(find.byTooltip('重新搜索'), findsOneWidget);
       expect(find.byTooltip('保存到歌曲旁边'), findsOneWidget);
     });
 
     testWidgets('本地歌词不出处栏', (tester) async {
       await pumpView(tester, lyrics: synced(3), online: true);
+      expect(find.byTooltip('换一条'), findsNothing);
       expect(find.byTooltip('重新搜索'), findsNothing);
       expect(find.byTooltip('保存到歌曲旁边'), findsNothing);
     });
 
-    testWidgets('网上也没找到：提示里说一声，给「重新搜索」', (tester) async {
+    testWidgets('网上也没找到：提示里说一声，给「重新搜索」和「选择歌词」', (tester) async {
       await pumpView(tester, lyrics: Lyrics.none, online: true);
       expect(find.text('暂无歌词'), findsOneWidget);
       expect(find.text('网上也没找到'), findsOneWidget);
       expect(find.text('把同名的 .lrc 文件放在歌曲旁边即可显示'), findsOneWidget);
       expect(find.text('重新搜索'), findsOneWidget);
+      expect(find.text('选择歌词'), findsOneWidget);
+    });
+
+    testWidgets('在线歌词关着：空状态没有「选择歌词」', (tester) async {
+      await pumpView(tester, lyrics: Lyrics.none);
+      expect(find.text('选择歌词'), findsNothing);
     });
 
     testWidgets('找得久才出「正在找歌词…」', (tester) async {
@@ -390,6 +400,306 @@ void main() {
       expect(find.text('Hello'), findsOneWidget);
       expect(find.text('歌词来自 Fake'), findsOneWidget);
       expect(cache.entries[key]?.miss, isFalse);
+    });
+
+    // —— 「换一条」：自动匹配挑错了（或者没找到），从搜到的候选里手选 ——
+
+    /// 一台「自动匹配挑的不是用户想要的」的服务：搜到两条（Hello、Hello (Live)），
+    /// 自动匹配按分数挑第一条；手选第二条拿到别的词。
+    ({
+      OnlineLyricsService service,
+      FakeLyricsProvider provider,
+      MemoryLyricsCache cache,
+      Future<Lyrics> Function(String id) load,
+    }) wrongMatch() {
+      final track = fakeTrack();
+      final cache = MemoryLyricsCache();
+      final provider = FakeLyricsProvider(
+        (_) async => onlineText(kFakeLrc, candidateKey: 'Hello'),
+        list: [fakeCandidate('Hello'), fakeCandidate('Hello (Live)')],
+        onFetch: (c) async => c.key == 'Hello (Live)'
+            ? onlineText('[00:01.00]the right one\n')
+            : onlineText(kFakeLrc),
+      );
+      final service = OnlineLyricsService(
+          cache: cache, providers: [provider], parse: simpleParse);
+      return (
+        service: service,
+        provider: provider,
+        cache: cache,
+        load: (_) async =>
+            (await service.lookup(LyricsQuery.of(track))) ?? Lyrics.none,
+      );
+    }
+
+    List<Override> overridesFor(OnlineLyricsService service,
+            {String trackId = 't1'}) =>
+        [
+          libraryRepositoryProvider
+              .overrideWithValue(_FakeRepo(fakeTrack(id: trackId), '.')),
+          lyricsServiceProvider.overrideWith((ref) async => service),
+        ];
+
+    testWidgets('「换一条」：列出候选（像的在前、标出处和「当前」），选一条就换成它', (tester) async {
+      final world = wrongMatch();
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(world.service),
+          load: world.load);
+      expect(find.text('歌词来自 Fake'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('换一条'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择歌词'), findsOneWidget);
+      expect(find.text('按匹配程度排列。选中的会一直用到你点「重新搜索」为止。'), findsOneWidget);
+      // 像的排在前面；每行标是哪家的。
+      final tiles = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
+      expect(tiles.map((t) => t.key), const [
+        ValueKey('lyrics-candidate-fake:Hello'),
+        ValueKey('lyrics-candidate-fake:Hello (Live)'),
+      ]);
+      expect(find.text('Adele · 25 · 4:55'), findsNWidgets(2));
+      expect(find.text('Fake'), findsNWidgets(2));
+      // 现在显示的就是第一条。
+      final current =
+          find.ancestor(of: find.text('当前'), matching: find.byType(ListTile));
+      expect(tester.widget<ListTile>(current).key,
+          const ValueKey('lyrics-candidate-fake:Hello'));
+
+      await tester.tap(find.text('Hello (Live)'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择歌词'), findsNothing);
+      expect(find.text('the right one'), findsOneWidget);
+      expect(find.text('Hello'), findsNothing);
+      expect(find.text('歌词来自 Fake（手动选择）'), findsOneWidget);
+      expect(
+          world.cache.entries[LyricsQuery.of(fakeTrack()).cacheKey]?.lyrics
+              ?.manual,
+          isTrue);
+      // 重读走缓存：自动匹配只问过那一次，没有再搜。
+      expect(world.provider.calls, hasLength(1));
+      expect(world.provider.searches, 1);
+    });
+
+    testWidgets('「换一条」之后点「重新搜索」：回到自动匹配，出处栏不再标「手动选择」', (tester) async {
+      final world = wrongMatch();
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(world.service),
+          load: world.load);
+      await tester.tap(find.byTooltip('换一条'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hello (Live)'));
+      await tester.pumpAndSettle();
+      expect(find.text('歌词来自 Fake（手动选择）'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('重新搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('歌词来自 Fake'), findsOneWidget);
+      expect(find.text('歌词来自 Fake（手动选择）'), findsNothing);
+      expect(find.text('Hello'), findsOneWidget);
+      expect(world.provider.calls, hasLength(2));
+    });
+
+    testWidgets('网上没找到：自动匹配不认的那条也能从「选择歌词」里手选', (tester) async {
+      final track = fakeTrack();
+      final cache = MemoryLyricsCache();
+      final provider = FakeLyricsProvider(
+        (_) async => null, // 自动匹配：没有
+        // 标题对不上，自动匹配不认；但用户说就是它。
+        list: [fakeCandidate('别的歌', artist: '别人')],
+        onFetch: (_) async => onlineText(kFakeLrc),
+      );
+      final service = OnlineLyricsService(
+          cache: cache, providers: [provider], parse: simpleParse);
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(service),
+          load: (_) async =>
+              (await service.lookup(LyricsQuery.of(track))) ?? Lyrics.none);
+      expect(find.text('网上也没找到'), findsOneWidget);
+
+      await tester.tap(find.text('选择歌词'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('别的歌'), findsOneWidget);
+      expect(find.text('别人 · 25 · 4:55'), findsOneWidget);
+      expect(find.text('当前'), findsNothing); // 现在没有在线歌词在显示
+
+      await tester.tap(find.text('别的歌'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Hello'), findsOneWidget);
+      expect(find.text('歌词来自 Fake（手动选择）'), findsOneWidget);
+      expect(find.text('网上也没找到'), findsNothing);
+      final key = LyricsQuery.of(track).cacheKey;
+      expect(cache.entries[key]?.miss, isFalse);
+      expect(cache.entries[key]?.lyrics?.manual, isTrue);
+    });
+
+    testWidgets('对话框里点「取消」：什么都不变，按钮恢复可点', (tester) async {
+      final world = wrongMatch();
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(world.service),
+          load: world.load);
+      await tester.tap(find.byTooltip('换一条'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Hello'), findsOneWidget);
+      expect(find.text('歌词来自 Fake'), findsOneWidget);
+      expect(world.cache.stores, 1); // 只有自动匹配那一笔
+      final button = tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.swap_horiz));
+      expect(button.onPressed, isNotNull);
+    });
+
+    testWidgets('选中的那条没取到：提示一声，歌词还是原来那份', (tester) async {
+      final cache = MemoryLyricsCache();
+      final provider = FakeLyricsProvider(
+        (_) async => onlineText(kFakeLrc),
+        list: [fakeCandidate('Hello (Live)')],
+        onFetch: (_) async => null, // 取不到
+      );
+      final service = OnlineLyricsService(
+          cache: cache, providers: [provider], parse: simpleParse);
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(service),
+          load: (_) async =>
+              (await service.lookup(LyricsQuery.of(fakeTrack()))) ??
+              Lyrics.none);
+      await tester.tap(find.byTooltip('换一条'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Hello (Live)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('这条歌词没取到，换一条试试'), findsOneWidget);
+      expect(find.text('Hello'), findsOneWidget);
+      expect(find.text('歌词来自 Fake'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    // 一个用例只 pump 一次：同一个用例里再 pump 一遍、换掉 override 的闭包，
+    // 读到的还是第一遍那个 provider（Riverpod 不会重建它）。
+
+    testWidgets('搜索没问成（断网）：对话框里说一声，不写成「没有」', (tester) async {
+      final offline = FakeLyricsProvider(
+        (_) async => onlineText(kFakeLrc),
+        onSearch: (_) async => throw const SourceHttpException('网络错误'),
+      );
+      final service = OnlineLyricsService(
+          cache: MemoryLyricsCache(), providers: [offline], parse: simpleParse);
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(service),
+          load: (_) async =>
+              (await service.lookup(LyricsQuery.of(fakeTrack()))) ??
+              Lyrics.none);
+      await tester.tap(find.byTooltip('换一条'));
+      await tester.pumpAndSettle();
+      expect(find.text('没搜到歌词，稍后再试'), findsOneWidget);
+      expect(find.text('没有搜到歌词'), findsNothing); // 没问成不等于没有
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('一家都没搜到：对话框里说没搜到', (tester) async {
+      final service = OnlineLyricsService(
+          cache: MemoryLyricsCache(),
+          providers: [FakeLyricsProvider((_) async => null)],
+          parse: simpleParse);
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(service),
+          load: (_) async => Lyrics.none);
+      await tester.tap(find.text('选择歌词'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('没有搜到歌词'), findsOneWidget);
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('选择歌词'), findsOneWidget); // 空状态还在
+    });
+
+    testWidgets('曲目读不出来（刚被移出库之类）：对话框还没起就提示一声', (tester) async {
+      final plain = FakeLyricsProvider((_) async => onlineText(kFakeLrc));
+      final service = OnlineLyricsService(
+          cache: MemoryLyricsCache(), providers: [plain], parse: simpleParse);
+      // 页面认的是 t2，库里只有 t1。
+      await pumpView(tester,
+          lyrics: online,
+          online: true,
+          trackId: 't2',
+          overrides: overridesFor(service));
+      await tester.tap(find.byTooltip('换一条'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('没能搜索歌词，稍后再试'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('还在搜：对话框先弹出来转圈；搜完了列出结果', (tester) async {
+      final gate = Completer<List<OnlineLyricsCandidate>>();
+      final slow = FakeLyricsProvider(
+        (_) async => onlineText(kFakeLrc),
+        onSearch: (_) => gate.future,
+      );
+      final service = OnlineLyricsService(
+          cache: MemoryLyricsCache(), providers: [slow], parse: simpleParse);
+      await pumpView(tester,
+          lyrics: Lyrics.none,
+          online: true,
+          overrides: overridesFor(service),
+          load: (_) async =>
+              (await service.lookup(LyricsQuery.of(fakeTrack()))) ??
+              Lyrics.none);
+      await tester.tap(find.byTooltip('换一条'));
+      // 转圈不会停，不能 pumpAndSettle。
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      gate.complete([fakeCandidate('Hello (Live)')]);
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Hello (Live)'), findsOneWidget);
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('手选的那份在出处栏标「手动选择」', (tester) async {
+      const manual = Lyrics(
+        source: 'online',
+        synced: true,
+        lines: [LyricLine(timeMs: 1000, text: 'Hello')],
+        provider: 'qq',
+        providerName: 'QQ 音乐',
+        manual: true,
+      );
+      await pumpView(tester, lyrics: manual, online: true);
+      expect(find.text('歌词来自 QQ 音乐（手动选择）'), findsOneWidget);
+      expect(find.byTooltip('换一条'), findsOneWidget);
     });
 
     // 保存要碰真文件：FakeAsync 里等不到真 IO（design.md §15.7 陷阱 4），

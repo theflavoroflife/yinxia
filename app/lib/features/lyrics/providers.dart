@@ -72,8 +72,12 @@ final lyricsServiceProvider = FutureProvider<OnlineLyricsService>((ref) async {
             translation: raw.translation,
             transliteration: raw.transliteration,
           )
-          .then(
-              (l) => l.withProvider(id: raw.provider, name: raw.providerName)),
+          .then((l) => l.withProvider(
+                id: raw.provider,
+                name: raw.providerName,
+                manual: raw.manual,
+                candidateKey: raw.candidateKey,
+              )),
       providers: [
         for (final id in config.enabledLyricsProviders) source(id),
       ].nonNulls.toList(),

@@ -176,6 +176,178 @@ void main() {
     });
   });
 
+  group('换一条', () {
+    test('把各家搜到的列出来：像的排前面，自动匹配不认的排最后', () async {
+      final first = FakeLyricsProvider(
+        (_) async => null,
+        list: [
+          fakeCandidate('别的歌', artist: '别人'), // 标题对不上：不认
+          fakeCandidate('Hello (Live)'), // 主干对得上，版本词扣分
+          fakeCandidate('Hello'),
+        ],
+      );
+      // 和 first 的「Hello」一样像：平分按来的先后，排在它后面。
+      const secondHit = OnlineLyricsCandidate(
+        title: 'Hello',
+        key: 'second-hit',
+        artists: ['Adele'],
+        album: '25',
+        durationMs: 295000,
+        provider: 'second',
+        providerName: '第二家',
+      );
+      final second = FakeLyricsProvider((_) async => null,
+          id: 'second', list: [secondHit]);
+
+      final hits = await service([first, second]).candidates(query);
+
+      expect(hits.map((h) => h.candidate.key),
+          ['Hello', 'second-hit', 'Hello (Live)', '别的歌']);
+      expect(hits.map((h) => h.candidate.provider),
+          ['fake', 'second', 'fake', 'fake']);
+      expect(hits[0].score, hits[1].score);
+      expect(hits[1].score, greaterThan(hits[2].score!));
+      expect(hits.last.score, isNull);
+      expect(first.searches, 1);
+      expect(second.searches, 1);
+    });
+
+    test('有一家没问成（断网）：跳过它，别家的照给', () async {
+      final down = FakeLyricsProvider((_) async => null,
+          onSearch: (_) async => throw const SourceHttpException('网络错误'));
+      final up =
+          FakeLyricsProvider((_) async => null, list: [fakeCandidate('Hello')]);
+
+      final hits = await service([down, up]).candidates(query);
+
+      expect(hits.map((h) => h.candidate.title), ['Hello']);
+    });
+
+    test('都没问成（断网）：抛网络错误，不当成「没有」', () async {
+      final down = FakeLyricsProvider((_) async => null,
+          onSearch: (_) async => throw const SourceHttpException('网络错误'));
+      await expectLater(service([down]).candidates(query),
+          throwsA(isA<SourceHttpException>()));
+    });
+
+    test('一家都没启用：空列表', () async {
+      expect(await service(const []).candidates(query), isEmpty);
+    });
+
+    /// 搜到两条（Hello、Hello (Live)——后者差一个版本词，分低一点）。自动匹配
+    /// 挑分高的第一条；手选第二条拿到别的词。
+    OnlineLyricsService twoCandidates({
+      required Future<OnlineLyrics?> Function(OnlineLyricsCandidate) onFetch,
+    }) =>
+        service([
+          FakeLyricsProvider(
+            (_) async => onlineText(kFakeLrc, candidateKey: 'Hello'),
+            list: [fakeCandidate('Hello'), fakeCandidate('Hello (Live)')],
+            onFetch: onFetch,
+          ),
+        ]);
+
+    final liveWords =
+        Future<OnlineLyrics?>.value(onlineText('[00:01.00]the right one\n'));
+
+    test('选一条：取词、解析，记进缓存并标成手选；之后 lookup 走缓存不再搜', () async {
+      final services = twoCandidates(
+          onFetch: (c) async =>
+              c.key == 'Hello (Live)' ? await liveWords : onlineText(kFakeLrc));
+      // 先让自动匹配挑一次：两条里取先出现的那条，不带手选标记。
+      final auto = await services.lookup(query);
+      expect(auto?.lines.first.text, 'Hello');
+      expect(auto?.manual, isFalse);
+
+      final hits = await services.candidates(query);
+      final chosen = await services.choose(query, hits[1]);
+
+      expect(chosen?.lines.single.text, 'the right one');
+      expect(chosen?.manual, isTrue);
+      expect(chosen?.refKey, 'fake:Hello (Live)');
+      final entry = cache.entries[query.cacheKey];
+      expect(entry?.miss, isFalse);
+      expect(entry?.lyrics?.manual, isTrue);
+      expect(entry?.lyrics?.candidateKey, 'Hello (Live)');
+    });
+
+    test('手选之后 lookup 走缓存：不搜也不问', () async {
+      final services = twoCandidates(onFetch: (_) => liveWords);
+      final hits = await services.candidates(query);
+      await services.choose(query, hits[1]);
+
+      final again = await services.lookup(query);
+
+      expect(again?.lines.single.text, 'the right one');
+      expect(again?.manual, isTrue);
+      final provider = services.providers.single as FakeLyricsProvider;
+      expect(provider.calls, isEmpty);
+      expect(provider.searches, 1); // 只为列表搜过那一次
+    });
+
+    test('选中的盖掉原来的「没找到」', () async {
+      await cache.writeMiss(query.cacheKey, durationMs: query.durationMs);
+      final services = twoCandidates(onFetch: (_) => liveWords);
+      final hits = await services.candidates(query);
+      await services.choose(query, hits[1]);
+
+      expect(cache.entries[query.cacheKey]?.miss, isFalse);
+      // 原先记着「没有」的那一键，现在读出来是选中的那份。
+      expect(
+          (await services.lookup(query))?.lines.single.text, 'the right one');
+    });
+
+    test('「重新搜索」（forget）之后回到自动匹配', () async {
+      final services = twoCandidates(onFetch: (_) => liveWords);
+      await services.choose(query, (await services.candidates(query))[1]);
+
+      await services.forget(query);
+      final again = await services.lookup(query);
+
+      expect(again?.lines.first.text, 'Hello');
+      expect(again?.manual, isFalse);
+      expect(cache.entries[query.cacheKey]?.lyrics?.manual, isFalse);
+    });
+
+    test('没取到、解不出一行东西：回 null，缓存不动', () async {
+      await cache.writeMiss(query.cacheKey, durationMs: query.durationMs);
+      final broken = service([
+        FakeLyricsProvider((_) async => null,
+            list: [fakeCandidate('none'), fakeCandidate('blank')],
+            onFetch: (c) async => switch (c.key) {
+                  'none' => null,
+                  'blank' => onlineText(''),
+                  _ => onlineText(kFakeLrc),
+                }),
+      ]);
+      for (final hit in await broken.candidates(query)) {
+        expect(await broken.choose(query, hit), isNull,
+            reason: hit.candidate.key);
+      }
+      // 取词时断网也一样。
+      final cut = service([
+        FakeLyricsProvider((_) async => null,
+            list: [fakeCandidate('cut')],
+            onFetch: (_) async => throw const SourceHttpException('网络错误')),
+      ]);
+      expect(await cut.choose(query, (await cut.candidates(query)).single),
+          isNull);
+
+      expect(cache.entries[query.cacheKey]?.miss, isTrue);
+      expect(cache.stores, 1); // 只有 arrange 时写的那一笔
+    });
+
+    test('候选是没启用那家的：取不到', () async {
+      const orphan = OnlineLyricsCandidate(
+          title: 'Hello', key: 'M', provider: 'gone', providerName: '下线的那家');
+      expect(
+          await service(const []).choose(
+              query, const LyricsCandidateHit(candidate: orphan, score: 1)),
+          isNull);
+      expect(cache.entries, isEmpty);
+    });
+  });
+
   group('对着真核心', skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
     test('lyrics.parse 经 LibraryRepository 回来的行表带 kind / words / 译文合并',
         () async {

@@ -75,6 +75,8 @@ class Lyrics {
     required this.lines,
     this.provider,
     this.providerName,
+    this.manual = false,
+    this.candidateKey = '',
   });
 
   static const none = Lyrics(source: null, synced: false, lines: []);
@@ -92,6 +94,17 @@ class Lyrics {
   final String? provider;
   final String? providerName;
 
+  /// 在线歌词是用户在「换一条」里手选的，不是自动匹配挑的。
+  final bool manual;
+
+  /// 这份在线歌词对应哪一条搜索结果（那一家自己的 key：QQ 的 songmid、
+  /// LRCLIB 的条目 id）；不知道（本地歌词、老缓存）是空串。
+  final String candidateKey;
+
+  /// 和 `OnlineLyricsCandidate.refKey` 同一个写法（`<provider>:<key>`）：
+  /// 「换一条」的列表靠它在里头认出「现在显示的就是这一条」。
+  String get refKey => '$provider:$candidateKey';
+
   bool get isEmpty => lines.isEmpty;
 
   bool get isOnline => source == 'online';
@@ -104,12 +117,20 @@ class Lyrics {
         providerName: asStringOrNull(json['providerName']),
       );
 
-  Lyrics withProvider({required String id, required String name}) => Lyrics(
+  Lyrics withProvider({
+    required String id,
+    required String name,
+    bool manual = false,
+    String candidateKey = '',
+  }) =>
+      Lyrics(
         source: source,
         synced: synced,
         lines: lines,
         provider: id,
         providerName: name,
+        manual: manual,
+        candidateKey: candidateKey,
       );
 }
 

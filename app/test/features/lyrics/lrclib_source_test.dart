@@ -30,6 +30,7 @@ SourceHttpResponse notFound() =>
 
 /// LRCLIB 的一条结果。`synced` / `plain` / `translated` 给 null 就不带这个键。
 String item({
+  Object id = 1,
   String name = 'Hello',
   String artist = 'Adele',
   String album = '25',
@@ -40,7 +41,7 @@ String item({
   bool instrumental = false,
 }) =>
     jsonEncode({
-      'id': 1,
+      'id': id,
       'name': name,
       'trackName': name,
       'artistName': artist,
@@ -178,5 +179,62 @@ void main() {
     http.responses.add(() => throw const SourceHttpException('网络错误'));
     await expectLater(
         source.lookup(query), throwsA(isA<SourceHttpException>()));
+  });
+
+  test('candidates：搜索结果每条是一条候选，自带歌词和 id；没有歌词的不要', () async {
+    http.responses.add(() => ok(results([
+          item(id: 11),
+          item(
+              id: 12,
+              name: 'Hello (Piano Version)',
+              artist: 'Someone',
+              synced: null,
+              plain: 'words\n'),
+          item(id: 13, synced: null, plain: null),
+        ])));
+
+    final hits = await source.candidates(query);
+
+    expect(hits.map((c) => c.key), ['11', '12']);
+    expect(hits.first.provider, 'lrclib');
+    expect(hits.first.providerName, 'LRCLIB');
+    expect(hits.first.title, 'Hello');
+    expect(hits.first.artists, ['Adele']);
+    expect(hits.first.durationMs, 295500);
+    expect(hits.first.synced, isTrue);
+    expect(hits.first.lyrics?.text, "[00:05.84]Hello, it's me");
+    expect(hits.first.lyrics?.candidateKey, '11');
+    // 搜的时候就看得出没有时间轴。
+    expect(hits[1].synced, isFalse);
+    expect(hits[1].lyrics?.text, 'words');
+    // 只搜这一次，不先走精确匹配。
+    expect(http.requests, hasLength(1));
+    expect(path(0), '/api/search');
+  });
+
+  test('fetch：搜索时已经带了歌词，不再请求', () async {
+    http.responses.add(() => ok(results([item(id: 21)])));
+    final hits = await source.candidates(query);
+
+    final found = await source.fetch(hits.single);
+
+    expect(found?.candidateKey, '21');
+    expect(found?.manual, isFalse);
+    expect(found?.text, "[00:05.84]Hello, it's me");
+    expect(http.requests, hasLength(1));
+  });
+
+  test('精确匹配拿到的也记着条目 id', () async {
+    http.responses.add(() => ok(item(id: 31)));
+    expect((await source.lookup(query))?.candidateKey, '31');
+  });
+
+  test('candidates：回的不是 JSON / 5xx 都是空列表', () async {
+    http.responses.addAll([
+      () => ok('not json'),
+      () => const SourceHttpResponse(status: 503, body: ''),
+    ]);
+    expect(await source.candidates(query), isEmpty);
+    expect(await source.candidates(query), isEmpty);
   });
 }
