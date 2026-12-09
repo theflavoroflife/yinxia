@@ -42,10 +42,14 @@ class MailboxLayout {
     return defaultSyncHome;
   }
 
-  static String libraryJson(String syncHome) => '$syncHome/v1/library.json';
+  /// 同步数据所在的目录（相对账号根）：里面是 library.json 和各个 `lib-<id>/`。
+  static String v1Dir(String syncHome) => '$syncHome/v1';
+
+  static String libraryJson(String syncHome) =>
+      '${v1Dir(syncHome)}/library.json';
 
   static String libraryDir(String syncHome, String libraryId) =>
-      '$syncHome/v1/lib-$libraryId';
+      '${v1Dir(syncHome)}/lib-$libraryId';
 
   static String devicesDir(String libraryDir) => '$libraryDir/devices';
 
@@ -69,6 +73,13 @@ class MailboxLayout {
   static int? parseSnapshot(String name) {
     final m = _snapshot.firstMatch(name);
     return m == null ? null : int.tryParse(m.group(1)!);
+  }
+
+  static final _libraryDir = RegExp(r'^lib-(.+)$');
+
+  /// `lib-<libraryId>` → libraryId；不是同步库的目录为 null。
+  static String? libraryIdOfDir(String name) {
+    return _libraryDir.firstMatch(name)?.group(1);
   }
 
   /// 列目录拿到的条目路径是 `<dir>/<name>`；去掉目录前缀，剩下文件名。

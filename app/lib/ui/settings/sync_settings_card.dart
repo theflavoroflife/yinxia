@@ -2,7 +2,8 @@
 //
 // 三种模式（§19.2 #24）：关闭 / 网盘同步（投递箱）/ 自建 yinxiad 服务器。
 // 网盘同步：没加入同步库 → 「启用同步」向导（sync_wizard.dart）；已加入 →
-// 本机名称、上次同步、各同步位置的状态、设备列表、播放记录开关、退出 / 重新创建。
+// 本机名称、上次同步、各同步位置的状态、设备列表、播放记录开关、退出 / 重新创建 /
+// 清理旧同步数据（mailbox_cleanup.dart）；退出之后留下的目录在这里清理。
 // yinxiad 的配对 UI 收在「高级」里（展开后是原来的那一套）。
 // AppConfig 是可变对象、provider 不会自己重建，所以配对 / 解除 / 切模式 / 创建、
 // 加入或退出同步库之后都要 invalidate（providers.dart 文件头）；本卡自己
@@ -14,6 +15,7 @@ import '../../config/app_config.dart';
 import '../../config/providers.dart';
 import '../../core/models/sync.dart' show SyncPeer;
 import '../../features/sync/data/sync_server.dart';
+import '../../features/sync/mailbox_cleanup.dart';
 import '../../features/sync/mailbox_engine.dart';
 import '../../features/sync/mdns_discovery.dart';
 import '../../features/sync/providers.dart';
@@ -195,6 +197,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     container.invalidate(mailboxEngineProvider);
     container.invalidate(mailboxPeersProvider);
     container.invalidate(mailboxSetUpProvider);
+    container.invalidate(mailboxLeftBehindProvider);
     container.invalidate(syncSchedulerProvider);
   }
 
@@ -297,8 +300,132 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     if (!result.done) return;
     _refreshConnection();
     setState(() {});
-    _toast(result.note ?? (recreate ? '已重新创建同步库' : '同步已启用，5 秒后做第一轮同步。'));
+    _toast(result.note ??
+        (recreate
+            ? '已重新创建同步库。以前那个同步库的数据还留在同步位置上，要删就用'
+                '「清理旧同步数据」。'
+            : '同步已启用，5 秒后做第一轮同步。'));
   }
+
+  // —— 清理旧同步数据（design.md §19.10.3 / §19.14）——
+
+  /// 扫一遍 → 列给用户看 → 确认后删。「清理旧同步数据」（已加入）和「清理本机
+  /// 留下的同步数据」（退出之后）走的是同一条。只有扫描和删除期间显示忙：
+  /// 对话框开着的时候不占着忙状态（不然卡片上的转圈在对话框后面一直转）。
+  Future<void> _cleanupOld() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final CleanupPlan plan;
+    try {
+      plan = await ref.read(mailboxCleanupProvider).scan();
+    } on Object catch (e) {
+      _toast('清理失败：$e');
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    if (plan.isEmpty) {
+      // 各处都检查过了、确实没有：退出同步留下的那点东西不用再提。
+      await _run(() async {
+        if (plan.skipped.isEmpty) {
+          await _markLeftoverCleaned();
+          _refreshConnection();
+        }
+        _toast(plan.skipped.isEmpty
+            ? '没有找到可以清理的旧同步数据'
+            : '没有找到可以清理的旧同步数据；${plan.skipped.map((s) => s.text).join('，')}');
+      });
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _cleanupDialog(plan, dialogContext),
+    );
+    if (confirmed != true) return;
+    await _run(() async {
+      final report = await ref.read(mailboxCleanupProvider).run(plan);
+      // 有位置没检查到的先不记「清理过」：本机的目录可能就在那里。
+      if (report.clean && plan.skipped.isEmpty) await _markLeftoverCleaned();
+      _refreshConnection();
+      if (!mounted) return;
+      setState(() {});
+      _toast(_cleanupSummary(report, plan));
+    });
+  }
+
+  Future<void> _markLeftoverCleaned() async {
+    if (_config.syncLeftoverCleaned) return;
+    _config.syncLeftoverCleaned = true;
+    await _config.save();
+  }
+
+  Widget _cleanupDialog(CleanupPlan plan, BuildContext dialogContext) {
+    final colors = YxColors.of(dialogContext);
+    final secondary = TextStyle(color: colors.textSecondary);
+    // 一个同步位置一行。
+    final byLocation = <String, List<CleanupTarget>>{};
+    for (final t in plan.targets) {
+      byLocation.putIfAbsent(t.displayName, () => []).add(t);
+    }
+    String line(String name, List<CleanupTarget> targets) {
+      final old =
+          targets.where((t) => t.kind == CleanupTargetKind.oldLibrary).toList();
+      final own = targets
+          .where((t) => t.kind == CleanupTargetKind.ownDeviceDirs)
+          .length;
+      return '「$name」：${[
+        if (old.isNotEmpty)
+          '以前的同步库${old.length > 1 ? ' ${old.length} 个' : ''}'
+              '（${old.fold(0, (n, t) => n + t.deviceCount)} 台设备的数据）',
+        if (own > 0) '本机自己的目录${own > 1 ? ' $own 个' : ''}',
+      ].join('，')}';
+    }
+
+    return AlertDialog(
+      title: const Text('清理旧同步数据？'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('下面这些会从同步位置上删掉，删了没法恢复。'),
+              const SizedBox(height: 8),
+              for (final e in byLocation.entries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(line(e.key, e.value), style: secondary),
+                ),
+              for (final s in plan.skipped) Text(s.text, style: secondary),
+              if (plan.targets
+                  .any((t) => t.kind == CleanupTargetKind.oldLibrary)) ...[
+                const SizedBox(height: 8),
+                Text('还在用以前那个同步库的设备要重新加入现在的同步库。',
+                    style: TextStyle(color: colors.danger)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('清理'),
+        ),
+      ],
+    );
+  }
+
+  String _cleanupSummary(CleanupReport report, CleanupPlan plan) => [
+        report.deleted > 0 ? '已删掉 ${report.deleted} 个目录' : '没有删掉任何目录',
+        for (final f in report.failed) f.text,
+        for (final s in plan.skipped) s.text,
+      ].join('；');
 
   Future<void> _mailboxSyncNow() async {
     final engine = ref.read(mailboxEngineProvider);
@@ -481,9 +608,39 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                 )
               else
                 _mailboxBody(setUp.valueOrNull ?? false, secondary),
+            // 没在同步库里（关着，或者网盘模式还没加入）：本机退出时留下的目录
+            // 在这里给清理的入口。
+            if (!(mode == SyncMode.mailbox && setUp.valueOrNull == true))
+              _leftBehindSection(secondary),
             _advancedSection(secondary),
           ],
         ),
+      ),
+    );
+  }
+
+  /// 退出同步之后，本机在各同步位置上还留着自己的目录（不删的话其他设备的
+  /// 列表里会一直列着本机）：一句说明 + 清理的入口。
+  Widget _leftBehindSection(TextStyle secondary) {
+    final leftBehind =
+        ref.watch(mailboxLeftBehindProvider).valueOrNull ?? false;
+    if (!leftBehind) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('本机在同步位置上还留着自己的同步数据，其他设备的列表里还会显示本机。', style: secondary),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+            onPressed: _busy ? null : _cleanupOld,
+            icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+            label: const Text('清理本机留下的同步数据'),
+          ),
+        ],
       ),
     );
   }
@@ -596,6 +753,10 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             TextButton(
               onPressed: _busy ? null : () => _startWizard(recreate: true),
               child: const Text('重新创建同步库'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _cleanupOld,
+              child: const Text('清理旧同步数据'),
             ),
             TextButton(
               onPressed: _busy ? null : _leave,

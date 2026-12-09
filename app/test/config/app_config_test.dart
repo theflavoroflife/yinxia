@@ -123,10 +123,14 @@ void main() {
     mailbox.syncMode = SyncMode.off;
     expect(mailbox.syncAutoSyncMinutes, 15, reason: '服务器模式不吃 3 这种值');
     mailbox.syncShareHistory = false;
+    // 「退出同步后留下的目录清理过没有」缺省否：升级前退出过、还没清理的要看得到入口。
+    expect(mailbox.syncLeftoverCleaned, isFalse);
+    mailbox.syncLeftoverCleaned = true;
     await mailbox.save();
     final reloaded = await AppConfig.load(dir.path);
     expect(reloaded.syncMode, SyncMode.off);
     expect(reloaded.syncShareHistory, isFalse);
+    expect(reloaded.syncLeftoverCleaned, isTrue);
   });
 
   test('写盘后重新读入，各字段都读得回来', () async {

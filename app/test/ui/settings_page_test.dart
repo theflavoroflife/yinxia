@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import '../fake_player.dart';
 import '../fake_desktop_host.dart';
+import '../features/sources/fake_storage_provider.dart';
 
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/config/app_config.dart';
@@ -41,6 +42,7 @@ import 'package:yinxia/features/sync/data/mailbox_repository.dart';
 import 'package:yinxia/features/sync/data/sync_repository.dart';
 import 'package:yinxia/features/sync/data/sync_server.dart';
 import 'package:yinxia/features/sync/data/mailbox_key_store.dart';
+import 'package:yinxia/features/sync/mailbox_cleanup.dart';
 import 'package:yinxia/features/sync/mailbox_engine.dart';
 import 'package:yinxia/features/sync/mailbox_locations.dart';
 import 'package:yinxia/features/sync/mailbox_setup.dart';
@@ -536,6 +538,9 @@ void main() {
       expect(find.text('显示已隐藏的设备（1）'), findsOneWidget);
       expect(find.text('本机播放记录不上传'), findsOneWidget);
       expect(find.text('自动同步'), findsOneWidget);
+      expect(find.text('清理旧同步数据'), findsOneWidget);
+      expect(find.text('清理本机留下的同步数据'), findsNothing,
+          reason: '还在同步库里，没有「退出后留下的」这一说');
       // 「高级」收着，yinxiad 那套不露出来。
       expect(find.text('服务器地址（如 http://nas:8720）'), findsNothing);
 
@@ -569,6 +574,105 @@ void main() {
       expect(config.syncLastSyncAt, 0);
       expect(find.text('启用同步'), findsNothing);
       expect(find.text('书房的电脑'), findsNothing, reason: '设备列表随同步库一起收起');
+      ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
+          .read(syncSchedulerProvider)
+          ?.stop();
+    });
+
+    testWidgets('清理旧同步数据：先列出要删的和没检查到的位置，确认了才删', (tester) async {
+      config.syncMode = SyncMode.mailbox;
+      await config.save();
+      final cleanup = _FakeMailboxCleanup()
+        ..plan = CleanupPlan(targets: [
+          CleanupTarget(
+              kind: CleanupTargetKind.oldLibrary,
+              accountId: 'nas',
+              displayName: '客厅NAS',
+              libraryId: 'lib-old',
+              paths: const ['.yinxia-sync/v1/lib-old'],
+              provider: FakeStorageProvider(),
+              deviceCount: 2),
+        ], skipped: const [
+          CleanupSkip(displayName: 'U盘', reason: '这次没法检查：网盘离线'),
+        ]);
+      await pumpPage(tester, overrides: [
+        mailboxEngineProvider.overrideWithValue(_FakeMailboxEngine(config)),
+        mailboxSetupProvider.overrideWithValue(_FakeMailboxSetup(config)
+          ..libraryJson = '{"format":"yinxia-sync","libraryId":"lib-x"}'),
+        mailboxCleanupProvider.overrideWithValue(cleanup),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('清理旧同步数据'));
+      await tester.pumpAndSettle();
+      expect(cleanup.scans, 1);
+      expect(find.text('清理旧同步数据？'), findsOneWidget);
+      expect(find.text('「客厅NAS」：以前的同步库（2 台设备的数据）'), findsOneWidget);
+      expect(find.text('「U盘」这次没法检查：网盘离线'), findsOneWidget);
+      expect(find.text('还在用以前那个同步库的设备要重新加入现在的同步库。'), findsOneWidget);
+
+      // 取消：什么都不删。
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(cleanup.runs, 0);
+
+      await tester.tap(find.text('清理旧同步数据'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清理'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(cleanup.runs, 1);
+      expect(find.text('已删掉 1 个目录；「U盘」这次没法检查：网盘离线'), findsOneWidget);
+      ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
+          .read(syncSchedulerProvider)
+          ?.stop();
+    });
+
+    testWidgets('退出同步之后给出「清理本机留下的同步数据」；清理过就不再提示', (tester) async {
+      config.syncMode = SyncMode.mailbox;
+      await config.save();
+      final setup = _FakeMailboxSetup(config)
+        ..libraryJson = '{"format":"yinxia-sync","libraryId":"lib-x"}';
+      final cleanup = _FakeMailboxCleanup();
+      await pumpPage(tester, overrides: [
+        mailboxEngineProvider.overrideWithValue(_FakeMailboxEngine(config)),
+        mailboxSetupProvider.overrideWithValue(setup),
+        mailboxCleanupProvider.overrideWithValue(cleanup),
+        mailboxRepositoryProvider.overrideWithValue(_FakeMailboxRepo(
+            const SyncStatus(
+                deviceId: 'me',
+                latestSeq: 0,
+                pushCursor: 0,
+                pullCursor: 0,
+                pending: 0,
+                libraryId: 'lib-x'))),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('清理本机留下的同步数据'), findsNothing);
+
+      // 退出：位置上本机的目录还在。
+      await tester.tap(find.widgetWithText(TextButton, '退出同步'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('退出'));
+      await tester.pumpAndSettle();
+      expect(find.text('清理本机留下的同步数据'), findsOneWidget);
+      expect(find.textContaining('其他设备的列表里还会显示本机'), findsOneWidget);
+
+      // 清理：各处都没有东西可删 → 记下「清理过」，提示收起。「已退出同步」
+      // 那条提示还挂着（新的要等它走了才出来），先把时间拨过去。
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清理本机留下的同步数据'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(cleanup.scans, 1);
+      expect(cleanup.runs, 0);
+      expect(find.text('没有找到可以清理的旧同步数据'), findsOneWidget);
+      expect(config.syncLeftoverCleaned, isTrue);
+      expect((await AppConfig.load(dir.path)).syncLeftoverCleaned, isTrue);
+      expect(find.text('清理本机留下的同步数据'), findsNothing);
       ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
           .read(syncSchedulerProvider)
           ?.stop();
@@ -1105,6 +1209,38 @@ class _FakeMailboxSetup implements MailboxSetupApi {
     left = true;
     if (config.syncMode == SyncMode.mailbox) config.syncMode = SyncMode.off;
     config.syncLastSyncAt = 0;
+    config.syncLeftoverCleaned = false;
+  }
+}
+
+/// 假的投递箱仓库：只报得出本机的身份（退出之后还记不记得同步库）。
+class _FakeMailboxRepo extends MailboxRepository {
+  _FakeMailboxRepo(this.identity) : super(_NoCore());
+
+  final SyncStatus identity;
+
+  @override
+  Future<SyncStatus> status() async => identity;
+}
+
+/// 假的清理：扫描回一份固定的清单，删只记账。
+class _FakeMailboxCleanup implements MailboxCleanupApi {
+  CleanupPlan plan = const CleanupPlan(targets: [], skipped: []);
+  int scans = 0;
+  int runs = 0;
+
+  @override
+  Future<CleanupPlan> scan() async {
+    scans++;
+    return plan;
+  }
+
+  @override
+  Future<CleanupReport> run(CleanupPlan plan) async {
+    runs++;
+    return CleanupReport(
+        deleted: plan.targets.fold(0, (n, t) => n + t.paths.length),
+        failed: const []);
   }
 }
 

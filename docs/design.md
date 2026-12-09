@@ -2085,6 +2085,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §20.4 落地注「系统分享面板」、§20.5 阶段 2 的落地注 | iOS 上导出日志：系统分享面板关掉之前 Dart 的调用回不回话；面板打不开算不算失败 | **面板关掉之后才回话**（Dart 的提示不会被面板盖住）；**面板打不开不算失败**，文件已经拷进 `Documents/Logs`，提示里带位置。`Documents/Logs` 里那一份始终留着，「文件」App 里随时能取（2026-12-09） |
 | design.md §20.4 落地注「计费网络」 | iOS 上「仅 Wi-Fi 下载」怎么算计费网络 | 移动数据和个人热点（`isExpensive`）算，**开了低数据模式的 Wi-Fi 也算**（`isConstrained`）：用户开了低数据模式，就是不想让 App 悄悄下大文件。比 Android 的判法多这一种。还没收到过网络状态时当不计费（2026-12-09） |
 | design.md §19.10.3 落地注「同步密钥的 id」 | 投递箱同步的密钥在系统凭证存储里用哪个 id | `00000000-0000-4000-8000-000000000001`（UUID 的形状；三端的原生端只认这个形状）。不在 iOS 上放宽校验：账号 id 本来就是 UUID，固定这个形状三端一致，也不用重编原生端（2026-12-09） |
+| design.md §19.10.3「重新创建」、§19.14「清理旧同步数据」 | 「清理旧同步数据」到底删哪些：重新创建同步库之后旧库的目录；位置上的 `library.json` 还指着旧库时怎么办；本机退出同步后留下的目录；别的设备的目录；删完要不要动发布进度 | **只删两类**：① 以前的同步库 `v1/lib-<旧id>/` 整个目录，**且只在那个位置的 `library.json` 已经不指向它时**——还指着它，说明那里仍是那个库的地盘、别的设备可能还在用，这时只删本机自己的目录；② 本机自己的设备目录（现在的 id 和轮换以前的 id）。别的设备的目录、`library.json`、`v1/` 和不认识的目录永远不碰；没授权 / 只读 / 连不上的位置跳过并在清单里说明，不挡别的位置；每次都先列清单、确认后才删。删的里面有本机在「最后加入的那个库」里的目录时**顺手把发布进度清零**（不然重新加入同一个库时，核心以为自己发过的那一段还在，其实文件已经删了）。不做「定时自动清理」：删东西必须由用户点了确认（2026-12-09） |
 | design.md §20.4 阶段 2 落地注「Google 登录」 | iOS 上 Google Drive 登录用哪个 OAuth 客户端、怎么弹授权页 | **复用桌面那套流程和「桌面应用」那份 OAuth JSON**（回环地址 + PKCE + refresh token），授权页由系统的授权窗口（`ASWebAuthenticationSession`）弹出；**不另外在 Google Cloud 注册 iOS 客户端**，`Info.plist` 不加 URL scheme，也不加构建期变量。真机上这一条走不通的话再换成「iOS 客户端 + 反写 Bundle ID 的回调 scheme」（§20.6 #16）（2026-12-09） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
@@ -3642,7 +3643,7 @@ AAD 里带文件名和作者，所以把文件挪到别人目录、改名、拿�
 - **加入**：读任一位置的 library.json → `sync.library.unlock {libraryJson, passphrase}` → `{ok, key}`；口令错 `ok=false`。
 - **启动**：Dart 从凭证存储取密钥 → `sync.key.set {key, libraryId}`（核心只放内存）。
 - **新增同步位置**：如果那里没有 library.json，写入本机持有的那份；有但 `libraryId` 不同 → 设置页提示「这里是另一套同步数据」，用户选「加入它」（需要它的口令，本机会换到那个库）或「不用这个位置同步」。
-- **重新创建**（忘记口令）：新 libraryId + 新盐，覆盖各位置的 library.json；旧 `lib-<旧id>/` 目录留着，设置页给「清理旧同步数据」按钮。本机所有发布进度清零，从快照重新发布（§19.10.5）。
+- **重新创建**（忘记口令）：新 libraryId + 新盐，覆盖各位置的 library.json；旧 `lib-<旧id>/` 目录留着，设置页给「清理旧同步数据」按钮（2026-12-09 落地，`features/sync/mailbox_cleanup.dart`，规则见 §19.14 落地注「清理旧同步数据」和 §13.1）。本机所有发布进度清零，从快照重新发布（§19.10.5）。
 
 **落地注（2026-12-04，核心部分 + Dart 的 `MailboxSetup`；设置向导界面已落地，见 §19.14 落地注）**
 
@@ -3655,7 +3656,7 @@ AAD 里带文件名和作者，所以把文件挪到别人目录、改名、拿�
   - `create(passphrase, locations) → libraryId`：核心建库 → 把 `libraryJson` 写到每个位置的 `<home>/v1/library.json`（`MailboxSetup.writeLibraryJson`）→ `_install`。**某个位置写失败就把这次已经写过的几个删掉再抛 `MailboxSetupException`**（文案「同步库描述写不到「<位置名>」：…」），不留下半套。「位置上已有 library.json 先问覆盖 / 改为加入」是向导的事（第 6 步），向导先用静态方法 `readLibraryJson(location)` / `libraryIdOf(json)` 探一下再决定调哪个。
   - `join(passphrase, locations) → bool`：按位置顺序找第一个读得到的 library.json → `sync.library.unlock`；口令错返回 false、**不落密钥**；一个位置都读不到抛 `MailboxSetupException`。成功后 `_install`。
   - `_install`：密钥进凭证存储 → `sync.key.set(key, libraryId, appVersion)` → `syncMode` 不是 mailbox 就改成 mailbox → `syncLastSyncAt = 0` → `save()`。
-  - `leave()`：核心 `clearKey` + 凭证清掉；模式是 mailbox 就改回 off，`syncLastSyncAt = 0`。**各位置上的文件不动**（别的设备还在用；本机的目录等「清理旧同步数据」）。
+  - `leave()`：核心 `clearKey` + 凭证清掉；模式是 mailbox 就改回 off，`syncLastSyncAt = 0`。**各位置上的文件不动**（别的设备还在用）；本机的目录由设置卡的「清理本机留下的同步数据」来删（2026-12-09 落地，§19.14 落地注「清理旧同步数据」）。退出时顺手把 `sync.leftoverCleaned` 清回 `false`——这是「本机留下的目录清理过没有」的标记，退出一次就该重新提示一次。核心的 meta `sync_library_id` 和各位置的发布进度**不清**（只是切到「关闭」再切回来的用户，重新 `sync.key.set` 同一个库就能接着发，不用从头发布）。
 
 #### 19.10.4 加密实现
 
@@ -3964,6 +3965,7 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
   - 模式：关闭 / 网盘同步 / yinxiad 服务器（折叠在「高级」里，展开后是现有的配对 UI）。
   - 网盘同步未启用：「启用同步」→ 向导：勾选同步位置 → 检测到已有同步库 → 「加入」（输入口令）/ 没有 → 「创建」（口令输两次 + 提示「忘了只能重新创建」）。
   - 已启用：本机名称、上次同步、立即同步、各同步位置状态、设备列表（名称 / 平台 / 最后出现 / 隐藏）、「本机播放记录不上传」、自动同步间隔、「重新创建同步」「清理旧同步数据」。
+  - 没在同步库里（关闭，或网盘模式还没加入）而本机在各位置上还留有自己的设备目录时：一句说明 + 「清理本机留下的同步数据」（和「清理旧同步数据」是同一个动作，2026-12-09 补）。
   - 所有设备没有共同同步位置的风险：设备列表里某对端只出现在部分位置时，提示「<设备> 只用了 <位置>，本机没授权那里」。
 - **歌单**：新建对话框加「仅本机」复选框；侧栏与详情头部对仅本机歌单显示一个小图标（`Icons.phonelink_lock` 一类，tooltip「仅本机，不同步」）；右键菜单「设为仅本机」（确认文案：「其他设备上的这个歌单会保留，但从此不再同步」）/「开始同步」。
 - **曲目行**：来源小标、已缓存标、源不可用时整行降低不透明度（沿用「不可用条目」样式）；右键「下载到本机 / 移除缓存 / 查看所有来源」。
@@ -3984,7 +3986,17 @@ app/lib/ui/settings/sync_settings_card.dart  ← 改版现有同步卡（已在 
 - **音乐源页**：账号行的 ⋯ 菜单多一项「用作同步位置」/「不再用作同步位置」（`sources_page.dart`；所有账号都能勾，Google Drive 从 2026-12-04 夜起也能当同步位置，§19.5.2 落地注）。改完同样重建引擎 / 设备列表 / 调度器，勾上时 `bump` 一下触发器。
 - **歌单「仅本机」**：`syncMode != off` 时才有入口——新建对话框多一个「仅本机（不同步到其他设备）」复选框（`promptNewPlaylist(offerLocalOnly: syncOn)`）；列表行 ⋯ 菜单和详情页顶栏 ⋯ 多「设为仅本机」（确认：「其他设备上的「X」会保留，但从此不再同步」）/「开始同步」。`setPlaylistLocalOnlyFromUi` 封装了 `playlist.setLocalOnly`：**从仅本机改回同步时核心会换一个新 id**，它顺手把 `syncCarryPlaylists` 里的旧 id 换成新的；`PlaylistDetailPage.onReplaced` 把新 id 交回 `AppShell`（桌面端详情内嵌时靠它继续停在这个歌单），push 路由的分支自己 `pushReplacement`。侧栏「歌单」组和列表行对仅本机歌单显示 `Icons.phonelink_lock_outlined`（tooltip「仅本机，不同步」），详情头部的 meta 是「仅本机 · N 首 · …」。
 - **调度器顺手修的一处**：`SyncScheduler.start(initialDelay)` 那 5 秒的一次性定时器以前 `stop()` 不取消（到期后看 `isRunning` 再决定，功能上没事），现在记成 `_initial` 一起取消。
-- **刻意没做**：「清理旧同步数据」按钮（`leave()` 之后本机在各位置上的目录还在，等真机验收时再看要不要）；「<设备> 只用了 <位置>」的提示（`sync.peers.list` 不带「它出现在哪些位置」，要加字段）；从「加入歌单…」对话框里就地新建的那个入口没加「仅本机」复选框（按同步歌单建，要仅本机去歌单页菜单改）。
+- **清理旧同步数据**（2026-12-09，`features/sync/mailbox_cleanup.dart`；规则本身是 §13.1 的默认值，核心没改）：
+  - **能删的只有两类**，别的都不碰（`library.json`、`v1/` 本身、不认识的目录、别人的设备目录）：① **以前的同步库** `v1/lib-<旧id>/` 整个目录——重新创建同步库之后留下的；② **本机自己的设备目录** `v1/lib-<id>/devices/<本机的 id>`——退出同步之后留下的（现在的 id 和轮换以前的 id 都算，不删的话其他设备的列表里会一直列着本机）。
+  - 「哪个库算以前的」逐个位置判断，不看本机：位置上的 `library.json` 不再指向某个 `lib-*` 目录 → 那里已经不是它的地盘，整个删（别的设备如果还在用那个旧库，要重新加入现在的库——对话框里写明了）；`library.json` 还指着它 → 那里仍是那个库的地盘，别的设备可能还在用，**只删本机自己的目录**。本机正在用的库（系统安全存储里有密钥）永远不整个删。
+  - 流程是「扫 → 列清单 → 确认 → 删」：`scanMailboxCleanup(locations, myLibraryId, myDeviceIds, hasKey)` 扫**所有**账号（`locations(includeUnused: true)`，旧数据可能留在后来不再用作同步位置的账号上），没授权 / 不能写 / 连不上的位置进 `CleanupPlan.skipped` 并带上原因，不挡别的位置；设置卡把它们和要删的目录一起列在对话框里（每个位置一行：「「客厅NAS」：以前的同步库（2 台设备的数据），本机自己的目录 2 个」），点「清理」才调 `runMailboxCleanup`。删除逐个目录进行，一个失败不挡后面的，没删干净的进 `CleanupReport.failed`，最后的提示是「已删掉 N 个目录；「X」没删掉：…；「Y」这次没法检查：…」。
+  - 三个真网盘的 `StorageProvider.delete` 都是给一个目录整棵删；删完 `stat` 一次，还在就从里往外逐个删（先文件、再目录，深的先），应付只肯删空目录的 WebDAV 实现（用例里用 `FakeStorageProvider.refuseNonEmptyDelete` 模拟）。
+  - **删本机的目录要顺手清发布进度**：`CleanupPlan.clearsPublishCursors` 在「没有密钥 + 删的里面有本机在最后加入的那个库里的目录」时为真，`MailboxCleanup.run` 这时调 `repo.clearPubCursors()`（已有的 `sync.pubCursor.clear`）。不清的话，以后重新加入**同一个**库时核心发现 `sync_library_id` 没变、不会自己清进度，而进度指着的那一段文件已经被删了——本机以前的收藏 / 歌单永远不会重新发布（真核心的用例钉住了这一条）。
+  - 入口有两个，走同一个 `_cleanupOld`：已加入时卡上「重新创建同步库」旁边的「清理旧同步数据」；不在同步库里时（`mailboxLeftBehindProvider`：配置里 `sync.leftoverCleaned` 为假、系统安全存储里没有密钥、核心还记着一个 `sync_library_id`）在「高级」上面多一段「本机在同步位置上还留着自己的同步数据，其他设备的列表里还会显示本机。」+「清理本机留下的同步数据」。只是把模式切到「关闭」的（密钥还在）不算。各处都检查过且没有可删的（或删干净了）才把 `sync.leftoverCleaned` 记成 true；有位置这次没检查到就先不记，下次进设置页还会提示。`MailboxSetup.leave()` 把这个标记清回 false。
+  - 扫描和删除期间卡片显示忙；对话框开着时不占忙状态（卡片上的转圈在对话框后面一直转，用例里 `pumpAndSettle` 也过不去）。
+  - 用例：`app/test/features/sync/mailbox_cleanup_test.dart`（对着内存网盘的 5 条：旧库整个删 / `library.json` 还指着旧库时只删本机的 / 退出后的清理和发布进度 / 跳过的位置 / 服务器不肯整棵删；对着真核心的 1 条：退出 → 清理 → 重新加入同一个库会把以前的变更重新发布）、`settings_page_test.dart` 的同步卡 2 条（清单和确认、退出后的提示和「清理过」）、`app_config_test.dart`、`mailbox_layout_test.dart`。
+  - **没验证的**：只对着内存网盘和真核心跑过；没有对真实的 WebDAV / Google Drive / 百度网盘删过东西（三种服务对「删一个非空目录」的实际行为只有代码层面的把握），也没有在真窗口里看过这个对话框。
+- **刻意没做**：「<设备> 只用了 <位置>」的提示（`sync.peers.list` 不带「它出现在哪些位置」，要加字段）；从「加入歌单…」对话框里就地新建的那个入口没加「仅本机」复选框（按同步歌单建，要仅本机去歌单页菜单改）。
 
 ### 19.15 与现有代码的关系
 

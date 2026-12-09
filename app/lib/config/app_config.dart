@@ -712,6 +712,18 @@ class AppConfig {
 
   set syncShareHistory(bool value) => _group('sync')['shareHistory'] = value;
 
+  /// 退出同步之后，本机留在同步位置上的目录清理过没有（design.md §19.14 落地注
+  /// 「清理旧同步数据」）。退出同步时清回 false；清理之后置 true，设置页不再给
+  /// 「清理本机留下的同步数据」的入口。缺省 false：升级前退出过、还没清理的，
+  /// 升级后看得到入口。
+  bool get syncLeftoverCleaned {
+    final v = _group('sync')['leftoverCleaned'];
+    return v is bool ? v : false;
+  }
+
+  set syncLeftoverCleaned(bool value) =>
+      _group('sync')['leftoverCleaned'] = value;
+
   // —— 桌面（§8.2 desktop，§7.6 托盘）：只有 Windows 消费，别的平台透传。 ——
 
   /// 点 ×（关窗）是缩到托盘而不是退出。缺省开——音乐播放器的通行做法，

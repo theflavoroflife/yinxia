@@ -162,13 +162,15 @@ class MailboxSetup implements MailboxSetupApi {
   }
 
   /// 退出同步库：密钥从核心和安全存储里清掉，切回「不同步」。位置上的文件不动
-  /// （别的设备还在用）。
+  /// （别的设备还在用）；本机自己的目录由设置页的「清理本机留下的同步数据」
+  /// 来删（mailbox_cleanup.dart），所以这里把「清理过」的标记清回去。
   @override
   Future<void> leave() async {
     await _repo.clearKey();
     await _keys.clear();
     if (_config.syncMode == SyncMode.mailbox) _config.syncMode = SyncMode.off;
     _config.syncLastSyncAt = 0;
+    _config.syncLeftoverCleaned = false;
     await _config.save();
   }
 

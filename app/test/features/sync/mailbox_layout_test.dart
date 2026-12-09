@@ -6,6 +6,7 @@ void main() {
   test('路径按 §19.10.1 拼，序号补零到 12 位', () {
     expect(MailboxLayout.libraryJson('.yinxia-sync'),
         '.yinxia-sync/v1/library.json');
+    expect(MailboxLayout.v1Dir('dav/sync'), 'dav/sync/v1');
     expect(MailboxLayout.libraryDir('.yinxia-sync', 'lib-1'),
         '.yinxia-sync/v1/lib-lib-1');
     expect(MailboxLayout.deviceDir('.yinxia-sync/v1/lib-x', 'dev-a'),
@@ -52,6 +53,16 @@ void main() {
     // 序号超过 12 位也认（真到那一天也不用改代码）。
     expect(MailboxLayout.parseSegment('seg-1000000000000-1000000000001.yxs'),
         (from: 1000000000000, to: 1000000000001));
+  });
+
+  test('libraryIdOfDir 认 lib-<id> 目录，别的不认', () {
+    expect(MailboxLayout.libraryIdOfDir('lib-0193a1b2-7c3d-4e5f'),
+        '0193a1b2-7c3d-4e5f');
+    expect(MailboxLayout.libraryIdOfDir('lib-'), isNull, reason: '没有 id');
+    // library.json、别人放的目录、去掉前缀后才是 lib- 的，都不算。
+    for (final name in ['library.json', 'photos', 'my-lib-x', 'lib', '']) {
+      expect(MailboxLayout.libraryIdOfDir(name), isNull, reason: name);
+    }
   });
 
   test('nameOf 从列目录的条目路径里取文件名', () {

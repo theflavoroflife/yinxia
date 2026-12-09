@@ -118,9 +118,19 @@ class FakeStorageProvider extends StorageProvider {
     writes.add(path);
   }
 
+  /// 模拟只肯删空目录的服务器（个别 WebDAV 实现是这样）：真 WebDAV / Drive /
+  /// 百度给一个目录都是整棵删掉，缺省也按这个来。
+  bool refuseNonEmptyDelete = false;
+
   @override
   Future<void> delete(String path) async {
     _checkWrite();
+    final prefix = '$path/';
+    final hasChildren = files.keys.any((p) => p.startsWith(prefix)) ||
+        dirs.any((d) => d.startsWith(prefix));
+    if (hasChildren && refuseNonEmptyDelete) return;
+    files.removeWhere((p, _) => p.startsWith(prefix));
+    dirs.removeWhere((d) => d == path || d.startsWith(prefix));
     files.remove(path);
     writes.add('-$path');
   }

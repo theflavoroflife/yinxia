@@ -21,6 +21,7 @@ import 'data/mailbox_repository.dart';
 import 'data/sync_repository.dart';
 import 'data/sync_server.dart';
 import 'l2_sync.dart';
+import 'mailbox_cleanup.dart';
 import 'mailbox_engine.dart';
 import 'mailbox_locations.dart';
 import 'mailbox_setup.dart';
@@ -138,6 +139,29 @@ final mailboxPeersProvider = FutureProvider<List<SyncPeer>>((ref) async {
 final mailboxSetUpProvider = FutureProvider<bool>((ref) async {
   if (ref.watch(appConfigProvider).syncMode != SyncMode.mailbox) return false;
   return await ref.watch(mailboxSetupProvider).currentLibraryJson() != null;
+});
+
+/// 「清理旧同步数据」（§19.10.3 / §19.14）：先扫各个账号上有以前的同步库还是
+/// 本机退出后留下的目录，确认后删。用例换成只记账的。
+final mailboxCleanupProvider = Provider<MailboxCleanupApi>(
+  (ref) => MailboxCleanup(
+    repo: ref.watch(mailboxRepositoryProvider),
+    setup: ref.watch(mailboxSetupProvider),
+    locations: ref.watch(mailboxLocationsProvider),
+  ),
+);
+
+/// 退出同步之后，本机在各同步位置上还留着自己的目录：核心还记着最后加入的
+/// 同步库、系统安全存储里的密钥已经清掉、清理过之后没有再退出过。只是把模式
+/// 切到「关闭」的（密钥还在）不算。设置卡据此给清理的入口。
+final mailboxLeftBehindProvider = FutureProvider<bool>((ref) async {
+  if (ref.watch(appConfigProvider).syncLeftoverCleaned) return false;
+  if (await ref.watch(mailboxSetupProvider).currentLibraryJson() != null) {
+    return false;
+  }
+  return (await ref.watch(mailboxRepositoryProvider).status())
+      .libraryId
+      .isNotEmpty;
 });
 
 /// 「本机资料变了」（§19.2 #12）：Repository 的写方法调 `bump`，10 秒后跑一轮。
