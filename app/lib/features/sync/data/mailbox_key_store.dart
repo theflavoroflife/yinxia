@@ -35,8 +35,13 @@ abstract class MailboxKeyStore {
 class CredentialMailboxKeyStore implements MailboxKeyStore {
   CredentialMailboxKeyStore(this._credentials);
 
-  /// 这条凭证的 id。和音乐源的账号 id（UUID）不会撞。
-  static const id = 'sync-mailbox-key';
+  /// 这条凭证的 id。原生端（Windows 的凭证管理器、Android 的 Keystore、iOS 的钥匙串）
+  /// 只认 **36 位十六进制加连字符**的 id——账号 id 是 UUID，正好是这个形状；这条是
+  /// 固定的全 0 开头，和随机生成的账号 id 不会撞。改它之前对一遍三端的校验
+  /// （`flutter_window.cpp`、`CredentialBridge.kt`、`CredentialStore.swift`）和
+  /// `mailbox_key_store_test.dart`：2026-12-09 之前这里是 `'sync-mailbox-key'`，原生端
+  /// 一律回 `invalid_arg`，创建 / 加入同步库在「存密钥」这一步就失败了。
+  static const id = '00000000-0000-4000-8000-000000000001';
 
   final CredentialStore _credentials;
 

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 
 typedef StorageCredential = ({String username, String password});
 
+/// [id] 必须是 36 位十六进制加连字符（账号 id 是 UUID）：三个原生端都按这个形状校验，
+/// 不合的直接回 `invalid_arg`。
 abstract class CredentialStore {
   Future<StorageCredential?> read(String id);
   Future<void> write(String id, StorageCredential value);
