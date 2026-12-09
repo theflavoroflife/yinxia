@@ -44,7 +44,12 @@ bool isTerminal(const std::string& state) {
 /// FFI 这一层没有 `wait()`——Dart 侧只有事件和轮询两种手段，用例也只该用这两种，
 /// 否则就测不到"从外面看得见吗"这件事。5ms 一轮是因为假 ffmpeg 快得很，
 /// 睡太久反而让整组用例变慢。
-json waitForJob(yx_ctx* ctx, const std::string& jobId, int timeoutMs = 20000) {
+///
+/// 上限给到一分钟：等的每一步都要起子进程（假 ffmpeg / 假 ffprobe），GitHub 的
+/// macOS 机器忙起来一次要好几秒（2026-12-09 iOS 的 CI 上，同一台机器还在起模拟器
+/// 的时候，20 秒没等到第一个文件转完）。平时几百毫秒就到终态，上限只在机器卡住
+/// 或者真有 bug 时才起作用。
+json waitForJob(yx_ctx* ctx, const std::string& jobId, int timeoutMs = 60000) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
   for (;;) {
     auto items = yxtest::data(ctx, "transcode.list", json{{"jobId", jobId}}.dump())["items"];
@@ -376,7 +381,9 @@ TEST_CASE("transcode cancel stops a running job midway", "[ffi][transcode]") {
   const auto jobId = started["jobId"].get<std::string>();
 
   // 等它真的开始跑再取消——取消一个还没开工的任务测的是上一条用例的路径。
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  // 一分钟的上限和 waitForJob 同理：这里等的也是子进程，机器再忙也该等到第一个
+  // 文件；真卡住了（任务一直不动）一分钟后照样报出来。
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
   for (;;) {
     auto items = yxtest::data(ctx.ptr, "transcode.list", json{{"jobId", jobId}}.dump())["items"];
     REQUIRE(items.size() == 1);
