@@ -107,4 +107,11 @@ func testOpenUrlPolicy() throws {
   expect(!OpenUrlPolicy.isAllowed("https://accounts.google.com.evil.example/v2/auth?x"), "仿冒前缀")
   expect(!OpenUrlPolicy.isAllowed("https://www.jamendo.com/\nhttps://evil.example/"), "夹换行")
   expect(!OpenUrlPolicy.isAllowed(""), "空地址")
+
+  // Dart 传的是 {url: …}（DesktopHost.openUrl），不是一个裸字符串。
+  let picked: [String: Any] = ["url": "https://www.jamendo.com/album/1"]
+  expect(OpenUrlPolicy.allowedUrl(in: picked) != nil, "形状对、在白名单里")
+  expect(OpenUrlPolicy.allowedUrl(in: "https://www.jamendo.com/") == nil, "裸字符串不是 Dart 的形状")
+  let other: [String: Any] = ["url": "https://example.com/"]
+  expect(OpenUrlPolicy.allowedUrl(in: other) == nil, "形状对、不在白名单里")
 }

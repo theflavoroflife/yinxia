@@ -246,8 +246,7 @@ final class MediaBridge: NSObject {
   // MARK: - 打开网页
 
   private func openUrl(_ arguments: Any?, result: @escaping FlutterResult) {
-    guard let url = arguments as? String, OpenUrlPolicy.isAllowed(url),
-          let target = URL(string: url) else {
+    guard let target = OpenUrlPolicy.allowedUrl(in: arguments) else {
       result(FlutterError(code: "invalid_url", message: "this address is not allowed", details: nil))
       return
     }

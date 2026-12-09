@@ -130,4 +130,13 @@ enum OpenUrlPolicy {
     if url.contains("\n") || url.contains("\r") { return false }
     return allowedPrefixes.contains { url.hasPrefix($0) }
   }
+
+  /// 从 Dart 传来的参数里取出可以打开的地址。参数的形状是 {url: …}（DesktopHost.openUrl），
+  /// 不是一个裸字符串；形状不对、不在白名单里、拼不成 URL 的都回 nil（调用方回
+  /// invalid_url）。
+  static func allowedUrl(in arguments: Any?) -> URL? {
+    guard let text = (arguments as? [String: Any])?["url"] as? String,
+      isAllowed(text) else { return nil }
+    return URL(string: text)
+  }
 }
