@@ -160,8 +160,9 @@ class PlayerService extends ChangeNotifier {
   double _rate = 1.0;
   double get rate => _rate;
 
-  /// 淡入淡出（FR-5.7）。用音量斜坡做——mpv 的 afade 滤镜和均衡器一样靠
-  /// libavfilter，随包的 libmpv 没有。斜坡只动后端音量，[volume]（用户设的）
+  /// 淡入淡出（FR-5.7）。用音量斜坡做——mpv 的 afade 滤镜要 libavfilter 里有
+  /// `afade`，随包的 libmpv 没编（FFmpeg 只编了 `overlay` 和 `equalizer` 两个
+  /// 滤镜）。斜坡只动后端音量，[volume]（用户设的）
   /// 不变。两首叠着放的交叉淡化另算，见 [_crossfadeMs]。
   bool _fade = false;
   bool get fade => _fade;

@@ -45,12 +45,13 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；973 条，另 1 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；977 条，另 2 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
 
 - 不设 `YINXIA_CORE_LIB` 会有约 6 条转码/壳用例红——环境问题，不是回归。**`PATH` 里没有 `/c/mingw64/bin` 也会让转码用例红**（假 ffmpeg 是 MinGW 编的，缺 libstdc++ 跑不起来，表现为 `succeeded == 0`）。
+- 2 条原生 mpv 用例（`test/playback/audio_backend_test.dart`、`equalizer_test.dart`）缺省跳过；改了 `lib/playback/audio_backend.dart` 里碰 mpv 属性的代码之后，设 `YINXIA_MPV_TEST_LIB='G:/YinXia/PC/libmpv-2.dll'` 单独跑这两个文件。它们都不出声、不开窗口（量增益的那条用 `ao=pcm` 把要送到声卡的声音写成文件，design.md §6.3 落地注「均衡器」）。**随包的 libmpv 里 FFmpeg 只有 `overlay` 和 `equalizer` 两个滤镜，滤镜配不起来时 mpv 不报错、只在日志里记一条 `Disabling filter lavfi` 就照常不加滤镜地出声。**
 - 重编核心 dll 前先 `taskkill //F //IM flutter_tester.exe`，否则 dll 被占用。
 - Android 构建环境变量（工具全在 D 盘）：`MSYS_NO_PATHCONV=1 PUB_CACHE='D:\Android\pub-cache' GRADLE_USER_HOME='D:\Android\gradle-home' ANDROID_USER_HOME='D:\Android\.android' ANDROID_HOME='D:\Android\Sdk' JAVA_HOME='D:\Program Files\Android\Android Studio\jbr'`。Kotlin 改动本地编一次 APK 要几分钟，可以交给 CI（android.yml）验证。只验 Kotlin 能不能编：在 `app/android` 下用 pwsh 跑 `./gradlew.bat :app:compileDebugKotlin`（首次要下依赖，之后约 10 秒；Git Bash 里 `sh gradlew` 会找不到 wrapper 主类，要走 `gradlew.bat`）。
 

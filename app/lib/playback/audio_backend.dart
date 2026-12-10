@@ -18,6 +18,26 @@ const kEqBands = [60.0, 150.0, 400.0, 1000.0, 2400.0, 6000.0, 16000.0];
 /// 均衡器每段的增益范围（±dB）。
 const kEqGainLimit = 12.0;
 
+/// 均衡器的 mpv 滤镜链（`af` 属性的值）：增益按 [kEqBands] 的顺序，null（或
+/// 一段都没有）= 关，返回空串、不挂任何滤镜。
+///
+/// lavfi 前面必须挂一个 mpv 自带的 `format` 滤镜（2026-12-10）。FFmpeg 的
+/// `equalizer` 只收平面格式（s16p / fltp……），而随包的 libmpv 里 libavfilter 没有
+/// 格式转换滤镜 `aresample`：解码器交上来的是交错格式（WAV / FLAC / APE）时
+/// 整条 lavfi 配不起来，mpv 只在日志里记一条 `Disabling filter lavfi`，照常
+/// 不加均衡地出声（MP3 / AAC / DSD 解码出来本来就是平面浮点，所以这些格式上
+/// 一直是好的）。`format` 是 libmpv 自己的滤镜，由它调用 libswresample 把数据
+/// 换成平面浮点，不经过 libavfilter；输入已经是平面浮点时它什么都不做。
+/// 实测数字和考虑过的别的做法见 design.md §6.3 落地注「均衡器」。
+String equalizerFilterChain(List<double>? gainsDb) {
+  if (gainsDb == null || gainsDb.isEmpty) return '';
+  final bands = [
+    for (var i = 0; i < kEqBands.length && i < gainsDb.length; i++)
+      'equalizer=f=${kEqBands[i].round()}:t=q:w=1:g=${gainsDb[i].toStringAsFixed(1)}',
+  ].join(',');
+  return 'format=format=floatp,lavfi=[$bands]';
+}
+
 /// 后端约定：
 ///  · `open` 是异步的——文件拉不开、解码不了这类失败**优先走 [errors]
 ///    流**（media_kit 把 open 的失败也发在 stream.error 上），open 自身
@@ -47,12 +67,12 @@ abstract class AudioBackend {
   Future<bool> setGapless(bool enabled) async => true;
 
   /// 均衡器（FR-5.8）：按 [kEqBands] 顺序的增益（dB），null = 关。返回 false =
-  /// 后端拒绝了（没有这个属性）。滤镜在实际出声时才初始化，到那时才发现滤镜
-  /// 缺席的话走 [equalizerSupported] 报出来。
+  /// 后端拒绝了（没有这个属性）。滤镜在实际出声时才初始化，到那时才发现配不
+  /// 起来的话走 [equalizerSupported] 报出来。
   Future<bool> setEqualizer(List<double>? gainsDb) async => true;
 
-  /// 均衡器到底能不能用：发过 false 就是「这个构建的解码库没有均衡器滤镜」
-  /// （随包的 libmpv 是 audio 版、不带 libavfilter，2026-12-01 探针验过）。
+  /// 均衡器到底能不能用：发过 false 就是「这个构建的解码库配不出均衡器的
+  /// 滤镜」。滤镜要到出声那一刻才初始化，配不起来时 mpv 不向调用方报错。
   Stream<bool> get equalizerSupported => const Stream.empty();
 
   Future<void> dispose();
@@ -143,15 +163,9 @@ class MediaKitAudioBackend implements AudioBackend {
     final native = _native;
     if (native == null) return false;
     _watchEqLog();
-    if (gainsDb == null) {
-      await native.setProperty('af', '');
-      return true;
-    }
-    final chain = [
-      for (var i = 0; i < kEqBands.length && i < gainsDb.length; i++)
-        'equalizer=f=${kEqBands[i].round()}:t=q:w=1:g=${gainsDb[i].toStringAsFixed(1)}',
-    ].join(',');
-    await native.setProperty('af', 'lavfi=[$chain]');
+    // 每次都整条重设：播放中改过一次增益，量下来不丢帧、没有断口（design.md
+    // §6.3 落地注「均衡器」）；在线改参数的 af-command 在随包的 libmpv 上不可用。
+    await native.setProperty('af', equalizerFilterChain(gainsDb));
     return true;
   }
 

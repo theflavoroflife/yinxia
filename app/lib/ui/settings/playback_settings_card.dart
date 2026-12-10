@@ -155,7 +155,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
               contentPadding: EdgeInsets.zero,
               title: const Text('均衡器'),
               subtitle: Text(
-                _eqSupported ? '7 段，拖到哪算哪；关掉就是原声' : '这个版本的解码库没带均衡器滤镜，开了也不起作用',
+                _eqSupported ? '7 段，松手后生效；关掉就是原声' : '这个版本的解码库配不出均衡器滤镜，开了也不起作用',
                 style: secondary,
               ),
               value: config.eqEnabled,
