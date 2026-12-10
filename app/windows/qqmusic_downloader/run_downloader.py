@@ -785,6 +785,39 @@ def create_app(directory: Path) -> QQMusicApp:
     return app
 
 
+async def settle(pilot, rounds: int = 12) -> None:
+    """等界面把排着队的事情做完再回来（只给自检用）。
+
+    pilot.pause() 只保证「调用那一刻已经排队的消息」处理完，之后只是等 20 毫秒、看进程
+    在这段时间里用没用 CPU。一次点击要经过屏幕、按钮、外层容器、应用各自独立的处理循环，
+    一环处理完才给下一环发消息；其中一环被卡住二十毫秒以上（CI 的虚拟机上会这样）时
+    pause 照样返回，断言就跑到了界面的前面——CI 上出过「说明页的返回已经点了，焦点还
+    没回到 Cookie 输入框」。这里给应用和当前屏幕上每个控件的处理队列末尾各放一个回调，
+    等它们全部执行；上一轮之后才排进来的消息由下一轮接着等，所以 12 轮够走完十几环的链，
+    而且不靠真实时间。
+    """
+    app = pilot.app
+    for _ in range(rounds):
+        remaining = 0
+        done = asyncio.Event()
+
+        def processed() -> None:
+            nonlocal remaining
+            remaining -= 1
+            if remaining == 0:
+                done.set()
+
+        for node in (app, *app.screen.walk_children(with_self=True)):
+            if node.call_later(processed):
+                remaining += 1
+        if not remaining:
+            return
+        try:
+            await asyncio.wait_for(done.wait(), timeout=30)
+        except asyncio.TimeoutError:
+            raise AssertionError("界面 30 秒内没有处理完排着队的消息") from None
+
+
 async def click(pilot, selector: str) -> None:
     # 刚推上去或弹回来的屏幕要过一帧才有尺寸，紧接着点会落在屏幕外（偶发），
     # 所以先等目标在当前屏幕里排好位置。
@@ -794,6 +827,8 @@ async def click(pilot, selector: str) -> None:
             break
         await pilot.pause()
     assert await pilot.click(selector)
+    # 点完等这一下引发的消息都处理完，后面的断言才不是在跟界面的处理循环赛跑
+    await settle(pilot)
 
 
 def release_node() -> None:
@@ -849,15 +884,17 @@ async def self_test() -> None:
             # 缺省音质是 FLAC（上游定的是 128k；Select 挂载时会设回构造时的值，所以要等 Ready 之后）
             assert app.actions_panel.get_quality() == 3
             assert app.query_one("#quality").value == "3"
-            # 启动后焦点就在 Cookie 输入框上（不用先点一下）
-            assert app.focused is app.query_one("#cookie-input", Input)
+            # 启动后焦点就在 Cookie 输入框上（不用先点一下）。on_ready 里的 focus() 是排到
+            # 之后才生效的，先等它。
+            await settle(pilot)
+            assert app.focused is app.query_one("#cookie-input", Input), ascii(repr(app.focused))
             await click(pilot, "#show-cookie-help")
             assert isinstance(app.screen, CookieHelpScreen)
             with patch("webbrowser.open", return_value=True) as open_browser:
                 await click(pilot, "#open-qq-music")
                 open_browser.assert_called_once_with(QQ_MUSIC_URL)
             await click(pilot, "#close-cookie-help")
-            assert app.focused == app.query_one("#cookie-input", Input)
+            assert app.focused == app.query_one("#cookie-input", Input), ascii(repr(app.focused))
             cookie = app.query_one("#cookie-input", Input)
             with patch.dict(globals(), {"read_windows_clipboard": lambda: "Cookie: example=trial;\r\n second=2\r\n"}):
                 # 关掉说明后焦点回到 Cookie 输入框：Ctrl+V 读系统剪贴板并整框替换，
