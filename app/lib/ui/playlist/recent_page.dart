@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../features/playback/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -57,17 +58,22 @@ class RecentPage extends ConsumerWidget {
               tailWidth: _playedAtWidth,
             ),
             Expanded(
-              child: ListView.builder(
-                itemExtent: trackRowExtent,
-                padding: const EdgeInsets.only(bottom: 24),
-                itemCount: items.length,
-                itemBuilder: (context, i) => TrackRow(
-                  track: items[i].track,
-                  index: i,
-                  tailText: formatPlayedAt(items[i].playedAt),
-                  tailWidth: _playedAtWidth,
-                  // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
-                  onTap: () => unawaited(playTrackList(ref, view, i)),
+              // 多选和键盘（common/track_selection.dart）。
+              child: SelectableTrackList(
+                tracks: view,
+                onPlay: (i) => unawaited(playTrackList(ref, view, i)),
+                child: ListView.builder(
+                  itemExtent: trackRowExtent,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: items.length,
+                  itemBuilder: (context, i) => TrackRow(
+                    track: items[i].track,
+                    index: i,
+                    tailText: formatPlayedAt(items[i].playedAt),
+                    tailWidth: _playedAtWidth,
+                    // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
+                    onTap: () => unawaited(playTrackList(ref, view, i)),
+                  ),
                 ),
               ),
             ),

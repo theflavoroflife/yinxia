@@ -10,6 +10,11 @@
 // 同一个颜色），双击播放，右键在鼠标处弹菜单（track_cells.dart 的
 // showTrackContextMenu）。手指 / 触控笔点一下就播，和以前一样。
 //
+// 多选和键盘（2026-12-10，§7.2 落地注「键盘和多选」）：Ctrl + 单击切换一行、
+// Shift + 单击框出一段、右键点在选中的行上菜单对整份选中生效；↑ / ↓ 挪
+// 光标、Enter 播放、Esc 取消选中。这些要列表外面包一层 SelectableTrackList
+// （track_selection.dart），行自己只管「被按的那一下」。
+//
 // 窄窗口（< [trackTableMinWidth]，手机竖屏）下同一套数据换紧凑布局，取的是
 // 网易云手机端曲目行的结构（2026-12-10，§7.3 落地注「窄屏的曲目行」）：不缩略
 // 封面，左边序号（正在播的换成小音柱），右边两行字——标题（远程音乐源上的
@@ -20,6 +25,7 @@
 // 「我喜欢的」是头几首封面的拼图，其余是渐变块 + 图标。
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,6 +36,7 @@ import '../theme/theme.dart';
 import 'playlist_cover.dart';
 import 'track_cells.dart';
 import 'track_cover.dart';
+import 'track_selection.dart';
 import 'views.dart';
 
 /// 各列的宽度（表头和行共用，不然对不齐）。
@@ -156,9 +163,11 @@ class TrackTableHeader extends StatelessWidget {
   }
 }
 
-/// 鼠标单击选中的那一行（曲目 id）。只有鼠标写它：单击 / 右键选中该行，
-/// 点别的行挪过去，侧栏换页时壳清掉。触屏没有「选中」，点了就播。
-final selectedTrackIdProvider = StateProvider<String?>((ref) => null);
+/// 选中的光标行（曲目 id）：鼠标单击 / 右键点到的那一行，多选时是最后
+/// 点到的那一行（Enter 播放它）。整份选中在 track_selection.dart 的
+/// [trackSelectionProvider] 里；只有鼠标才有「选中」，触屏点了就播。
+final selectedTrackIdProvider = Provider<String?>(
+    (ref) => ref.watch(trackSelectionProvider.select((s) => s.cursor)));
 
 /// 一行。[index] 是序号（从 0 起）；[subtitle] 是标题下的小字（专辑详情里
 /// 特征曲的艺术家）；[tailText] 是时长后面那一格的文字（歌曲页的「格式」、
@@ -166,9 +175,11 @@ final selectedTrackIdProvider = StateProvider<String?>((ref) => null);
 /// [trackActionWidth]。
 ///
 /// 点行做什么按输入设备分（§7.2 落地注「单击选中 / 双击播放 / 右键菜单」）：
-/// 鼠标单击只选中（[selectedTrackIdProvider]），双击调 [onTap]（各页都是从
+/// 鼠标单击只选中（[trackSelectionProvider]），双击调 [onTap]（各页都是从
 /// 这首开始播放），右键选中并在鼠标处弹菜单（[showTrackContextMenu]）；
-/// 手指 / 触控笔点一下就调 [onTap]。右键菜单里这一行特有的项走
+/// 手指 / 触控笔点一下就调 [onTap]。按着 Ctrl 单击切换这一行、按着 Shift
+/// 单击框出一段（§7.2 落地注「键盘和多选」；范围要列表外面包了
+/// [SelectableTrackList] 才算得出来）。右键菜单里这一行特有的项走
 /// [extraMenuItems] / [onExtraMenuSelected]。窗口窄于 [trackTableMinWidth]
 /// 时是紧凑布局（见文件头）。
 ///
@@ -206,8 +217,9 @@ class TrackRow extends ConsumerStatefulWidget {
   /// 右键菜单里这一行特有的项，排在共用项后面（歌单详情的「从歌单移除」）。
   final List<PopupMenuEntry<String>> extraMenuItems;
 
-  /// [extraMenuItems] 里选了哪一项。
-  final ValueChanged<String>? onExtraMenuSelected;
+  /// [extraMenuItems] 里选了哪一项。多选时右键点在选中的行上，这一项对
+  /// 整份选中生效，选中的那些行随第二个参数交回来（歌单详情一次移除几条）。
+  final TrackExtraMenuHandler? onExtraMenuSelected;
 
   @override
   ConsumerState<TrackRow> createState() => _TrackRowState();
@@ -227,6 +239,29 @@ class _TrackRowState extends ConsumerState<TrackRow> {
     widget.onTap();
   }
 
+  /// 这一行所在的表（没包 SelectableTrackList 时是 null，只能单选）。表
+  /// 靠「建出来的行」这份名单找光标那一行、把它滚进视口，所以 build 里
+  /// 登记一次；列表里删了一首、这一行被复用去显示另一首时换掉登记。
+  TrackListScope? _scope;
+  String? _registeredId;
+
+  void _register(TrackListScope? scope) {
+    final id = widget.track.id;
+    if (scope == _scope && id == _registeredId) return;
+    final previous = _registeredId;
+    if (previous != null) _scope?.unregister(previous, context);
+    _scope = scope;
+    _registeredId = id;
+    scope?.register(id, context);
+  }
+
+  @override
+  void dispose() {
+    final previous = _registeredId;
+    if (previous != null) _scope?.unregister(previous, context);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final track = widget.track;
@@ -236,9 +271,13 @@ class _TrackRowState extends ConsumerState<TrackRow> {
     final playing = ref.watch(
             nowPlayingProvider.select((v) => v.valueOrNull?.id == track.id)) ==
         true;
-    // 选中的行常亮：同样用 select，换选中行时只有前后两行重建。
-    final selected =
-        ref.watch(selectedTrackIdProvider.select((id) => id == track.id));
+    // 行所在的那张表（没包 SelectableTrackList 时是 null，只能单选）。
+    final scope = TrackListScope.maybeOf(context);
+    _register(scope);
+    // 选中的行常亮：同样用 select，换选中行时只有前后两行重建。只认这张
+    // 表自己做出的选中（同时活着的两张表可能列着同一首歌）。
+    final selected = ref.watch(trackSelectionProvider
+        .select((s) => s.has(track.id, owner: scope?.owner)));
     final source = trackSourceCaption(ref, track);
     final titleStyle = theme.textTheme.bodyLarge?.copyWith(
       color: playing ? colors.primary : null,
@@ -278,7 +317,24 @@ class _TrackRowState extends ConsumerState<TrackRow> {
                 if (event.buttons & (kPrimaryButton | kSecondaryButton) == 0) {
                   return;
                 }
-                ref.read(selectedTrackIdProvider.notifier).state = track.id;
+                final selection = ref.read(trackSelectionProvider.notifier);
+                // 右键点在已经选中的行上：选中不动，菜单对整份选中生效。
+                final secondary = event.buttons & kSecondaryButton != 0;
+                if (!secondary ||
+                    !ref
+                        .read(trackSelectionProvider)
+                        .has(track.id, owner: scope?.owner)) {
+                  final pressed = HardwareKeyboard.instance;
+                  selection.click(
+                    track.id,
+                    extend: pressed.isControlPressed || pressed.isMetaPressed,
+                    range: pressed.isShiftPressed,
+                    order: scope?.orderedIds,
+                    owner: scope?.owner,
+                  );
+                }
+                // 键盘归这张表：之后的 ↑ / ↓ / Enter 作用在它上面。
+                scope?.requestFocus();
               },
               child: InkWell(
                 borderRadius: radius,
@@ -289,7 +345,8 @@ class _TrackRowState extends ConsumerState<TrackRow> {
                 onSecondaryTapUp: (details) => showTrackContextMenu(
                   context,
                   ref,
-                  track,
+                  // 这一行在选中的行里：菜单对整份选中生效；否则只对它自己。
+                  tracks: scope?.menuTracks(ref, track) ?? [track],
                   position: details.globalPosition,
                   onPlay: widget.onTap,
                   extra: widget.extraMenuItems,

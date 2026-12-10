@@ -16,7 +16,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -30,6 +31,7 @@ import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/features/playlist/data/playlist_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
 import 'package:yinxia/ui/common/playlist_cover.dart';
+import 'package:yinxia/ui/common/track_selection.dart';
 import 'package:yinxia/ui/common/track_table.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
 import 'package:yinxia/ui/playlist/favorites_page.dart';
@@ -233,6 +235,64 @@ void main() {
           find.byType(ReorderableDelayedDragStartListener), findsNWidgets(2));
       expect(find.byTooltip('从歌单移除'), findsNWidgets(2));
       expect(tester.takeException(), isNull);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('歌单详情：Ctrl 多选几行，右键的「从歌单移除」把选中的一起移除', (tester) async {
+      final f = await scannedFixture(tester);
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      final playlists = PlaylistRepository(f.core);
+      final id = await playlists.create('夜跑');
+      await playlists.addItems(id, [for (final t in items) t.id]);
+      await pumpWideShell(tester, f);
+
+      await tester.tap(find.text('播放列表'));
+      await settle(tester);
+      await tester.tap(find.text('夜跑').last);
+      await settle(tester);
+
+      final rows = find.byType(TrackRow);
+      expect(rows, findsNWidgets(2));
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+
+      // 点第一行，Ctrl 点第二行（每一下新的一根指针）。
+      Future<void> click(Finder row, {bool control = false}) async {
+        if (control) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        }
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.down(tester.getRect(row).center);
+        await mouse.up();
+        if (control) {
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        }
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      await click(rows.first);
+      await click(rows.last, control: true);
+      expect(container.read(trackSelectionProvider).ids,
+          {for (final t in items) t.id});
+
+      // 右键点在选中的行上（偏左一点，避开行尾按钮）：菜单对两条都生效。
+      final right = await tester.createGesture(
+          kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+      await right.down(tester.getRect(rows.last).center - const Offset(120, 0));
+      await right.up();
+      await settle(tester);
+      expect(container.read(trackSelectionProvider).ids,
+          {for (final t in items) t.id});
+      expect(find.text('从歌单移除'), findsOneWidget);
+      await tester.tap(find.text('从歌单移除'));
+      await settle(tester);
+
+      // 两条都没了；表空了，选中跟着清掉。
+      expect(find.text('歌单还是空的'), findsOneWidget);
+      expect(rows, findsNothing);
+      expect(container.read(trackSelectionProvider).isEmpty, isTrue);
+      expect((await playlists.items(id)).length, 0);
 
       await f.finishInBody();
     });

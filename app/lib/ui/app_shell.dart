@@ -49,7 +49,7 @@ import '../platform/tray_controller.dart';
 import '../playback/player_providers.dart';
 import 'common/actions.dart';
 import 'common/search_focus.dart';
-import 'common/track_table.dart' show selectedTrackIdProvider;
+import 'common/track_selection.dart' show trackSelectionProvider;
 import 'common/views.dart' show ScanProgressStrip;
 import 'discover/discover_page.dart';
 import 'downloads/downloads_page.dart';
@@ -294,18 +294,25 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   /// 侧栏点了某一项。「音乐库」记住上次的子标签，别的分区照切。曲目行
-  /// 的「鼠标单击选中」只属于刚才那一页，换页清掉（§7.2 落地注）。
+  /// 的选中只属于刚才那一页，换页清掉（§7.2 落地注「键盘和多选」）。
   void _select(YxSection s) => setState(() {
         _section = s;
         _desktopPlaylistId = null;
         if (kLocalTabs.contains(s)) _librarySub = s;
-        ref.read(selectedTrackIdProvider.notifier).state = null;
+        ref.read(trackSelectionProvider.notifier).clear();
       });
 
   void _selectPlaylist(String id) => setState(() {
         _section = YxSection.playlists;
         _desktopPlaylistId = id;
-        ref.read(selectedTrackIdProvider.notifier).state = null;
+        ref.read(trackSelectionProvider.notifier).clear();
+      });
+
+  /// 「音乐库」里换子标签（宽屏页内标签、窄屏 Tab 里的标签共用）。换页
+  /// 就把曲目行的选中清掉，和 [_select] 同一待遇。
+  void _selectLibrarySub(YxSection s) => setState(() {
+        _librarySub = s;
+        ref.read(trackSelectionProvider.notifier).clear();
       });
 
   /// 顶栏搜索框的文字变了：人不在音乐库就先切过去（搜索是搜音乐库的，
@@ -508,7 +515,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 _LocalTab(
                   label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
                   selected: _librarySub == s,
-                  onTap: () => setState(() => _librarySub = s),
+                  onTap: () => _selectLibrarySub(s),
                 ),
             ],
           ),
@@ -553,7 +560,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
               selected: _librarySub == s,
               height: _mobileTabHeight,
-              onTap: () => setState(() => _librarySub = s),
+              onTap: () => _selectLibrarySub(s),
             ),
         ],
       ),
@@ -648,7 +655,10 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// Ctrl+T（转换格式）不在壳层：它的三个入口都带文件上下文（行菜单/
   /// 专辑/文件夹），全局按键没有可转换对象。Esc 也不在壳层：弹层
   /// （对话框/抽屉）自带 Esc 关闭；搜索清空绑在各页的搜索框上（焦点
-  /// 在框里时才会清，见 songs_page/discover_page）。
+  /// 在框里时才会清，见 songs_page/discover_page）。↑ / ↓ 这里是音量，
+  /// 但曲目表里有选中的行、焦点又在表里时，那两个键先被表拿去挪光标
+  /// （track_selection.dart 的 SelectableTrackList，§7.2 落地注「键盘和
+  /// 多选」）；那种时候调音量用 Ctrl + ↑ / ↓。
   Widget _withShortcuts(Widget child) {
     _ShellKeyIntent key(VoidCallback callback) => _ShellKeyIntent(callback);
     // Android 首页按返回（§18.7）：默认会销毁 Activity，Flutter 引擎跟着
@@ -689,6 +699,12 @@ class _AppShellState extends ConsumerState<AppShell> {
           const SingleActivator(LogicalKeyboardKey.arrowUp):
               key(() => _nudgeVolume(0.05)),
           const SingleActivator(LogicalKeyboardKey.arrowDown):
+              key(() => _nudgeVolume(-0.05)),
+          // 曲目表里有选中的行时，↑ / ↓ 被那张表拿去挪光标（§7.2 落地注
+          // 「键盘和多选」）；Ctrl + ↑ / ↓ 任何时候都是音量。
+          const SingleActivator(LogicalKeyboardKey.arrowUp, control: true):
+              key(() => _nudgeVolume(0.05)),
+          const SingleActivator(LogicalKeyboardKey.arrowDown, control: true):
               key(() => _nudgeVolume(-0.05)),
         },
         child: CallbackShortcuts(

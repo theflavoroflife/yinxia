@@ -27,6 +27,7 @@ import '../../../features/sync/l2_sync.dart';
 import '../../../features/sync/providers.dart';
 import '../../../playback/player_providers.dart';
 import '../common/playlist_cover.dart';
+import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -134,14 +135,20 @@ class PlaylistDetailPage extends ConsumerWidget {
             ),
             const TrackTableHeader(actionsWidth: trackActionWidth * 2),
             Expanded(
-              child: _PlaylistReorderList(
-                rows: rows,
-                playlistId: playlist.id,
-                onPlay: (itemId) => unawaited(
-                  playTrackList(ref, playable, playableIndices[itemId]!),
+              // 多选和键盘（common/track_selection.dart）：表里是库内的曲目，
+              // 在线条目的占位行不算。
+              child: SelectableTrackList(
+                tracks: playable,
+                onPlay: (i) => unawaited(playTrackList(ref, playable, i)),
+                child: _PlaylistReorderList(
+                  rows: rows,
+                  playlistId: playlist.id,
+                  onPlay: (itemId) => unawaited(
+                    playTrackList(ref, playable, playableIndices[itemId]!),
+                  ),
+                  onReorder: (oldIndex, newIndex) =>
+                      _onReorder(context, ref, rows, oldIndex, newIndex),
                 ),
-                onReorder: (oldIndex, newIndex) =>
-                    _onReorder(context, ref, rows, oldIndex, newIndex),
               ),
             ),
           ],
@@ -269,31 +276,40 @@ class _PlaylistReorderList extends ConsumerWidget {
               IconButton(
                 icon: const Icon(Icons.close, size: 20),
                 tooltip: '从歌单移除',
-                onPressed: () => _removeItem(context, ref, item),
+                onPressed: () => _removeItems(context, ref, [track]),
               ),
             ],
             // 库内曲目按视图顺序入队，从该行开始（§6.3）。
             onTap: () => onPlay(item.id),
-            // 右键菜单（桌面）多一项，和行尾的 ✕ 做同一件事。
+            // 右键菜单（桌面）多一项，和行尾的 ✕ 做同一件事；多选时对
+            // 选中的那几行一起做。
             extraMenuItems: const [
               PopupMenuItem(value: 'remove', child: Text('从歌单移除')),
             ],
-            onExtraMenuSelected: (_) => _removeItem(context, ref, item),
+            onExtraMenuSelected: (_, tracks) =>
+                _removeItems(context, ref, tracks),
           ),
         );
       },
     );
   }
 
-  Future<void> _removeItem(
-      BuildContext context, WidgetRef ref, PlaylistItem item) async {
+  /// 「从歌单移除」：行尾的 ✕ 交回来一行；右键菜单在多选时交回来选中的那
+  /// 几行。选中按曲目 id 记，同一首在歌单里出现两次时两条都算。
+  Future<void> _removeItems(
+      BuildContext context, WidgetRef ref, List<Track> tracks) async {
+    final trackIds = {for (final track in tracks) track.id};
+    final itemIds = [
+      for (final (:item, :track) in rows)
+        if (track != null && trackIds.contains(track.id)) item.id,
+    ];
     final scaffold = ScaffoldMessenger.of(context);
     try {
       // itemIds 是条目 id 不是曲目 id（PlaylistRepository 的注释）；
       // 已被移除的条目返回 0 而不是报错，天然容忍竞态。
       await ref
           .read(playlistRepositoryProvider)
-          .removeItems(playlistId, [item.id]);
+          .removeItems(playlistId, itemIds);
     } on Object catch (e) {
       if (context.mounted) {
         scaffold.showSnackBar(SnackBar(content: Text('移除失败：$e')));

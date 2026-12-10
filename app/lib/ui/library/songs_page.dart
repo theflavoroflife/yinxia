@@ -2,7 +2,9 @@
 // 带小封面 / 艺术家 / 专辑 / 时长 / 格式 / 红心 / ⋯），表头点击排序（同列再点
 // 切升降序），滚动到底自动补页。行和表头是共用的 track_table.dart（2026-12-02
 // 起各页的曲目列表同一个样子，design.md §7.3 落地注；窄窗口下那一行自己
-// 换紧凑布局，表头不画）。多选批量操作留后续。
+// 换紧凑布局，表头不画）。多选和键盘（Ctrl / Shift 单击、↑ / ↓ 挪光标、
+// Enter 播放、点空白处取消选中，§7.2 落地注「键盘和多选」）是列表外面
+// 包的那层 SelectableTrackList（common/track_selection.dart）。
 //
 // 搜索框三档：宽屏（≥900）在壳的顶栏里（shell/top_bar.dart），这一页不画；
 // 中间档在表头上方；窄屏紧凑行时和排序菜单同一行（没有列可点，排序走菜单）。
@@ -23,6 +25,7 @@ import '../../../playback/player_providers.dart';
 import '../common/actions.dart';
 import '../common/search_focus.dart';
 import '../common/track_cells.dart';
+import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -241,42 +244,47 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
   Widget build(BuildContext context) {
     return Scrollbar(
       controller: _scroll,
-      child: ListView.builder(
-        controller: _scroll,
-        itemExtent: trackRowExtent,
-        padding: const EdgeInsets.only(bottom: 24),
-        itemCount: widget.items.length + (widget.hasMore ? 1 : 0),
-        itemBuilder: (context, i) {
-          if (i >= widget.items.length) {
-            return const SizedBox(
-              height: 40,
-              child: Center(
-                child: Padding(
-                  padding: EdgeInsets.all(8),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+      // 多选和键盘（Ctrl / Shift 单击、↑ / ↓ 挪光标、Enter 播放）在这一层。
+      child: SelectableTrackList(
+        tracks: widget.items,
+        onPlay: (i) => unawaited(playTrackList(ref, widget.items, i)),
+        child: ListView.builder(
+          controller: _scroll,
+          itemExtent: trackRowExtent,
+          padding: const EdgeInsets.only(bottom: 24),
+          itemCount: widget.items.length + (widget.hasMore ? 1 : 0),
+          itemBuilder: (context, i) {
+            if (i >= widget.items.length) {
+              return const SizedBox(
+                height: 40,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(8),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   ),
                 ),
-              ),
+              );
+            }
+            final track = widget.items[i];
+            // 窄窗口下这一行自己换成紧凑布局（格式并进小字里）。
+            return TrackRow(
+              track: track,
+              index: i,
+              tailText: (track.format ?? '').toUpperCase(),
+              tailWidth: _formatWidth,
+              actions: [
+                FavoriteButton(trackId: track.id),
+                TrackRowMenu(track: track),
+              ],
+              // 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
+              onTap: () => unawaited(playTrackList(ref, widget.items, i)),
             );
-          }
-          final track = widget.items[i];
-          // 窄窗口下这一行自己换成紧凑布局（格式并进小字里）。
-          return TrackRow(
-            track: track,
-            index: i,
-            tailText: (track.format ?? '').toUpperCase(),
-            tailWidth: _formatWidth,
-            actions: [
-              FavoriteButton(trackId: track.id),
-              TrackRowMenu(track: track),
-            ],
-            // 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
-            onTap: () => unawaited(playTrackList(ref, widget.items, i)),
-          );
-        },
+          },
+        ),
       ),
     );
   }

@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；906 条，另 1 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；927 条，另 1 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -77,11 +77,14 @@ dart format <改过的文件> && flutter analyze && flutter test
   - **在 `tester.runAsync` 里调过核心（`core.call`）之后**，FakeAsync 这边再调 `core.call` 会一直挂着——包括收尾的 `fixture.finishInBody()`（症状是「did not complete」的超时）。要读核心来断言就放在同一个 `runAsync` 里，收尾写成 `await tester.runAsync(fixture.finishInBody)`（design.md §15.7 陷阱 9）。
   - `MediaQuery.removePadding` / `removeViewInsets` 的 `context` 要从 `SafeArea` **里面**取（套一层 `Builder`）：拿外层的 context 取到的是让留白之前的那份，等于把留白又加了回去，页面下移一条、AppBar 高 80——**只在有状态栏留白时看得出来**，用例里要专门给 `tester.view.padding = const FakeViewPadding(top: 24)`（design.md §15.7 陷阱 10）。
   - 手写 `showMenu(position:)`：它开在**离 context 最近的 Navigator** 上（`useRootNavigator` 缺省 false），位置要按那一层 overlay 算（`Overlay.of(context)`）。手机上二级页在内容区自己的 Navigator 里，按整窗算会偏。`showModalBottomSheet` 同样缺省开在最近的那层（`showDialog` 相反，缺省开在根上）（design.md §15.7 陷阱 11）。
+  - **鼠标悬停过的那一行会被列表一直留着**（InkWell 带着悬停高亮时 `AutomaticKeepAlive` 生效），滚远了它还挂在列表上、却没有位置——算出来是 NaN。拿行的位置前先看 `mounted` / `attached` / `hasSize`、坐标是不是有限的（样板在 `track_selection.dart` 的 `_laidOut`；design.md §15.7 陷阱 13）。
+  - `ref.read(...)` 的结果别写成懒求值的 `late final x = ref.read(...)`：第一次用到它要是在 `dispose` 里，会报「Cannot use "ref" after the widget was disposed」——在 `initState` 里赋值（design.md §15.7 陷阱 14）。
 - `dart format` 只跑改过的文件：跑整个 `lib/` 会把一堆没碰过的文件也重排。
 - `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。
 - 小文件落盘用「临时文件 + rename」时，改名那一步走 `core/atomic_file.dart` 的 `renameOverSync` / `renameOver`：Windows 上刚写出来的文件常被杀毒 / 索引占着，直接 `renameSync` 会偶发「拒绝访问」（design.md §8.2 落地注「改名被占用时重试」）。
 - **界面风格参照网易云音乐桌面端**（用户 2026-12-02 定的，设计语言在 design.md §7.3 的落地注）。改样式只动 `app/lib/ui/theme/theme.dart`（令牌 `YxPalette`），页面里用 `YxColors.of(context).xxx`，别写死色值；「一列歌」一律用 `ui/common/track_table.dart` 的行和表头；壳在 `ui/shell/`。只取网易云的色值和尺寸，不搬它的图标 / 图片 / 字体。
+- **用共用曲目行（`TrackRow`）的页面要把列表包在 `SelectableTrackList` 里**（`ui/common/track_selection.dart`）：多选（Ctrl / Shift 点选）、↑ / ↓ / Enter / Esc、右键菜单对整份选中生效都靠它。选中状态全局只有一份（`trackSelectionProvider`），**按曲目 id 记、归做出它的那张表**——同一首歌在列表里出现两次时两行都会亮（已知限制）；别的页面不要自己另存一份「选中的行」。点列表的空白处取消选中是 `SelectableTrackList` 做的，换页清掉是壳做的（`app_shell.dart` 的 `_select` 一类）。
 - 要看界面长什么样又不能动用户的桌面：临时 `testWidgets` 里挂系统字体、把根 `RepaintBoundary` 存成 PNG 再看图，办法和坑在 handoff.md「用户偏好」末尾。
 - **手机窄屏的二级页推在内容区自己的 Navigator 上**（`app_shell.dart`：内容区是一层嵌套的 `Navigator`（`_mobileNavKey`），二级页只盖住内容区，迷你播放栏留在底下）。窄屏的页面里 `Navigator.of(context).push` 拿到的是这一层；壳自己推「我的」的入口走 `_pushSection`。要盖住整窗的（播放页）得从播放栏的 context 打开或显式要根 Navigator。推 / 退时 `_MobileNavObserver` 增减 `routeDepthProvider`（自绘标题栏那一条据此让路）和底栏让不让位的计数。
 - material 已拆包：`import 'package:material_ui/material_ui.dart'`。

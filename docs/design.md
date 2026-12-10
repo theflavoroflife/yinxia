@@ -1490,10 +1490,12 @@ abstract class MusicSource {
 > `TrackRow` 和 `ui/common/track_cells.dart`：
 >
 > - **选中**：鼠标左键 / 右键按在这一行上，就把它记进 `selectedTrackIdProvider`
->   （`StateProvider<String?>`，存曲目 id），行底色常亮——用的就是悬停色 `hover`，
+>   （当时是 `StateProvider<String?>`，存曲目 id；**2026-12-10 做多选之后选中状态搬进了
+>   `ui/common/track_selection.dart` 的 `trackSelectionProvider`，`selectedTrackIdProvider`
+>   改成它的影子**，见下面的落地注「键盘和多选」），行底色常亮——用的就是悬停色 `hover`，
 >   没有另取「选中色」。只有选中和取消选中的两行重建
->   （`ref.watch(...select((id) => id == track.id))`），不是整张表。换页清掉：
->   `app_shell.dart` 的 `_select` / `_selectPlaylist` 里把它置回 null——选中只属于
+>   （`ref.watch(...select(...))`），不是整张表。换页清掉：
+>   `app_shell.dart` 的 `_select` / `_selectPlaylist` 里把它清掉——选中只属于
 >   刚才那一页。
 > - **播放**：鼠标下 `InkWell.onTap` 不再播放——`_handleTap` 认 `onTapUp` 报上来的
 >   指针种类，是鼠标就直接返回；双击由一个只认鼠标的
@@ -1525,6 +1527,74 @@ abstract class MusicSource {
 > - 没验证的：只在临时截图里看过（深浅两套、1280 宽：选中的行、右键菜单）；真窗口
 >   里真的鼠标 / 触控板、窄于 720 的桌面窗口、贴着屏幕边缘右键、读屏和键盘都没验
 >   （handoff「待人工验收」第 41 条）。交付目录的 `yinxia.exe` 没有重新生成。
+
+> **落地注（2026-12-10，键盘和多选）**：上一条里「刻意没做」的多选和键盘现在做了，前提
+> 不变——只在鼠标下，手指 / 触控笔点一下照旧直接播放。新文件
+> `ui/common/track_selection.dart` 管选中状态和包住一张表的 `SelectableTrackList`；
+> `TrackRow`（`ui/common/track_table.dart`）、右键菜单（`ui/common/track_cells.dart`）和
+> 各页面只是接了线。
+>
+> - **选中状态**：全局只有一份，`trackSelectionProvider`
+>   （`StateNotifierProvider<TrackSelectionNotifier, TrackSelection>`），记锚点行
+>   `anchor`（按住 Shift 框范围时不动的那一头）、光标行 `cursor`（Enter 播放它、↑ / ↓
+>   从它出发）、所有选中的曲目 id `ids`，和做出这份选中的那张表 `owner`。
+>   `selectedTrackIdProvider` 还在，现在是它的影子（等于 `cursor`）。
+> - **多选**（`TrackRow` 里的 `Listener.onPointerDown`，左键、右键都算）：普通单击只选这
+>   一行；Ctrl（或 ⌘）+ 单击切换这一行；Shift + 单击选中「锚点到这一行」的一段，锚点
+>   不动。右键点在选中的行上，选中不动；点在没选中的行上，改成只选它。范围按这张表里
+>   曲目的显示顺序算（`TrackListScope.orderedIds`）。
+> - **`SelectableTrackList`**：包住一张表（`tracks`、`onPlay(index)`、`child`）。歌曲页、
+>   我喜欢的、最近播放、专辑详情、艺术家详情、歌单详情都包了，列表外面整个滚动区都在
+>   里面（点到页头的空白处也算点空白）。它给行三样东西：曲目的顺序、键盘焦点、「这张
+>   表是谁」。`owner` 就是它的 State：选中的行**只在做出选中的那张表里亮**——壳里同时
+>   活着的两张表可能列着同一首歌（宽屏的详情页路由压在歌曲页上、手机上内容区的二级页
+>   压在 Tab 内容上），一张表里选中了，另一张表里的同一首不跟着亮（`TrackSelection.has`）。
+> - **键盘**：只在「焦点在这张表里（鼠标按过它的行）并且有选中的行」时归表管——
+>   ↑ / ↓ 挪光标（只选新的一行）、Shift + ↑ / ↓ 从锚点框到新光标、Enter / 小键盘 Enter
+>   播放光标那一行（调 `onPlay(index)`）、Esc 取消选中；到了头 / 尾，键被收下但光标不动。
+>   没有选中的行时这几个键不上报（`_SelectionAwareAction.isEnabled` 回 false，和壳层的
+>   `_TypingAwareAction` 是同一个办法），继续冒给壳，↑ / ↓ 照旧是音量。所以**选着行的
+>   时候 ↑ / ↓ 是挪光标，调音量用新加的 Ctrl + ↑ / ↓**（§7.5）。
+> - **光标行滚进视口**：`SelectableTrackList` 用 `ref.listen` 听光标，挪到视口外面就把那
+>   一行滚进来（在上面贴顶边、在下面贴底边；已经整个看得见就不动）。列表只建视口附近
+>   的行；光标那一行没建出来时（点完一行、用滚轮滚远、再按 ↑ / ↓），拿离它最近的建出来
+>   的行估一个位置先跳过去，等它建出来再贴边，最多试四次（艺术家详情的行之间夹着专辑
+>   小标题，一次估不准）。行在 build 里向 `TrackRowRegistry` 登记（曲目 id → 行的
+>   context），拆的时候注销。**鼠标正悬停的那一行是例外**：InkWell 带着悬停高亮时要列表
+>   把它留着（`AutomaticKeepAlive`），滚远了它还挂在列表上却没有位置（算出来是 NaN），
+>   所以「建出来了」还要看它量没量出位置（`_laidOut`），没有的当它没建。
+> - **换页、表的内容变了**：壳的 `_select` / `_selectPlaylist` / `_selectLibrarySub`（宽屏
+>   的页内标签和窄屏 Tab 里的标签共用）把选中清掉；`SelectableTrackList` 自己被拆掉时
+>   （从详情页退回来）也清掉它做出的那份（排在微任务里：拆的这一下不能动 provider，
+>   整棵树一起拆的时候 provider 可能已经没了）；表里的曲目变了（搜索、删掉了几首），
+>   不在表里的选中就去掉（`retain`，也排在微任务里）。点列表的空白处取消选中：包在
+>   最外面的 `GestureDetector(onTap)`，行里的识别器排在擂台前面，点在行上不会被它调到。
+> - **右键菜单对整份选中生效**（`TrackListScope.menuTracks` → `showTrackContextMenu`）：
+>   右键点在选中的行上，菜单对选中的所有行生效，按表里的顺序；「播放」还是从右键点的
+>   那一行放起。共用项在 `ui/common/track_cells.dart`：`batchTrackMenuItems` 决定哪一项
+>   出现——这些歌里**有一首适用**就列出来；`runTrackMenuAction` 点下去只对适用的那些
+>   生效：「缓存到本机 / 移除离线缓存」只动远程音乐源上的，「编辑标签…」（多首时是专辑
+>   级的那几个字段，FR-1.9）和「转换格式…」只动本机上的；「加入歌单…」把全部加进去；
+>   「收藏」的字看是不是全都收藏了（全是就写「取消收藏」），`FavoriteButton.setMany`
+>   一起改。行特有的项（歌单详情的「从歌单移除」）拿到整份选中
+>   （`TrackExtraMenuHandler` 的第二个参数），一次移除这几条。
+> - 刻意没做：Ctrl + A 全选、行首的勾选框、拖框、多选拖拽排序、PageUp / PageDown /
+>   Home / End。选中的行还是用悬停色，光标行和框进来的行一样亮（§13.1）。
+> - **已知限制**：选中按**曲目 id** 记，不是按「第几行」。歌单里同一首歌加了两回时两行
+>   会一起亮，「从歌单移除」把两条都移除，↑ / ↓ 走到重复的那一首时可能从一行跳到另一
+>   行。要分清楚得给歌单条目单独做一套（按条目 id 记选中），现在没做。没包
+>   `SelectableTrackList` 的地方（`track_table_test` 那样的裸表）里的行只能单选、没有键盘。
+> - 用例：`test/ui/common/track_selection_test.dart`（不碰核心）——选中状态的纯逻辑 9 条
+>   （单击、Ctrl、Shift、别的表做的选中、`has`、↑ / ↓、没有选中时不动、`retain`、
+>   `clear`），包了 `SelectableTrackList` 的表 10 条（Ctrl 单击、Shift 单击、右键点在选中
+>   的行上、右键点在没选中的行上、点空白处、↑ / ↓ + Shift + ↓ + Enter + Esc、没有选中时
+>   键冒给外面、光标挪出视口 + 滚远了再按 ↑、壳里同时有两张表、表拆掉 / 曲目少了）；
+>   `test/ui/shortcuts_test.dart` 加了「选着行时 ↑ / ↓ 挪光标不动音量、Ctrl + ↑ / ↓ 是
+>   音量、取消选中后 ↑ / ↓ 又是音量」；`test/ui/playlist_pages_test.dart` 加了「Ctrl 多选
+>   几行，右键『从歌单移除』一起移除」（真核心 + 壳）。
+> - 没验证的：和上一条一样，真窗口里真的鼠标 / 键盘没验（handoff「待人工验收」第 44
+>   条）；触控板上按着 Ctrl / Shift 点、长列表里按住 ↑ 不放、歌单里有重复曲目时的样子
+>   都没看过。交付目录的 `yinxia.exe` 没有重新生成。
 
 ### 7.3 视觉规范
 
@@ -1641,12 +1711,13 @@ abstract class MusicSource {
 | `Space` | 播放 / 暂停 |
 | `← / →` | 后退 / 前进 5 秒 |
 | `Ctrl + ← / →` | 上一首 / 下一首 |
-| `↑ / ↓` | 音量 ±5% |
+| `↑ / ↓` | 音量 ±5%（曲目表里选着行的时候这两个键归列表：挪选中的行，见 §7.2 落地注「键盘和多选」） |
+| `Ctrl + ↑ / ↓` | 音量 ±5%（选着行的时候用这个调音量） |
 | `Ctrl + F` | 聚焦搜索 |
 | `Ctrl + O` | 添加音乐文件夹 |
 | `Ctrl + T` | 打开转码对话框 |
 | `Ctrl + Q` | 退出 |
-| `Esc` | 关闭弹层 / 清空搜索 |
+| `Esc` | 关闭弹层 / 清空搜索 / 取消曲目行的选中 |
 
 > **落地注（2026-11-30）**：除 `Ctrl + T` 外全部落地，挂在 `AppShell._withShortcuts`
 > （CallbackShortcuts，宽窄两个分支共用）：
@@ -1682,6 +1753,13 @@ abstract class MusicSource {
 >   `Focus(autofocus: true)`：刚 push 完时焦点在路由自己的 FocusScope 上（在 body
 >   之上），没有它 Esc 事件从 scope 往上冒，到不了 body 里的绑定——「点封面进全屏
 >   播放页」用例的收尾就是这条的回归（按 Esc 出页面，全程不在页里点任何东西）。
+> - **↑ / ↓ 和曲目表的选中（2026-12-10，§7.2 落地注「键盘和多选」）**：键盘事件从焦点
+>   节点往上冒，曲目表的 `Shortcuts` 包在列表外面、排在壳的里面。鼠标按过某一行之后
+>   焦点在表里，**有选中的行时** ↑ / ↓、Shift + ↑ / ↓、Enter、Esc 被表收下（挪光标、播放、
+>   取消选中）；表管不着的时候（没有选中的行）它的 Action 回 ignored，键继续冒到壳里，
+>   ↑ / ↓ 还是音量。壳里另外加了 `Ctrl + ↑ / ↓`（同样 `_nudgeVolume(±5%)`）：选着行的
+>   时候想调音量不用先取消选中。`SingleActivator` 的修饰键要完全对上，所以带 Ctrl 的
+>   ↑ / ↓ 表那边不匹配、自然落到壳里，不用在表里写排除。
 
 ### 7.6 系统托盘（Windows 桌面）
 
@@ -2452,7 +2530,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §6.2「手动换一条」 / §7.1 落地注「手动换一条」 | 在线歌词自动匹配错了怎么换；换完管多久；本地有纯文本歌词时给不给入口 | **列候选让用户挑**（出处栏的「换一条」，空状态的「选择歌词」），候选按自动匹配的同一套打分排序；选中的**一直用到点「重新搜索」为止**（只记在这首歌的缓存里，重开 App 还是这条），不做逐首歌的「钉住」开关；网上没找到、退回去显示本地纯文本歌词时**不给入口**（没有出处栏可放），有人提再加；不在 App 里改词（2026-12-09） |
 | design.md §7.1 落地注「手机端重排」 | 手机端照网易云手机端重排之后：「播放列表」Tab 和「我的」页里的歌单列表重复了，底部要不要并成三个 Tab；迷你播放栏的唱片什么时候转 | **底部是三个 Tab**（发现 / 音乐库 / 我的，缺省落音乐库）：**用户 2026-12-10 定的**。当天先按四个做完（少一个一按就到的地方会改变每天的用法，没有擅自改，当时的默认值是「仍是四个」），汇报时把这一条提给用户，用户同意并掉——`_mobileNavBar` 去掉「播放列表」那一格，窄屏的 Tab 换成枚举 `_MobileTab`（`app_shell.dart`），歌单列表只从「我的」进；「播放列表」总览页只剩桌面侧栏在用。唱片**有曲目资料、而且正在播放才转**，暂停停在当时的角度，系统「减少动态效果」时不转（和播放页的唱盘是同一段代码）；入口的圆底色用这里自定的三个，不搬网易云的插画（2026-12-10） |
 | design.md §6.3 落地注「交叉淡化」 | 交叉淡化缺省开还是关、时长范围多宽；哪些场合不叠 | **缺省关**（`playback.crossfade = 0`），滑块 0–12 秒、整秒一档，打开的人自己挑（建议 3 秒左右）。理由：叠着放会改动「专辑里前后两首本来是接上的」那种衔接（现场录音、古典乐），而且手机上两个解码器同时出声还没验过——不动已有的听歌习惯，等用户主动打开。**不叠**的场合：单曲循环、顺序播放的末曲、随机播放一轮的末曲（没有下一首）；试听；手动点的「下一首」和换队列（用户要的是立刻换歌）。想改成缺省开，只改 `AppConfig.playbackCrossfade` 的缺省值和 §8.2，别的都不用动（2026-12-10） |
-| design.md §7.2 落地注「单击选中 / 双击播放 / 右键菜单」 | 桌面上曲目行照网易云改成「单击选中、双击播放、右键出菜单」之后：手机上要不要跟着改；选中的行用什么颜色；换页之后选不留；行尾 ⋯ 的菜单要不要也加「播放」「收藏」 | **手机不改**：手指 / 触控笔点一下照旧直接播放（没有悬停和双击的位置感，不改操作习惯；只有鼠标才分单击 / 双击）。选中的行**用悬停色**——没有另取「选中色」（网易云的选中色没量过，用户觉得选中和悬停分不清再取）。**换页就清掉**，点空白处不清。行尾 ⋯ 的菜单**不加**「播放」「收藏」（那一列单点就生效，放「播放」容易误触；要这两项用右键）。双击的间隔用 Flutter 的 300 ms，不跟系统「双击速度」的设置（2026-12-10） |
+| design.md §7.2 落地注「单击选中 / 双击播放 / 右键菜单」 | 桌面上曲目行照网易云改成「单击选中、双击播放、右键出菜单」之后：手机上要不要跟着改；选中的行用什么颜色；换页之后选不留；行尾 ⋯ 的菜单要不要也加「播放」「收藏」 | **手机不改**：手指 / 触控笔点一下照旧直接播放（没有悬停和双击的位置感，不改操作习惯；只有鼠标才分单击 / 双击）。选中的行**用悬停色**——没有另取「选中色」（网易云的选中色没量过，用户觉得选中和悬停分不清再取）。**换页就清掉；点列表的空白处也清掉**（2026-12-10 做多选时改的，和网易云一致，见下一行）。行尾 ⋯ 的菜单**不加**「播放」「收藏」（那一列单点就生效，放「播放」容易误触；要这两项用右键）。双击的间隔用 Flutter 的 300 ms，不跟系统「双击速度」的设置（2026-12-10） |
+| design.md §7.2 落地注「键盘和多选」 | 桌面曲目表做多选和键盘时的几个取舍：选着行的时候 ↑ / ↓ 是音量还是挪光标；Ctrl + A、行首勾选框、拖框、多选拖拽排序做不做；光标行和框进来的行要不要分深浅；歌单里重复的歌怎么算；什么时候键盘算「在表里」 | **选着行时 ↑ / ↓ 归列表挪光标**，音量用 `Ctrl + ↑ / ↓`；没有选中的行时 ↑ / ↓ 还是音量。**不做** Ctrl + A / 行首勾选框 / 拖框 / PageUp / PageDown / Home / End / 多选拖拽排序（要的时候再加，不改现在的结构）。光标行和框进来的行**一样亮**（都是悬停色；网易云里选中和光标有没有深浅之分没量过）。选中按曲目 id 记：歌单里同一首歌加了两回，两行一起亮、「从歌单移除」把两条都移除（要分开得给歌单条目单独做一套 id）。键盘只在**鼠标按过这张表的某一行之后**、并且**还有选中的行**时才归表管；触屏上没有键盘和多选（2026-12-10） |
 | design.md §8.2 落地注「改名被占用时重试」 | 「临时文件改名盖掉原文件」被别的程序占着（Windows 上的杀毒 / 索引）时，是等一下再试还是直接报错；哪些地方接 | **重试**：间隔逐次加长、一共半秒，还不行才报错；只重试「拒绝访问」「被占用」这两种错误。只接小状态文件的四处（配置、已保存曲目的账本、在线歌词缓存、备份导出）——这些写盘失败没有重试入口，失败就是设置没存上。离线缓存 / 专辑导出 / 转换的大文件不接，那里失败是一次可以重试的任务（2026-12-10） |
 | design.md §19.2 #23、§19.5.5 落地注 | 应用内代理（FR-7.7）落地时的几个取舍：只支持什么代理；哪些连接经过代理；手机上「跟随系统」怎么办；改了设置以后什么时候生效；要不要「测试连接」按钮；带用户名密码的地址怎么写 | **只支持 HTTP 代理**（Dart 的 `HttpClient` 没有 SOCKS；https 的请求也是经 HTTP 代理的 CONNECT 隧道），`socks://` 开头的地址在「手动填写」里不给保存。**带用户名密码的地址按 URL 的规矩写**（`http://用户名:密码@主机:端口`）：密码里的 `@` 写成 `%40`、`%` 写成 `%25`，中文可以直接写；用户名里不能有 `:` 和 `@`，用户名和密码里不能有空格，密码里不能有分号——填了直接说明原因（§19.5.5 落地注「用户名密码里的特殊字符」）。**只管出 App 的存储类连接**：Google 登录、Google Drive，以及开了「走代理」的 WebDAV / 百度网盘账号；在线歌词、发现页的曲源、yinxiad 同步、核心用 libcurl 的下载、libmpv 的直连播放都不经过代理。**本机回环地址一律直连**。**手机上读不到系统代理**（Android / iOS 没有对应的实现）：「跟随系统」在手机上等于直连（和以前一样还会去看 `http_proxy` 环境变量，手机上没有这个变量）——手机上要用代理就选「手动填写」。设置**对新建的连接生效**，开关账号的「走代理」会丢掉这个账号缓存的连接池（正在进行的请求会断一次）。**不加「测试连接」按钮**：代理通不通只有连真正的 Google 才算数，状态行已经写明「将经过代理 x」还是「直连（原因）」（2026-12-10） || design.md §7.1 落地注「手机端重排第二批」 | 手机上进了二级页（歌单 / 专辑 / 艺术家详情，「我的」里的各页）之后：迷你播放栏和底部 Tab 留不留；手机最窄支持到多宽 | **迷你播放栏留着、底部 Tab 让位**（2026-12-10；这是照「不改操作习惯」定的默认值，用户没单独说过）：二级页只盖住内容区，暂停 / 切歌随处可用；底部 Tab 不留，是因为内容区只有一条返回栈——留着的话，点另一个 Tab 得先把二级页退光，或者每个 Tab 各存一栈，「返回」回到哪里就说不清了。想改成「二级页里也留着 Tab」，只改 `app_shell.dart` 里 `bottomNavigationBar` 外面那层 `ValueListenableBuilder` 的判断，其余不用动。**最窄按 320 逻辑像素宽做**（用例里 320 宽的曲目行不溢出），再窄不保证（2026-12-10） |
 
@@ -3092,7 +3171,7 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
 - **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。（2026-11-30 起共享库在 MinGW 下 `-static` 链运行时，§9.2 落地注，dll 自己不再依赖这三个运行时 dll；PATH 照垫无妨，cmake 本来就要。）
 
-**testWidgets 的十二个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后七个是之后写用例踩到的）：
+**testWidgets 的十四个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后九个是之后写用例踩到的）：
 
 1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
 2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描用 `core_test_util.pumpUntilScanFinishes(tester, core)`——循环「`call` 查状态 + `tester.pump(50ms)`」，pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。**上限按真实时间算（缺省 30 秒），不按 pump 的次数**（2026-12-10）：界面上还没东西的时候一次 pump 不到一毫秒，以前各份用例里写的「最多 400 次」在机器忙时不够，扫描没结束就放行，用例拿到空的曲库、报出来的却是 `trackIds must not be empty` 这种看不出由来的错；现在到上限还没扫完直接报「扫描没有结束」。
@@ -3106,6 +3185,10 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 10. **`MediaQuery.removePadding` / `removeViewInsets` 的 `context` 要从里面取**（2026-12-10 写手机二级页的用例时踩到，同时查出产品里的一个错位）。这几个函数是按传进去的 `context` **当场**找一份 MediaQuery 来改的：拿外层的 context，取到的是 `SafeArea` / `Scaffold` 让留白**之前**的那份，等于把刚扣掉的留白又加了回去。症状是二级页的 AppBar 高 80 而不是 56、整页下移一条——**只在有状态栏留白时才看得出来**（桌面窗口和测试的默认视口留白都是 0），所以用例里要专门给：`tester.view.padding = const FakeViewPadding(top: 24)`，收尾 `addTearDown(tester.view.reset)`（`reset` 把留白、尺寸、像素比一起还原）。写法是在 `SafeArea` 里面套一层 `Builder`，用它的 `context`。样板：`app_shell.dart` 窄屏内容区外面那层 `Builder`；用例 `test/ui/app_shell_mobile_test.dart` 的「二级页里的右键菜单开在鼠标处」。
 11. **`showMenu` 开在离 `context` 最近的 Navigator 上，位置按那一层的 overlay 算**（2026-12-10，同一条用例查出的产品错位）。`showMenu` 的 `useRootNavigator` 缺省是 **false**（和 `showDialog` 相反）：菜单画在最近的 Navigator 的 overlay 里，`position`（`RelativeRect`）相对的是**那一层 overlay**。页面都推在根 Navigator 上时两层 overlay 重合，看不出差别；手机上曲目行进了内容区自己的 Navigator（§7.1 落地注「手机端重排第二批」）之后，那一层比整窗小一圈、也不从 (0,0) 开始，按「整窗、从 (0,0) 开始」算出来的位置就偏下去一截。写法：`final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;`，`position: RelativeRect.fromRect(Rect.fromPoints(position, position), overlay.localToGlobal(Offset.zero) & overlay.size)`（`ui/common/track_cells.dart` 的 `showTrackContextMenu`）。`PopupMenuButton` 自己按它所在的 overlay 算，不用管；以后手写 `showMenu(position:)` 都照这个来。
 12. **截图用的 `GlobalKey` 在换 `ProviderScope` 时会把整棵树搬过去**（2026-12-10 给手机布局截图时踩到）。把界面存成 PNG 的做法是 handoff.md「用户偏好」末尾那个（`RepaintBoundary` + `GlobalKey` + `toImage`）。一个用例里换着宽度 / 主题截好几张图时，第二次 `pumpWidget` 传的是新的 `ProviderScope`，**同一个 GlobalKey 会让框架把原来那个子树连同它的 State 原样搬进新树**——上一轮停在哪个 Tab，下一张图就还在哪个 Tab。每一轮换一个新的 `GlobalKey`。同一个 `PlayerService` 也不能跨两次 `ProviderScope` 复用（它里边的监听跟着上一个容器）；两次 `ProviderScope` 的 override 数量要一样，不一样会撞 Riverpod 的断言 `Tried to change the number of overrides…`——真要换数量，给新的 `ProviderScope` 一个新的 `Key`（比如 `UniqueKey()`），让框架当它是另一个。推成路由的页面这么截是黑的，要看的页面直接当 `home` 画。
+
+13. **鼠标悬停过的那一行，滚远了也还挂在列表上**（2026-12-10 写曲目表「光标挪出视口」的用例时踩到）。`ListView` 只建视口附近的行，但 `InkWell` 带着悬停高亮的时候要列表把这一行留着（`AutomaticKeepAliveClientMixin`，`ink_well.dart`）——鼠标点过一行再把列表滚远，别的行都拆了，被点的这一行还在。它没有位置：`localToGlobal` 算出来是 NaN。凡是「按建出来的行算位置」（拿某一行的坐标估另一行在哪、`Scrollable.ensureVisible`）的地方，用之前都要看它量没量出位置（`SelectableTrackList._laidOut`：`mounted` + `attached` + `hasSize` + 坐标是有限数），没有的当它没建出来。用例里的表现是 `Found 0 widgets with text "曲 13"`——光标行其实建出来了，只是参照行拿错了，跳到了 NaN 的位置。
+
+14. **`ConsumerState` 里 `late final x = ref.read(...)` 写成带初始化的字段，会在 `dispose` 里炸**（同一个用例里踩到）。`late final TrackSelectionNotifier _selection = ref.read(…notifier)` 是懒的：第一次读它的时候才求值。只在 `dispose` 里读它的 State，求值就发生在拆掉之后，报 `Bad state: Cannot use "ref" after the widget was disposed.`（拆的时候要留着 notifier 用，恰恰是为了这个）。要在 `initState` 里赋值：`late final T _x;` + `initState` 里 `_x = ref.read(…)`。
 
 ### 15.8 语义树里的「孤儿节点」：滑块的浮层与 Windows 引擎的崩溃（2026-12-02）
 
@@ -4865,3 +4948,7 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - **2026-12-10**（`ea7fb4b`，手机端布局按网易云手机端重排，§7.1 落地注「手机端重排」）：没动 iOS 的原生代码，但「我的」页和迷你播放栏是三个平台共用的一份，所以照旧看了一眼 iOS 的 CI——**三档全绿**（`core-tests`、`simulator`、`ipa` 三个作业都成功：核心单测在模拟器里全过，App 装进 iPhone 模拟器启动后进程还在，`ipa` 照常出包）。模拟器冒烟只证明「启动后不崩」，新的手机布局在 iPhone 上的样子没有人看过（handoff.md「待人工验收」第 37 条是按 Android 写的，iPhone 上可以照着走一遍）。
 - **2026-12-10**（`78e82d4`，手机底部并成三个 Tab，§7.1 落地注「手机端重排」）：同样没动 iOS 的原生代码，照旧看了一眼 iOS 的 CI——**三档全绿**（`core-tests`、`simulator`、`ipa` 三个作业都成功，这轮没有重跑）。三个 Tab 的底栏在 iPhone 上的样子没有人看过。
 - **2026-12-10（续）**（`fb4f270` 交叉淡化、`ba57368` 下载器改用 Windows Terminal、`9e20bdc` 写盘改名被占用时重试、`df2de9b` 应用内代理、`0e5643c` 代理地址里的用户名密码 + 用例加固）：这几轮都没有动 iOS 的原生代码（改的是三个平台共用的 Dart 代码和 Windows 的启动代码），每一轮的 iOS 检查都是三档全绿（`ba57368` 那一轮 `simulator` 一档 36 分钟；`0e5643c` 那一轮只跑完了 iOS——Windows 和 Android 被两分钟后的下一次推送取消，那一次推送的三条都绿）。交叉淡化在 iOS 上用的是同一套「两个解码器轮换」的代码，iPhone 上有没有真的叠上没有人听过；应用内代理在 iOS 上同样是只支持 HTTP 代理，「跟随系统」同样等于直连（§19.5.5），没有验过。
+
+- **2026-12-10（手机端重排第二批）**（`1961251` 曲目行 / 列表页头 / 音乐库、`146c8f9` 二级页只盖住内容区；落地注在 §7.1 / §7.3）：这两个提交和文档提交 `37b470f` 是一次推上去的，iOS 的 CI 跑在 `37b470f` 上——**三档全绿**（`core-tests`、`simulator`、`ipa`，一次通过，没有重跑）。`ios.yml` 按一次推送里改动的路径过滤：这次推送里有改到 `app/lib/**` 的提交，所以头上的纯文档提交也跟着跑了一轮（单独推一个纯文档提交是不跑的，`51381f9` 就没有）。二级页只盖住内容区、底部三个 Tab、窄屏的两行式曲目行在 iPhone 上的样子没有人看过，iPhone 上的左边缘右滑返回也没验（handoff.md「待人工验收」第 43 条）。
+
+- **2026-12-10（桌面曲目表的键盘和多选）**（§7.2 落地注「键盘和多选」）：没有动 iOS 的原生代码。多选只认鼠标，触屏上点一下照旧直接播放，所以 iPhone / iPad 上的操作没有变；这一轮的 iOS 检查结果记在 handoff.md 的 CI 那一条。

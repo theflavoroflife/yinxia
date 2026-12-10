@@ -77,7 +77,7 @@ Future<void> pumpTable(
   WidgetTester tester,
   Size size, {
   VoidCallback? onTap,
-  ValueChanged<String>? onExtra,
+  TrackExtraMenuHandler? onExtra,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -311,7 +311,7 @@ void main() {
         tester,
         const Size(1280, 720),
         onTap: () => plays++,
-        onExtra: (action) => extra = action,
+        onExtra: (action, _) => extra = action,
       );
       // 右键：整个手势按「副键」报。
       final mouse = await tester.createGesture(

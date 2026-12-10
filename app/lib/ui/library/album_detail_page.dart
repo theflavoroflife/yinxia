@@ -17,6 +17,7 @@ import '../../../features/library/data/library_repository.dart'
     show absoluteTrackPath;
 import '../../../features/library/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -90,18 +91,24 @@ class AlbumDetailPage extends ConsumerWidget {
         onRetry: () => ref.invalidate(albumTracksProvider(key)),
         data: (context) {
           final page = tracks.requireValue;
-          return CustomScrollView(
-            slivers: [
-              // 窄屏的页头自带留白，宽屏的在这里给。
-              SliverPadding(
-                padding: narrow
-                    ? EdgeInsets.zero
-                    : const EdgeInsets.fromLTRB(24, 16, 24, 8),
-                sliver: SliverToBoxAdapter(
-                    child: _Header(album: album, tracks: page.items)),
-              ),
-              _TrackSliver(album: album, tracks: page.items),
-            ],
+          // 多选和键盘（common/track_selection.dart）：整个滚动区包在里面，
+          // 点到页头的空白处也算取消选中。
+          return SelectableTrackList(
+            tracks: page.items,
+            onPlay: (i) => unawaited(playTrackList(ref, page.items, i)),
+            child: CustomScrollView(
+              slivers: [
+                // 窄屏的页头自带留白，宽屏的在这里给。
+                SliverPadding(
+                  padding: narrow
+                      ? EdgeInsets.zero
+                      : const EdgeInsets.fromLTRB(24, 16, 24, 8),
+                  sliver: SliverToBoxAdapter(
+                      child: _Header(album: album, tracks: page.items)),
+                ),
+                _TrackSliver(album: album, tracks: page.items),
+              ],
+            ),
           );
         },
       ),

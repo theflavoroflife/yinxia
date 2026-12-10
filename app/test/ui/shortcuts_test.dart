@@ -3,6 +3,7 @@
 // 绕不开核心——同 app_shell_mobile_test 的立场）。Ctrl+O/Ctrl+Q 不在
 // 这里：O 会开系统目录选择器（平台通道），Q 是 exit(0)——都不能在
 // testWidgets 里真按。FakeAsync 收尾坑同 songs_page_test 文件头注。
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,8 @@ import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/playback/player_service.dart';
 import 'package:yinxia/ui/app_shell.dart';
+import 'package:yinxia/ui/common/track_selection.dart';
+import 'package:yinxia/ui/common/track_table.dart';
 import 'package:yinxia/ui/library/songs_page.dart';
 
 import '../core_test_util.dart';
@@ -20,8 +23,7 @@ import '../fake_player.dart';
 void main() {
   group('AppShell 快捷键（§7.5）',
       skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () {
-    Finder searchField() =>
-        find.widgetWithText(TextField, '搜索标题 / 艺术家 / 专辑');
+    Finder searchField() => find.widgetWithText(TextField, '搜索标题 / 艺术家 / 专辑');
 
     /// 加一个根目录（空目录即可）：SongsPage 没根目录时走 §7.4 的空状态，
     /// 搜索框根本不 build。挂上等值。
@@ -31,8 +33,8 @@ void main() {
       return f;
     }
 
-    Future<void> pumpShell(WidgetTester tester, CoreFixture f,
-        List<Override> overrides) async {
+    Future<void> pumpShell(
+        WidgetTester tester, CoreFixture f, List<Override> overrides) async {
       // 不设 physicalSize：默认 800×600，窄屏分支（快捷键宽窄都生效，
       // _withShortcuts 包的是同一份 body）。
       await tester.pumpWidget(ProviderScope(
@@ -53,7 +55,9 @@ void main() {
     /// autofocus 节点上（刚 pump 完没人点过任何东西）。
     Future<void> key(WidgetTester tester, LogicalKeyboardKey k,
         {bool control = false}) async {
-      if (control) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      if (control) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      }
       await tester.sendKeyEvent(k);
       if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump();
@@ -61,8 +65,8 @@ void main() {
 
     testWidgets('←/→：±5 秒（没在播不动）', (tester) async {
       final f = await CoreFixture.open(registerTeardown: false);
-      final player = FakePlayer(
-          paths: (id) => id == '01' ? r'C:\x\01.wav' : null);
+      final player =
+          FakePlayer(paths: (id) => id == '01' ? r'C:\x\01.wav' : null);
       await pumpShell(tester, f, player.overrides);
 
       // 没在播：duration 未知，方向键是空操作。
@@ -102,6 +106,60 @@ void main() {
       await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.arrowUp);
       expect(player.service.volume, 1.0);
+
+      // 带着 Ctrl 也是音量（列表选中了行时 ↑ / ↓ 归列表，Ctrl + ↑ / ↓ 留给壳）。
+      await key(tester, LogicalKeyboardKey.arrowDown, control: true);
+      expect(player.service.volume, closeTo(0.95, 1e-9));
+      await key(tester, LogicalKeyboardKey.arrowUp, control: true);
+      expect(player.service.volume, 1.0);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('选中着曲目行时 ↑ / ↓ 挪光标（不动音量），Ctrl + ↑ / ↓ 才是音量；取消选中后 ↑ / ↓ 又是音量',
+        (tester) async {
+      // 三首真文件：行要真的在歌曲页里（§7.2 落地注「键盘和多选」）。
+      final f = await CoreFixture.open(registerTeardown: false);
+      for (var i = 1; i <= 3; i++) {
+        writeWav(f.sub('music/${i.toString().padLeft(2, '0')}.wav'));
+      }
+      await LibraryRepository(f.core).addRoot(f.sub('music'));
+      await LibraryRepository(f.core).startScan();
+      await pumpUntilScanFinishes(tester, f.core);
+      final player = FakePlayer();
+      await pumpShell(tester, f, player.overrides);
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+      final row = find.byType(TrackRow).first;
+
+      // 没点过任何行：↑ / ↓ 是音量。
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(player.service.volume, closeTo(0.95, 1e-9));
+
+      // 鼠标点一行：选中的行归表管，↑ / ↓ 挪光标，音量不动。
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.down(tester.getRect(row).center);
+      await mouse.up();
+      await tester.pump(const Duration(milliseconds: 400));
+      final first = tester.widget<TrackRow>(row).track.id;
+      expect(container.read(trackSelectionProvider).cursor, first);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      final moved = container.read(trackSelectionProvider).cursor;
+      expect(moved, isNot(first));
+      expect(player.service.volume, closeTo(0.95, 1e-9));
+
+      // 带 Ctrl 的 ↑ / ↓ 表不管，照旧冒给壳当音量。
+      await key(tester, LogicalKeyboardKey.arrowDown, control: true);
+      expect(player.service.volume, closeTo(0.90, 1e-9));
+      expect(container.read(trackSelectionProvider).cursor, moved);
+      await key(tester, LogicalKeyboardKey.arrowUp, control: true);
+      expect(player.service.volume, closeTo(0.95, 1e-9));
+
+      // Esc 取消选中：↑ / ↓ 又是音量。
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(container.read(trackSelectionProvider).isEmpty, isTrue);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(player.service.volume, closeTo(0.90, 1e-9));
 
       await f.finishInBody();
     });
@@ -158,8 +216,8 @@ void main() {
 
     testWidgets('焦点在搜索框里：空格/方向键归输入框，不动播放', (tester) async {
       final f = await fixtureWithRoot(tester);
-      final player = FakePlayer(
-          paths: (id) => id == '01' ? r'C:\x\01.wav' : null);
+      final player =
+          FakePlayer(paths: (id) => id == '01' ? r'C:\x\01.wav' : null);
       await pumpShell(tester, f, player.overrides);
       await player.service.playQueue(['01']);
       await tester.pump();
@@ -172,8 +230,7 @@ void main() {
       await key(tester, LogicalKeyboardKey.arrowRight);
       await key(tester, LogicalKeyboardKey.arrowLeft);
       // ← 到了输入框：光标从末尾挪了一格。
-      final controller =
-          tester.widget<TextField>(searchField()).controller!;
+      final controller = tester.widget<TextField>(searchField()).controller!;
       expect(controller.text, 'ab');
       expect(controller.selection.baseOffset, 1);
 

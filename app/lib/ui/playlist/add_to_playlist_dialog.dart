@@ -6,9 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/playlist/providers.dart';
 
-/// 把 [trackId] 加进某个歌单。用户取消返回 false。
+/// 把 [trackIds]（一首或多首，多选时的右键菜单）加进某个歌单。用户取消
+/// 返回 false。
 Future<bool> showAddToPlaylistDialog(
-    BuildContext context, WidgetRef ref, String trackId) async {
+    BuildContext context, WidgetRef ref, List<String> trackIds) async {
   final repo = ref.read(playlistRepositoryProvider);
   final scaffold = ScaffoldMessenger.of(context);
   List<dynamic> playlists;
@@ -27,14 +28,15 @@ Future<bool> showAddToPlaylistDialog(
       children: [
         for (final p in playlists)
           SimpleDialogOption(
-            onPressed: () =>
-                Navigator.pop(context, _PlaylistChoice.existing(p.id as String)),
+            onPressed: () => Navigator.pop(
+                context, _PlaylistChoice.existing(p.id as String)),
             child: Text(p.name as String,
                 maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
         const Divider(height: 1),
         SimpleDialogOption(
-          onPressed: () => Navigator.pop(context, const _PlaylistChoice.newOne()),
+          onPressed: () =>
+              Navigator.pop(context, const _PlaylistChoice.newOne()),
           child: Text('新建歌单…',
               style: TextStyle(color: Theme.of(context).colorScheme.primary)),
         ),
@@ -59,7 +61,7 @@ Future<bool> showAddToPlaylistDialog(
   }
 
   try {
-    await repo.addItems(playlistId, [trackId]);
+    await repo.addItems(playlistId, trackIds);
     // 注意核心的 addItem 是纯 INSERT、不查重（repo_playlists.cpp）：同一首
     // 重复加入会出现两条。歌单允许重复和「重复点加」不是一回事——对话框
     // 层面先不预读每个歌单的内容做过滤，把这个交互留给播放栏时代再打磨。
