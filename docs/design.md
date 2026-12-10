@@ -1385,7 +1385,7 @@ abstract class MusicSource {
 | 壳 | 侧栏 200，顶栏 56，播放栏 80（`YxShell`） | |
 | 动效 | 视图切换 150ms 淡入；封面悬停 120ms；不做长动画，列表里不挂常驻 Ticker（§15.7：pumpAndSettle 会停不下来） | |
 
-- token 做成 `ThemeExtension<YxPalette>`（`ui/theme/theme.dart`），页面里一律 `YxColors.of(context).xxx` 取（没有扩展退回深色那套，裸 MaterialApp 的用例不炸），不许写死色值；`buildYxTheme(palette)` 一份构造两套。模式走 §8.2 `theme`（`dark` / `light` / `system`，缺省仍是 dark——见下面落地注最后一条），`themeModeProvider`（StateProvider）让 `MaterialApp` 立刻重建；设置页「外观」三个分段按钮，宽屏顶栏右侧也有一个（`_ThemeMenu`）。**注意**：把 `YxColors.xxx` 写回静态常量会让另一套全错，`test/ui/theme_test.dart` 盯着两套各自的调色板。
+- token 做成 `ThemeExtension<YxPalette>`（`ui/theme/theme.dart`），页面里一律 `YxColors.of(context).xxx` 取（没有扩展退回深色那套，裸 MaterialApp 的用例不炸），不许写死色值；`buildYxTheme(palette)` 一份构造两套。模式走 §8.2 `theme`（`dark` / `light` / `system`，没存过用浅色——见下面落地注「缺省主题改成浅色」），`themeModeProvider`（StateProvider）让 `MaterialApp` 立刻重建；设置页「外观」三个分段按钮，宽屏顶栏右侧也有一个（`_ThemeMenu`）。**注意**：把 `YxColors.xxx` 写回静态常量会让另一套全错，`test/ui/theme_test.dart` 盯着两套各自的调色板。
 - 图标用 Material 内置的（`Icons.*`），不依赖网络字体。
 - 无障碍：主色在白底上只有 3.3:1，**只用于强调**（选中态、正在播的标题、按钮底、进度条），正文一律走文字色梯度（100% / 60%）——网易云也是这么用的。所有图标按钮带 `tooltip`；列表行里几十个红心的 tooltip 留着不动（`playlist_pages_test` 靠它点）。
 
@@ -1415,9 +1415,27 @@ abstract class MusicSource {
 >     `onToast` / `primaryGradientEnd`。`ColorScheme` 里把 `surfaceTint` 设成透明
 >     （M3 给抬升表面叠主色薄雾，这套是扁平的），悬停 / 按压一律是 `fill`
 >     而不是默认的主色薄雾。
->   · **缺省主题仍是 dark**：用户装了网易云但没说过自己那边用白色还是深色，
->     这边的 config 也没设过 `theme`。网易云缺省是白色那套——要跟着改缺省，
->     改 `AppConfig.theme` 的回退值一行即可。
+>   · **缺省主题改成浅色**（2026-12-10；在那之前缺省是 dark）：`AppConfig.theme` 的
+>     回退值和 `themeModeProvider` 自己的缺省都改成 `light`（网易云缺省也是白色那套）。
+>     **存过的照存过的来**：`theme` 这个键只在用户点顶栏的主题菜单 / 设置页「外观」
+>     时才写，所以老配置里的 `dark` 是选过的，升级后不替人改；配置里没有这个键的
+>     （从没点过）升级后变成浅色。两处的回退值要保持一致，`test/config/app_config_test.dart`
+>     和 `test/widget_test.dart` 各盯一处。
+>   · **手机上的状态栏跟着主题走**（随上一条一起做的，`main.dart` 的
+>     `_statusBarStyle`）：壳的顶部没有 AppBar，没人告诉系统状态栏图标该是深还是浅；
+>     缺省变成浅色之后，系统缺省的白色时钟 / 电量就看不见了。做法是在
+>     `MaterialApp.builder` 里、`CaptionStripGuard` 里面给整个 App 包一层
+>     `AnnotatedRegion<SystemUiOverlayStyle>`：底色取主题的窗口底色，图标明暗跟主题
+>     （Android 看 `statusBarIconBrightness`，iOS 看 `statusBarBrightness`，两边意思
+>     正好相反）。**只动状态栏**，导航栏那几个字段留 null（保持系统的样子）；带
+>     AppBar 的页面自己那一层盖在它上面，优先。Android 15 起状态栏底色不再生效
+>     （透明，由 App 画到它底下），图标明暗仍然管用；桌面端没有状态栏，这一层不起作用。
+>     **没验**：Android / iOS 真机上状态栏的实际样子（开发机编不了手机包，用例只
+>     断言了交给系统的那份样式）。
+>   · **没动的**：各平台的原生启动画面（Windows 窗口类没有底色画刷、首帧才显示窗口；
+>     Android 的 `LaunchTheme` 是 values 里白、values-night 里黑，跟系统不跟 App；
+>     iOS 的 LaunchScreen 是白的）。它们跟的是系统深浅而不是 App 的 `theme`，只出现
+>     启动那一瞬，先不改；嫌「系统深色 + App 浅色」时启动闪一下黑的话再单独处理。
 >   · 自绘标题栏**已做**（2026-12-02，Windows，缺省开；见 §7.1 落地注末尾）：
 >     搜索框、主题 / 设置和最小化 / 最大化 / 关闭在同一条上，窗口没有系统标题栏。
 >   · 桌面浮动歌词窗**已做**（2026-12-02，Windows，§7.8）。
@@ -1760,7 +1778,7 @@ Android:
 ```json
 {
   "version": 1,
-  "theme": "dark",
+  "theme": "light",
   "volume": 0.65,
   "playMode": "repeatAll",
   "playbackRate": 1.0,
@@ -1815,13 +1833,17 @@ Android:
 > `desktop.closeToTray`/`desktop.trayHintShown`（M7 托盘，§7.6：设置页「桌面」
 > 卡写前者，`TrayController` 读前者、第一次藏窗口时写后者）；
 > `desktop.customTitleBar`（自绘标题栏，缺省开，非 bool 回开；设置页「桌面」卡
-> 写，壳启动时读，§7.1 落地注）。
+> 写，壳启动时读，§7.1 落地注）；
+> `theme`（`dark` / `light` / `system`，**没存过 = `light`**（2026-12-10 起，之前回退
+> `dark`），不认识的值也回 `light`；只有用户在顶栏主题菜单 / 设置页「外观」里选过
+> 才会写进配置，`main` 启动时拿它 override `themeModeProvider`——§7.3 落地注
+> 「缺省主题改成浅色」）。
 > `lyrics.floating` / `lyrics.floatingLocked` / `lyrics.floatingDualLine` /
 > `lyrics.floatingFontSize` / `lyrics.floatingX` / `lyrics.floatingY`（桌面悬浮
 > 歌词，§7.8：开关缺省关、锁定缺省关、双行缺省开、字号缺省 44、位置缺省 -1 =
 > 默认位置；设置页「歌词」卡和播放页写开关与锁定，其余由悬浮歌词窗口自己的
 > 菜单 / 拖动改、控制器写回）。
-> **没接的**：`theme`（App 只有暗色主题，亮色 P1，透传）、`roots`（库根
+> **没接的**：`roots`（库根
 > 目录的唯一真源是 library.db，再写一份进 config 会两头真源打架）、
 > `download.wifiOnly`/`quotaBytes`（移动端计费/限额，P2，透传）、
 > `sync.*`（M8）。
@@ -2129,7 +2151,7 @@ pwsh -File tools/build-windows.ps1
 3. ~~桌面托盘 / 全局媒体键 / SMTC 是否 v1（建议托盘 v1，SMTC P2）。~~ **已落地（2026-11-30，M7）**：托盘 §7.6；Windows 键盘媒体键 + SMTC 媒体浮窗 §7.7（自写 WRL，没有等 v1.1）。
 4. ~~歌词：本地 `.lrc` 解析 + 滚动高亮，建议 M7。~~ **已落地（2026-11-30，M7）**：§6.2「歌词」+ §7.1 落地注。**在线歌词也已落地（2026-12-01）**：本地没有带时间轴的歌词时问 QQ 音乐 / LRCLIB，译文 / 音译行 + 逐字上色一并做了——§6.2「在线歌词」、§13.6。还剩桌面浮动歌词窗没做（要 runner 多窗口）。
 5. 监视文件夹自动更新（`ReadDirectoryChangesW` / inotify / 定时增量），建议 v1.1。
-6. 浅色主题（P2）。
+6. ~~浅色主题（P2）。~~ **已落地（2026-12-01）**：`YxPalette` 一份构造深浅两套（§7.3）。**2026-12-10 起缺省是浅色**，存过的选择不动（§7.3 落地注「缺省主题改成浅色」）。
 
 ### 12.1 代码评审记录（2026-11-30）
 
@@ -2226,7 +2248,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §12 未决 3 | 托盘/媒体键/SMTC | 托盘进 v1（M7）；Windows 媒体键与 SMTC 也已在 M7 落地（§7.7）；Android 通知栏/锁屏随 M8 走 audio_service |
 | design.md §12 未决 4 | 歌词 | 本地 `.lrc` + 内嵌（M7）；**在线歌词已做（2026-12-01）**：本地没有带时间轴的歌词时按固定顺序问 QQ 音乐 → LRCLIB（§6.2「在线歌词」、§13.6），译文 / 音译行、逐字上色一并落地；磁盘缓存 + 「重新搜索」。没做：桌面浮动歌词窗、网易云源 |
 | design.md §12 未决 5 | 监视文件夹自动更新 | ~~不做 v1~~ **已做（2026-12-01）**：`features/library/folder_watcher.dart`，见 §6.1 落地注「监视」段 |
-| design.md §12 未决 6 | 浅色主题 | 不做 v1；`theme.qss`/色彩 token 已按双主题预留，v1.1 再补浅色值 |
+| design.md §12 未决 6 | 浅色主题 | **已做**（2026-12-01）：`YxPalette` + `buildYxTheme` 一份构造深浅两套（§7.3）。**缺省是浅色**（2026-12-10 起，之前缺省深色；网易云缺省也是白色那套）；配置里存过的 `theme` 不动——这个键只在用户选过主题时才写，存了 `dark` 就按深色来（§7.3 落地注「缺省主题改成浅色」） |
 | design.md §6.6 | Windows MFLAC 导入的工具与输出默认行为 | 优先使用 x64 发布包自带的工具和本机原始 MMKV 缓存。输出平铺、同名跳过，用户明确操作后才加入曲库 |
 | requirements D9–D12 / design.md §19 | 多源音乐库与无服务器同步的各项缺省（协议、缓存上限、同步频率、快照规则、仅本机语义……） | 全部见 **§19.2** 的表，那里就是这一块的「默认实现」；与本表冲突时以 §19.2 为准 |
 | requirements §7.3 / §11.8 | NAS 常驻下载 | 随 D10 失去意义：不维护 NAS 服务器；NAS 只当 WebDAV 存储 |

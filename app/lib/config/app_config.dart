@@ -2,8 +2,7 @@
 // playMode / lastSession；M5 收尾接 scanOnStart / download（dir /
 // concurrency / qualityTier）/ transcode（ffmpeg / format / quality /
 // jobs）/ sources.jamendo.clientId；M7 接 desktop（closeToTray /
-// trayHintShown，§7.6 托盘）。theme / roots / sync 没接：
-//   · theme：App 只有暗色主题（ui/theme），亮色是 P1 打磨，先透传；
+// trayHintShown，§7.6 托盘）；theme 见下面「主题」一段。没接：
 //   · roots：库根目录的唯一真源是 library.db（设置页读核心），再写一份
 //     进 config 会两头真源打架；
 //   · sync：P1 接上（server / token / deviceName / lastSyncAt，§6.7）；游标在核心。
@@ -68,16 +67,18 @@ class AppConfig {
     return 1;
   }
 
-  // —— 主题（§8.2 theme）：深 / 浅 / 跟随系统。缺省深色——v1 一直是深色，
-  // 升级上来的用户不该一打开变白。 ——
+  // —— 主题（§8.2 theme）：深 / 浅 / 跟随系统。没存过的用浅色（2026-12-10 起，
+  // 网易云也是白色那套缺省）；存过的照存过的来——这个键只在用户点主题菜单 /
+  // 设置页「外观」时才写，所以老配置里的 dark 是选过的，不替人改。 ——
 
-  /// §8.2 的 `theme` 字段。线上值 `dark` / `light` / `system`；别的值当 dark。
+  /// §8.2 的 `theme` 字段。线上值 `dark` / `light` / `system`；没存过、存了
+  /// 别的值都当 light。
   AppThemeMode get theme {
     final v = _json['theme'];
     for (final m in AppThemeMode.values) {
       if (m.name == v) return m;
     }
-    return AppThemeMode.dark;
+    return AppThemeMode.light;
   }
 
   set theme(AppThemeMode value) => _json['theme'] = value.name;

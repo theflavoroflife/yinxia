@@ -51,7 +51,7 @@ void main() {
     expect(config.playbackFade, Platform.isWindows);
     expect(config.playbackCrossfade, 0); // 缺省关
     expect(config.playbackPauseOnUnplug, isTrue);
-    expect(config.theme, AppThemeMode.dark);
+    expect(config.theme, AppThemeMode.light); // 没存过 = 浅色
     expect(config.playbackGapless, isTrue);
     expect(config.eqEnabled, isFalse);
     expect(config.eqGains, List.filled(7, 0.0));
@@ -75,6 +75,21 @@ void main() {
           ? 2 * 1024 * 1024 * 1024
           : 8 * 1024 * 1024 * 1024,
     );
+  });
+
+  test('主题：存过的照旧（老配置里的 dark 也算选过），没存过和不认识的值用浅色', () async {
+    // 从没点过主题菜单的配置里没有 theme。
+    final legacy = await loadRaw('{"version": 1}');
+    expect(legacy.theme, AppThemeMode.light);
+
+    final chosen = await loadRaw('{"version": 1, "theme": "dark"}');
+    expect(chosen.theme, AppThemeMode.dark);
+
+    final system = await loadRaw('{"version": 1, "theme": "system"}');
+    expect(system.theme, AppThemeMode.system);
+
+    final broken = await loadRaw('{"version": 1, "theme": "blue"}');
+    expect(broken.theme, AppThemeMode.light);
   });
 
   test('离线缓存目录和下载目录分别保存，恢复默认不改下载目录', () async {

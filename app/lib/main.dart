@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -297,7 +298,16 @@ class YinxiaApp extends ConsumerWidget {
       darkTheme: buildYxDarkTheme(),
       // 顶栏那一条：上面盖着别的页面时整条让给那一页（design.md §7.1 落地注）。
       navigatorObservers: [RouteDepthObserver(ref)],
-      builder: (context, child) => CaptionStripGuard(child: child!),
+      builder: (context, child) => CaptionStripGuard(
+        // 手机上的状态栏（时钟 / 电量）跟着主题走（design.md §7.3 落地注
+        // 「缺省浅色」）。壳的顶部没有 AppBar，没人替它告诉系统图标该是深
+        // 还是浅——浅色界面配系统缺省的白色图标就看不见了。带 AppBar 的
+        // 页面自己那一层盖在它上面，优先。
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: _statusBarStyle(context),
+          child: child!,
+        ),
+      ),
       themeMode: switch (mode) {
         AppThemeMode.dark => ThemeMode.dark,
         AppThemeMode.light => ThemeMode.light,
@@ -308,6 +318,20 @@ class YinxiaApp extends ConsumerWidget {
           : _StartupErrorView(error: startupError!),
     );
   }
+}
+
+/// 整个 App 兜底的状态栏样式：底色取主题的窗口底色，图标的明暗跟主题
+/// （Android 看 `statusBarIconBrightness`，iOS 看 `statusBarBrightness`，
+/// 两边的意思正好相反）。只动状态栏，导航栏保持系统的样子。Android 15 起
+/// 底色不再生效（状态栏透明，由 App 画到它底下），图标的明暗仍然管用；
+/// 桌面端没有状态栏，这一层不起作用。
+SystemUiOverlayStyle _statusBarStyle(BuildContext context) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: YxColors.of(context).background,
+    statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+    statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+  );
 }
 
 /// 启动期失败的展示。库找不到 / ABI 对不上这类错误用户看不懂，但把原始
