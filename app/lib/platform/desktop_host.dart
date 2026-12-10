@@ -65,7 +65,10 @@
 //                                     打开了没有（地址不对 / 没有浏览器 = false）
 //   下载页（§6.5）：
 //     openQqMusicDownloader {executable, directory}
-//                                     在新控制台打开用户选定的下载器。
+//                                     在单独的窗口里打开用户选定的下载器：装了
+//                                     Windows Terminal 就在里面开，没装才退回传统
+//                                     控制台；窗口标题和音匣里那个对话框同名。
+//                                     返回 bool：启动了没有。
 //
 // 所有调用对「没有原生端」静默：widget 用例（没注册 handler →
 // MissingPluginException）和非 Windows 平台走同一条「什么都不做」的路，
@@ -403,6 +406,10 @@ class DesktopHost {
   Future<bool> openUrl(Uri url) async =>
       await _invoke<bool>('openUrl', {'url': '$url'}, true) ?? false;
 
+  /// 打开随包的 QQ 音乐下载器（[executable] 是它自带的 `python.exe`，[directory]
+  /// 是下载目录）。有 Windows Terminal 时在里面开一个新窗口，鼠标能点、放大窗口
+  /// 也不会碰到传统控制台的崩溃（design.md §6.5）；没装才退回传统控制台。
+  /// 只有 Windows 的 runner 实现，返回 false 表示没启动起来。
   Future<bool> openQqMusicDownloader(
           String executable, String directory) async =>
       await _invoke<bool>('openQqMusicDownloader', {

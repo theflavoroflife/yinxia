@@ -1,6 +1,7 @@
 """§6.5：用音匣指定的下载目录启动随附的 Textual 下载器。
 
-在上游的界面上补了几样音匣这边需要的东西：启动目录走环境变量、Ctrl+V 读系统剪贴板、
+在上游的界面上补了几样音匣这边需要的东西：启动目录走环境变量、Ctrl+V 粘贴 Cookie（传统控制台里
+自己读系统剪贴板，Windows Terminal 里整理终端贴进来的文本，两种窗口结果一样）、
 键盘选目录、缺省音质 FLAC、搜索结果一键全选；批量下载不因为一首失败就停下，每首没下成的
 都说清原因，所选音质没有文件时按开关降一档（原因、汇总和「本次下载结果」窗口都在这个文件里）。
 """
@@ -29,7 +30,7 @@ from qqmusicdownloader.ui.app import QQMusicApp
 from qqmusicdownloader.ui.widgets.actions_panel import ActionsPanel
 from qqmusicdownloader.ui.widgets.path_panel import PathPanel
 from qqmusicdownloader.ui.widgets.results_panel import ResultsPanel
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -750,13 +751,30 @@ class YinxiaDownloader(QQMusicApp):
         self.path_panel.set_path(str(chosen))
         self.path_panel.post_message(PathPanel.ApplyRequested(str(chosen)))
 
+    async def on_event(self, event: events.Event) -> None:
+        # 音匣有 Windows Terminal 时在里面打开这个程序（没有才退回传统控制台）。Windows Terminal
+        # 把 Ctrl+V 留给自己（缺省绑定就是「粘贴」），剪贴板文本经 bracketed paste 以 Paste 事件
+        # 进来；传统控制台不粘贴，Ctrl+V 到达程序时只是一个按键，走 action_paste_clipboard。
+        # 两条路整理成同一个样子：Input 自带的粘贴是原样插到光标处、只取第一行。
+        if isinstance(event, events.Paste) and not event.is_forwarded:
+            self._paste_text(event.text)
+            return
+        await super().on_event(event)
+
     def action_paste_clipboard(self) -> None:
-        # 音匣用传统控制台窗口打开这个程序，终端不会把系统剪贴板交给 Textual；
+        # 传统控制台窗口不把系统剪贴板交给 Textual；
         # Input 自带的 Ctrl+V 只认 Textual 应用内的剪贴板（恒为空），所以这里读系统剪贴板。
-        # 焦点在别的输入框上就贴进那个框；其余情况整框替换 Cookie 输入框的内容。
-        text = " ".join(read_windows_clipboard().split())
-        if not text:
+        text = read_windows_clipboard()
+        if not text.strip():
             self.notify("剪贴板没有可粘贴的文本，请重新复制 Cookie。", severity="warning")
+            return
+        self._paste_text(text)
+
+    def _paste_text(self, text: str) -> None:
+        # 焦点在别的输入框上就贴进那个框；其余情况整框替换 Cookie 输入框的内容，
+        # 折行的内容并成一行，整行复制带上的「Cookie:」前缀去掉。
+        text = " ".join(text.split())
+        if not text:
             return
         field = self.query_one("#cookie-input", Input)
         if isinstance(self.focused, Input) and self.focused is not field:
@@ -876,6 +894,13 @@ async def self_test() -> None:
     release_node()
     with tempfile.TemporaryDirectory(prefix="yinxia-qq-test-") as path:
         output = Path(path) / "中文 下载"
+        # 终端送进来的 bracketed paste 经 Textual 的解析器（Windows 驱动读控制台输入用的就是它）
+        # 变成一个 Paste 事件、正文原样保留：下面按 Paste 事件整理粘贴内容的前提
+        from textual._xterm_parser import XTermParser
+
+        pasted = list(XTermParser().feed("\x1b[200~Cookie: a=1;\r\n b=2\r\n\x1b[201~"))
+        assert [(type(event).__name__, getattr(event, "text", None)) for event in pasted] == [
+            ("Paste", "Cookie: a=1;\r\n b=2\r\n")], ascii(pasted)
         app = create_app(output)
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
@@ -914,6 +939,20 @@ async def self_test() -> None:
                 await click(pilot, "#search-input")
                 await pilot.press("ctrl+v")
                 assert app.query_one("#search-input", Input).value == "Cookie: example=trial; second=2"
+                assert cookie.value == "example=trial; second=2"
+                app.query_one("#search-input", Input).value = ""
+                # 音匣有 Windows Terminal 时在里面打开这个程序：Ctrl+V 由终端自己粘贴，文本经
+                # bracketed paste 以 Paste 事件进来，整理的结果要和上面一样
+                cookie.focus()
+                cookie.value = "old=1"
+                app.post_message(events.Paste("Cookie: example=trial;\r\n second=2\r\n"))
+                await settle(pilot)
+                assert cookie.value == "example=trial; second=2"
+                assert app.focused is cookie, ascii(repr(app.focused))
+                app.query_one("#search-input", Input).focus()
+                app.post_message(events.Paste("Cookie: a=1;\n b=2"))
+                await settle(pilot)
+                assert app.query_one("#search-input", Input).value == "Cookie: a=1; b=2"
                 assert cookie.value == "example=trial; second=2"
                 app.query_one("#search-input", Input).value = ""
             await click(pilot, "#path-input")

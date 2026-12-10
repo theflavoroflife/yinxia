@@ -82,6 +82,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 - **设置页里放 `ExpansionTile` 要隔开页存储**：设置页的 `ListView` 带 `PageStorageKey('settings-overview')`，`Expansible` 会把「展没展开」按 key 链写进页存储，不隔开的话展开一次之后卡里每个输入框都把这个 bool 当滚动位置读、直接崩（`type 'bool' is not a subtype of type 'double?'`）。做法：折叠块自己的 `PageStorageKey` + 内容包一层独立的 `PageStorage`（`sync_settings_card.dart` 的 `_advancedSection` 是样板，原因见 design.md §19.14 落地注）。
 - **「顶栏那一条」里放可点的东西要登记**（Windows 自绘标题栏，design.md §7.1 落地注）：那一条默认是「拖动窗口」的区域。壳里新加的控件包一层 `ExcludeFromCaption`（`ui/shell/window_frame.dart`）；整页盖上去的路由（播放页、详情页、对话框）由 `main.dart` 里的 `CaptionStripGuard` 自动把整条让出来，不用每个页面自己处理。症状是「按钮点不动、一按就变成拖窗口」。
 - Windows 窗口的行为（自绘标题栏、拖动区、缩放边、桌面悬浮歌词窗口）用 `app/tool/window_frame_check.ps1` 在真窗口上验：只用窗口消息，不模拟鼠标键盘；改了 `windows/runner/window_frame.*`、`floating_lyrics.*` 或升级 Flutter 之后跑一遍。**用户开着音匣的时候不要跑**（先用 `Get-Process yinxia` 看一眼），新实例会把位给用户的那一个、把它的窗口弹到前面。脚本验证不了真的拖动，汇报时把「脚本验过的」和「要用户亲手试的」分开说。
+- 内置 QQ 音乐下载器开在哪个窗口里（`windows/runner/downloader_console.*`）：改了之后用 `app/tool/downloader_console_check.cpp` 验——用 MinGW 把启动代码单独编成一个小程序，走的是音匣里同一段代码，会**弹一次下载器窗口**（只开个位数次，验完关掉）。编译命令和用法见 design.md §6.5 落地注「窗口开在哪」。
 - 不要 `ref.watch(playerServiceProvider)` 去建长命的对象（ChangeNotifierProvider，播放时每秒通知好几次，会反复重建）；用 `ref.read`，状态变化让它自己监听。
 
 ## 提交与 CI
