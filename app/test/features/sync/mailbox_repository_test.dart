@@ -164,6 +164,88 @@ void main() {
           repo.sealMeta('notes.yxs', const {}), throwsA(isA<CoreException>()));
     });
 
+    test('播放接力：本机那一行写了读得回来；别的设备的记录照卡片里的样子合并、对到本机的曲目', () async {
+      final (_, song, repo) = await libraryWithSong();
+      final me = (await repo.status()).deviceId;
+
+      // 曲目不在库里：行不动。本机从来没有过那一行：「没在播」的空写也写不进。
+      expect(
+          await repo.setNowPlaying(
+              trackId: 'no-such-track', positionMs: 1000, playing: true),
+          isFalse);
+      expect(await repo.ownNowPlaying(), isNull);
+      expect(await repo.setNowPlaying(positionMs: 0, playing: false), isFalse);
+
+      expect(
+          await repo.setNowPlaying(
+              trackId: song,
+              positionMs: 65000,
+              playing: true,
+              ratePermille: 1500,
+              durationMs: 200000,
+              queueIds: [song]),
+          isTrue);
+      final own = (await repo.ownNowPlaying())!;
+      expect(own['playing'], isTrue);
+      expect(own['positionMs'], 65000);
+      expect(own['ratePermille'], 1500);
+      expect(own['capturedAt'], greaterThan(0));
+      expect(own['queue'], hasLength(1));
+
+      final listed = await repo.listNowPlaying();
+      expect(listed.now, greaterThan(0));
+      expect(listed.items.single.deviceId, me);
+      expect(listed.items.single.mine, isTrue);
+      expect(listed.items.single.trackId, song);
+      expect(listed.items.single.playing, isTrue);
+
+      // 试听在线曲（不给曲目）：只标成没在播，曲目 / 进度留着。
+      expect(await repo.setNowPlaying(positionMs: 0, playing: false), isTrue);
+      final idle = (await repo.ownNowPlaying())!;
+      expect(idle['playing'], isFalse);
+      expect(idle['positionMs'], 65000);
+
+      // 别的设备的卡片：记录对到本机的同一首歌上。
+      final card = Map<String, dynamic>.from(own);
+      await repo.mergeNowPlaying('dev-peer', name: '手机', record: card);
+      var items = (await repo.listNowPlaying()).items;
+      final peer = items.singleWhere((i) => i.deviceId == 'dev-peer');
+      expect(peer.mine, isFalse);
+      expect(peer.name, '手机');
+      expect(peer.trackId, song);
+      expect(peer.trackTitle, listed.items.single.trackTitle);
+      expect(peer.playing, isTrue);
+      expect(peer.capturedAt, own['capturedAt']);
+      final resolved = await repo.resolveNowPlaying('dev-peer');
+      expect(resolved.trackId, song);
+      expect(resolved.queueIds, [song]);
+      // 本机那一行不受别人的卡片影响。
+      expect((await repo.ownNowPlaying())!['playing'], isFalse);
+
+      // 更旧的卡片不覆盖；卡片里没有这个键（或者形状不认识）= 它不再上报，行删掉。
+      final stale = Map<String, dynamic>.from(card)..['capturedAt'] = 1;
+      await repo.mergeNowPlaying('dev-peer', record: stale);
+      var again = (await repo.listNowPlaying())
+          .items
+          .singleWhere((i) => i.deviceId == 'dev-peer');
+      expect(again.capturedAt, card['capturedAt']);
+      await repo.mergeNowPlaying('dev-peer', record: {'nope': 1});
+      expect(
+          (await repo.listNowPlaying())
+              .items
+              .where((i) => i.deviceId == 'dev-peer'),
+          isEmpty);
+
+      // 在设备列表里隐藏了的设备，列表里标出来（界面据此不给接力）。
+      await repo.touchPeer('dev-peer', name: '手机');
+      await repo.hidePeer('dev-peer', true);
+      await repo.mergeNowPlaying('dev-peer', name: '手机', record: card);
+      again = (await repo.listNowPlaying())
+          .items
+          .singleWhere((i) => i.deviceId == 'dev-peer');
+      expect(again.hidden, isTrue);
+    });
+
     test('从仅本机改回同步会换 id，返回值要跟着换', () async {
       final (f, _, _) = await libraryWithSong();
       final playlists = PlaylistRepository(f.core);

@@ -173,6 +173,74 @@ void main() {
       expect(again.summary(), '已是最新，没有需要同步的变更。');
     });
 
+    test('设备卡片带着本机的播放状态，对端读到之后接得上；关掉「播放记录不上传」就不带', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      final b = await _Device.open();
+      final libraryId = await a.setup.create(_passphrase, [loc]);
+      expect(await b.setup.join(_passphrase, [loc]), isTrue);
+      final devA = (await a.repo.status()).deviceId;
+      final dirA = _deviceDir(libraryId, devA);
+      Future<Map<String, dynamic>> cardOfA() => a.repo.openMeta(
+          author: devA,
+          name: MailboxLayout.deviceMeta,
+          data: base64Encode(nas.files['$dirA/device.yxs']!));
+
+      // 还没播过：卡片里没有这个键。
+      final engineA = a.engine([loc]);
+      await engineA.syncOnce();
+      expect((await cardOfA()).containsKey('nowPlaying'), isFalse);
+      expect(engineA.relayPublishedAt, greaterThan(0));
+
+      expect(
+          await a.repo.setNowPlaying(
+              trackId: a.song,
+              positionMs: 40000,
+              playing: true,
+              durationMs: 200000,
+              queueIds: [a.song]),
+          isTrue);
+      await engineA.syncOnce();
+      final card = await cardOfA();
+      expect(card['nowPlaying']['playing'], isTrue);
+      expect(card['nowPlaying']['positionMs'], 40000);
+      // 记录里是曲目线索，不是本机的 id。
+      expect(card['nowPlaying']['track'], isA<Map<String, dynamic>>());
+
+      // B 读到 A 的卡片：落进 A 的行，并对到 B 库里的同一首歌。
+      await b.engine([loc]).syncOnce();
+      final peer = (await b.repo.listNowPlaying())
+          .items
+          .singleWhere((i) => i.deviceId == devA);
+      expect(peer.mine, isFalse);
+      expect(peer.name, '音匣');
+      expect(peer.trackId, b.song);
+      expect(peer.playing, isTrue);
+      final resolved = await b.repo.resolveNowPlaying(devA);
+      expect(resolved.trackId, b.song);
+      expect(resolved.queueIds, [b.song]);
+      // B 自己没播过：它的卡片不带这个键。
+      final devB = (await b.repo.status()).deviceId;
+      final cardB = await b.repo.openMeta(
+          author: devB,
+          name: MailboxLayout.deviceMeta,
+          data: base64Encode(
+              nas.files['${_deviceDir(libraryId, devB)}/device.yxs']!));
+      expect(cardB.containsKey('nowPlaying'), isFalse);
+
+      // 关掉「播放记录不上传」：卡片不再带（下一轮就把旧的换掉），对端把它那一行删掉。
+      a.config.syncShareHistory = false;
+      await engineA.syncOnce();
+      expect((await cardOfA()).containsKey('nowPlaying'), isFalse);
+      await b.engine([loc]).syncOnce();
+      expect(
+          (await b.repo.listNowPlaying())
+              .items
+              .where((i) => i.deviceId == devA),
+          isEmpty);
+    });
+
     test('对端台账记下「在哪些位置上见过这台设备」；没列到的位置上原先记着的留着', () async {
       // A 只往 NAS 上发布，C 只往 U 盘上发布，B 两处都用：B 得记得 A 在 NAS、
       // C 在 U 盘，设置页才能提示「它们没有共同的同步位置」。

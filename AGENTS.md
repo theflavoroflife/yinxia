@@ -7,7 +7,7 @@
 | 文档 | 管什么 |
 |---|---|
 | `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策表（D1 起，编号不复用） |
-| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验） |
+| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验），§21 是跨设备播放接力 |
 | `docs/transcode.md` | `yinxia-convert` CLI 与 NDJSON 契约 |
 
 文档与代码冲突时：先确认哪个是对的，然后**两边一起改**。每做完一个功能都要在 design.md 对应章节补「落地注」（做了什么、放哪个文件、刻意没做什么），写到换个模型照着就能接着写的程度；需要拍板但没人拍的，写一个默认值进 §13.1，不要留白。
@@ -36,7 +36,7 @@ tools/     build-windows.ps1 / build-android.ps1（本机打包）、build-ios-c
 本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（659 条，含 server/tests 的 12 条）
+# C++ 核心 + yinxiad：Debug + 单测（666 条，含 server/tests 的 12 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：
@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；977 条，另 2 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；1006 条，另 2 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -72,7 +72,7 @@ dart format <改过的文件> && flutter analyze && flutter test
   - 壳级 widget 用例要拼 `fakePlayerOverrides()`（`test/fake_player.dart`），不然会去构造真 media_kit Player。
   - ListView 折叠线以下的项不 build，全页交互的用例把视口拉高。
   - 在 `tester.runAsync` 里点起来的异步流程（要碰真文件的按钮），续体排在**真事件循环**上：之后对话框上的按钮也得在 `runAsync` 里点，普通的 `tap` + `pumpAndSettle` 冲不走（design.md §7.1 落地注）。
-  - 同一个 `testWidgets` 里第二次 `pumpWidget` 换 `overrideWith` 的闭包**不生效**（provider 第一遍就建好了，Riverpod 不重建）：一个场景一个用例。会出错的 Future 别先起好再交给 `FutureBuilder`，给函数、让它在 `initState` 里起（design.md §15.7 陷阱 6、7）。
+  - 同一个 `testWidgets` 里第二次 `pumpWidget` 换 `overrideWith` 的闭包**不生效**（provider 第一遍就建好了，Riverpod 不重建）：一个场景一个用例。第二次 `pumpWidget` 也别给 `ProviderScope` 换 `UniqueKey`（整棵树连同共享的 `FakePlayer` / 控制器会被销毁重建，design.md §21.4）。会出错的 Future 别先起好再交给 `FutureBuilder`，给函数、让它在 `initState` 里起（design.md §15.7 陷阱 6、7）。
   - 鼠标的单击 / 双击用例：**每点一下新建一个手势**（新的 pointer 编号），复用同一个 `TestGesture` 点第二下会撞 `arena.dart` 的断言；右键是 `createGesture(kind: mouse, buttons: kSecondaryButton)` 再 `down` / `up`（design.md §15.7 陷阱 8）。
   - widget 用例里等扫描结束用 `test/core_test_util.dart` 的 `pumpUntilScanFinishes(tester, core)`（上限按真实时间算），别自己写「最多 N 次 pump」的循环；收尾删临时目录用同一个文件里的 `deleteTempDir`，直接 `deleteSync` 会被偶尔占着文件的杀毒 / 索引弄得偶发红。
   - **在 `tester.runAsync` 里调过核心（`core.call`）之后**，FakeAsync 这边再调 `core.call` 会一直挂着——包括收尾的 `fixture.finishInBody()`（症状是「did not complete」的超时）。要读核心来断言就放在同一个 `runAsync` 里，收尾写成 `await tester.runAsync(fixture.finishInBody)`（design.md §15.7 陷阱 9）。
@@ -83,7 +83,7 @@ dart format <改过的文件> && flutter analyze && flutter test
   - **鼠标悬停过的那一行会被列表一直留着**（InkWell 带着悬停高亮时 `AutomaticKeepAlive` 生效），滚远了它还挂在列表上、却没有位置——算出来是 NaN。拿行的位置前先看 `mounted` / `attached` / `hasSize`、坐标是不是有限的（样板在 `track_selection.dart` 的 `_laidOut`；design.md §15.7 陷阱 13）。
   - `ref.read(...)` 的结果别写成懒求值的 `late final x = ref.read(...)`：第一次用到它要是在 `dispose` 里，会报「Cannot use "ref" after the widget was disposed」——在 `initState` 里赋值（design.md §15.7 陷阱 14）。
 - `dart format` 只跑改过的文件：跑整个 `lib/` 会把一堆没碰过的文件也重排。
-- `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
+- `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` / `nowplaying.*` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。
 - 小文件落盘用「临时文件 + rename」时，改名那一步走 `core/atomic_file.dart` 的 `renameOverSync` / `renameOver`：Windows 上刚写出来的文件常被杀毒 / 索引占着，直接 `renameSync` 会偶发「拒绝访问」（design.md §8.2 落地注「改名被占用时重试」）。
 - **界面风格参照网易云音乐桌面端**（用户 2026-12-02 定的，设计语言在 design.md §7.3 的落地注）。改样式只动 `app/lib/ui/theme/theme.dart`（令牌 `YxPalette`），页面里用 `YxColors.of(context).xxx`，别写死色值；「一列歌」一律用 `ui/common/track_table.dart` 的行和表头；壳在 `ui/shell/`。只取网易云的色值和尺寸，不搬它的图标 / 图片 / 字体。
@@ -96,7 +96,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 - **「顶栏那一条」里放可点的东西要登记**（Windows 自绘标题栏，design.md §7.1 落地注）：那一条默认是「拖动窗口」的区域。壳里新加的控件包一层 `ExcludeFromCaption`（`ui/shell/window_frame.dart`）；整页盖上去的路由（播放页、详情页、对话框）由 `main.dart` 里的 `CaptionStripGuard` 自动把整条让出来，不用每个页面自己处理。症状是「按钮点不动、一按就变成拖窗口」。
 - Windows 窗口的行为（自绘标题栏、拖动区、缩放边、桌面悬浮歌词窗口）用 `app/tool/window_frame_check.ps1` 在真窗口上验：只用窗口消息，不模拟鼠标键盘；改了 `windows/runner/window_frame.*`、`floating_lyrics.*` 或升级 Flutter 之后跑一遍。**用户开着音匣的时候不要跑**（先用 `Get-Process yinxia` 看一眼），新实例会把位给用户的那一个、把它的窗口弹到前面。脚本验证不了真的拖动，汇报时把「脚本验过的」和「要用户亲手试的」分开说。
 - 内置 QQ 音乐下载器开在哪个窗口里（`windows/runner/downloader_console.*`）：改了之后用 `app/tool/downloader_console_check.cpp` 验——用 MinGW 把启动代码单独编成一个小程序，走的是音匣里同一段代码，会**弹一次下载器窗口**（只开个位数次，验完关掉）。编译命令和用法见 design.md §6.5 落地注「窗口开在哪」。
-- 不要 `ref.watch(playerServiceProvider)` 去建长命的对象（ChangeNotifierProvider，播放时每秒通知好几次，会反复重建）；用 `ref.read`，状态变化让它自己监听。
+- 不要 `ref.watch(playerServiceProvider)` 去建长命的对象（ChangeNotifierProvider，播放时每秒通知好几次，会反复重建）；用 `ref.read`，状态变化让它自己监听。**`ChangeNotifierProvider` 自己会 dispose 那个 notifier**，创建函数里别再写 `ref.onDispose(x.dispose)`（会 dispose 两遍、撞断言）。
 
 ## 提交与 CI
 

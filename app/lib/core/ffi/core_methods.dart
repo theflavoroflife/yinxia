@@ -91,6 +91,29 @@ abstract final class CoreMethods {
   static const playstateGet = 'playstate.get';
   static const playstateSet = 'playstate.set';
 
+  // —— 跨设备播放接力（design.md §21.3）：本机「此刻在播什么」的那一行，随设备卡片
+  // device.yxs 走，不进 change_log。这一组都不发事件。 ——
+  /// `{trackId?, positionMs?, playing, ratePermille?, durationMs?, queueIds?}` ->
+  /// `{ok, applied, capturedAt}`。不给 trackId 且 `playing:false` = 只把原来那一行
+  /// 标成「没在播」；曲目在本机库里已经没有时 `ok:false`、行不动。`queueIds` 给了
+  /// 才重建队列，没给沿用原来那份。
+  static const nowPlayingSet = 'nowplaying.set';
+
+  /// `{}` -> `{record}`：本机那一行（卡片里 `nowPlaying` 的那个对象），没有 = null。
+  static const nowPlayingOwn = 'nowplaying.own';
+
+  /// `{deviceId, name?, record?}` -> `{ok, applied}`。record 缺省 = 那台设备不再
+  /// 上报，删掉它的行；比已有的行旧的不采纳。
+  static const nowPlayingMerge = 'nowplaying.merge';
+
+  /// `{}` -> `{now, items:[{deviceId, mine, hidden, name, trackId|null, …记录里的
+  /// 字段}]}`。trackId 是记录里的曲目对本机库解析的结果，null = 本机没有这首。
+  static const nowPlayingList = 'nowplaying.list';
+
+  /// `{deviceId}` -> `{trackId|null, queueIds}`：那台设备的当前曲和队列对到本机库
+  /// 的曲目 id，当前曲排第一。
+  static const nowPlayingResolve = 'nowplaying.resolve';
+
   // —— download（§4.2 M5 / §6.5）——
   static const downloadEnqueue = 'download.enqueue';
   static const downloadPause = 'download.pause';
@@ -256,6 +279,11 @@ abstract final class CoreMethods {
     historyClear,
     playstateGet,
     playstateSet,
+    nowPlayingSet,
+    nowPlayingOwn,
+    nowPlayingMerge,
+    nowPlayingList,
+    nowPlayingResolve,
     downloadEnqueue,
     downloadPause,
     downloadResume,

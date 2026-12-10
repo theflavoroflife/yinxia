@@ -38,6 +38,9 @@ import '../features/library/providers.dart'
         libraryStatsProvider,
         trackQueryProvider;
 import '../features/playlist/providers.dart' show playlistsProvider;
+import '../features/relay/providers.dart' show relayControllerProvider;
+import '../features/relay/relay_controller.dart'
+    show RelayController, RelayNotice;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/providers.dart'
@@ -116,6 +119,9 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   StreamSubscription<String>? _noticesSub;
 
+  /// 接力的提示（features/relay）。网盘投递箱模式之外是空的。
+  StreamSubscription<RelayNotice>? _relaySub;
+
   /// 关窗（标题栏 ×、Alt+F4、任务栏关闭）走引擎的 requestAppExit，在这里
   /// 接住，和 Ctrl+Q 走同一套收尾（[_shutdown]）。
   late final AppLifecycleListener _lifecycle;
@@ -164,6 +170,31 @@ class _AppShellState extends ConsumerState<AppShell> {
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(message)));
     });
+    // 跨设备播放接力的提示（「手机正在播放 X……」，design.md §21.4）：和上面同一个
+    // 地方。接力的控制器跟着同步引擎重建（切同步模式、改同步位置），所以用
+    // listenManual 而不是 read 之后订一次：换了一个控制器，订阅跟着换过去。
+    // 只在网盘投递箱模式下有（别的模式下 relayControllerProvider 为空）。
+    ref.listenManual<RelayController?>(relayControllerProvider,
+        (previous, next) {
+      if (identical(previous, next)) return;
+      unawaited(_relaySub?.cancel());
+      _relaySub = null;
+      _relaySub = next?.notices.listen((notice) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(notice.message),
+          action: notice.canTakeover
+              // 按下去的时候再取一次控制器：提示挂着的那几秒里它可能已经换了。
+              ? SnackBarAction(
+                  label: '接力',
+                  onPressed: () => ref
+                      .read(relayControllerProvider)
+                      ?.takeover(notice.deviceId),
+                )
+              : null,
+        ));
+      });
+    }, fireImmediately: true);
     // §7.6 托盘：图标 + 右键菜单 + 关窗判定。没有原生端（测试、非 Windows）
     // 时 DesktopHost.supported 为 false，一切都退化成空操作。
     _tray = TrayController(
@@ -272,6 +303,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void dispose() {
     _lifecycle.dispose();
     unawaited(_noticesSub?.cancel());
+    unawaited(_relaySub?.cancel());
     unawaited(_tray.dispose());
     unawaited(_media.dispose());
     unawaited(_maximizedSub?.cancel());
@@ -350,6 +382,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     ref.watch(folderWatcherProvider);
     // 桌面悬浮歌词（§7.8）同理：控制器不挂在 widget 树上，壳读一次让它活到退出。
     ref.watch(floatingLyricsControllerProvider);
+    // 跨设备播放接力（§21.4）同理：要一直听播放器、每轮同步之后重读各设备的状态。
+    ref.watch(relayControllerProvider);
     if (wide) {
       // 窄屏的内容区 Navigator 跟着窄屏布局一起拆了，拆的时候不会逐页通知
       // （[_MobileNavObserver.release] 的注）：还压着二级页就把层数退回去。
@@ -793,12 +827,27 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 退出前的收尾（Ctrl+Q / 关窗共用）：播放器先落盘、关后端，再关核心
   /// （CoreClient.dispose：先停扫描再 yx_shutdown，§4.5）——直接 exit
   /// 的话核心的线程和库连接都是被硬掐掉的。
+  /// 跨设备播放接力夹在中间（design.md §21.4）：趁播放器还在，先把「本机没在播
+  /// 了」写进本机那一行；播放器关掉（声音停了）之后再把这一行推出去，最多等
+  /// 几秒——反过来的话，网速慢的时候退出要多听好几秒歌。
   /// 每一步单独兜：前一步炸了也要让后面的有机会跑，退出本身不能被拦住。
   Future<void> _shutdown() => _shutdownFuture ??= () async {
+        final player = ref.read(playerServiceProvider);
+        final relay = ref.read(relayControllerProvider);
         try {
-          await ref.read(playerServiceProvider).shutdown();
+          await relay?.prepareQuit();
+        } on Object catch (e) {
+          debugPrint('退出：接力的播放状态没写下来：$e');
+        }
+        try {
+          await player.shutdown();
         } on Object catch (e) {
           debugPrint('退出：播放器收尾失败：$e');
+        }
+        try {
+          await relay?.syncOnQuit();
+        } on Object catch (e) {
+          debugPrint('退出：接力的最后一轮同步没跑完：$e');
         }
         try {
           await ref.read(coreClientProvider).dispose();

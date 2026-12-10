@@ -7,9 +7,12 @@
 // 原样透传，解 / 编在 mailbox_engine.dart 读写文件的时候做。
 import '../../../core/ffi/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
+import '../../../core/models/json.dart' show asList;
+import '../../../core/models/now_playing.dart';
 import '../../../core/models/sync.dart';
+import '../../relay/data/relay_store.dart';
 
-class MailboxRepository {
+class MailboxRepository implements RelayStore {
   MailboxRepository(this._core);
   final CoreClient _core;
 
@@ -167,6 +170,70 @@ class MailboxRepository {
     return (
       deviceId: data['deviceId'] as String,
       previous: data['previous'] as String,
+    );
+  }
+
+  // —— 跨设备播放接力（design.md §21.3）——
+
+  @override
+  Future<bool> setNowPlaying({
+    String? trackId,
+    required int positionMs,
+    required bool playing,
+    int? ratePermille,
+    int? durationMs,
+    List<String>? queueIds,
+  }) async {
+    final data = await _core.call(CoreMethods.nowPlayingSet, {
+      // 不给曲目（试听在线曲、队列清空）只可能是「没在播」。
+      'playing': trackId != null && playing,
+      if (trackId != null) ...{
+        'trackId': trackId,
+        'positionMs': positionMs,
+        if (ratePermille != null) 'ratePermille': ratePermille,
+        if (durationMs != null) 'durationMs': durationMs,
+        if (queueIds != null) 'queueIds': queueIds,
+      },
+    });
+    return data['ok'] == true && data['applied'] != false;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> ownNowPlaying() async {
+    final record = (await _core.call(CoreMethods.nowPlayingOwn))['record'];
+    return record is Map<String, dynamic> ? record : null;
+  }
+
+  @override
+  Future<void> mergeNowPlaying(String deviceId,
+      {String? name, Map<String, dynamic>? record}) async {
+    await _core.call(CoreMethods.nowPlayingMerge, {
+      'deviceId': deviceId,
+      if (name != null) 'name': name,
+      'record': record,
+    });
+  }
+
+  @override
+  Future<({int now, List<NowPlaying> items})> listNowPlaying() async {
+    final data = await _core.call(CoreMethods.nowPlayingList);
+    return (
+      now: data['now'] as int? ?? 0,
+      items: asList(data['items'], NowPlaying.fromJson),
+    );
+  }
+
+  @override
+  Future<({String? trackId, List<String> queueIds})> resolveNowPlaying(
+      String deviceId) async {
+    final data =
+        await _core.call(CoreMethods.nowPlayingResolve, {'deviceId': deviceId});
+    return (
+      trackId: data['trackId'] as String?,
+      queueIds: [
+        for (final id in (data['queueIds'] as List? ?? const []))
+          if (id is String) id,
+      ],
     );
   }
 

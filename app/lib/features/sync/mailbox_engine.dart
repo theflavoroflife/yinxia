@@ -12,10 +12,12 @@
 //      分段 → 库被还原过，换设备 id（§19.10.5）；进度为 0 且（老用户行数超过
 //      2000 或目录里已经有文件）→ 先发一份快照；分段太多 / 太大 → 先合快照、删
 //      被覆盖的旧文件（§19.2 #14 / #15）；然后按 500 行一段写进 <devices>/<me>/，
-//      写一段推进一格进度，写失败这个位置本轮到此为止；最后写 device.yxs；
+//      写一段推进一格进度，写失败这个位置本轮到此为止；最后写 device.yxs（里面
+//      带着本机此刻在播什么，design.md §21.3）；
 //   3. 拉取：够得着的位置的 devices/ 目录求并集，去掉自己和旧身份；每个对端按
 //      位置顺序找，有缺口先读快照（§19.10.6）；读 device.yxs / cursors.yxs 记进
 //      对端台账，同时记下「在哪些位置上见过它」（§19.14，mergePeerLocations）；
+//      它卡片里的播放记录落进 now_playing（接力，§21.3）；
 //      一份文件解不开只记一行、跳过；
 //   4. retryPending；每个够得着的位置写 cursors.yxs（对端进度有变化时）；
 //   5. 至少一个位置成功才记 lastSyncAt；所有位置都连不上连续 3 轮 → 黄色状态。
@@ -130,6 +132,10 @@ class MailboxEngine implements SyncRunner {
 
   /// 所有位置都连不上的连续轮数。
   int get failedRounds => _failedRounds;
+
+  /// 最近一次把本机播放状态封进 device.yxs 的时刻（`now()` 的毫秒；0 = 还没有
+  /// 过）。接力在退出前据此判断还有没有没发出去的状态（design.md §21.4）。
+  int relayPublishedAt = 0;
 
   /// §19.10.10 的黄色状态：所有位置连续 [kUnreachableRounds] 轮都连不上。
   bool get unreachable => _failedRounds >= kUnreachableRounds;
@@ -320,12 +326,22 @@ class MailboxEngine implements SyncRunner {
       if (seg.count < kSegmentRows) break;
     }
 
-    final sealed = await _repo.sealMeta(MailboxLayout.deviceMeta, {
+    final card = <String, dynamic>{
       'name': _config.syncDeviceName,
       'platform': _platform,
       'lastSeenAt': _now().millisecondsSinceEpoch,
       'app': appVersion,
-    });
+    };
+    // 跨设备播放接力（design.md §21.3）：本机此刻在播什么随卡片走。跟着「播放
+    // 记录不上传」那个开关——正在听什么比历史记录更私密，不该它关着这个还发。
+    if (_config.syncShareHistory) {
+      final record = await _repo.ownNowPlaying();
+      if (record != null) card['nowPlaying'] = record;
+    }
+    // 接力在退出前拿这个和「最后一次写本机播放状态」比（relay_controller.dart），
+    // 判断还有没有没发出去的状态。
+    relayPublishedAt = _now().millisecondsSinceEpoch;
+    final sealed = await _repo.sealMeta(MailboxLayout.deviceMeta, card);
     await _write(provider, loc, myDir, MailboxLayout.deviceMeta, sealed);
     return (pushed: pushed, deviceId: me);
   }
@@ -576,6 +592,12 @@ class MailboxEngine implements SyncRunner {
           name = body['name'] as String?;
           platform = body['platform'] as String?;
           lastSeenAt = body['lastSeenAt'] as int?;
+          // 接力（design.md §21.3）：卡片里的播放记录落进那台设备的行。没有这个键
+          // （老版本、或者对方关了「播放记录不上传」）= 它不再上报，行删掉。
+          final record = body['nowPlaying'];
+          await _repo.mergeNowPlaying(peer,
+              name: name,
+              record: record is Map<String, dynamic> ? record : null);
         } else if (body['peers'] case final Map peers?) {
           final acked = peers[me];
           if (acked is int) ackedSeq = acked;

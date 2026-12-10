@@ -31,6 +31,10 @@ int64_t nowMs(db::Database& db) {
   return now;
 }
 
+int64_t peekNowMs(db::Database& db) {
+  return std::max(systemNowMs(), floorOf(db));
+}
+
 void observe(db::Database& db, int64_t remoteUpdatedAt) {
   if (remoteUpdatedAt <= 0) return;
   const int64_t candidate = std::min(remoteUpdatedAt, systemNowMs() + kFutureToleranceMs);

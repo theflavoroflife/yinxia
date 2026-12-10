@@ -579,6 +579,13 @@ RotatedDevice rotateDeviceId(Database& db) {
     }
     db::setMeta(db, kMetaRetiredDevices, retired.dump());
   }
+  // 旧身份的接力行（§21.2）留着会被当成「另一台设备」，删掉；新身份下一次
+  // nowplaying.set 会重新建行。
+  if (!out.previous.empty()) {
+    auto del = db.prepare("DELETE FROM now_playing WHERE device_id = ?");
+    del.bindText(1, out.previous);
+    del.step();
+  }
   clearPublishCursors(db);
   return out;
 }

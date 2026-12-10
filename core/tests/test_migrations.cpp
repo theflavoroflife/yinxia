@@ -35,7 +35,7 @@ TEST_CASE("migrations: fresh database reaches latest version with expected table
 
   migrate(db);
 
-  CHECK(currentSchemaVersion(db) == 8);
+  CHECK(currentSchemaVersion(db) == 9);
   CHECK(tableExists(db, "meta"));
   CHECK(tableExists(db, "roots"));
   CHECK(tableExists(db, "tracks"));
@@ -51,6 +51,7 @@ TEST_CASE("migrations: fresh database reaches latest version with expected table
   CHECK(tableExists(db, "track_cache"));
   CHECK(tableExists(db, "sync_peers"));
   CHECK(tableExists(db, "sync_root_tombstones"));
+  CHECK(tableExists(db, "now_playing"));
 }
 
 TEST_CASE("migrations: running migrate twice is idempotent", "[migrations]") {
@@ -74,7 +75,7 @@ TEST_CASE("migrations: smaller targetVersion than current is a no-op, not a down
   migrate(db); // -> 最新版本
 
   REQUIRE_NOTHROW(migrate(db, 0));
-  CHECK(currentSchemaVersion(db) == 8); // 没有被降级
+  CHECK(currentSchemaVersion(db) == 9); // 没有被降级
   CHECK(tableExists(db, "tracks"));     // 表还在
 }
 
@@ -87,13 +88,30 @@ TEST_CASE("migrations: v7 with existing peers upgrades to v8 and keeps the rows"
 
   REQUIRE_NOTHROW(migrate(db));
 
-  CHECK(currentSchemaVersion(db) == 8);
+  CHECK(currentSchemaVersion(db) == 9);
   auto st = db.prepare("SELECT name, platform, last_seq, locations FROM sync_peers WHERE device_id = 'dev-a'");
   REQUIRE(st.step());
   CHECK(st.columnText(0) == "Studio");
   CHECK(st.columnText(1) == "windows");
   CHECK(st.columnInt64(2) == 9);
   CHECK(st.columnText(3) == "[]");
+}
+
+TEST_CASE("migrations: v8 with existing rows upgrades to v9 and keeps them", "[migrations]") {
+  // 009 只新建 now_playing（跨设备播放接力，design.md §21.2）：旧表里已有的行原样留着。
+  Database db = Database::open(":memory:");
+  migrate(db, 8);
+  db.prepare("INSERT INTO sync_peers (device_id, name, platform, last_seq) VALUES ('dev-a', 'Studio', 'windows', 9)")
+      .step();
+
+  REQUIRE_NOTHROW(migrate(db));
+
+  CHECK(currentSchemaVersion(db) == 9);
+  CHECK(tableExists(db, "now_playing"));
+  auto peers = db.prepare("SELECT name, last_seq FROM sync_peers WHERE device_id = 'dev-a'");
+  REQUIRE(peers.step());
+  CHECK(peers.columnText(0) == "Studio");
+  CHECK(peers.columnInt64(1) == 9);
 }
 
 TEST_CASE("migrations: database newer than this build supports refuses to migrate", "[migrations]") {

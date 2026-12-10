@@ -7,7 +7,7 @@
 
 namespace yinxia::db::embedded {
 
-inline constexpr int kLatestVersion = 8;
+inline constexpr int kLatestVersion = 9;
 
 inline constexpr const char* kMigration001Init = R"YINXIA_SQL(@YINXIA_MIGRATION_001_SQL@)YINXIA_SQL";
 
@@ -24,5 +24,7 @@ inline constexpr const char* kMigration006MailboxSync = R"YINXIA_SQL(@YINXIA_MIG
 inline constexpr const char* kMigration007RootsRev = R"YINXIA_SQL(@YINXIA_MIGRATION_007_SQL@)YINXIA_SQL";
 
 inline constexpr const char* kMigration008PeerLocations = R"YINXIA_SQL(@YINXIA_MIGRATION_008_SQL@)YINXIA_SQL";
+
+inline constexpr const char* kMigration009NowPlaying = R"YINXIA_SQL(@YINXIA_MIGRATION_009_SQL@)YINXIA_SQL";
 
 } // namespace yinxia::db::embedded

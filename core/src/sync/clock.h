@@ -25,6 +25,10 @@ inline constexpr int64_t kFutureToleranceMs = 24 * 60 * 60 * 1000;
 /// 本机此刻的同步时间戳：max(系统毫秒, floor + 1)，并把结果写回 floor。
 int64_t nowMs(db::Database& db);
 
+/// 「现在」按同步时钟读一次，不写 floor（只读的方法用它，比如 nowplaying.list）。
+/// 和别的设备写来的时间戳（capturedAt / updated_at）是同一个钟。
+int64_t peekNowMs(db::Database& db);
+
 /// 看到一个对端时间戳（apply 时对每条变更调用）。只在它比 floor 新、且不超过
 /// 系统时间 + 24h 时抬 floor。
 void observe(db::Database& db, int64_t remoteUpdatedAt);

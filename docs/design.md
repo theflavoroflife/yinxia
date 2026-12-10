@@ -179,7 +179,7 @@ void yx_string_free(char* s);
 
 参数与返回值均为 JSON 对象；下表只列关键字段。
 
-> M1–M4 共 **29 个方法**，截至 2026-11-28 全部已实现并注册在 `core/src/ffi/dispatch.cpp` 里；2026-11-29 又补上了 M6 的 `transcode.start` / `cancel` / `list` 三个和 M5 的 `download.*` 七个，2026-11-30 再补 §7.2 的 `download.removeAlbum` 和 M7 歌词的 `lyrics.get`（§6.2），**共 41 个**。P1 的 `sync.*` 还只是契约。Dart 侧的方法名常量在 `app/lib/core/ffi/core_methods.dart`，`app/test/core/ffi/core_methods_test.dart` 会逐个调过去验证两边没有漂移——改了这张表就去改那个常量表，否则用例会红。
+> M1–M4 共 **29 个方法**，截至 2026-11-28 全部已实现并注册在 `core/src/ffi/dispatch.cpp` 里；2026-11-29 又补上了 M6 的 `transcode.start` / `cancel` / `list` 三个和 M5 的 `download.*` 七个，2026-11-30 再补 §7.2 的 `download.removeAlbum` 和 M7 歌词的 `lyrics.get`（§6.2），**共 41 个**。P1 的 `sync.*` 还只是契约。2026-12-11 又补了 §21.3 的 `nowplaying.*` 五个（跨设备播放接力；随设备卡片走，不进 `change_log`，不发事件）。Dart 侧的方法名常量在 `app/lib/core/ffi/core_methods.dart`，`app/test/core/ffi/core_methods_test.dart` 会逐个调过去验证两边没有漂移——改了这张表就去改那个常量表，否则用例会红。
 >
 > `history.record` 返回的 `id` 是 **int**（`play_history` 的自增 rowid），不是别处那种 UUID 字符串；理由见 §5.1。
 >
@@ -236,6 +236,11 @@ void yx_string_free(char* s);
 | `sync.status` | — | `{enabled,server,cursor,lastPullAt}` | P1 |
 | `sync.pull` / `sync.push` | `{cursor?,changes?}` | `{changes,cursor}` | P1 |
 | `sync.pair` | `{code,server,deviceName}` | `{token,fingerprint}` | P1 |
+| `nowplaying.set` | `{trackId?,positionMs?,playing,ratePermille?,durationMs?,queueIds?}`（`playing` 必给；不给 `trackId` = 只把原来那一行标成「没在播」） | `{ok,applied,capturedAt?}`（曲目已不在库里：`ok:false`、行不动） | FR-8.8（§21.3） |
+| `nowplaying.own` | `{}` | `{record}`（本机那一行，没有 = `null`；封进设备卡片 `device.yxs` 的 `nowPlaying` 键） | FR-8.8（§21.3） |
+| `nowplaying.merge` | `{deviceId,name?,record?}`（`record` 缺省 = 那台设备不再上报，删它的行） | `{ok,applied}` | FR-8.8（§21.3） |
+| `nowplaying.list` | `{}` | `{now,items:[{deviceId,mine,hidden,name,trackId,positionMs,playing,ratePermille,durationMs,capturedAt,queue:[hint…]}]}`（`trackId` 是对到本机库的结果，`null` = 本机没有这首；`now` 是同步时钟） | FR-8.8（§21.3） |
+| `nowplaying.resolve` | `{deviceId}` | `{trackId,queueIds}`（都对到本机库的曲目 id，当前曲排第一） | FR-8.8（§21.3） |
 
 ### 4.3 事件
 
@@ -336,7 +341,7 @@ C++ 线程：
 
 ### 5.2 SQLite Schema
 
-> 2026-12-02：多源音乐库与投递箱同步要加的表和列（迁移 005 / 006：`accounts`、`track_cache`、`sync_peers`，`roots` / `tracks` / `playlists` 的新列）见 **§19.3**；下面是 001 的初始 schema。
+> 2026-12-02：多源音乐库与投递箱同步要加的表和列（迁移 005 / 006：`accounts`、`track_cache`、`sync_peers`，`roots` / `tracks` / `playlists` 的新列）见 **§19.3**（007、008 也在那里）；迁移 009 的 `now_playing`（跨设备播放接力，不进 `change_log`）见 **§21.2**；下面是 001 的初始 schema。
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -2553,6 +2558,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 > **§20 iOS 端**（2026-12-08 开工；2026-12-09 阶段 0–2 的代码全部完成，下一步是阶段 3「真机验收」——清单在 handoff.md「待人工验收」）。开发机是 Windows，iOS 的编译和验证全在 CI（`.github/workflows/ios.yml`）。§20.2 是已定的做法（没有 Mac、免费 Apple ID 每 7 天重签、iPhone 只留竖屏、不做 `MPMediaLibrary`），§20.3 是核心怎么交叉编、怎么链进 App、在模拟器里怎么跑单测，§20.7 是进度。动 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之前先读 §20.3。
 
+> **§21 跨设备播放接力**（2026-12-11 代码做完，FR-8.8；真机上没验）。只在网盘投递箱模式下有：每台设备「此刻在播什么」随设备卡片 `device.yxs` 走，不进变更流。§21.2 是 `now_playing` 表（迁移 009）和它为什么不走 `change_log`，§21.3 是卡片里的记录格式与 `nowplaying.*` 五个方法，§21.4 是 Dart 和界面，§21.5 是刻意没做的，§21.6 是真机上没验的。动 `features/relay/`、这张表或设备卡片之前先读 §21.2。
+
 > 2026-12-02 新增、换模型后容易漏掉的三处，接手前过一遍：**§7.1 落地注末尾**（自绘
 > 标题栏——尤其是「Flutter 视图要让路」「上面盖着别的页面时，整条顶栏让出来」两条，
 > 改顶栏或加整页路由前必读）、**§7.8**（桌面悬浮歌词）、**§15.8**（Windows 上改窗口
@@ -2603,6 +2610,10 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §6.2「改歌词」 / §7.1 落地注「编辑歌词」 | 在 App 里改歌词落地时的几个取舍：改过的存哪儿；手机上、远程音乐源上的歌怎么办；往歌曲旁边写不进去时怎么办；哪些地方给入口；怎么改（原文还是逐句）；改过的那份要不要同步 / 备份；原文不是 UTF-8 的 `.lrc` 怎么办 | **桌面上、歌在本机音乐目录里的，直接写回歌曲旁边的同名 `.lrc`**（和「保存到歌曲旁边」是同一个文件，存完就是本地歌词）；**手机 / 平板和远程音乐源上的曲目存进音匣的数据目录** `<数据目录>/lyrics/edits/<曲目 id>.lrc`，读的时候盖在最前——手机上的音乐目录多半没有写权限，远程的不该被一台设备擅自改掉。桌面端往歌曲旁边写失败时**退而存进音匣的数据目录**，提示里说明。**入口只给两处**：播放页标题栏的「编辑歌词」和歌词区空状态的「添加歌词」；曲目行尾的 ⋯ 菜单和右键菜单里不加（那里是「对这首歌做什么」，改歌词是从播放页顺手做的事，有人提再加）。**对着 LRC 原文改**，不做打轴和逐句编辑；保存时整份替换，歌曲旁边已有 `.lrc`、而文本框里的不是从它来的时先问「覆盖已有的歌词？」。覆盖层**不进备份、不同步**（和在线歌词的缓存一个待遇；要跨设备时先得想清楚「两台设备各改了一份听谁的」）。**不是 UTF-8（GBK / ANSI）或者超过 1 MiB 的 `.lrc` 不把文件原文装进文本框**——装的是音匣解码之后重新拼的那一份（`[ti:]` 之类的标签不在）；这种文件算「歌曲旁边已有 `.lrc`、而文本框里的不是它的原文」，所以保存时先问「覆盖已有的歌词？」，选了「替换」写回去的就是 UTF-8 的文件（没改过时「保存」是灰的，不会原样重写文件）；专门转码的入口不做。保存的快捷键用 **Ctrl+S**，不用 Ctrl+Enter（§7.5）（2026-12-10） |
 | design.md §6.6 / `app/windows/mflac_tools.cmake` | Windows 的包在**构建时**要从 `git.um-react.app` 下载两个固定的工具包（`um` 和 `qmpc-mmkv-cli`，CMake 的 `FetchContent`，按 SHA256 校验）。那台主机不通的时候怎么办（2026-12-10 晚它返回 522 / 523，`b775d62` 的 Windows 检查因此红了，用例都过） | **CI：等它恢复，重跑 Windows 那一个作业**（`POST …/actions/jobs/<id>/rerun`），不改 workflow。**不把这两个 zip 放进仓库、也不改从别处下载**——那是别人发布的二进制，换一个地方分发要用户拍板。本机要出包而主机不通时，设环境变量 `YINXIA_MFLAC_ARCHIVE_DIR`，指向一个同时放着 `um-windows-amd64-v0.2.20.zip` 和 `qmpc-mmkv-cli-v1.0.4-amd64.zip` 的目录（上一次成功构建留下的两份在 `G:\YinXia\PC\.flutter-build\windows\x64\_deps\yinxia_um-subbuild\yinxia_um-populate-prefix\src\` 和 `…\yinxia_qmpc-subbuild\yinxia_qmpc-populate-prefix\src\`，不在同一个目录，要先拷到一处）；CMake 照旧按 SHA256 校验。以后要是这台主机经常不稳，再考虑给 CI 加一层缓存（按这两个哈希做 key），现在没做 |
 | design.md §6.3 落地注「均衡器」 | 均衡器在随包的解码库上「设了不出声」：换一份完整的 libmpv，还是在 App 这边想办法；拖动滑块时要不要实时生效 | **不换解码库**：在 lavfi 前面挂 mpv 自带的 `format=format=floatp`（App 这边一处改动，安装包体积不变，2026-12-10 已做）。随包的 libmpv 并不缺均衡器滤镜，缺的只是格式转换；以后真要换库，那是安装包大几十 MB 的事，要用户拍板。滑块**松手才生效**，不做拖动中的实时更新（每动一格都要重建一遍滤镜链）；真机上听了觉得「松手才变」别扭，再改成节流后实时打（2026-12-10） |
+| requirements.md §8.2「实时状态」 / design.md §21 | 跨设备播放接力（FR-8.8）怎么做：走哪条路；要不要单独的开关；是不是实时的；接力时要不要让对方停下、要不要自动接力 | **只在网盘投递箱模式下有**：播放状态随每轮同步的设备卡片 `device.yxs` 走，不另开通道（自建服务器 `yinxiad` 那条路上没有放它的地方，不做）。**不单独设开关**——本机的播放状态跟着「播放记录不上传」：那个开关开着时这一行根本不写、卡片里也不带（正在听什么比历史记录更私密）；别的设备的记录照收，照样能接力过来。**不是实时的**：随每轮同步走，对方换曲 / 播放暂停之后要等一轮（改动后约 10 秒那一轮）才看得到，播放中的进度按上报时刻外推。**接力不会让对方停下**（没有「把播放挪过来」，两台可以同时放；面板上写明「对面不会停」），也**不自动接力**——别的设备开始播了只在本机没在播时提一句，由用户点（2026-12-11） |
+| design.md §21.4 | 别的设备「正在播放」算多久；多老的记录还能接力；对方那一首已经放完了从哪里播；对方的倍速带不带过来 | 上报时在播、而且记录不超过**「同步间隔 + 10 分钟」**（夹在 10–70 分钟；缺省 5 分钟同步一次 → 15 分钟）才算「此刻在播」，否则显示「N 分钟前播放到 mm:ss」——设备被系统杀掉、来不及报「停了」时靠这个时间窗自己降级。**7 天内**上报过、而且本机库里有那一首的设备才列出来（正在播放的排前面）。接力从对方此刻的位置接着放（按倍速外推）；**离结尾不到 2 秒就从队列里的下一首开头播**，没有下一首就这一首从头。**倍速不带过来**（只用来外推进度）（2026-12-11） |
+| design.md §21.4 | 什么时候提示「别的设备正在播放」；退出时要不要为接力多推一轮同步 | **只在本机没在播的时候提**（本机自己在听就不去打扰），同一段播放只提一次（对方停下来之后再播算新的一段）；提示上带「接力」按钮，本机库里没有那一首的设备不提。**退出时**（只有桌面有关窗收尾，手机 / 平板上 App 被系统结束前没有这一步）：退出前本机在播、或者还有写下来但没随同步发出去的播放状态，才多推一轮，**最多等 5 秒**，等不到也照常退出；顺序是「先把『本机没在播了』写进本机那一行 → 关播放器 → 推一轮」，反过来的话网速慢时退出要多听好几秒歌（2026-12-11） |
+| design.md §21.5 | 「播放记录不上传」从开切回关、而本机正暂停着的时候，要不要立刻补写一次本机的播放状态 | **不补**（2026-12-11）：等播放器的下一次通知再写（正在播放的话下一个进度通知就会写）。补写会把这一行的时刻刷成「现在」，于是每次切完开关后的退出都要多推一轮同步。代价：暂停着切回来之后，发出去的是开关打开之前留下的那一行，别的设备可能把这一台显示成「正在播放」，最长一个时间窗（缺省 15 分钟）。用户碰到再说（2026-12-11） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -2803,6 +2814,7 @@ Track = {id, name, trackName, artistName, albumName, duration(秒，浮点), ins
 | `handlers_playback.cpp` | ✅ `history.record/list/clear` + `playstate.get/set`。`playstate.get` 对没播过的曲目返回 `{positionMs:0, updatedAt:null}` 而不是 `not_found`——"没记录"本就等价于"从头播"，用 `null` 的 `updatedAt` 区分"真的播过且停在 0" |
 | `handlers_download.cpp` | ✅ §4.2 的 `download.*` 七个方法 + §7.2 的 `removeAlbum`（2026-11-30，按专辑整组删除）。`enqueue` 只强制 `sourceId`/`remoteId`/`url`/`format` 四项，元数据能给多少给多少（§6.5 的落盘规则有兜底）；`removeAlbum` 的键是原始 (artist, album) 串——**空串合法**（那是「未知艺术家/未知专辑」分组）但键必须给全，`requireString` 把空串当缺失所以这里用 `optString` 补参数检查，返回 `removed`/`filesDeleted`/`bytesFreed` 三个实数；`pause`/`resume`/`cancel`/`remove` 对不认识的 id 一律 `{ok:false}` 而不是 `not_found`——按钮和任务自然结束之间天然有竞态；`list` 的 `state` 传了个认不出的字符串是 `invalid_arg`，而库里**存着**认不出的状态是 `db_error`（数据损坏），两者要分开报；`configure` 把设置合并进现有的那一份（省略的键保持原值），并在应用完之后调 `DownloadManager::start()` 放行队列，返回里带 `httpAvailable` |
 | `event_bus.h/.cpp` | ✅ 已实现。节流键是 `(type, taskId)`，所以两次并发任务的 `*.progress` 不会互相压制；`emit()`（必发事件）除了无视节流，还会清掉该 taskId 的全部节流记录——一是防止下一个同 id 的任务被上一轮时间戳压住，二是这些条目不清理会随任务数无限增长。清理比较的是 `""+taskId` 整个后缀而不是裸 taskId，否则 taskId 为空的全局事件（`library.changed`）会把所有任务的窗口一起清空。回调在**锁外**调用：它会一路走到 Dart 侧，持锁期间阻塞会让所有发事件的线程互相卡死 |
+| `handlers_relay.cpp` | ✅ 已实现（2026-12-11，跨设备播放接力的 `nowplaying.set/own/merge/list/resolve`，§21.3）。这一组都只碰 `now_playing` 一张表（`db/repo_now_playing`），**不发事件**。`set` 写本机那一行：不给曲目时只把原来那一行标成「没在播」（曲目 / 进度 / 队列留着），曲目已经不在库里时回 `ok:false` 且行不动；`merge` 落别的设备的卡片记录，比已有的行旧的不采纳，卡片里没有记录就删行；`list` / `resolve` 把记录里的曲目对到本机库（`db::resolveTrack`，按曲目身份而不是 id——两台设备上同一首歌的 id 不同）。时间戳一律取 `sync::nowMs` / 只读的 `sync::peekNowMs`（`sync/clock.h`），和别的设备写来的 `capturedAt` 是同一个钟。`core/tests/test_now_playing.cpp` 6 条 |
 
 `c_string.h/.cpp` 单独存在是因为**分配器必须和 `yx_string_free` 配对**：后者就是 `std::free`，所以 `dupCString` 只能用 `std::malloc`，不能用 `new[]`。`ffi_api.cpp` 和 `event_bus.cpp` 共用它。
 
@@ -2840,13 +2852,14 @@ FFI 层测试：`core/tests/ffi_test_util.h`（临时目录 + ctx 的 RAII 脚�
 |---|---|
 | `fractional_index.h/.cpp` | ✅ 已实现（`core/src/db/`），`core/tests/test_fractional_index.cpp` 8 条用例覆盖基本语义、非法参数、1000 次随机插入的顺序/长度不变式性质测试 |
 | `connection.h/.cpp` | ✅ 已实现（`Database`/`Statement`/`Transaction` RAII 封装；`open()` 设置 `PRAGMA journal_mode=WAL`/`busy_timeout=5000`/`foreign_keys=ON`；`Transaction` 用 BEGIN IMMEDIATE，析构时未 commit 自动 ROLLBACK），`core/tests/test_connection.cpp` 5 条用例覆盖增删查改、NULL 绑定、事务未提交自动回滚、提交后持久化、外键约束生效 |
-| `migrations.h/.cpp` + `migrations/001_init.sql` | ✅ 已实现（§5.2 的建表语句经 CMake `configure_file` 嵌入成 `generated/db/migrations_data.h`；`migrate()` 按 `PRAGMA user_version` 顺序执行，库版本比本构建内置的最新版本还新时拒绝启动），`core/tests/test_migrations.cpp` 5 条用例覆盖全新库迁移、幂等重跑、targetVersion 不降级、库版本过新时拒绝、v7 升到 v8 时已有的 `sync_peers` 行保留（2026-12-09 补） |
+| `migrations.h/.cpp` + `migrations/001_init.sql` | ✅ 已实现（§5.2 的建表语句经 CMake `configure_file` 嵌入成 `generated/db/migrations_data.h`；`migrate()` 按 `PRAGMA user_version` 顺序执行，库版本比本构建内置的最新版本还新时拒绝启动），`core/tests/test_migrations.cpp` 6 条用例覆盖全新库迁移、幂等重跑、targetVersion 不降级、库版本过新时拒绝、v7 升到 v8 时已有的 `sync_peers` 行保留（2026-12-09 补）、v8 升到 v9 时已有的行原样留着（2026-12-11 补） |
 | `repo_changelog.h/.cpp` | ✅ 已实现（`append()` 只负责写一行 `change_log`，不开启/提交事务——由调用方把它和业务表的写入包进同一个 `Transaction`；`rev`/`updatedAt` 都由调用方传入，内部不取"现在"，保持可测试），`core/tests/test_repo_changelog.cpp` 5 条用例覆盖字段写入、`ChangeOp` 到 TEXT 的映射、payload 为空/JSON 往返、未提交随事务回滚、多条追加的 seq 顺序 |
 | `repo_tracks.h/.cpp` | ✅ 已实现（`upsertFromScan` 按 (root_id, path) 复用/新建一行，旧行复用原 id 且 rev+1、顺带把 deleted_at 清回 NULL；`softDeleteMissing` 把这次扫描没见到的 path 打墓碑；`getById`/`queryPage` 给 FFI 的 `library.tracks.get`/`library.tracks.query` 预留了现成实现，`queryPage` 的 search 目前是朴素 LIKE 子串匹配，FTS5 留作后续）。两个写操作都在内部调用 `repo_changelog::append`，`core/tests/test_repo_tracks.cpp` 10 条用例覆盖新建/复用/复活、墓碑范围（`softDeleteMissing` 按路径、`softDeleteBySource` 按 (source_id, remote_id)——后者只命中下载导入的行，用户扫进来的行 `source_id` 是 NULL 永远不会误伤；`removeAlbum` 靠它把库里的行一起收掉，墓碑可被同路径重下撤销，§6.5）、按 id 查找、过滤+排序+分页、loadScanIndex |
 | `repo_playlists.h/.cpp` | ✅ 已实现（歌单与歌单项的增删改查，`sort_key` 一律由调用方传入——不在内部用 `fractional_index` 反推排序位置；`renamePlaylist`/`movePlaylist`/`deletePlaylist`/`removeItem`/`moveItem` 查不到对应 id 时抛 `std::runtime_error`；`addItem` 的 `trackId`/`trackRef` 两者都为空时抛 `std::invalid_argument`；`deletePlaylist` 软删歌单本身、不级联软删 `playlist_items`），`core/tests/test_repo_playlists.cpp` 9 条用例覆盖增删改查、未知 id 报错、软删不级联、排序与过滤 |
 | `repo_favorites.h/.cpp` | ✅ 已实现（`favorites` 以 `track_id` 为主键，所以 `addFavorite` 用"先查后插/改"而不是 `INSERT OR REPLACE`——需要拿到旧 `rev` 才能 +1；重新收藏一条之前取消过的曲目会刷新 `added_at`，因为收藏列表按 `added_at DESC` 排序，用户期待"刚收藏的"排在最前，这点和 `repo_tracks` 保留原 `added_at` 的取舍不同，已在头文件注释里写明原因），`core/tests/test_repo_favorites.cpp` 7 条用例覆盖新增、重复收藏、取消后重新收藏刷新时间、未知 id 报错、`isFavorite` 语义、列表排序与过滤 |
 | `repo_history.h/.cpp` | ✅ 已实现（`play_history` 只追加不去重——"最近播放"要不要折叠同一首歌是展示策略，不在 repo 层提前定死；`listHistory` 按 `played_at DESC, id DESC` 排保证同毫秒内顺序稳定；`clearHistory(before)` 返回实际删除行数，支持"只保留最近 N 天"。`play_state` 每曲一行、无 rev，所以直接用 `INSERT ... ON CONFLICT DO UPDATE` 而不是先查后写；`clearPlayState` 对不存在的行是 no-op——"没有记录"本就等价于"位置为 0"，不算调用方的逻辑错误），`core/tests/test_repo_history.cpp` 7 条用例 |
 | `repo_downloads.h/.cpp` | ✅ 已实现（`enqueue` 处理 `UNIQUE(source_id, remote_id)` 冲突：已 `done` 的任务原样返回旧 id 不重下，其余状态复用旧行并重置为 `queued`、换上新 url——曲源的下载链接常带时效签名，旧的多半已失效；`updateProgress` 的 `bytesTotal` 传空表示"保持原值"，而 `setState` 的 `errorCode` 传空表示"清空"，两者语义不同已在头文件写明；`getDownloadById` 带前缀是为了避开 `repo_tracks::getById` 的同参不同返回类型冲突），`core/tests/test_repo_downloads.cpp` 11 条用例（第 11 条是 `listDownloadsByAlbum`：按原始 artist+album 精确匹配分组键、组内最新在前——`removeAlbum` 的查询半边，空串也是合法键） |
+| `repo_now_playing.h/.cpp` | ✅ 已实现（2026-12-11，迁移 009 的 `now_playing` 表：跨设备播放接力「每个设备此刻在播什么」，§21.2）。**这张表不写 `change_log`**——它是「此刻」的状态，随设备卡片 `device.yxs` 原地更新，不进分段 / 快照 / 备份（理由见 §21.2）。`NowPlayingRecord` 存的是曲目的「身份提示」（`trackHint`：标题 / 艺术家 / 专辑 / 专辑艺术家 / 时长，外加 `trackRef`）而不是曲目 id，接收方用 `db::resolveTrack` 对到自己库里的行；`queue` 是最多 20 个身份提示的 JSON 数组（`kNowPlayingQueueMax`）。`nowPlayingToJson` / `nowPlayingFromJson` 是卡片里那一段的线格式（§21.3），读的时候不认识的对象、字段缺失都走兜底，倍速夹在 100–10000。用例在 `core/tests/test_now_playing.cpp`（和 FFI 那一层合在一起，6 条） |
 
 `db/` 层至此全部完成，并在设计表之外补了三个文件：
 
@@ -3207,7 +3220,7 @@ v0.1 的示例注释写的是「freezed / json_serializable 生成的模型」�
 | `features/transcode/data/transcode_repository.dart` | `transcode.start` / `cancel` / `list` | `progress` / `done` |
 | `features/downloads/data/download_repository.dart` | `download.enqueue` / `pause` / `resume` / `cancel` / `remove` / `removeAlbum`（整组删除，键是原始 artist/album 串，返回 `AlbumRemovalResult` 三计数实账） / `list` / `configure` | `progress` / `done` / `errors`（`removeAlbum` 同样不发事件，UI 操作后自己 invalidate） |
 | `features/sync/data/sync_repository.dart` | `sync.changes` / `apply` / `markPushed` / `status` / `retryPending` / `reset`（§6.7 落地注） | — |
-| `features/sync/data/mailbox_repository.dart` | 投递箱那 17 个：`sync.library.*` / `sync.key.*` / `sync.mailbox.*` / `sync.pubCursor*` / `sync.peers.*` / `sync.rotateDeviceId`（§19.12 落地注） | — |
+| `features/sync/data/mailbox_repository.dart` | 投递箱那 17 个：`sync.library.*` / `sync.key.*` / `sync.mailbox.*` / `sync.pubCursor*` / `sync.peers.*` / `sync.rotateDeviceId`（§19.12 落地注）；另外实现 `RelayStore`，代为转发跨设备播放接力的 `nowplaying.*` 五个（§21.3；接力的业务代码只认 `features/relay/data/relay_store.dart` 这个接口，用例里换成假实现） | —（这两组都不发事件） |
 
 `TrackSortField` 是 enum，但带一个 `wireName`，和核心 `parseSortField` 认的字符串一一对应——排序字段是闭集合，适合 enum；错误码（§4.4）是开集合，所以反过来用 String。`TranscodeFormat` / `Quality` / `Structure` / `Preset` 同理；但 `TranscodeJob.format` 这类**回显**字段仍然是 String，核心哪天多支持一种格式，旧版 App 不该因为认不出来就崩在 `fromJson` 里。
 
@@ -3923,6 +3936,8 @@ ALTER TABLE sync_peers ADD COLUMN locations TEXT NOT NULL DEFAULT '[]';
 
 - 文件 `core/src/db/migrations/008_peer_locations.sql`，`kLatestVersion = 8`。这一列只由 Dart 引擎整组改写（`sync.peers.touch` 的 `locations`），核心自己不推它；空的含义是「不知道」，不是「哪儿都没有」。`sync.peers.list` 每项多了 `locations`，`PeerRecord` / `PeerInfo` 相应多一个字段，别处的读写不受影响。它解决什么问题、引擎怎么维护、设置页怎么提示，见 §19.14 落地注「设备只在别的同步位置上时的提示」。
 - 新旧库混用时注意：0.3.0 及更早的版本打不开 schema 8 的库（它只认到 7）。
+
+**009_now_playing.sql**（2026-12-11，`kLatestVersion = 9`）不属于这份同步数据：它新建的 `now_playing` 表是跨设备播放接力的「每个设备此刻在播什么」，只随设备卡片走、不进 `change_log` / 分段 / 快照，文件和取舍见 **§21.2**。新旧库混用同理：0.3.0 及更早的版本打不开 schema 9 的库（它只认到 7）。
 
 ### 19.4 存储源层（Dart，`app/lib/features/sources/`）
 
@@ -5025,3 +5040,187 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - **2026-12-10（手机端重排第二批）**（`1961251` 曲目行 / 列表页头 / 音乐库、`146c8f9` 二级页只盖住内容区；落地注在 §7.1 / §7.3）：这两个提交和文档提交 `37b470f` 是一次推上去的，iOS 的 CI 跑在 `37b470f` 上——**三档全绿**（`core-tests`、`simulator`、`ipa`，一次通过，没有重跑）。`ios.yml` 按一次推送里改动的路径过滤：这次推送里有改到 `app/lib/**` 的提交，所以头上的纯文档提交也跟着跑了一轮（单独推一个纯文档提交是不跑的，`51381f9` 就没有）。二级页只盖住内容区、底部三个 Tab、窄屏的两行式曲目行在 iPhone 上的样子没有人看过，iPhone 上的左边缘右滑返回也没验（handoff.md「待人工验收」第 43 条）。
 
 - **2026-12-10（桌面曲目表的键盘和多选）**（§7.2 落地注「键盘和多选」）：没有动 iOS 的原生代码。多选只认鼠标，触屏上点一下照旧直接播放，所以 iPhone / iPad 上的操作没有变；这一轮的 iOS 检查结果记在 handoff.md 的 CI 那一条。
+- **2026-12-10（在 App 里改歌词、均衡器）**（`5c8bafb`、`1d8776b`；落地注在 §6.2「改歌词」和 §6.3「均衡器」）：都没有动 iOS 的原生代码，两次推送的 iOS 检查都是**三档全绿**（各一次通过，没有重跑）。改歌词在 iPhone / iPad 上走的是「存进音匣的数据目录」那一条（往歌曲旁边写只在桌面上有），编辑页在 iPhone 上的样子、软键盘弹出来之后的布局没有人看过；均衡器在 iOS 上是同一条滤镜链，**出不出声、有没有效果没有人听过**（§6.3 落地注末尾「没验证的」；handoff.md「待人工验收」第 45、46 条）。
+- **2026-12-11 跨设备播放接力**（§21）：没有动 iOS 的原生代码（改的是三个平台共用的 Dart 代码和核心），这一轮的 iOS 检查结果记在 handoff.md 的 CI 那一条。退出前「把本机没在播了推出去」的那一步只有桌面有（§21.5），iPhone 上一律没有。
+
+---
+
+## 21. 跨设备播放接力（FR-8.8）
+
+同一份同步库里的几台设备互相看得到「那台此刻在听什么」；在本机播放栏里点一下，那首歌就在**这台**设备上从对方此刻的位置接着放。它只建在 §19 的投递箱同步上，没有新协议、没有新文件：每台设备「此刻在播什么」塞在它本来就每轮发布的**设备卡片**（`device.yxs`，§19.10.5 发布 / §19.10.6 拉取）里，读到卡片的那台把它落进自己库里的一张表。
+
+和需求里写的「Spotify Connect 式」有四处不同，都是 §13.1 的默认值：**接力不会让对方停下**（两台可以同时放）、**不是实时的**（随每轮同步走）、**不自动接力**（只提示，由用户点）、**只在网盘投递箱模式下有**（自建服务器 `yinxiad` 那条路上没有放它的地方）。
+
+2026-12-11 代码和用例做完（§21.7）。**两台真设备之间没有验过**（§21.6；handoff.md「待人工验收」第 47 条）。
+
+### 21.1 用户看到什么
+
+- **播放栏里的「接力」按钮**：有别的设备可以接力时才出现（没有就完全不占位）。图标是「设备」，有设备正在播放时亮成主色、右上角带一个小圆点，提示文字是「别的设备正在播放，可以接力」；只有暂停着的设备时是次要色，提示「接力」。
+- **面板**（点按钮弹出）：每台设备一行——设备名，「正在播放」或「N 分钟前播放到 mm:ss」，曲目。最上面一句「点一台设备，它正在听的歌就在这台设备上接着放；对面不会停。」
+- **提示**：本机没在播的时候，别的设备开始播了，屏幕下方提一句「「手机」正在播放 歌——可以在播放栏里点接力，在这台设备上继续」，右边带「接力」按钮。
+- **接力之后**：本机从对方此刻的位置开始放那一首，队列换成对方的（从那一首起）；对方照常放它的。倍速还是本机的。
+
+「可以接力」= 那台设备 7 天内上报过、那一首在本机库里有（按 §5.1 的跨设备身份对上，不是按曲目 id——同一首歌在两台设备上 id 不同）、而且没有在设置页的设备列表里隐藏它。本机自己的那一行不算。
+
+### 21.2 数据：`now_playing` 表（迁移 009）
+
+```sql
+CREATE TABLE now_playing (
+  device_id     TEXT PRIMARY KEY,
+  name          TEXT NOT NULL DEFAULT '',
+  track_ref     TEXT NOT NULL DEFAULT '',
+  track_hint    TEXT NOT NULL,
+  position_ms   INTEGER NOT NULL DEFAULT 0,
+  playing       INTEGER NOT NULL DEFAULT 0,
+  rate_permille INTEGER NOT NULL DEFAULT 1000,
+  duration_ms   INTEGER NOT NULL DEFAULT 0,
+  captured_at   INTEGER NOT NULL DEFAULT 0,
+  queue         TEXT NOT NULL DEFAULT '[]'
+);
+```
+
+- **每个设备一行**，`device_id` 是它在同步库里的设备 id。本机那一行由 `nowplaying.set` 写（Dart 的 `RelayPublisher`），别的设备的行由 `nowplaying.merge` 写（`MailboxEngine` 读到它们的卡片时）。
+- `track_hint` 是当前曲的身份提示（§5.1：`{contentId, sourceId, remoteId, title, artist, album, albumArtist, durationMs}`），`track_ref` 是同一件事的字符串写法，只给人和日志看。`queue` 是队列里（从当前曲起、最多 20 个）的身份提示，JSON 数组。
+- `captured_at` 是这一行在**作者那台设备**上写入的时刻，取同步时钟（`sync::nowMs`，§19.10.9）。接收方拿它判断新不新鲜（比已有的行旧就不采纳）、算「多久以前」、把播放位置往前推算。
+- `rate_permille` 是倍速的千倍（库里不用浮点列）；只用来外推进度，接力时不带到本机。
+
+**这张表不写 `change_log`，也不进分段 / 快照 / 备份。** 三个原因：
+
+1. 它是「此刻」的状态，不是一条资料：播放时每 5 秒变一次，进变更流就是往同步目录里不停地写马上作废的行。
+2. **已经发出去的 v0.3.0 不能遇到它**：v0.3.0 应用别人的分段时要求整份应用成功，读到不认识的实体会把整份判成失败、一直卡在那个作者上。设备卡片是另一条路——老版本只读卡片里它认识的几个键，多出来的 `nowPlaying` 不看。
+3. 设备卡片本来就每轮重写、永远只有最新的一份，正好是「原地更新」的语义。
+
+**行什么时候没了**：换同步库（`sync.key.set` 带了不同的 `libraryId`）时整表清空——旧库里别的设备的播放状态没有意义；库从备份还原后换设备 id（`rotateDeviceId`）时删掉旧身份那一行，否则它会被当成「另一台设备」；对方的卡片里不再带 `nowPlaying`（它升级了、或者打开了「播放记录不上传」）时删掉它那一行。
+
+**落地注（2026-12-11，迁移 009）**
+
+- 文件 `core/src/db/migrations/009_now_playing.sql`，`kLatestVersion = 9`；只新建这一张表，旧表不动（`test_migrations.cpp` 有一条 v8 → v9 的用例）。0.3.0 及更早的版本打不开 schema 9 的库（它只认到 7），和 008 一样。
+- 仓库层 `core/src/db/repo_now_playing.{h,cpp}`：`getNowPlaying` / `listNowPlaying`（按 `device_id` 升序）/ `upsertNowPlaying` / `deleteNowPlaying` / `clearNowPlaying`，线格式 `nowPlayingToJson` / `nowPlayingFromJson(record, queueMax)`，上限 `kNowPlayingQueueMax = 20`。读的时候不认识的东西一律兜底：不是对象、或者没有当前曲的提示 → 当作「没有记录」；缺的字段取默认值；倍速夹在 100–10000；队列里只收对象，超过上限的丢掉。
+- 清理的两处：`handleSyncKeySet`（`ffi/handlers_mailbox.cpp`）和 `rotateDeviceId`（`sync/mailbox.cpp`）。
+
+### 21.3 怎么传：设备卡片 + `nowplaying.*`
+
+**卡片里的样子**。`device.yxs` 原来是 `{name, platform, lastSeenAt, app}`，现在多一个键：
+
+```json
+{
+  "name": "电脑", "platform": "windows", "lastSeenAt": 1734000000000, "app": "0.3.1",
+  "nowPlaying": {
+    "track": {"contentId": null, "sourceId": null, "remoteId": null,
+              "title": "歌", "artist": "手", "album": "专辑",
+              "albumArtist": "手", "durationMs": 200000},
+    "trackRef": "fp:手|专辑|歌|200",
+    "positionMs": 30000, "playing": true, "ratePermille": 1000,
+    "durationMs": 200000, "capturedAt": 1734000000000,
+    "queue": [{"…当前曲…": "同上面的 track"}, {"…下一首…": "同样的形状"}]
+  }
+}
+```
+
+设备 id 和设备名不在记录里（卡片外层的 `name` 就是设备名）。
+
+- **发布**（`MailboxEngine` 每轮发布的最后一步，写 `device.yxs` 之前）：「播放记录不上传」关着才调 `nowplaying.own` 把本机那一行放进卡片；开着就不带这个键。不管带不带，都记下 `relayPublishedAt`（这一轮封卡片的时刻，墙上时钟），退出收尾拿它判断有没有没发出去的状态（§21.4）。
+- **拉取**（`_readPeerMeta` 读到某台设备的 `device.yxs` 时）：调 `nowplaying.merge`，把 `nowPlaying` 原样交给核心。**没有这个键就是「它不再上报了」**，核心删掉它那一行——所以打开了「播放记录不上传」的设备会从别人的接力名单里消失，而不是留着一条越来越旧的记录。
+- **新旧版本混用**：v0.3.0 读到多出来的 `nowPlaying` 键不看，照常工作；新版本读到 v0.3.0 写的卡片（没有这个键）就是「那台设备不上报」。
+
+**五个 FFI 方法**（`core/src/ffi/handlers_relay.cpp`；参数和返回见 §4.2 的表；**都不发事件**）。几条容易写错的规矩：
+
+- `nowplaying.set`：`playing` 必给。**给了 `trackId`**：曲目在本机库里找不到（已经删了）时返回 `{ok:false, applied:false}`，**行不动**——别的设备看到的还是上一次上报的那一首，而不是突然变成「没在播」。`positionMs` 缺省 0；`ratePermille` 缺省沿用上一行的（没有就是 1000），夹在 100–10000；`durationMs` 缺省沿用上一行的；`queueIds` **给了才重建队列**（本机没有的曲目不进，最多 20 个），没给沿用上一行的。**没给 `trackId`**（试听在线曲、队列清空）：`playing` 必须是 false，否则 `invalid_arg`；原来有行就复制一份、只把 `playing` 置 false（曲目 / 进度 / 队列留着，别的设备看到的是「上次播放到」）；原来没有行就什么都不写，返回 `{ok:true, applied:false}`。Dart 的 `MailboxRepository.setNowPlaying` 只在 `ok` 且 `applied` 都成立时返回 true。
+- `nowplaying.merge`：只处理别的设备（`deviceId` 等于本机的不动）。记录读不出来（不是对象 / 没有当前曲）→ 删那一行，`applied` = 确实删掉了一行；`capturedAt` 不比已有的行旧才采纳；`name` 没给就用已有的那一行里的名字。
+- `nowplaying.list`：跳过已退役的设备 id（`sync_retired_devices`）；`hidden` 读的是设备台账 `sync_peers.hidden`；`trackId` 是用 `db::resolveTrack` 把 `track_hint` 对到**本机库**的结果。`now` 是同步时钟的「现在」——`sync::peekNowMs(db)`，和 `nowMs` 的区别只是不写 floor（只读的方法不该产生写入）。
+- `nowplaying.resolve`：那一行的当前曲和队列对到本机库的曲目 id；当前曲排在队首，队列里对不上的丢掉。
+
+### 21.4 Dart 与界面
+
+| 文件 | 管什么 |
+|---|---|
+| `core/models/now_playing.dart` | `NowPlaying`：`nowplaying.list` 每一项（设备、`mine` / `hidden`、名字、`trackId`（本机库里的，可空）、曲目资料、位置、`playing`、倍速、时长、`capturedAt`）和它的 `fromJson` |
+| `features/relay/data/relay_store.dart` | `RelayStore` 接口：`setNowPlaying` / `ownNowPlaying` / `mergeNowPlaying` / `listNowPlaying` / `resolveNowPlaying`。接力的代码只认这个接口，用例里换成假实现（`test/features/relay/relay_fakes.dart`） |
+| `features/relay/relay_rules.dart` | 不碰 IO 的那一半：常量、`relayFreshWindow`、`relayOffers`、`relayStartPositionMs`、`relayTakeoverTarget`、界面上的几句文案 |
+| `features/relay/relay_publisher.dart` | `RelayPublisher`：听播放器，按节奏写本机那一行 |
+| `features/relay/relay_controller.dart` | `RelayController`（`ChangeNotifier`）：读各设备的行、算出可以接力的那些、发提示、执行接力、退出收尾 |
+| `features/relay/providers.dart` | `relayControllerProvider`：只在 `syncMode == mailbox` 时建控制器 |
+| `features/sync/data/mailbox_repository.dart` | `implements RelayStore`，五个方法原样转发给核心 |
+| `features/sync/mailbox_engine.dart` | 发布时把本机那一行放进设备卡片、记 `relayPublishedAt`；拉取时合并别台的记录 |
+| `ui/playback/relay_button.dart` | `RelayButton`（播放栏里的按钮）和 `RelaySheet`（设备列表） |
+| `ui/playback/player_bar.dart` | 三档播放栏里给按钮留位置 |
+| `ui/app_shell.dart` | 订阅控制器的提示并弹 SnackBar；退出收尾里夹进接力（见下面「退出」） |
+
+**本机那一行怎么写**（`RelayPublisher`）。`PlayerService` 每个进度 tick、淡入淡出的每一格都会通知监听者，所以分两种节奏：
+
+- **换曲、播放 / 暂停翻转**：立刻写一次，并调 `syncSoon()`（就是 `SyncTrigger.bump()`，改动后约 10 秒那一轮同步）——这两件事别的设备最该早点知道。启动时恢复上次会话的那一次通知不算（`restored`）：只写行、不安排同步，调度器启动后本来就有一轮。
+- **播放当中**：每 5 秒写一次进度（和 `PlayerService` 落断点是同一个节奏）。
+- **暂停的时候**不写，除非在暂停状态下拖了进度条、位置变了 5 秒以上（`seekThresholdMs`）。
+- **`loading` 状态的通知不写**（换曲中间的一瞬，后面紧跟着 `playing` / `paused` / `error` 的通知），换一次曲只写一行。
+- **「播放记录不上传」开着**（`sharing()` 为 false）：什么都不写，也不安排同步——写了也没有人会读。
+- 写入排成一队（`_chain`），计时器和换曲前后脚到时后面的等前面的完。写失败只记一行日志（下一个 tick 会再写），不影响播放；没写进去就不更新 `lastWrittenAt`。
+- 队列每次都上报：`relayQueueFrom` 从当前这首起按队列顺序绕一圈，最多 20 首——对方接力过来时「下一首」和这边看到的一致。
+
+**什么时候算「正在播放」**。记录是轮询来的，设备被系统杀掉时来不及报「停了」，所以给「正在播放」一个时间窗：`relayFreshWindow(autoSyncMinutes)` = **同步间隔 + 10 分钟，夹在 10–70 分钟**（缺省 5 分钟同步一次 → 15 分钟）。上报时在播、而且记录还在窗口之内，才算「此刻在播」（`relayIsActive`）；过了窗口，同一行显示成「N 分钟前播放到 mm:ss」。
+
+- 同步的间隙里表不会变，所以 `RelayController` 每分钟（`recheck`）拿缓存着的行重算一遍「还在不在播」，不重新读库。
+- **「多久以前」一律按同步时钟算**：`nowplaying.list` 带回来的 `now` 是核心的同步时钟，控制器记下它和本机墙上时钟的差（`_clockOffset`，只会 ≥ 0），之后的时间比较都加上这个差。记录里的 `capturedAt` 是对方设备的同步时钟打的，两台设备的钟差几分钟是常事；拿本机的钟去比会把「正在播放」的窗口算长、把接力的起点少外推一段。
+- **可以接力的设备**（`relayOffers`）：不是本机的、没被隐藏的、那一首在本机库里有（`trackId != null`）、7 天内上报过（`kRelayOfferAge`）。正在播放的排前面，其余按上报时刻新的在前。界面只在这份名单非空的时候才出按钮。
+
+**接力怎么做**（`RelayController.takeover`）：
+
+1. `nowplaying.resolve` 把那台设备的当前曲和队列对到本机的曲目 id。当前曲对不上（列出来之后本机把这首删了）→ 提示「…上播放的曲目本机已经没有了，接力不了」，不带「接力」按钮。
+2. 起点是对方此刻的位置：还在播的按倍速外推到「现在」，不超过时长；没在播的停在上报的位置（`relayStartPositionMs`）。
+3. 离结尾不到 2 秒（`kRelayNearEndMs`，算上外推）就从队列里的下一首开头播，没有下一首就这一首从头（`relayTakeoverTarget`）。
+4. `PlayerService.restoreSession(曲目, 位置, 队列)` + `toggle()`：`restoreSession` 停在断点上、不自动播（§8.2），接力要的是接着放。
+5. 接过来之后本机照常上报自己那一行，对方照常放它的——两边会同时出声，这是有意的（§13.1）。
+
+**提示**。只在每轮同步之后读到新记录的时候判断（`refresh`），而且**本机没在播才提**；同一台设备的同一段播放只提一次（它停下来、或者过了时间窗之后清掉，下次再播再提）。`RelayController` 在整个 App 的生命周期里活着、不挂在某页上，所以由壳（`app_shell.dart`）订阅它的 `notices` 并弹 SnackBar；控制器会跟着同步模式 / 引擎重建，壳用的是 `ref.listenManual`，换了一个控制器订阅跟着换过去。
+
+**界面怎么摆**。按钮在三档播放栏里都有（档位按窗口宽度分，§7.1）：
+
+- 宽屏（≥ 1100）：在中段「播放模式 ⏮ ▶ ⏭ 歌词」的后面。右段（倍速 / 音量 / 队列）在这一档已经排满，再放会溢出；中段是对称居中的，所以有按钮时在 `PlayerModeButton` 前面补一块等宽的 48 像素空白，播放键不挪位。
+- 中间档（600–1100）：倍速按钮和队列按钮之间。播放栏 699 宽（窗口 900）时正好排满，所以有按钮时把音量控件前面的 8 像素间距收掉。
+- 手机竖屏（< 600）：队列按钮前面。
+
+**退出**（只在桌面上有，`app_shell.dart` 的 `_shutdown`；手机 / 平板上 App 被系统结束之前没有收尾）。顺序是：
+
+1. `relay.prepareQuit()`：停掉计时器、不再听同步；本机还在播的话把「本机没在播了」写进本机那一行。**要在播放器关掉之前**——关掉之后就问不到「刚才在不在播」了。暂停着的行本来就是「没在播」，不重写（那样每次退出都要多推一轮）。正在换曲（`loading`）时那一行还是上一首的「在播」，用「不给曲目」的形式把它标成没在播。
+2. `player.shutdown()`。
+3. `relay.syncOnQuit()`：退出前本机在播、或者 `publisher.lastWrittenAt` 晚于引擎的 `relayPublishedAt`（还有写下来没发出去的状态），才推一轮（`engine.syncOnce()`），**最多等 5 秒**（`kRelayQuitSyncTimeout`），等不到也照常退出。先关播放器再推，是为了网速慢的时候不用多听几秒歌。
+4. 关核心。
+
+每一步各自兜异常，前一步失败不挡后面的。
+
+**接线上的两个坑**（都是写用例时撞到的）：
+
+- `relayControllerProvider` 是 `ChangeNotifierProvider`，它在自己被丢弃（换同步模式、换引擎）时会调控制器的 `dispose()`。**不要再写 `ref.onDispose(controller.dispose)`**，会 dispose 两次、撞断言。
+- 壳级 widget 用例里反复 `pumpWidget` 时不要给 `ProviderScope` 换 `UniqueKey`：那会把整棵树连同一个 `FakePlayer` / 控制器一起丢掉重建，而控制器还监听着已经关掉的播放器。要更新就按同样的结构再 pump 一次。
+
+### 21.5 刻意没做 / 已知局限
+
+- **自建服务器（`yinxiad`）模式下没有接力**：那条路上没有设备卡片，要做得另加一个接口，没人提就不做。
+- **不是实时的**：对方换曲 / 播放暂停之后，本机要等一轮同步才看得到（联网时约 10 秒那一轮；之后的进度靠外推）。本机自己每分钟只重算时间窗，不重新读库。
+- **接力不会让对方停下，也不自动接力**：两台会同时出声。要「把播放挪过来」得有一个让对方停的通道，那是另一个功能。
+- **手机 / 平板上没有退出收尾**：App 在播放中被系统收回时，那一行停在「正在播放」，别的设备要等时间窗（缺省 15 分钟）过了才把它降成「上次播放到」。
+- **「播放记录不上传」从开切回关、而本机正暂停着**：那一行要等播放器的下一次通知才更新，之前发出去的是开关打开以前留下的那一行——别的设备可能把这一台显示成「正在播放」，最长一个时间窗（§13.1 的默认值是不补写）。
+- **时钟**：`capturedAt` 是对方设备的同步时钟打的、比较用的是本机的同步时钟，两台钟差只让接力的起点偏几秒。同步时钟只挡得住 24 小时以内的超前（§19.10.9），一台钟快了好几个小时的设备会让它的记录在本机多算「正在播放」那么久。
+- **倍速不带过来**；队列最多 20 首，队列里本机没有的曲目接力后不在队列里。
+- **提示只是 App 里的 SnackBar**，不发系统通知；App 不在前台时看不到，回来之后按钮还在。
+- `now_playing` 不进备份：换设备 / 从备份还原之后，要等各台设备的下一轮同步才重新出现。
+
+### 21.6 真机上没验的
+
+下面每一条都要**两台设备加一个真的同步位置**（网盘或 WebDAV 的投递箱），本机只有用例（两个真核心共用一个内存网盘）。清单在 handoff.md「待人工验收」第 47 条。
+
+| # | 没验的是什么 | 怎么验 | 不成立时先看哪里 |
+|---|---|---|---|
+| 1 | 两台设备互相看得到对方的播放状态 | A、B 加入同一个同步库；A 放一首歌；B 的播放栏出现「接力」按钮，并提示「「A」正在播放 …」 | 设置页同步卡的「上次同步时间」有没有前进；B 读 A 的卡片时有没有调 `nowplaying.merge`（`_readPeerMeta`） |
+| 2 | 「正在播放」降成「上次播放到」 | A 暂停：B 同步之后按钮变暗，面板里 A 那一行是「N 分钟前播放到 mm:ss」 | A 的那一行有没有写（`RelayPublisher`）、最后一轮有没有发出去（`relayPublishedAt` / `syncOnQuit`） |
+| 3 | 接力的起点 | B 点接力：放的是 A 正在放的那一首，进度和 A 此刻相差几秒以内（一轮同步之内的进度靠外推） | `relayStartPositionMs`；两台设备的时钟差 |
+| 4 | Windows 退出之后另一台上很快显示「没在播」 | A 在播的时候关窗 / Ctrl+Q；B 同步之后看到 A 是「N 分钟前播放到」；A 这边退出没有明显变慢 | `app_shell.dart` 的 `_shutdown`（`prepareQuit` 在 `player.shutdown` 之前）；网速慢时退出最多多等 5 秒 |
+| 5 | 手机上 App 被系统收回 | 手机上放着歌，从最近任务里划掉；另一台设备一个时间窗（缺省 15 分钟）之后把它降成「上次播放到」 | `relayFreshWindow`、`RelayController` 的每分钟重算 |
+| 6 | 「播放记录不上传」 | 打开它：另一台设备的接力名单里这一台消失，这一台仍能接力别人；关掉之后重新出现 | `MailboxEngine` 发布那一步（不带 `nowPlaying` 键） |
+| 7 | 按钮和面板在真窗口里的样子 | 窗口从最窄拉到最宽：三档播放栏里按钮都不挤、不溢出，宽屏的播放键始终居中；面板里中文设备名、长歌名不溢出 | `player_bar.dart`（三档的留白）、`relay_button.dart` |
+
+### 21.7 用例与进度
+
+- **核心**（`core/tests/test_now_playing.cpp`，6 条，标签 `[relay]`）：`set` 改写本机那一行、队列给了才重建；曲目没了 / 参数不对时行不动；`merge` 落别台的记录、旧的不要、没记录就删行、不碰本机那一行；`list` 标出隐藏的、跳过退役的设备 id；`resolve` 对到本机的曲目 id；两台设备经 `device.yxs` 往返 + 换同步库清空。另有 `test_migrations.cpp` 的 v8 → v9。
+- **Dart**：`test/features/relay/relay_rules_test.dart`（7 条：时间窗、队列、谁能接力、起点、放到结尾、文案、`fromJson`）、`relay_publisher_test.dart`（8 条：换曲 / 播放暂停立刻写 + 定时写、暂停时拖进度、下一首和试听在线曲、启动时恢复会话、退出收尾的两种状态、开关开着不写、写失败不抛）、`relay_controller_test.dart`（9 条：列出设备 + 提示只提一次、每轮同步之后重读、本机在播不提示、接力、按同步时钟算、放到结尾、本机没有那一首、退出前推不推、开关）、`test/ui/relay_button_test.dart`（3 条：按钮出没出现、面板和点一台设备、三档播放栏放得下）；`test/features/sync/mailbox_repository_test.dart` 多一条（五个方法对着真核心）、`mailbox_engine_test.dart` 多一条（卡片带记录 / 开关开着不带 / 读到对端卡片落进行）。
+- **数字**（2026-12-11，本机）：`flutter analyze` 零 issue；Dart **1006 条通过**（另 2 条原生 mpv 回归缺省跳过）；核心 `ctest` **666 条全过**。
+- **没验的**：§21.6 的全部。

@@ -5,6 +5,8 @@
 //     音量 队列」，高 80；
 //   · 中间档（600–1100）：一行式——封面 + 歌名 + 进度占满 + 控制 + 音量；
 //   · 手机竖屏（<600）：[_CompactPlayerBar] 两行式，音量藏掉（系统音量键管用）。
+//   三档都带「接力」按钮（[RelayButton]，design.md §21.4），有别的设备可以接力
+//   时才出现。
 // 点封面 / 标题进全屏播放页（player_page.dart，§7.1 播放页）。
 //
 // 进度条 100ms 一跳的 position tick 会带着整栏重绘——栏上就十几个 widget，
@@ -15,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../config/providers.dart';
 import '../../core/models/track.dart';
 import '../../platform/desktop_host.dart' show desktopHostProvider;
+import '../../features/relay/providers.dart' show relayControllerProvider;
 import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider;
 import '../../playback/player_providers.dart';
@@ -27,6 +30,7 @@ import '../shell/window_frame.dart' show playerCaptionRouteName;
 import '../theme/theme.dart';
 import 'floating_lyrics_actions.dart' show toggleFloatingLyrics;
 import 'player_page.dart';
+import 'relay_button.dart';
 import 'vinyl_deck.dart';
 
 class PlayerBar extends ConsumerWidget {
@@ -48,6 +52,9 @@ class PlayerBar extends ConsumerWidget {
 
     final duration = service.durationMs > 0 ? service.durationMs : 1;
     final position = service.positionMs.clamp(0, duration).toDouble();
+
+    final relayOffered =
+        (ref.watch(relayControllerProvider)?.offers.isNotEmpty ?? false);
 
     return _BarSurface(
       child: SafeArea(
@@ -143,9 +150,12 @@ class PlayerBar extends ConsumerWidget {
                 icon: const Icon(Icons.skip_next, size: 22),
                 onPressed: service.currentId == null ? null : service.next,
               ),
-              const SizedBox(width: 8),
+              // 这一档右段排得满：接力按钮出现时把它前面这处空隙让出来（不然
+              // 窗口 900 时右段溢出几像素）。
+              SizedBox(width: relayOffered ? 0 : 8),
               _VolumeControl(volume: service.volume),
               PlayerRateButton(rate: service.rate),
+              const RelayButton(),
               IconButton(
                 tooltip: '播放队列',
                 icon: const Icon(Icons.queue_music),
@@ -267,6 +277,8 @@ class _WidePlayerBar extends ConsumerWidget {
         theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary);
     final trackId = track?.id;
     final artist = track?.displayArtist ?? '';
+    final relayOffered =
+        (ref.watch(relayControllerProvider)?.offers.isNotEmpty ?? false);
 
     return _BarSurface(
       child: SizedBox(
@@ -338,6 +350,9 @@ class _WidePlayerBar extends ConsumerWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      // 接力按钮出现 / 消失时左边补一块同样宽的空白，播放键不被
+                      // 挤得左右跳。
+                      if (relayOffered) const SizedBox(width: 48),
                       PlayerModeButton(mode: service.mode),
                       IconButton(
                         tooltip: '上一首',
@@ -377,6 +392,8 @@ class _WidePlayerBar extends ConsumerWidget {
                               idle ? null : () => openPlayerPage(context),
                           icon: const _LyricsGlyph(),
                         ),
+                      // 跨设备播放接力（design.md §21.4）：有别的设备可以接力时才出现。
+                      const RelayButton(),
                     ],
                   ),
                   // 进度这一行钉在 28 高：Slider 自己想占 48，两行加起来会把
@@ -570,6 +587,7 @@ class _CompactPlayerBar extends ConsumerWidget {
                     icon: const Icon(Icons.skip_next),
                     onPressed: idle ? null : service.next,
                   ),
+                  const RelayButton(),
                   IconButton(
                     tooltip: '播放队列',
                     icon: const Icon(Icons.queue_music),

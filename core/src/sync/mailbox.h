@@ -172,7 +172,8 @@ struct RotatedDevice {
   std::string deviceId;
 };
 
-// meta 的 device_id 换成新的 UUIDv7，旧的记进 sync_retired_devices，所有发布进度清零。
+// meta 的 device_id 换成新的 UUIDv7，旧的记进 sync_retired_devices，所有发布进度清零，
+// 旧身份的接力行（now_playing，§21.2）删掉。
 // 调用方（CoreContext）负责把自己缓存的 deviceId 换成返回值。不开事务。
 // 用途见 §19.10.5：库从旧备份还原后 seq 倒退了，旧目录里的分段比本机的新。
 RotatedDevice rotateDeviceId(Database& db);

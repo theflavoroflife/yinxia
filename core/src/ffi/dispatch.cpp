@@ -12,6 +12,7 @@
 #include "handlers_mailbox.h"
 #include "handlers_playback.h"
 #include "handlers_playlist.h"
+#include "handlers_relay.h"
 #include "handlers_sync.h"
 #include "handlers_sources.h"
 #include "scan/remote_scan.h"
@@ -96,6 +97,12 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"history.clear", handleHistoryClear},
       {"playstate.get", handlePlayStateGet},
       {"playstate.set", handlePlayStateSet},
+      // design.md §21.3：跨设备播放接力（随设备卡片走，不进 change_log）。
+      {"nowplaying.set", handleNowPlayingSet},
+      {"nowplaying.own", handleNowPlayingOwn},
+      {"nowplaying.merge", handleNowPlayingMerge},
+      {"nowplaying.list", handleNowPlayingList},
+      {"nowplaying.resolve", handleNowPlayingResolve},
       {"download.enqueue", handleDownloadEnqueue},
       {"download.pause", handleDownloadPause},
       {"download.resume", handleDownloadResume},

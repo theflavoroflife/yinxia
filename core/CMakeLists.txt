@@ -72,6 +72,7 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/005_storage_sources.sql 
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/006_mailbox_sync.sql YINXIA_MIGRATION_006_SQL)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/007_roots_rev.sql YINXIA_MIGRATION_007_SQL)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/008_peer_locations.sql YINXIA_MIGRATION_008_SQL)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/db/migrations/009_now_playing.sql YINXIA_MIGRATION_009_SQL)
 configure_file(src/db/migrations/migrations_data.h.in generated/db/migrations_data.h @ONLY)
 
 # iOS 的 HTTPS 根证书（§20.3）：iOS 读不到系统 CA 目录，也没有公开接口能枚举系统

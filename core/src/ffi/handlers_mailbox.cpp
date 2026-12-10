@@ -122,9 +122,10 @@ Json handleSyncKeySet(CoreContext& ctx, const Json& args) {
   auto txn = db.begin();
   const auto previous = db::getMeta(db, sync::kMetaLibraryId);
   if (previous && *previous != libraryId) {
-    // 换了库：旧库的发布进度和对端台账都不再有意义。
+    // 换了库：旧库的发布进度、对端台账和接力行都不再有意义。
     sync::clearPublishCursors(db);
     db.prepare("DELETE FROM sync_peers").step();
+    db.prepare("DELETE FROM now_playing").step();
   }
   db::setMeta(db, sync::kMetaLibraryId, libraryId);
   txn.commit();
