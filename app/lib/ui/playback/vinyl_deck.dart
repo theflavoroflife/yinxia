@@ -1,25 +1,42 @@
 // design.md §7.1：播放页的唱盘。用程序绘制唱片与唱针，封面由调用方提供。
+// [VinylDisc] 是唱片本体（会转的那一张，不带唱针），手机端的迷你播放栏也用
+// 它（player_bar.dart，§7.1 落地注「手机端重排」）；[VinylDeck] 在它右边
+// 加一根唱针。
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 
-class VinylDeck extends StatefulWidget {
-  const VinylDeck({
+/// 封面占唱片直径的比例。
+const double _labelRatio = .5;
+
+/// 唱片本体：一圈圈纹路 + 中间跟着转的封面（[label]），没有唱针。铺满调用方
+/// 给它的方块。播放时转，暂停停在当时的角度，系统「减少动态效果」时不转。
+///
+/// 只有封面在转：纹路是同心圆，转不转看不出来；高光也不该跟着转（它是环境
+/// 光照在唱片上的反射）。唱片自己带一层 `RepaintBoundary`：转的时候每帧要
+/// 重画的只是唱片这一层，外面的播放栏 / 播放页不跟着重画。
+class VinylDisc extends StatefulWidget {
+  const VinylDisc({
     super.key,
     required this.playing,
     required this.label,
   });
 
   final bool playing;
+
+  /// 中间那块封面，会被裁成圆、按 [labelSizeOf] 的大小摆。
   final Widget label;
 
+  /// 直径 [discSize] 的唱片，中间那块封面有多大。
+  static double labelSizeOf(double discSize) => discSize * _labelRatio;
+
   @override
-  State<VinylDeck> createState() => _VinylDeckState();
+  State<VinylDisc> createState() => _VinylDiscState();
 }
 
-class _VinylDeckState extends State<VinylDeck>
+class _VinylDiscState extends State<VinylDisc>
     with SingleTickerProviderStateMixin {
   late final AnimationController _rotation =
       AnimationController(vsync: this, duration: const Duration(seconds: 12));
@@ -33,7 +50,7 @@ class _VinylDeckState extends State<VinylDeck>
   }
 
   @override
-  void didUpdateWidget(covariant VinylDeck oldWidget) {
+  void didUpdateWidget(covariant VinylDisc oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.playing != widget.playing) _updateRotation();
   }
@@ -54,6 +71,77 @@ class _VinylDeckState extends State<VinylDeck>
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, available) {
+      final size = available.biggest.shortestSide;
+      final label = size * _labelRatio;
+      return RepaintBoundary(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                  color: YxVinyl.shadow,
+                  blurRadius: size * .066,
+                  offset: Offset(0, size * .042)),
+            ],
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const CustomPaint(painter: _DiscPainter()),
+              Center(
+                child: RotationTransition(
+                  turns: _rotation,
+                  child: Container(
+                    width: label,
+                    height: label,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: YxVinyl.edge,
+                            width: math.max(.8, label * .016))),
+                    child: ClipOval(child: widget.label),
+                  ),
+                ),
+              ),
+              IgnorePointer(
+                child: Center(
+                  child: Container(
+                    width: size * .03,
+                    height: size * .03,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: YxVinyl.shell,
+                      border: Border.all(color: YxVinyl.edge),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+}
+
+class VinylDeck extends StatefulWidget {
+  const VinylDeck({
+    super.key,
+    required this.playing,
+    required this.label,
+  });
+
+  final bool playing;
+  final Widget label;
+
+  @override
+  State<VinylDeck> createState() => _VinylDeckState();
+}
+
+class _VinylDeckState extends State<VinylDeck> {
+  @override
+  Widget build(BuildContext context) {
     final colors = YxColors.of(context);
     return AspectRatio(
       aspectRatio: 1,
@@ -69,52 +157,7 @@ class _VinylDeckState extends State<VinylDeck>
               left: size * .032,
               width: disc,
               height: disc,
-              child: RepaintBoundary(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                          color: YxVinyl.shadow,
-                          blurRadius: size * .055,
-                          offset: Offset(0, size * .035)),
-                    ],
-                  ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      const CustomPaint(painter: _DiscPainter()),
-                      Center(
-                        child: RotationTransition(
-                          turns: _rotation,
-                          child: Container(
-                            width: disc * .5,
-                            height: disc * .5,
-                            decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border:
-                                    Border.all(color: YxVinyl.edge, width: 2)),
-                            child: ClipOval(child: widget.label),
-                          ),
-                        ),
-                      ),
-                      IgnorePointer(
-                        child: Center(
-                          child: Container(
-                            width: size * .025,
-                            height: size * .025,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: YxVinyl.shell,
-                              border: Border.all(color: YxVinyl.edge),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              child: VinylDisc(playing: widget.playing, label: widget.label),
             ),
             Positioned(
               right: size * .075,
@@ -138,7 +181,7 @@ class _VinylDeckState extends State<VinylDeck>
                       left: pivot / 2,
                       child: TweenAnimationBuilder<double>(
                         tween: Tween(end: widget.playing ? .78 : -.2),
-                        duration: _reduceMotion
+                        duration: MediaQuery.disableAnimationsOf(context)
                             ? Duration.zero
                             : const Duration(milliseconds: 380),
                         curve: Curves.easeInOutCubic,

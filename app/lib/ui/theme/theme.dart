@@ -224,6 +224,21 @@ abstract final class YxVinyl {
   static const reflection = Color(0x325F657F);
 }
 
+/// 手机端「我的」页那一排图标入口的圆底色（design.md §7.1 落地注「手机端
+/// 重排」）。网易云手机端的每个入口是一个颜色的圆底图标，图标本身是它的
+/// 插画——这里不搬它的图，换成 Material 图标配自己定的色值（橙 / 绿 / 蓝，
+/// 「我喜欢的」直接用主色）。深浅两套通用。
+abstract final class YxEntryTints {
+  /// 最近播放。
+  static const recent = Color(0xFFFF9A3D);
+
+  /// 下载。
+  static const download = Color(0xFF37C58F);
+
+  /// 设置。
+  static const settings = Color(0xFF5B8DEF);
+}
+
 /// §7.3 的圆角：卡片 / 封面 10，控件 8，小封面 6，药丸。
 abstract final class YxRadii {
   static const card = Radius.circular(10);
@@ -365,11 +380,13 @@ ThemeData buildYxTheme(YxPalette p) {
           borderRadius: BorderRadius.all(YxRadii.button)),
     ),
     dividerTheme: DividerThemeData(color: p.divider, thickness: 1, space: 1),
+    // 手机端的底部 Tab（§7.1 落地注「手机端重排」）：网易云手机端的底栏没有
+    // Material 那颗「药丸」，选中项只是图标和字变成主色；高度也比默认的 80 矮。
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: p.card,
       surfaceTintColor: Colors.transparent,
-      indicatorColor: p.primary.withValues(alpha: 0.12),
-      height: 60,
+      indicatorColor: Colors.transparent,
+      height: 56,
       labelTextStyle: WidgetStateProperty.resolveWith((s) =>
           textTheme.labelMedium?.copyWith(
               color: s.contains(WidgetState.selected)

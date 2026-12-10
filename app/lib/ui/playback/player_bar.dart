@@ -27,6 +27,7 @@ import '../shell/window_frame.dart' show playerCaptionRouteName;
 import '../theme/theme.dart';
 import 'floating_lyrics_actions.dart' show toggleFloatingLyrics;
 import 'player_page.dart';
+import 'vinyl_deck.dart';
 
 class PlayerBar extends ConsumerWidget {
   const PlayerBar({super.key});
@@ -479,7 +480,10 @@ class _PlayButton extends StatelessWidget {
   }
 }
 
-/// 手机竖屏的 MiniPlayer：顶边一条细进度 + 封面 + 歌名/歌手 + ▶ ⏭ + 队列。
+/// 手机竖屏的 MiniPlayer：顶边一条细进度 + 唱片 + 歌名/歌手 + ▶ ⏭ + 队列。
+/// 左边是一张转着的唱片（网易云手机端的样子，design.md §7.1 落地注「手机端
+/// 重排」）：封面嵌在唱片中间，播放时转、暂停停住，和播放页的唱盘同一个规矩
+/// （试听没有曲目资料，中间是音符、不转）。
 /// 一屏 ~400dp 塞不下桌面那排按钮和可拖的进度条——拖进度、切模式、上一首
 /// 都在全屏播放页里（点栏任意空白处进去）。
 class _CompactPlayerBar extends ConsumerWidget {
@@ -487,6 +491,9 @@ class _CompactPlayerBar extends ConsumerWidget {
 
   final PlayerService service;
   final Track? track;
+
+  /// 迷你播放栏那张唱片的直径。
+  static const discSize = 48.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -498,6 +505,7 @@ class _CompactPlayerBar extends ConsumerWidget {
         : 0.0;
     final title = track?.title ?? (idle ? '没有在播的曲目' : service.currentId!);
     final artist = track?.displayArtist ?? '';
+    final labelSize = VinylDisc.labelSizeOf(discSize);
     return _BarSurface(
       child: InkWell(
         onTap: idle ? null : () => openPlayerPage(context),
@@ -514,9 +522,18 @@ class _CompactPlayerBar extends ConsumerWidget {
               child: Row(
                 children: [
                   const SizedBox(width: 12),
-                  TrackCover(
-                      trackId: track?.id, size: 44, radius: YxRadii.coverSmall),
-                  const SizedBox(width: 12),
+                  SizedBox.square(
+                    dimension: discSize,
+                    child: VinylDisc(
+                      playing: track != null &&
+                          service.status == PlayerStatus.playing,
+                      label: TrackCover(
+                          trackId: track?.id,
+                          size: labelSize,
+                          radius: Radius.circular(labelSize / 2)),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,

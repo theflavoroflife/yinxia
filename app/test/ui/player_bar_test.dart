@@ -23,8 +23,10 @@ import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_providers.dart';
 import 'package:yinxia/playback/player_service.dart';
+import 'package:yinxia/ui/common/track_cover.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
 import 'package:yinxia/ui/playback/player_page.dart';
+import 'package:yinxia/ui/playback/vinyl_deck.dart';
 
 import '../fake_desktop_host.dart';
 import '../fake_player.dart';
@@ -58,9 +60,9 @@ void main() {
   FakePlayer playablePlayer() => FakePlayer(paths: (id) => '/music/$id.mp3');
 
   Future<void> pumpBar(WidgetTester tester, FakePlayer player,
-      {bool reduceMotion = false}) async {
+      {bool reduceMotion = false, List<Override> extra = const []}) async {
     await tester.pumpWidget(ProviderScope(
-      overrides: player.overrides,
+      overrides: [...player.overrides, ...extra],
       // 800×600 的默认测试画布：窄屏形态（音量条藏起，走系统音量键）。
       child: MaterialApp(
         builder: reduceMotion
@@ -350,10 +352,75 @@ void main() {
           find.byType(LinearProgressIndicator));
       expect(bar.value, closeTo(50000 / 200000, 1e-9));
 
+      // 左边是一张唱片（不是方的封面）；曲目资料查不到（没有这一首）时中间
+      // 是音符占位，不转。
+      expect(find.byType(VinylDisc), findsOneWidget);
+      expect(
+        find.descendant(
+            of: find.byType(VinylDisc),
+            matching: find.byIcon(Icons.music_note)),
+        findsOneWidget,
+      );
+
       await tester.tap(find.byTooltip('下一首'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(player.service.currentId, 'b');
+    });
+
+    // 迷你栏里那张唱片转到了多少圈。
+    double discTurns(WidgetTester tester) => tester
+        .widget<RotationTransition>(find.descendant(
+            of: find.byType(VinylDisc),
+            matching: find.byType(RotationTransition)))
+        .turns
+        .value;
+
+    /// 有一首在播、曲目资料查得到的迷你栏。封面路径不查核心（这个文件里
+    /// 没有核心）：查不到，中间画音符占位。
+    Future<void> pumpPlayingBar(WidgetTester tester, FakePlayer player,
+        {bool reduceMotion = false}) async {
+      final track =
+          Track.fromJson({'id': 'a', 'rootId': 'drive', 'title': '歌曲'});
+      await pumpBar(tester, player, reduceMotion: reduceMotion, extra: [
+        nowPlayingProvider.overrideWith((ref) async => track),
+        trackCoverPathProvider.overrideWith((ref, id) async => null),
+      ]);
+      await player.service.playQueue(['a']);
+      // 唱片转起来以后每帧都在排新帧，pumpAndSettle 等不到「静止」：唱片在
+      // 转的这几步只用固定步长的 pump。
+      await tester.pump();
+    }
+
+    testWidgets('唱片：播放时转，暂停停在当时的角度，继续播放接着转', (tester) async {
+      phone(tester);
+      final player = playablePlayer();
+      await pumpPlayingBar(tester, player);
+
+      await tester.pump(const Duration(seconds: 1));
+      expect(discTurns(tester), greaterThan(0));
+      final pausedAt = discTurns(tester);
+
+      await player.service.toggle(); // 暂停
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      expect(discTurns(tester), pausedAt);
+
+      await player.service.toggle(); // 继续
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(discTurns(tester), greaterThan(pausedAt));
+    });
+
+    testWidgets('系统「减少动态效果」开着：唱片不转', (tester) async {
+      phone(tester);
+      final player = playablePlayer();
+      await pumpPlayingBar(tester, player, reduceMotion: true);
+
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(discTurns(tester), 0);
     });
 
     testWidgets('点栏进全屏播放页；空闲时点了不动', (tester) async {

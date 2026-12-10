@@ -65,7 +65,8 @@ List<Rect> collageLayout(int tiles, double size) {
 }
 
 /// 头部的占位封面：渐变块 + 图标（`TrackListHeader` 不给封面时画的、
-/// `PlaylistCover` 一张封面都找不到时退回的，是同一个）。
+/// `PlaylistCover` 一张封面都找不到时退回的，是同一个）。仅本机的歌单由调用方
+/// 把 [icon] 换成小锁（角上不再叠一个）。
 class CoverPlaceholder extends StatelessWidget {
   const CoverPlaceholder({super.key, required this.icon, this.size = 160});
 
@@ -78,7 +79,40 @@ class CoverPlaceholder extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(gradient: YxColors.of(context).primaryGradient),
-      child: Icon(icon, size: 64, color: Colors.white),
+      // 160 的封面上图标是 64；歌单列表里 46 的小封面跟着缩。
+      child: Icon(icon, size: size * .4, color: Colors.white),
+    );
+  }
+}
+
+/// 仅本机的歌单封面右下角的小锁（§19.14）。底下垫一块半透明的深色圆片：
+/// 封面什么颜色都有，白图标直接压在浅色封面上看不清。160 的封面上圆片 28、
+/// 离角 6；歌单列表里的小封面按比例缩，最小 18。
+class PlaylistLockBadge extends StatelessWidget {
+  const PlaylistLockBadge({super.key, required this.coverSize});
+
+  final double coverSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final disc = (coverSize * 28 / 160).clamp(18.0, 28.0);
+    return Positioned(
+      right: disc * 6 / 28,
+      bottom: disc * 6 / 28,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          shape: BoxShape.circle,
+        ),
+        child: SizedBox.square(
+          dimension: disc,
+          child: Icon(
+            Icons.phonelink_lock_outlined,
+            size: disc * 16 / 28,
+            color: Colors.white,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -155,28 +189,7 @@ class CoverCollage extends StatelessWidget {
                 errorBuilder: (_, __, ___) => ColoredBox(color: fill),
               ),
             ),
-          // 小锁底下垫一块半透明的深色圆片：封面什么颜色都有，白图标直接压在
-          // 浅色封面上看不清。
-          if (locked)
-            Positioned(
-              right: 6,
-              bottom: 6,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  shape: BoxShape.circle,
-                ),
-                child: const SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: Icon(
-                    Icons.phonelink_lock_outlined,
-                    size: 16,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
+          if (locked) PlaylistLockBadge(coverSize: size),
         ],
       ),
     );

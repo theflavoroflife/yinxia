@@ -9,6 +9,7 @@ import '../../../config/app_config.dart';
 import '../../../config/providers.dart' show appConfigProvider;
 import '../../../core/models/playlist.dart';
 import '../../../features/playlist/providers.dart';
+import '../common/playlist_cover.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 import 'playlist_detail_page.dart';
@@ -44,10 +45,10 @@ class PlaylistsPage extends ConsumerWidget {
               child: items.isEmpty
                   ? const _NoPlaylistsView()
                   : ListView.builder(
-                      itemExtent: 56,
+                      itemExtent: PlaylistTile.tileExtent,
                       padding: const EdgeInsets.only(bottom: 24),
                       itemCount: items.length,
-                      itemBuilder: (context, i) => _PlaylistTile(
+                      itemBuilder: (context, i) => PlaylistTile(
                         playlist: items[i],
                         onOpen: open == null ? null : () => open(items[i].id),
                       ),
@@ -133,11 +134,21 @@ Future<String?> setPlaylistLocalOnlyFromUi(
 /// 新建歌单对话框的答案。
 typedef NewPlaylistAnswer = ({String name, bool localOnly});
 
-class _PlaylistTile extends ConsumerWidget {
-  const _PlaylistTile({required this.playlist, this.onOpen});
+/// 歌单列表的一行：封面（头几首的封面拼图，§7.2 落地注「歌单封面」）+ 名字 +
+/// 首数，行尾菜单（重命名 / 仅本机 / 删除）。「播放列表」页和手机端的「我的」
+/// 页（mine_page.dart）共用。
+///
+/// 封面和首数要查歌单内容（playlistItemsProvider，详情页查的是同一份）：每行
+/// 一次查询，没查到之前画占位封面、不写首数。
+class PlaylistTile extends ConsumerWidget {
+  const PlaylistTile({super.key, required this.playlist, this.onOpen});
 
   final Playlist playlist;
   final VoidCallback? onOpen;
+
+  /// 行高和行首封面的大小。
+  static const tileExtent = 60.0;
+  static const _coverSize = 46.0;
 
   Future<void> _rename(BuildContext context, WidgetRef ref) async {
     final name = await promptPlaylistName(context,
@@ -190,12 +201,14 @@ class _PlaylistTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // 同步关着时「仅本机」没有意义，菜单里不列。
     final syncOn = ref.watch(appConfigProvider).syncMode != SyncMode.off;
+    final items =
+        ref.watch(playlistItemsProvider(playlist.id)).valueOrNull ?? const [];
     return ListTile(
       leading: playlist.localOnly
-          ? const Tooltip(
-              message: '仅本机，不同步', child: Icon(Icons.phonelink_lock_outlined))
-          : const Icon(Icons.queue_music),
+          ? Tooltip(message: '仅本机，不同步', child: _cover(items))
+          : _cover(items),
       title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: items.isEmpty ? null : Text('${items.length} 首'),
       onTap: onOpen ??
           () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => PlaylistDetailPage(playlist: playlist),
@@ -222,6 +235,20 @@ class _PlaylistTile extends ConsumerWidget {
       ),
     );
   }
+
+  /// 行首的封面：46 的圆角方块，一张封面都没有时是渐变块 + 图标（仅本机的
+  /// 歌单图标换成小锁，和详情页的头一个规矩）；有封面时小锁画在角上。
+  Widget _cover(List<PlaylistItem> items) => ClipRRect(
+        borderRadius: const BorderRadius.all(YxRadii.cover),
+        child: PlaylistCover(
+          trackIds: items.map((item) => item.trackId).nonNulls.toList(),
+          icon: playlist.localOnly
+              ? Icons.phonelink_lock_outlined
+              : Icons.queue_music,
+          size: _coverSize,
+          locked: playlist.localOnly,
+        ),
+      );
 }
 
 class _NoPlaylistsView extends StatelessWidget {

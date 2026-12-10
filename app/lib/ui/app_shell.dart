@@ -4,8 +4,10 @@
 // 播放栏。专辑 / 艺术家 / 文件夹收进了「音乐库」的页内标签。
 // 移动端（<900px）还是底部 4 Tab：发现 / 音乐库 / 播放列表 / 我的。「音乐库」
 // Tab 里用 chips 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；
-// 「我的」是落地列表，四项（我喜欢的/最近播放/下载/设置）Navigator.push 进带
-// AppBar 的二级页——内容页都是壳的内嵌分区，路由这层补 Scaffold。
+// 「我的」是一行图标入口（我喜欢的/最近播放/下载/设置）加歌单列表
+// （playlist/mine_page.dart，2026-12-10 按网易云手机端重排），四个入口
+// Navigator.push 进带 AppBar 的二级页——内容页都是壳的内嵌分区，路由这层补
+// Scaffold。
 // 扫描进度（§7.4，ScanProgressStrip）宽屏在侧边栏底部，窄屏在内容区最上面。
 //
 // 播放栏（§7.1 / M3）挂在 Scaffold 的 bottomNavigationBar 位置（窄屏常驻
@@ -52,6 +54,7 @@ import 'library/folders_page.dart';
 import 'library/songs_page.dart';
 import 'playback/player_bar.dart';
 import 'playlist/favorites_page.dart';
+import 'playlist/mine_page.dart';
 import 'playlist/playlist_detail_page.dart';
 import 'playlist/playlists_page.dart';
 import 'playlist/recent_page.dart';
@@ -466,31 +469,16 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  /// 「我的」Tab（§7.1）：落地列表，四项 push 进二级页。
-  Widget _minePage() {
-    Widget entry(IconData icon, YxSection s) => ListTile(
-          leading: Icon(icon),
-          title: Text(kSectionTitles[s]!),
-          onTap: () => _pushSection(s),
-        );
-    return Column(
-      children: [
-        _heading('我的'),
-        Expanded(
-          child: ListView(
-            children: [
-              entry(Icons.favorite_outline, YxSection.favorites),
-              entry(Icons.history, YxSection.recent),
-              entry(Icons.download_outlined, YxSection.downloads),
-              entry(Icons.settings_outlined, YxSection.settings),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+  /// 「我的」Tab（§7.1 落地注「手机端重排」）：一行图标入口 + 歌单列表，
+  /// 内容在 MinePage；四个入口点的二级页还是这里推路由（[_pushSection]）。
+  Widget _minePage() => Column(
+        children: [
+          _heading('我的'),
+          Expanded(child: MinePage(onOpenSection: _pushSection)),
+        ],
+      );
 
-  /// 二级页路由（「我的」的四项）：内容页是无 Scaffold 的分区 widget，
+  /// 二级页路由（「我的」的四个入口）：内容页是无 Scaffold 的分区 widget，
   /// 这层补 AppBar（标题 + 返回）。
   void _pushSection(YxSection s) {
     Navigator.of(context).push(MaterialPageRoute(

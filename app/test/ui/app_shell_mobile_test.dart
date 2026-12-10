@@ -2,6 +2,10 @@
 // 播放列表/我的）、音乐库 chips 切子分区、「我的」push 二级页、MiniPlayer
 // 常驻。
 //
+// 「我的」页 2026-12-10 按网易云手机端重排（§7.1 落地注「手机端重排」）：
+// 顶上一行图标入口，下面直接列歌单。入口照旧 push 二级页；歌单行、标题行的
+// 「+」新建、没有歌单时的提示各有一条用例。
+//
 // 后半组是手机竖屏（360 / 320 逻辑宽）走真实导航的曲目页回归：共用曲目行
 // 在这个宽度换紧凑布局（track_table.dart 文件头），歌单 / 我喜欢的 /
 // 最近播放 / 专辑详情的标题、来源、移除、拖拽手柄都要在，不能溢出。
@@ -26,6 +30,7 @@ import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/playback/data/playback_repository.dart';
 import 'package:yinxia/features/playlist/data/playlist_repository.dart';
 import 'package:yinxia/ui/app_shell.dart';
+import 'package:yinxia/ui/common/playlist_cover.dart';
 import 'package:yinxia/ui/common/track_table.dart';
 import 'package:yinxia/ui/common/views.dart';
 import 'package:yinxia/ui/discover/discover_page.dart';
@@ -35,10 +40,12 @@ import 'package:yinxia/ui/library/artists_page.dart';
 import 'package:yinxia/ui/library/songs_page.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
 import 'package:yinxia/ui/playlist/favorites_page.dart';
+import 'package:yinxia/ui/playlist/mine_page.dart';
 import 'package:yinxia/ui/playlist/playlist_detail_page.dart';
 import 'package:yinxia/ui/playlist/playlists_page.dart';
 import 'package:yinxia/ui/playlist/recent_page.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
+import 'package:yinxia/ui/theme/theme.dart';
 
 import '../core_test_util.dart';
 import '../fake_player.dart';
@@ -58,7 +65,9 @@ void main() {
     // 800×600，仍在窄屏分支（§7.1 的 <900px）里。[scanStatus] 给了就替掉
     // 真的扫描状态流（见文件头）。
     Future<void> pumpShell(WidgetTester tester, CoreFixture f,
-        {double? phoneWidth, Stream<ScanStatus>? scanStatus}) async {
+        {double? phoneWidth,
+        Stream<ScanStatus>? scanStatus,
+        ThemeData? theme}) async {
       if (phoneWidth != null) {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(phoneWidth, 740);
@@ -71,7 +80,7 @@ void main() {
           if (scanStatus != null)
             scanStatusProvider.overrideWith((ref) => scanStatus),
         ],
-        child: const MaterialApp(home: AppShell()),
+        child: MaterialApp(theme: theme, home: const AppShell()),
       ));
       await settle(tester);
     }
@@ -186,40 +195,132 @@ void main() {
       await f.finishInBody();
     });
 
-    testWidgets('「我的」四项 push 二级页，返回回到落地列表', (tester) async {
+    testWidgets('「我的」是一行图标入口：四项 push 二级页，返回回到「我的」；没有歌单时有一句提示', (tester) async {
       final f = await CoreFixture.open(registerTeardown: false);
       await pumpShell(tester, f);
 
       await tester.tap(find.text('我的'));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 200),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 1),
-      );
+      await settle(tester);
 
+      // 四个入口（圆底图标 + 名字）都在；一个歌单都没有时标题行下面是一句提示。
+      expect(find.byType(MinePage), findsOneWidget);
       for (final entry in ['我喜欢的', '最近播放', '下载', '设置']) {
         expect(find.text(entry), findsOneWidget);
+        expect(
+            find.descendant(
+                of: find.byType(MinePage), matching: find.text(entry)),
+            findsOneWidget);
       }
+      expect(find.text('创建的歌单'), findsOneWidget);
+      expect(find.text('(0)'), findsOneWidget);
+      expect(find.text('还没有歌单'), findsOneWidget);
 
       // push 的二级页带 AppBar（内容页自己没有 Scaffold）。
       await tester.tap(find.text('设置'));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 200),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 1),
-      );
+      await settle(tester);
       expect(find.byType(SettingsPage), findsOneWidget);
       expect(find.byType(BackButton), findsOneWidget);
 
       await tester.pageBack();
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 200),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 1),
-      );
+      await settle(tester);
       expect(find.byType(SettingsPage), findsNothing);
-      // 回到「我的」落地列表，而不是切去别的 Tab。
+      // 回到「我的」，而不是切去别的 Tab。
+      expect(find.byType(MinePage), findsOneWidget);
       expect(find.text('我喜欢的'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('「我的」直接列歌单：名字和首数、行首是封面，点进详情；标题行的「+」新建', (tester) async {
+      final f = await scannedFixture(tester, tracks: 3);
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      final playlists = PlaylistRepository(f.core);
+      final id = await playlists.create('夜跑');
+      await playlists.addItems(id, [for (final t in items) t.id]);
+      await playlists.create('空的');
+      await pumpShell(tester, f, phoneWidth: 360);
+
+      await tester.tap(find.text('我的'));
+      await settle(tester);
+
+      // 标题行带着歌单数；每个歌单一行：封面 + 名字 + 首数（空歌单不写首数）。
+      expect(find.text('创建的歌单'), findsOneWidget);
+      expect(find.text('(2)'), findsOneWidget);
+      expect(find.text('夜跑'), findsOneWidget);
+      expect(find.text('3 首'), findsOneWidget);
+      expect(find.text('空的'), findsOneWidget);
+      expect(
+        find.descendant(
+            of: find.byType(MinePage), matching: find.byType(PlaylistTile)),
+        findsNWidgets(2),
+      );
+      expect(
+        find.descendant(
+            of: find.byType(MinePage), matching: find.byType(PlaylistCover)),
+        findsNWidgets(2),
+      );
+      expect(find.text('还没有歌单'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // 点一行进详情：手机上是 push 的二级路由，带返回键；返回回到「我的」。
+      await tester.tap(find.text('夜跑'));
+      await settle(tester);
+      expect(find.byType(PlaylistDetailPage), findsOneWidget);
+      expect(find.byType(BackButton), findsOneWidget);
+      await tester.pageBack();
+      await settle(tester);
+      expect(find.byType(PlaylistDetailPage), findsNothing);
+      expect(find.text('夜跑'), findsOneWidget);
+
+      // 标题行的「+」新建歌单，列表和标题行里的数跟着变。
+      await tester.tap(find.byTooltip('新建歌单'));
+      await settle(tester);
+      await tester.enterText(
+        find.descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+        '路上听',
+      );
+      await tester.tap(find.text('确定'));
+      await settle(tester);
+      expect(find.text('路上听'), findsOneWidget);
+      expect(find.text('(3)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('320 宽：「我的」的四个入口和歌单行不溢出；底栏没有「药丸」、高 56', (tester) async {
+      final f = await scannedFixture(tester, tracks: 2);
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      final playlists = PlaylistRepository(f.core);
+      final id = await playlists.create('一个名字特别特别特别长的歌单');
+      await playlists.addItems(id, [items.first.id]);
+      // 带上真的主题：底栏那几条断言查的是主题里的令牌。
+      await pumpShell(tester, f, phoneWidth: 320, theme: buildYxDarkTheme());
+
+      await tester.tap(find.text('我的'));
+      await settle(tester);
+
+      for (final entry in ['我喜欢的', '最近播放', '下载', '设置']) {
+        final rect = tester.getRect(find.text(entry));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(320));
+      }
+      expect(find.text('1 首'), findsOneWidget);
+      // 名字太长就省略，不把行尾的 ⋯ 顶出屏幕。
+      expect(tester.getRect(find.text('一个名字特别特别特别长的歌单')).right,
+          lessThanOrEqualTo(320));
+      expect(tester.getRect(find.byType(MinePage)).bottom,
+          lessThanOrEqualTo(tester.getRect(find.byType(PlayerBar)).top));
+      expect(tester.takeException(), isNull);
+
+      // 网易云手机端的底栏：选中的那一项只是图标和字变主色，没有 Material
+      // 那颗药丸；高度也比默认的 80 矮。深浅两套都是。
+      for (final theme in [buildYxDarkTheme(), buildYxLightTheme()]) {
+        expect(theme.navigationBarTheme.indicatorColor, Colors.transparent);
+        expect(theme.navigationBarTheme.height, 56);
+      }
+      expect(tester.getSize(find.byType(NavigationBar)).height, 56);
 
       await f.finishInBody();
     });
