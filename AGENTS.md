@@ -91,7 +91,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 
 ## 提交与 CI
 
-- 一个功能一个提交，信息格式 `feat(模块): 一句话（FR-x.y）——要点`，正文列改动点。推送 `git push origin HEAD:main`（本地是游离 HEAD）。
+- 一个功能一个提交，信息格式 `feat(模块): 一句话（FR-x.y）——要点`，正文列改动点。推送 `git push origin HEAD:main`（本地是游离 HEAD）。**一次推上去几个提交时 CI 只在最后一个上跑**：前面几个没有自己的一轮（代码包含在后面那一轮里），汇报和 handoff 里别写成「每个提交都有一轮」。
 - CI 在 GitHub Actions（`theflavoroflife/yinxia`）。本机没有 `gh`，查状态：
   ```bash
   TOKEN=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill | sed -n 's/^password=//p')
