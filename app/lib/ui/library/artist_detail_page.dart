@@ -1,6 +1,10 @@
 // §7.2 的艺术家详情页：头图（头像字）+ 曲目列表（按专辑序，专辑名做
 // 分组小标题）。从艺术家列表点进来，filter 走 tracks.query 的 artist
 // 精确键。
+//
+// 2026-12-10（§7.3 落地注「窄屏的列表头」）：页头多了「▶ 播放全部」；窄屏
+// 的页头换成共用的 TrackListHeader（圆头像 + 名字 + 操作排），AppBar 只留
+// 返回，不再重复写艺术家名。
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,10 +26,14 @@ class ArtistDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tracks = ref.watch(artistTracksProvider(artist.artist));
+    // 窄屏的页头是共用的列表头（名字就在头像旁边），AppBar 不再重复写标题。
+    final narrow = MediaQuery.of(context).size.width < trackTableMinWidth;
 
     return Scaffold(
-      appBar:
-          AppBar(title: Text(artist.artist.isEmpty ? '未知艺术家' : artist.artist)),
+      appBar: AppBar(
+          title: narrow
+              ? null
+              : Text(artist.artist.isEmpty ? '未知艺术家' : artist.artist)),
       body: AsyncSectionView(
         async: tracks,
         onRetry: () => ref.invalidate(artistTracksProvider(artist.artist)),
@@ -33,9 +41,13 @@ class ArtistDetailPage extends ConsumerWidget {
           final page = tracks.requireValue;
           return CustomScrollView(
             slivers: [
+              // 窄屏的页头自带留白，宽屏的在这里给。
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-                sliver: SliverToBoxAdapter(child: _Header(artist: artist)),
+                padding: narrow
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.fromLTRB(24, 16, 24, 8),
+                sliver: SliverToBoxAdapter(
+                    child: _Header(artist: artist, tracks: page.items)),
               ),
               _TrackSliver(tracks: page.items),
             ],
@@ -46,23 +58,45 @@ class ArtistDetailPage extends ConsumerWidget {
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header({required this.artist});
+/// 头部：圆头像 + 名字 + 元信息 + 「播放全部」。桌面是头像 88 + 名字；窄屏
+/// 换成共用的列表头（track_table.dart 的 [TrackListHeader]，头像当封面，
+/// 2026-12-10 §7.3 落地注「窄屏的列表头」）。
+class _Header extends ConsumerWidget {
+  const _Header({required this.artist, required this.tracks});
 
   final Artist artist;
 
+  /// 这位艺术家的全部曲目（「播放全部」用）。
+  final List<Track> tracks;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final colors = YxColors.of(context);
     final name = artist.artist.isEmpty ? '未知艺术家' : artist.artist;
+    final meta = '${artist.albumCount} 张专辑 · ${artist.trackCount} 首 · '
+        '共 ${formatDuration(artist.durationMs)}';
+    final playAll = PlayAllButton(
+      // 这位艺术家的曲目按页面上的顺序（专辑序）整体入队（§6.3）。
+      onPressed: tracks.isEmpty
+          ? null
+          : () => unawaited(playTrackList(ref, tracks, 0)),
+    );
+
+    if (MediaQuery.of(context).size.width < trackTableMinWidth) {
+      return TrackListHeader(
+        title: name,
+        icon: Icons.person_outline,
+        meta: meta,
+        actions: [playAll],
+        cover: _Avatar(name: name, size: TrackListHeader.narrowCoverSize),
+        coverRadius: BorderRadius.circular(TrackListHeader.narrowCoverSize / 2),
+      );
+    }
+
     return Row(
       children: [
-        CircleAvatar(
-          radius: 44,
-          backgroundColor: theme.colorScheme.surfaceContainerHighest,
-          child: Text(name.characters.first.toUpperCase(),
-              style: theme.textTheme.headlineSmall),
-        ),
+        _Avatar(name: name, size: 88),
         const SizedBox(width: 24),
         Expanded(
           child: Column(
@@ -74,11 +108,12 @@ class _Header extends StatelessWidget {
                   overflow: TextOverflow.ellipsis),
               const SizedBox(height: 8),
               Text(
-                '${artist.albumCount} 张专辑 · ${artist.trackCount} 首 · '
-                '共 ${formatDuration(artist.durationMs)}',
+                meta,
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: YxColors.of(context).textSecondary),
+                    ?.copyWith(color: colors.textSecondary),
               ),
+              const SizedBox(height: 18),
+              Row(mainAxisSize: MainAxisSize.min, children: [playAll]),
             ],
           ),
         ),
@@ -87,9 +122,25 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// 曲目列表：provider 那边已按 album 升序排好，这里顺着把专辑名当分组
-/// 标题插进去。专辑为空（没标签的那堆）不插标题，避免一个「未知专辑」
-/// 楔子横在中间。
+/// 头像：底色圆片 + 名字的第一个字。
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.name, required this.size});
+
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return CircleAvatar(
+      radius: size / 2,
+      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+      child: Text(name.characters.first.toUpperCase(),
+          style: theme.textTheme.headlineSmall),
+    );
+  }
+}
+
 /// 曲目列表：provider 那边已按 album 升序排好，这里顺着把专辑名当分组
 /// 标题插进去（共用的 TrackRow，track_table.dart）。专辑为空（没标签的
 /// 那堆）不插标题，避免一个「未知专辑」楔子横在中间。
@@ -113,7 +164,15 @@ class _TrackSliver extends ConsumerWidget {
               ? (t.album.isEmpty
                   ? null
                   : Padding(
-                      padding: const EdgeInsets.fromLTRB(28, 16, 8, 4),
+                      // 窄屏和行左缘对齐（16）；宽屏行前面是序号 + 小封面，
+                      // 从 28 起。
+                      padding: EdgeInsets.fromLTRB(
+                          MediaQuery.of(context).size.width < trackTableMinWidth
+                              ? 16
+                              : 28,
+                          16,
+                          8,
+                          4),
                       child: Text(
                         t.album,
                         style: theme.textTheme.labelLarge?.copyWith(
@@ -126,6 +185,8 @@ class _TrackSliver extends ConsumerWidget {
           final row = TrackRow(
             track: t,
             index: i,
+            // 窄屏的第二行不重复艺术家名（整页都是这个人）。
+            compactArtist: false,
             onTap: () => unawaited(playTrackList(ref, tracks, i)),
           );
 

@@ -8,8 +8,11 @@
 // ⋯ 菜单都只从「我的」进。
 //
 // 后半组是手机竖屏（360 / 320 逻辑宽）走真实导航的曲目页回归：共用曲目行
-// 在这个宽度换紧凑布局（track_table.dart 文件头），歌单 / 我喜欢的 /
-// 最近播放 / 专辑详情的标题、来源、移除、拖拽手柄都要在，不能溢出。
+// 在这个宽度换紧凑布局（track_table.dart 文件头：序号 + 标题 +「艺术家 -
+// 专辑」+ 行尾按钮），歌单 / 我喜欢的 / 最近播放 / 专辑 / 艺术家详情的标题、
+// 移除、拖拽手柄都要在，不能溢出；二级页的页头是共用的列表头（名字在封面
+// 旁边，AppBar 不重复写），专辑 / 艺术家详情多了「播放全部」（§7.3 落地注
+// 「窄屏的列表头」）。
 //
 // 和 songs_page_test 同一立场（§10.2 的「不做 fake」对 UI 层同样成立）：
 // 对真的 libyinxia_core.dll 跑——默认 Tab 就要建 SongsPage，绕不开核心。
@@ -37,7 +40,7 @@ import 'package:yinxia/ui/common/views.dart';
 import 'package:yinxia/ui/discover/discover_page.dart';
 import 'package:yinxia/ui/library/album_detail_page.dart';
 import 'package:yinxia/ui/library/albums_page.dart';
-import 'package:yinxia/ui/library/artists_page.dart';
+import 'package:yinxia/ui/library/artist_detail_page.dart';
 import 'package:yinxia/ui/library/songs_page.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
 import 'package:yinxia/ui/playlist/favorites_page.dart';
@@ -64,11 +67,13 @@ void main() {
 
     // [phoneWidth] 给了就是手机竖屏（宽 × 740 逻辑，dpr 1）；不给是默认的
     // 800×600，仍在窄屏分支（§7.1 的 <900px）里。[scanStatus] 给了就替掉
-    // 真的扫描状态流（见文件头）。
+    // 真的扫描状态流（见文件头）。[player] 给了就用这一个假播放器（要断言
+    // 「点了之后播放器收到什么」的用例自己拿着它）。
     Future<void> pumpShell(WidgetTester tester, CoreFixture f,
         {double? phoneWidth,
         Stream<ScanStatus>? scanStatus,
-        ThemeData? theme}) async {
+        ThemeData? theme,
+        FakePlayer? player}) async {
       if (phoneWidth != null) {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(phoneWidth, 740);
@@ -77,7 +82,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           coreClientProvider.overrideWithValue(f.core),
-          ...fakePlayerOverrides(),
+          ...(player ?? FakePlayer()).overrides,
           if (scanStatus != null)
             scanStatusProvider.overrideWith((ref) => scanStatus),
         ],
@@ -141,30 +146,6 @@ void main() {
 
       // 播放栏（MiniPlayer）压在底部 Tab 上面（§7.1 常驻）。
       expect(find.byType(PlayerBar), findsOneWidget);
-
-      await f.finishInBody();
-    });
-
-    testWidgets('音乐库 chips 切专辑/艺术家', (tester) async {
-      final f = await CoreFixture.open(registerTeardown: false);
-      await pumpShell(tester, f);
-
-      await tester.tap(find.text('专辑'));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 200),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 1),
-      );
-      expect(find.byType(AlbumsPage), findsOneWidget);
-      expect(find.byType(SongsPage), findsNothing);
-
-      await tester.tap(find.text('艺术家'));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 200),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 1),
-      );
-      expect(find.byType(ArtistsPage), findsOneWidget);
 
       await f.finishInBody();
     });
@@ -392,7 +373,7 @@ void main() {
       await f.finishInBody();
     });
 
-    testWidgets('360 宽：歌单详情是紧凑行，来源在小字里，移除和拖拽手柄都在', (tester) async {
+    testWidgets('360 宽：歌单详情是紧凑行，移除和拖拽手柄都在', (tester) async {
       final f = await scannedFixture(tester, tracks: 3);
       final items = (await LibraryRepository(f.core).queryTracks()).items;
       final playlists = PlaylistRepository(f.core);
@@ -408,11 +389,14 @@ void main() {
       expect(find.byType(PlaylistDetailPage), findsOneWidget);
       expect(find.byType(BackButton), findsOneWidget);
 
-      // 三行都是紧凑行：标题在，来源并进了标题下的小字；桌面表头不画。
+      // 三行都是紧凑行：左边序号、标题；桌面表头不画。本机的曲目不带来源
+      // 标签（只有远程音乐源的曲目标）。
       expect(find.byType(TrackRow), findsNWidgets(3));
       expect(tester.getSize(find.byType(TrackTableHeader)), Size.zero);
       expect(find.text('标题'), findsNothing);
-      expect(find.textContaining('本机'), findsNWidgets(3));
+      expect(find.textContaining('本机'), findsNothing);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
       for (final t in items) {
         expect(find.text(t.title), findsOneWidget);
       }
@@ -474,19 +458,25 @@ void main() {
       expect(find.byType(FavoritesPage), findsOneWidget);
       expect(find.byType(TrackRow), findsNWidgets(2));
       expect(find.text('标题'), findsNothing);
-      expect(find.textContaining('本机'), findsNWidgets(2));
+      // 页头自带名字（封面旁边），AppBar 只有返回键、不重复写标题。
+      expect(find.byType(TrackListHeader), findsOneWidget);
+      expect(find.text('我喜欢的'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
       expect(find.byTooltip('取消收藏'), findsNWidgets(2));
       expect(find.byIcon(Icons.more_vert), findsNWidgets(2));
       expect(tester.takeException(), isNull);
       await tester.pageBack();
       await settle(tester);
 
-      // 最近播放：头部「播放全部」+ 时间并进小字。
+      // 最近播放：头部「播放全部」+ 时间并进小字；AppBar 同样不重复写标题
+      // （「最近播放」只有页头那一处）。
       await tester.tap(find.text('最近播放'));
       await settle(tester);
       expect(find.byType(RecentPage), findsOneWidget);
       expect(find.byType(TrackRow), findsNWidgets(2));
       expect(find.text('标题'), findsNothing);
+      expect(find.text('最近播放'), findsOneWidget);
       expect(find.text('播放全部'), findsOneWidget);
       expect(find.text('清空最近播放'), findsOneWidget);
       expect(tester.getRect(find.text('清空最近播放')).right, lessThanOrEqualTo(360));
@@ -517,11 +507,14 @@ void main() {
       await f.finishInBody();
     });
 
-    testWidgets('360 宽：专辑详情是紧凑行，不溢出', (tester) async {
+    testWidgets('360 宽：专辑详情是紧凑行，页头有「播放全部」，点了整张入队', (tester) async {
       final f = await scannedFixture(tester);
-      await pumpShell(tester, f, phoneWidth: 360);
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      // 曲目给得出路径，「播放全部」才停在第一首上（不在库里的会一首首跳过去）。
+      final player = FakePlayer(paths: (_) => 'C:/music/01.wav');
+      await pumpShell(tester, f, phoneWidth: 360, player: player);
 
-      // 音乐库 → 「专辑」chip → 卡片 → 详情（push 的二级路由）。
+      // 音乐库 → 「专辑」标签 → 卡片 → 详情（push 的二级路由）。
       await tester.tap(find.text('专辑'));
       await settle(tester);
       expect(find.text('未知专辑'), findsOneWidget);
@@ -530,8 +523,83 @@ void main() {
       expect(find.byType(AlbumDetailPage), findsOneWidget);
       expect(find.byType(TrackRow), findsNWidgets(2));
       expect(find.text('标题'), findsNothing);
-      expect(find.textContaining('本机'), findsNWidgets(2));
+      // 页头是共用的列表头（小封面 + 名字 + 「播放全部」）；名字只在页头那一处，
+      // AppBar 不重复写。本机的曲目不带来源标签，行左边是序号。
+      expect(find.byType(TrackListHeader), findsOneWidget);
+      expect(find.text('未知专辑'), findsOneWidget);
+      expect(find.text('播放全部'), findsOneWidget);
+      expect(find.textContaining('本机'), findsNothing);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
       expect(tester.takeException(), isNull);
+
+      // 点「播放全部」：整张专辑按页面顺序入队、从第一首开始。播放是 真
+      // 异步（假后端也要走事件循环），放进 runAsync 里点、里面读结果。
+      await tester.runAsync(() async {
+        await tester.tap(find.text('播放全部'));
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      });
+      expect(player.service.queueIds, hasLength(2));
+      expect(
+        player.service.queueIds.toSet(),
+        items.map((t) => t.id).toSet(),
+      );
+
+      await tester.runAsync(f.finishInBody);
+    });
+
+    testWidgets('360 宽：艺术家详情的页头是圆头像 + 名字 + 「播放全部」', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpShell(tester, f, phoneWidth: 360);
+
+      await tester.tap(find.text('艺术家'));
+      await settle(tester);
+      // 艺术家列表那一处（没标签的散曲归到「未知艺术家」）。
+      expect(find.text('未知艺术家'), findsOneWidget);
+      await tester.tap(find.text('未知艺术家'));
+      await settle(tester);
+      expect(find.byType(ArtistDetailPage), findsOneWidget);
+      expect(find.byType(TrackRow), findsNWidgets(2));
+      expect(find.text('标题'), findsNothing);
+      // 名字只在页头那一处（AppBar 不重复写）；下面有「播放全部」。
+      expect(find.byType(TrackListHeader), findsOneWidget);
+      expect(find.text('未知艺术家'), findsOneWidget);
+      expect(find.text('播放全部'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('桌面宽度：专辑 / 艺术家详情的页头也有「播放全部」，AppBar 照旧写名字', (tester) async {
+      final f = await scannedFixture(tester);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 740);
+      addTearDown(tester.view.reset);
+      await pumpShell(tester, f);
+
+      // 顶栏那排标签在曲目表的列头前面（宽布局的列头里也有「专辑」「艺术家」）。
+      await tester.tap(find.text('专辑').first);
+      await settle(tester);
+      await tester.tap(find.text('未知专辑').last);
+      await settle(tester);
+      expect(find.byType(AlbumDetailPage), findsOneWidget);
+      // 宽屏：AppBar 的标题一处 + 页头自己的名字一处。
+      expect(find.text('未知专辑'), findsNWidgets(2));
+      expect(find.text('播放全部'), findsOneWidget);
+      await tester.pageBack();
+      await settle(tester);
+
+      await tester.tap(find.text('艺术家').first);
+      await settle(tester);
+      await tester.tap(find.text('未知艺术家').last);
+      await settle(tester);
+      expect(find.byType(ArtistDetailPage), findsOneWidget);
+      expect(find.text('未知艺术家'), findsNWidgets(2));
+      expect(find.text('播放全部'), findsOneWidget);
 
       await f.finishInBody();
     });

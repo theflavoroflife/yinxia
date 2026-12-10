@@ -10,10 +10,11 @@
 // 同一个颜色），双击播放，右键在鼠标处弹菜单（track_cells.dart 的
 // showTrackContextMenu）。手指 / 触控笔点一下就播，和以前一样。
 //
-// 窄窗口（< [trackTableMinWidth]，手机竖屏）下同一套数据换紧凑布局（网易云
-// 手机端的那一行）：44px 小封面 + 标题 / 一行小字（来源 · 艺术家 · 时长，末尾
-// 一格的文字也并进来）+ 行尾按钮；序号、艺术家 / 专辑两列和时长格都不单独
-// 占位，表头不画。各页不用自己判断宽度。
+// 窄窗口（< [trackTableMinWidth]，手机竖屏）下同一套数据换紧凑布局，取的是
+// 网易云手机端曲目行的结构（2026-12-10，§7.3 落地注「窄屏的曲目行」）：不缩略
+// 封面，左边序号（正在播的换成小音柱），右边两行字——标题（远程音乐源上的
+// 曲子后面挂来源标签）、下面「艺术家 - 专辑」；时长和末尾那一格的文字靠右贴
+// 在第二行行尾，行尾按钮照旧。表头不画，各页不用自己判断宽度。
 //
 // `TrackListHeader` 的封面格子里画的是 `playlist_cover.dart` 的东西：歌单、
 // 「我喜欢的」是头几首封面的拼图，其余是渐变块 + 图标。
@@ -46,8 +47,8 @@ const trackRowExtent = 56.0;
 /// [TrackTableHeader] 不画：多列在 360 宽上每列只剩几十像素，行尾还会溢出。
 const trackTableMinWidth = 720.0;
 
-/// 紧凑行里小封面的边长。
-const _compactCoverSize = 44.0;
+/// 紧凑行里序号那一格的宽度。
+const _compactIndexWidth = 40.0;
 
 /// 表头。[sort] / [onSort] 给了就是可排序的（歌曲页）；[tailLabel] 是时长
 /// 后面那一格的标题（歌曲页的「格式」、最近播放的「播放时间」）；
@@ -170,6 +171,10 @@ final selectedTrackIdProvider = StateProvider<String?>((ref) => null);
 /// 手指 / 触控笔点一下就调 [onTap]。右键菜单里这一行特有的项走
 /// [extraMenuItems] / [onExtraMenuSelected]。窗口窄于 [trackTableMinWidth]
 /// 时是紧凑布局（见文件头）。
+///
+/// 紧凑行的第二行缺省写「艺术家 - 专辑」，给了 [subtitle] 就整行换成它。
+/// 同一页里某一半是多余的可以关掉（[compactArtist] / [compactAlbum]：专辑
+/// 详情不重复专辑名、艺术家详情不重复艺术家），宽布局不受影响。
 class TrackRow extends ConsumerStatefulWidget {
   const TrackRow({
     super.key,
@@ -182,6 +187,8 @@ class TrackRow extends ConsumerStatefulWidget {
     this.actions = const [],
     this.extraMenuItems = const [],
     this.onExtraMenuSelected,
+    this.compactArtist = true,
+    this.compactAlbum = true,
   });
 
   final Track track;
@@ -193,6 +200,8 @@ class TrackRow extends ConsumerStatefulWidget {
   final String? tailText;
   final double tailWidth;
   final List<Widget> actions;
+  final bool compactArtist;
+  final bool compactAlbum;
 
   /// 右键菜单里这一行特有的项，排在共用项后面（歌单详情的「从歌单移除」）。
   final List<PopupMenuEntry<String>> extraMenuItems;
@@ -241,6 +250,8 @@ class _TrackRowState extends ConsumerState<TrackRow> {
         theme.textTheme.bodyMedium?.copyWith(color: colors.textTertiary);
     final captionStyle =
         theme.textTheme.bodySmall?.copyWith(color: colors.textSecondary);
+    final tailStyle =
+        theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary);
     final radius = BorderRadius.circular(8);
 
     // 双击播放只盖「内容」这一段，不含行尾按钮：对着红心 / ⋯ 连点两下是
@@ -291,41 +302,74 @@ class _TrackRowState extends ConsumerState<TrackRow> {
         );
 
     if (MediaQuery.of(context).size.width < trackTableMinWidth) {
-      // 紧凑行：小封面 + 标题 / 一行小字 + 行尾按钮。小字把多列布局里
-      // 分开的信息（来源、艺术家、时长、末尾一格）并成一句；专辑名不进
-      // 来——多数时候比艺术家还长，一行放不下。
-      final caption = [
-        source,
-        if (widget.subtitle != null) widget.subtitle!,
-        track.displayArtist,
+      // 紧凑行（文件头）。来源标签只给远程音乐源上的曲子：手机上的库多数
+      // 全是本机的，每行都挂一个「本机」是噪音。
+      final (:name, :remote, :cached) = trackSource(ref, track, watch: true);
+      final tags = [
+        if (remote && name.isNotEmpty) name,
+        if (remote && cached) '已缓存',
+      ];
+      final line2 = widget.subtitle ??
+          [
+            if (widget.compactArtist) track.displayArtist,
+            if (widget.compactAlbum) track.album,
+          ].where((value) => value.isNotEmpty).join(' - ');
+      final tail = [
+        widget.tailText,
         formatDuration(track.durationMs),
-        if (widget.tailText != null) widget.tailText!,
-      ].where((value) => value.isNotEmpty).join(' · ');
+      ].where((value) => value != null && value.isNotEmpty).join(' · ');
       return shell(Row(
         children: [
           Expanded(
             child: doubleTapArea(Row(
               children: [
-                TrackCover(trackId: track.id, size: _compactCoverSize),
-                const SizedBox(width: 12),
+                SizedBox(
+                  width: _compactIndexWidth,
+                  child: Center(
+                    child: playing
+                        ? const PlayingBars(size: 14)
+                        : Text('${widget.index + 1}', style: tertiary),
+                  ),
+                ),
                 Expanded(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: titleStyle,
+                      Row(
+                        children: [
+                          // Flexible 而不是 Expanded：标题只占需要的宽度，
+                          // 标签紧跟在后面；放不下时标题先省略。
+                          Flexible(
+                            child: Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: titleStyle,
+                            ),
+                          ),
+                          for (final tag in tags) ...[
+                            const SizedBox(width: 6),
+                            _SourceTag(tag),
+                          ],
+                        ],
                       ),
-                      if (caption.isNotEmpty)
-                        Text(
-                          caption,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: captionStyle,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              line2,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: captionStyle,
+                            ),
+                          ),
+                          if (tail.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(tail, style: tailStyle),
+                          ],
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -426,6 +470,31 @@ class _TrackRowState extends ConsumerState<TrackRow> {
   }
 }
 
+/// 紧凑行标题后面的来源小标签（「Google Drive」「已缓存」）：细边框的小字，
+/// 第三级颜色，不抢标题。
+class _SourceTag extends StatelessWidget {
+  const _SourceTag(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        border: Border.all(color: colors.divider),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        label,
+        style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+      ),
+    );
+  }
+}
+
 /// 「▶ 播放全部」：主色渐变的药丸按钮（网易云每个歌单头顶那个）。
 class PlayAllButton extends StatelessWidget {
   const PlayAllButton({
@@ -465,6 +534,11 @@ class PlayAllButton extends StatelessWidget {
 
 /// 曲目列表页的头部（§7.2「我喜欢的」「最近播放」、歌单详情共用，网易云的
 /// 歌单头）：左边一块 160px 的封面，右边标题、一行小字、一排操作。
+///
+/// 窄屏（< [trackTableMinWidth]，2026-12-10 §7.3 落地注「窄屏的列表头」）改
+/// 横排：封面缩到 [narrowCoverSize] 缩在左边，右边名字 + 小字，操作排在下面
+/// 另起一行。之前是 160 的封面居中、名字和操作竖着排在下面，头部要占掉
+/// 半屏。
 class TrackListHeader extends StatelessWidget {
   const TrackListHeader({
     super.key,
@@ -473,6 +547,7 @@ class TrackListHeader extends StatelessWidget {
     required this.meta,
     required this.actions,
     this.cover,
+    this.coverRadius,
   });
 
   final String title;
@@ -485,18 +560,27 @@ class TrackListHeader extends StatelessWidget {
   final List<Widget> actions;
 
   /// 封面格子里画的东西：歌单、「我喜欢的」给 `PlaylistCover`（头几首的封面
-  /// 拼图，没有封面时它自己退回渐变块）；不给就是渐变块 + [icon]。
+  /// 拼图，没有封面时它自己退回渐变块）；不给就是渐变块 + [icon]。窄屏下
+  /// 整块等比缩到 [narrowCoverSize]。
   final Widget? cover;
+
+  /// 封面的圆角，宽窄两种布局共用。缺省 [YxRadii.cover]；艺术家详情的
+  /// 头像给圆形。
+  final BorderRadius? coverRadius;
+
+  /// 窄屏里封面的边长。
+  static const double narrowCoverSize = 108;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
-    final wide = MediaQuery.of(context).size.width >= 720;
+    final wide = MediaQuery.of(context).size.width >= trackTableMinWidth;
+    final radius = coverRadius ?? const BorderRadius.all(YxRadii.cover);
 
     final coverWidget = DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: const BorderRadius.all(YxRadii.cover),
+        borderRadius: radius,
         boxShadow: [
           BoxShadow(
               color: Colors.black.withValues(alpha: 0.12),
@@ -505,10 +589,51 @@ class TrackListHeader extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: const BorderRadius.all(YxRadii.cover),
+        borderRadius: radius,
         child: cover ?? CoverPlaceholder(icon: icon),
       ),
     );
+
+    if (!wide) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SizedBox.square(
+                  dimension: narrowCoverSize,
+                  // 封面是按 160 画的（拼图的格子按边长算），整张等比缩到 108。
+                  child: FittedBox(child: coverWidget),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: theme.textTheme.titleLarge,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 6),
+                      Text(meta,
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: colors.textSecondary)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              // 宽度不够一排时换行（最近播放的「播放全部」+「清空」）。
+              Wrap(spacing: 12, runSpacing: 8, children: actions),
+            ],
+          ],
+        ),
+      );
+    }
 
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -522,28 +647,17 @@ class TrackListHeader extends StatelessWidget {
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: colors.textSecondary)),
         const SizedBox(height: 18),
-        // 窄屏宽度不够一排时换行（最近播放的「播放全部」+「清空」在 320 宽
-        // 上挤不进一行）。
-        if (wide)
-          Row(children: actions)
-        else
-          Wrap(spacing: 12, runSpacing: 8, children: actions),
+        Row(children: actions),
       ],
     );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 20, 28, 12),
-      child: wide
-          ? Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-              coverWidget,
-              const SizedBox(width: 24),
-              Expanded(child: info),
-            ])
-          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              coverWidget,
-              const SizedBox(width: 24),
-              info,
-            ]),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        coverWidget,
+        const SizedBox(width: 24),
+        Expanded(child: info),
+      ]),
     );
   }
 }

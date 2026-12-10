@@ -483,11 +483,14 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
 
   /// 二级页路由（「我的」的四个入口）：内容页是无 Scaffold 的分区 widget，
-  /// 这层补 AppBar（标题 + 返回）。
+  /// 这层补 AppBar（标题 + 返回）。「我喜欢的」「最近播放」页面自带头部
+  /// （名字就在封面旁边，和桌面不写标题一致），AppBar 不重复写；下载 / 设置
+  /// 照旧。
   void _pushSection(YxSection s) {
+    final hasHeader = s == YxSection.favorites || s == YxSection.recent;
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: Text(kSectionTitles[s]!)),
+        appBar: AppBar(title: hasHeader ? null : Text(kSectionTitles[s]!)),
         body: _page(s),
       ),
     ));

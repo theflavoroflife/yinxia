@@ -1,6 +1,10 @@
 // §7.2 的专辑详情页：大头图（320px 封面）+ 曲目表。从专辑网格点进来，
 // 曲目按标题序（专辑内的曲目顺序没有音轨号可用，标签里 disc/track
 // 还没进 schema——落了它再换成「音轨序」）。
+//
+// 2026-12-10（§7.3 落地注「窄屏的列表头」）：页头多了「▶ 播放全部」；窄屏
+// 的页头换成共用的 TrackListHeader（封面 + 名字在一行里），AppBar 只留返回
+// 和编辑 / 转码，不再重复写专辑名。
 import 'dart:async';
 import 'dart:io';
 
@@ -52,9 +56,13 @@ class AlbumDetailPage extends ConsumerWidget {
           title: album.album.isEmpty ? '未知专辑' : album.album);
     }
 
+    // 窄屏的页头是共用的列表头（名字就在封面旁边），AppBar 不再重复写标题
+    // （2026-12-10，§7.3 落地注「窄屏的列表头」）。
+    final narrow = MediaQuery.of(context).size.width < trackTableMinWidth;
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(album.album.isEmpty ? '未知专辑' : album.album),
+        title: narrow ? null : Text(album.album.isEmpty ? '未知专辑' : album.album),
         actions: [
           // FR-1.9：整张专辑的专辑级字段一起改（各首原本不同的值会保留）。
           if (!remoteAlbum)
@@ -84,9 +92,13 @@ class AlbumDetailPage extends ConsumerWidget {
           final page = tracks.requireValue;
           return CustomScrollView(
             slivers: [
+              // 窄屏的页头自带留白，宽屏的在这里给。
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-                sliver: SliverToBoxAdapter(child: _Header(album: album)),
+                padding: narrow
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.fromLTRB(24, 16, 24, 8),
+                sliver: SliverToBoxAdapter(
+                    child: _Header(album: album, tracks: page.items)),
               ),
               _TrackSliver(album: album, tracks: page.items),
             ],
@@ -97,20 +109,23 @@ class AlbumDetailPage extends ConsumerWidget {
   }
 }
 
-/// 头部：封面 + 名称 + 元信息。桌面横排，窄屏上下排。
-class _Header extends StatelessWidget {
-  const _Header({required this.album});
+/// 头部：封面 + 名称 + 元信息 + 「播放全部」。桌面横排（280 的封面）；窄屏
+/// 换成共用的列表头（track_table.dart 的 [TrackListHeader]：小封面 + 名字 +
+/// 操作排，2026-12-10 §7.3 落地注「窄屏的列表头」）。
+class _Header extends ConsumerWidget {
+  const _Header({required this.album, required this.tracks});
 
   final Album album;
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final wide = MediaQuery.of(context).size.width >= 720;
+  /// 整张专辑的曲目（「播放全部」用）。
+  final List<Track> tracks;
 
-    final cover = album.coverId == null
-        ? const _CoverPlaceholder(size: 280)
-        : _DetailCover(coverId: album.coverId!);
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    final name = album.album.isEmpty ? '未知专辑' : album.album;
+    final artist = album.albumArtist.isEmpty ? '未知艺术家' : album.albumArtist;
 
     final meta = [
       if (album.year != null) '${album.year}',
@@ -118,63 +133,86 @@ class _Header extends StatelessWidget {
       formatDuration(album.durationMs),
     ].join(' · ');
 
+    final playAll = PlayAllButton(
+      // 整张专辑从头播：专辑曲序整体入队（§6.3）。
+      onPressed: tracks.isEmpty
+          ? null
+          : () => unawaited(playTrackList(ref, tracks, 0)),
+    );
+
+    if (MediaQuery.of(context).size.width < trackTableMinWidth) {
+      return TrackListHeader(
+        title: name,
+        icon: Icons.album_outlined,
+        meta: '$artist · $meta',
+        actions: [playAll],
+        cover: album.coverId == null
+            ? const _CoverPlaceholder(size: TrackListHeader.narrowCoverSize)
+            : _DetailCover(
+                coverId: album.coverId!, size: TrackListHeader.narrowCoverSize),
+      );
+    }
+
+    final cover = album.coverId == null
+        ? const _CoverPlaceholder(size: 280)
+        : _DetailCover(coverId: album.coverId!, size: 280);
+
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          album.album.isEmpty ? '未知专辑' : album.album,
+          name,
           style: theme.textTheme.headlineSmall,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
         const SizedBox(height: 8),
         Text(
-          album.albumArtist.isEmpty ? '未知艺术家' : album.albumArtist,
+          artist,
           style: theme.textTheme.titleMedium
-              ?.copyWith(color: YxColors.of(context).textSecondary),
+              ?.copyWith(color: colors.textSecondary),
         ),
         const SizedBox(height: 12),
         Text(meta,
             style: theme.textTheme.bodySmall
-                ?.copyWith(color: YxColors.of(context).textSecondary)),
+                ?.copyWith(color: colors.textSecondary)),
+        const SizedBox(height: 18),
+        Row(mainAxisSize: MainAxisSize.min, children: [playAll]),
       ],
     );
 
-    return wide
-        ? Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              cover,
-              const SizedBox(width: 24),
-              Expanded(child: info),
-            ],
-          )
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [Center(child: cover), const SizedBox(height: 16), info],
-          );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        cover,
+        const SizedBox(width: 24),
+        Expanded(child: info),
+      ],
+    );
   }
 }
 
-/// 详情页大头图：320px 档，取不到（没封面/缓存缺文件）落占位图。
+/// 详情页大头图：封面取 320px 档，按 [size] 画（桌面 280，窄屏
+/// [TrackListHeader.narrowCoverSize]）；取不到（没封面/缓存缺文件）落占位图。
 class _DetailCover extends ConsumerWidget {
-  const _DetailCover({required this.coverId});
+  const _DetailCover({required this.coverId, this.size = 280});
 
   final String coverId;
+  final double size;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final path = ref.watch(albumDetailCoverProvider(coverId)).valueOrNull;
     return path == null
-        ? const _CoverPlaceholder(size: 280)
+        ? _CoverPlaceholder(size: size)
         : ClipRRect(
             borderRadius: const BorderRadius.all(YxRadii.cover),
             child: Image.file(
               File(path),
-              width: 280,
-              height: 280,
+              width: size,
+              height: size,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const _CoverPlaceholder(size: 280),
+              errorBuilder: (_, __, ___) => _CoverPlaceholder(size: size),
             ),
           );
   }
@@ -204,7 +242,8 @@ class _CoverPlaceholder extends StatelessWidget {
 /// 曲目表：共用的那张（track_table.dart）——序号 / 小封面 + 标题 / 艺术家 /
 /// 专辑 / 时长。专辑页里艺术家、专辑两列和别处一样照常显示（整列同一个值
 /// 也不碍事）；特征曲（artist 与专辑艺术家不同的那几首）把名字带到标题
-/// 下方。行尾不放按钮：专辑级的操作（编辑信息 / 转码）在 AppBar 上。
+/// 下方，窄屏紧凑行的第二行不重复专辑名（compactAlbum）。行尾不放按钮：
+/// 专辑级的操作（编辑信息 / 转码）在 AppBar 上。
 class _TrackSliver extends ConsumerWidget {
   const _TrackSliver({required this.album, required this.tracks});
 
@@ -226,6 +265,8 @@ class _TrackSliver extends ConsumerWidget {
             track: t,
             index: i,
             subtitle: showsArtist ? t.artist : null,
+            // 窄屏的第二行不重复专辑名（整页都是这一张）。
+            compactAlbum: false,
             // 点行播放：专辑曲序整体入队，从该行开始（§6.3）。
             onTap: () => unawaited(playTrackList(ref, tracks, i)),
           );

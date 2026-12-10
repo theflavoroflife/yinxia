@@ -8,7 +8,8 @@
 //
 // 2026-12-02 起和网易云的歌单页一个样子（design.md §7.3 落地注）：头部
 // （封面 + 歌单名 + 「▶ 播放全部」）+ 共用的曲目表（track_table.dart），
-// 行尾是拖拽手柄和「从歌单移除」。
+// 行尾是拖拽手柄和「从歌单移除」。窄屏（2026-12-10）的页头是横排的小封面
+// + 名字 + 操作排，AppBar 只留返回和歌单操作。
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,7 +62,9 @@ class PlaylistDetailPage extends ConsumerWidget {
     final toolbar = AppBar(
       primary: back == null,
       leading: back == null ? null : BackButton(onPressed: back),
-      title: back != null && trackRows.valueOrNull?.isNotEmpty == true
+      // 有曲目时页头自己写着歌单名（宽屏内嵌、窄屏推成路由都一样，窄屏
+      // 2026-12-10 起页头是横排的，名字就在封面旁边），AppBar 不重复写。
+      title: trackRows.valueOrNull?.isNotEmpty == true
           ? null
           : Text(playlist.name),
       actions: [

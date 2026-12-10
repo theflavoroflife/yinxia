@@ -1,8 +1,8 @@
 // 共用曲目表（ui/common/track_table.dart）的用例。布局：手机宽度下是紧凑行
-// （小封面 + 标题 + 一行小字 + 行尾按钮）、表头不画、行尾不溢出；宽窗口仍是
-// 多列布局。这一行是歌曲 / 我喜欢的 / 最近播放 / 歌单 / 专辑 / 艺术家六个
-// 页面共用的，各页走真实导航的用例在 app_shell_mobile_test（360 宽）和
-// playlist_pages_test（1280 宽）里。
+// （序号 + 标题 + 「艺术家 - 专辑」+ 行尾按钮，不缩略封面）、表头不画、行尾
+// 不溢出；宽窗口仍是多列布局。这一行是歌曲 / 我喜欢的 / 最近播放 / 歌单 /
+// 专辑 / 艺术家六个页面共用的，各页走真实导航的用例在 app_shell_mobile_test
+// （360 宽）和 playlist_pages_test（1280 宽）里。
 //
 // 鼠标下的点法（2026-12-10，design.md §7.2 落地注）：单击只选中、双击播放、
 // 右键在鼠标处弹菜单；手指点一下照旧播放。用例缺省的 tester.tap 是触摸，
@@ -22,6 +22,7 @@ import 'package:yinxia/core/models/track.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/ui/common/track_table.dart';
 import 'package:yinxia/ui/common/track_cells.dart';
+import 'package:yinxia/ui/common/track_cover.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 
 import '../fake_player.dart';
@@ -156,18 +157,17 @@ Future<void> click(WidgetTester tester, Offset at) async {
 }
 
 void main() {
-  testWidgets('手机宽度：紧凑行（小封面 + 标题 + 一行小字 + 行尾按钮），表头不画', (tester) async {
+  testWidgets('手机宽度：紧凑行（序号 + 标题 + 「艺术家 - 专辑」+ 行尾按钮），表头不画', (tester) async {
     await pumpTable(tester, const Size(360, 740));
 
     expect(find.text('夜曲'), findsOneWidget);
-    // 小字把来源、艺术家、时长、末尾一格并成一句；序号、艺术家 / 专辑
-    // 两列、时长格都不单独占位。
-    expect(find.text('本机 · 周杰伦 · 3:46 · FLAC'), findsOneWidget);
-    expect(find.text('8'), findsNothing);
-    expect(find.text('周杰伦'), findsNothing);
-    expect(find.text('十一月的萧邦'), findsNothing);
-    expect(find.text('3:46'), findsNothing);
-    expect(find.text('FLAC'), findsNothing);
+    // 左边是序号（在播时换成小音柱），不缩略封面；第二行是「艺术家 - 专辑」，
+    // 时长和末尾一格（FLAC）靠右贴在第二行行尾。本机的曲目不带来源标签。
+    expect(find.text('8'), findsOneWidget);
+    expect(find.text('周杰伦 - 十一月的萧邦'), findsOneWidget);
+    expect(find.text('FLAC · 3:46'), findsOneWidget);
+    expect(find.textContaining('本机'), findsNothing);
+    expect(find.byType(TrackCover), findsNothing);
 
     // 表头整条不画（widget 还在，大小为零）。
     expect(tester.getSize(find.byType(TrackTableHeader)), Size.zero);

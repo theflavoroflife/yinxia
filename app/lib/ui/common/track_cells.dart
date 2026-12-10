@@ -21,22 +21,42 @@ import '../playlist/add_to_playlist_dialog.dart';
 import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart';
 
+/// 这首曲子的来源：来源名、在不在远程音乐源上、有没有缓存到本机。宽布局
+/// 标题下的小字（[trackSourceCaption]）、窄屏曲目行的来源标签（track_table.dart）
+/// 和两个菜单（[trackLocation]）都从这里取。[watch] 为 true 用在 build 里
+/// （跟着变），否则用 read（点下去那一刻才算）。
+({String name, bool remote, bool cached}) trackSource(
+  WidgetRef ref,
+  Track track, {
+  required bool watch,
+}) {
+  final roots =
+      (watch ? ref.watch(libraryRootsProvider) : ref.read(libraryRootsProvider))
+          .valueOrNull;
+  final root = roots?.where((root) => root.id == track.rootId).firstOrNull;
+  if (root == null) return (name: '', remote: false, cached: false);
+  final cachedIds = (watch
+          ? ref.watch(cachedTrackIdsProvider)
+          : ref.read(cachedTrackIdsProvider))
+      .valueOrNull;
+  return (
+    name: switch (root.kind) {
+      'local' => '本机',
+      'gdrive' => 'Google Drive',
+      'webdav' => 'WebDAV',
+      'baidu' => '百度网盘',
+      _ => '远程音乐源',
+    },
+    remote: root.isRemote,
+    cached: cachedIds?.contains(track.id) ?? false,
+  );
+}
+
 /// 曲目来源与离线状态分别显示。云端曲目缓存后仍标原来的来源。
 String trackSourceCaption(WidgetRef ref, Track track) {
-  final roots = ref.watch(libraryRootsProvider).valueOrNull ?? const [];
-  final root = roots.where((item) => item.id == track.rootId).firstOrNull;
-  if (root == null) return '';
-  final source = switch (root.kind) {
-    'local' => '本机',
-    'gdrive' => 'Google Drive',
-    'webdav' => 'WebDAV',
-    'baidu' => '百度网盘',
-    _ => '远程音乐源',
-  };
-  final cached = root.isRemote &&
-      (ref.watch(cachedTrackIdsProvider).valueOrNull?.contains(track.id) ??
-          false);
-  return cached ? '$source · 已缓存' : source;
+  final (:name, :remote, :cached) = trackSource(ref, track, watch: true);
+  if (name.isEmpty) return '';
+  return remote && cached ? '$name · 已缓存' : name;
 }
 
 /// 红心：点亮 = 收藏，再点取消。favorite.set 幂等，连点无害；这组 FFI 不发
@@ -91,18 +111,10 @@ class FavoriteButton extends ConsumerWidget {
   Track track, {
   required bool watch,
 }) {
-  final roots =
-      (watch ? ref.watch(libraryRootsProvider) : ref.read(libraryRootsProvider))
-          .valueOrNull;
-  final root = roots?.where((root) => root.id == track.rootId).firstOrNull;
-  final cachedIds = (watch
-          ? ref.watch(cachedTrackIdsProvider)
-          : ref.read(cachedTrackIdsProvider))
-      .valueOrNull;
-  return (
-    remote: root?.isRemote ?? false,
-    cached: cachedIds?.contains(track.id) ?? false,
-  );
+  // 只取两个字段时不能按形状解构（三字段的记录对不上两字段的模式），整个
+  // 接下来再挑。
+  final source = trackSource(ref, track, watch: watch);
+  return (remote: source.remote, cached: source.cached);
 }
 
 /// 行尾 ⋯ 和右键菜单共用的菜单项：「加入歌单」（M4）、「缓存到本机 /
