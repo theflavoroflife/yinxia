@@ -122,8 +122,8 @@ void main() {
       final f = await fixtureWithRoot(tester);
       await pumpShell(tester, f, fakePlayerOverrides());
 
-      // 切到「播放列表」Tab（没有搜索框）。
-      await tester.tap(find.text('播放列表'));
+      // 切到「我的」Tab（没有搜索框）。
+      await tester.tap(find.text('我的'));
       await tester.pumpAndSettle(
         const Duration(milliseconds: 200),
         EnginePhase.sendSemanticsUpdate,

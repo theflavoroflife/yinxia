@@ -1,10 +1,11 @@
-// §7.1 移动端导航（<900px）的 widget 用例：底部 4 Tab（发现/音乐库/
-// 播放列表/我的）、音乐库 chips 切子分区、「我的」push 二级页、MiniPlayer
-// 常驻。
+// §7.1 移动端导航（<900px）的 widget 用例：底部 3 Tab（发现/音乐库/我的）、
+// 音乐库 chips 切子分区、「我的」push 二级页、MiniPlayer 常驻。
 //
 // 「我的」页 2026-12-10 按网易云手机端重排（§7.1 落地注「手机端重排」）：
 // 顶上一行图标入口，下面直接列歌单。入口照旧 push 二级页；歌单行、标题行的
-// 「+」新建、没有歌单时的提示各有一条用例。
+// 「+」新建、没有歌单时的提示各有一条用例。同一天用户同意把和它重复的
+// 「播放列表」Tab 并掉（§13.1）：底部只剩三个 Tab，手机上的歌单列表、行尾的
+// ⋯ 菜单都只从「我的」进。
 //
 // 后半组是手机竖屏（360 / 320 逻辑宽）走真实导航的曲目页回归：共用曲目行
 // 在这个宽度换紧凑布局（track_table.dart 文件头），歌单 / 我喜欢的 /
@@ -127,16 +128,18 @@ void main() {
       return f;
     }
 
-    testWidgets('窄屏四 Tab，默认落音乐库（歌曲），MiniPlayer 常驻', (tester) async {
+    testWidgets('窄屏三 Tab，默认落音乐库（歌曲），MiniPlayer 常驻', (tester) async {
       final f = await CoreFixture.open(registerTeardown: false);
       await pumpShell(tester, f);
 
-      // 底部 Tab 四个。
+      // 底部 Tab 三个：发现 / 音乐库 / 我的。
+      expect(find.byType(NavigationDestination), findsNWidgets(3));
       expect(find.text('发现'), findsOneWidget);
-      // 「音乐库」两处：顶栏标题 + Tab 标签。
+      // 「音乐库」两处：页标题 + Tab 标签。
       expect(find.text('音乐库'), findsNWidgets(2));
-      expect(find.text('播放列表'), findsOneWidget);
       expect(find.text('我的'), findsOneWidget);
+      // 没有单独的「播放列表」Tab：歌单列表在「我的」里。
+      expect(find.text('播放列表'), findsNothing);
 
       // 默认 Tab 是音乐库，子分区默认歌曲。
       expect(find.byType(SongsPage), findsOneWidget);
@@ -172,25 +175,21 @@ void main() {
       await f.finishInBody();
     });
 
-    testWidgets('发现/播放列表 Tab 进对应分区', (tester) async {
+    testWidgets('发现 Tab 进对应分区；手机上没有「播放列表」总览页，歌单列表只在「我的」里', (tester) async {
       final f = await CoreFixture.open(registerTeardown: false);
       await pumpShell(tester, f);
 
       await tester.tap(find.text('发现'));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 200),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 1),
-      );
+      await settle(tester);
       expect(find.byType(DiscoverPage), findsOneWidget);
+      // 桌面侧栏那页「播放列表」总览（带「新建歌单」按钮）不在手机上。
+      expect(find.byType(PlaylistsPage), findsNothing);
+      expect(find.text('新建歌单'), findsNothing);
 
-      await tester.tap(find.text('播放列表'));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 200),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 1),
-      );
-      expect(find.byType(PlaylistsPage), findsOneWidget);
+      await tester.tap(find.text('我的'));
+      await settle(tester);
+      expect(find.byType(MinePage), findsOneWidget);
+      expect(find.byType(PlaylistsPage), findsNothing);
 
       await f.finishInBody();
     });
@@ -262,6 +261,20 @@ void main() {
       expect(find.text('还没有歌单'), findsNothing);
       expect(tester.takeException(), isNull);
 
+      // 并掉「播放列表」Tab 之后，行尾的 ⋯ 是手机上改歌单（重命名 / 仅本机 /
+      // 删除）的唯一入口：菜单照旧出得来。点空白处关掉。
+      await tester.tap(
+        find.descendant(
+            of: find.widgetWithText(ListTile, '夜跑'),
+            matching: find.byType(PopupMenuButton<String>)),
+      );
+      await settle(tester);
+      expect(find.text('重命名'), findsOneWidget);
+      expect(find.text('删除'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await settle(tester);
+      expect(find.text('重命名'), findsNothing);
+
       // 点一行进详情：手机上是 push 的二级路由，带返回键；返回回到「我的」。
       await tester.tap(find.text('夜跑'));
       await settle(tester);
@@ -327,7 +340,7 @@ void main() {
 
     testWidgets('扫描时内容区顶部有进度条（窄屏没有侧边栏），换个 Tab 还在，扫完收起', (tester) async {
       // 宽屏的扫描进度挂在侧边栏底部；窄屏没有侧边栏，挂在内容区最上面，
-      // 四个 Tab 都看得见。没在扫的时候不占地方。
+      // 三个 Tab 都看得见。没在扫的时候不占地方。
       final f = await CoreFixture.open(registerTeardown: false);
       final scan = StreamController<ScanStatus>();
       addTearDown(scan.close);
@@ -393,8 +406,8 @@ void main() {
       await playlists.addItems(id, [for (final t in items) t.id]);
       await pumpShell(tester, f, phoneWidth: 360);
 
-      // 「播放列表」Tab → 「夜跑」→ 详情。手机上是 push 的二级路由，带返回键。
-      await tester.tap(find.text('播放列表'));
+      // 「我的」→ 「夜跑」→ 详情。手机上是 push 的二级路由，带返回键。
+      await tester.tap(find.text('我的'));
       await settle(tester);
       await tester.tap(find.text('夜跑'));
       await settle(tester);

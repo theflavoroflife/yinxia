@@ -5,8 +5,9 @@
 //     重排前的落地列表一一对应，没有增减。
 //   · 歌单：「创建的歌单 (N)」标题行，右边的「+」新建；下面每行是封面 + 名字 +
 //     首数（PlaylistTile，和「播放列表」页是同一个），点进详情。
-// 底部 Tab 没动（发现 / 音乐库 / 播放列表 / 我的，§13.1）：「播放列表」Tab 列的
-// 也是这些歌单，两个 Tab 要不要并成一个等用户定。
+// 手机上的歌单列表只在这一页：底部 Tab 是 发现 / 音乐库 / 我的（2026-12-10 用户
+// 同意把列同一批歌单的「播放列表」Tab 并进来，§13.1），「播放列表」总览页
+// （playlists_page.dart）只剩桌面侧栏在用。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 

@@ -2,12 +2,13 @@
 // shell/sidebar.dart、shell/top_bar.dart）：左边一条 200px 的分组文字导航
 // （歌单直接列在里面），右边自上而下是顶栏（搜索 / 主题 / 设置）、内容、
 // 播放栏。专辑 / 艺术家 / 文件夹收进了「音乐库」的页内标签。
-// 移动端（<900px）还是底部 4 Tab：发现 / 音乐库 / 播放列表 / 我的。「音乐库」
-// Tab 里用 chips 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；
-// 「我的」是一行图标入口（我喜欢的/最近播放/下载/设置）加歌单列表
+// 移动端（<900px）是底部 3 Tab：发现 / 音乐库 / 我的。「音乐库」Tab 里用
+// chips 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；「我的」
+// 是一行图标入口（我喜欢的/最近播放/下载/设置）加歌单列表
 // （playlist/mine_page.dart，2026-12-10 按网易云手机端重排），四个入口
 // Navigator.push 进带 AppBar 的二级页——内容页都是壳的内嵌分区，路由这层补
-// Scaffold。
+// Scaffold。歌单列表在手机上只在这个 Tab 里：原来的「播放列表」Tab 列的是
+// 同一批，2026-12-10 用户同意并掉（§13.1）；「播放列表」总览页只剩桌面侧栏在用。
 // 扫描进度（§7.4，ScanProgressStrip）宽屏在侧边栏底部，窄屏在内容区最上面。
 //
 // 播放栏（§7.1 / M3）挂在 Scaffold 的 bottomNavigationBar 位置（窄屏常驻
@@ -78,9 +79,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   YxSection _section = YxSection.songs;
   String? _desktopPlaylistId;
 
-  /// 窄屏底部 Tab（§7.1）：0 发现 / 1 音乐库 / 2 播放列表 / 3 我的。
+  /// 窄屏底部 Tab（§7.1）：发现 / 音乐库 / 我的。
   /// 默认打开音乐库（和桌面落在歌曲页一致）。
-  int _mobileTab = 1;
+  _MobileTab _mobileTab = _MobileTab.library;
 
   /// 「音乐库」里的子分区（歌曲 / 专辑 / 艺术家 / 文件夹）：窄屏是「音乐库」
   /// Tab 的 chips，宽屏是「音乐库」页内的标签。宽窄共用一个状态。
@@ -337,7 +338,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       ));
     }
 
-    // 移动端（<900px，§7.1）：底部 4 Tab，内容见 _mobileBody()。
+    // 移动端（<900px，§7.1）：底部 3 Tab，内容见 _mobileBody()。
     // 窄屏（§7.1）：播放栏（MiniPlayer）压在底部 Tab 上面。
     return _withShortcuts(Scaffold(
       // 手机上内容从状态栏下面开始（不然标题压在时间/信号上）；底部由
@@ -345,7 +346,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: SafeArea(
         bottom: false,
         // 扫描进度（§7.4）：宽屏挂在侧边栏底部，窄屏没有侧边栏，放在内容区
-        // 最上面——四个 Tab 都看得见，和宽屏一样不挑分区。没在扫时不占地方。
+        // 最上面——三个 Tab 都看得见，和宽屏一样不挑分区。没在扫时不占地方。
         child: Column(
           children: [
             const ScanProgressStrip(),
@@ -431,20 +432,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  /// 窄屏内容区（§7.1 四 Tab）。和宽屏的 `_section` 各持各的状态：
+  /// 窄屏内容区（§7.1 三 Tab）。和宽屏的 `_section` 各持各的状态：
   /// 拖窗跨 900px 来回切不会把一边的分区漏到另一边。
   Widget _mobileBody() {
     return switch (_mobileTab) {
-      0 => _titled(YxSection.discover),
-      1 => Column(
+      _MobileTab.discover => _titled(YxSection.discover),
+      _MobileTab.library => Column(
           children: [
             _heading('音乐库'),
             _libraryChips(),
             Expanded(child: _page(_librarySub)),
           ],
         ),
-      2 => _titled(YxSection.playlists),
-      _ => _minePage(),
+      _MobileTab.mine => _minePage(),
     };
   }
 
@@ -614,7 +614,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
     if (!_hasSearch()) {
       setState(() {
-        _mobileTab = 1;
+        _mobileTab = _MobileTab.library;
         _librarySub = YxSection.songs;
       });
     }
@@ -623,12 +623,13 @@ class _AppShellState extends ConsumerState<AppShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) => node.requestFocus());
   }
 
-  /// 窄屏当前 Tab 有没有搜索框（Ctrl+F 判断用）：歌曲/发现有，别处没有。
+  /// 窄屏当前 Tab 有没有搜索框（Ctrl+F 判断用）：歌曲/发现有，音乐库的
+  /// 别的子分区和「我的」没有。
   bool _hasSearch() {
-    final section = switch (_mobileTab) {
-      0 => YxSection.discover, // 发现 Tab
-      1 => _librarySub, // 音乐库 Tab 的子分区
-      _ => YxSection.playlists, // 播放列表/我的：没有
+    final YxSection? section = switch (_mobileTab) {
+      _MobileTab.discover => YxSection.discover,
+      _MobileTab.library => _librarySub,
+      _MobileTab.mine => null,
     };
     return section == YxSection.songs || section == YxSection.discover;
   }
@@ -659,11 +660,13 @@ class _AppShellState extends ConsumerState<AppShell> {
         }
       }();
 
-  /// 窄屏底部 Tab（§7.1：发现 / 音乐库 / 播放列表 / 我的）。
+  /// 窄屏底部 Tab（§7.1：发现 / 音乐库 / 我的）。没有单独的「播放列表」
+  /// Tab：歌单列表在「我的」里（§13.1）。
   Widget _mobileNavBar() {
     return NavigationBar(
-      selectedIndex: _mobileTab,
-      onDestinationSelected: (i) => setState(() => _mobileTab = i),
+      selectedIndex: _mobileTab.index,
+      onDestinationSelected: (i) =>
+          setState(() => _mobileTab = _MobileTab.values[i]),
       destinations: const [
         NavigationDestination(
             icon: Icon(Icons.travel_explore_outlined),
@@ -674,10 +677,6 @@ class _AppShellState extends ConsumerState<AppShell> {
             selectedIcon: Icon(Icons.library_music),
             label: '音乐库'),
         NavigationDestination(
-            icon: Icon(Icons.queue_music),
-            selectedIcon: Icon(Icons.queue_music),
-            label: '播放列表'),
-        NavigationDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person),
             label: '我的'),
@@ -685,6 +684,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 }
+
+/// 窄屏的底部 Tab（§7.1）：次序就是底栏上从左到右的次序（`index` 直接交给
+/// NavigationBar）。歌单列表在「我的」里，没有单独的「播放列表」Tab
+/// （2026-12-10 用户同意并掉，§13.1）。
+enum _MobileTab { discover, library, mine }
 
 /// 「音乐库」的页内标签（歌曲 / 专辑 / 艺术家 / 文件夹）：选中时字是
 /// 主色、加粗，底下压一条 3px 的圆角短线；平时是次级色。
