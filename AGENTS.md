@@ -76,6 +76,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 - `dart format` 只跑改过的文件：跑整个 `lib/` 会把一堆没碰过的文件也重排。
 - `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。
+- 小文件落盘用「临时文件 + rename」时，改名那一步走 `core/atomic_file.dart` 的 `renameOverSync` / `renameOver`：Windows 上刚写出来的文件常被杀毒 / 索引占着，直接 `renameSync` 会偶发「拒绝访问」（design.md §8.2 落地注「改名被占用时重试」）。
 - **界面风格参照网易云音乐桌面端**（用户 2026-12-02 定的，设计语言在 design.md §7.3 的落地注）。改样式只动 `app/lib/ui/theme/theme.dart`（令牌 `YxPalette`），页面里用 `YxColors.of(context).xxx`，别写死色值；「一列歌」一律用 `ui/common/track_table.dart` 的行和表头；壳在 `ui/shell/`。只取网易云的色值和尺寸，不搬它的图标 / 图片 / 字体。
 - 要看界面长什么样又不能动用户的桌面：临时 `testWidgets` 里挂系统字体、把根 `RepaintBoundary` 存成 PNG 再看图，办法和坑在 handoff.md「用户偏好」末尾。
 - material 已拆包：`import 'package:material_ui/material_ui.dart'`。

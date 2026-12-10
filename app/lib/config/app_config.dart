@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import '../core/atomic_file.dart' show renameOverSync;
 import '../core/paths.dart' show rebaseAbsolutePath;
 import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;
 import '../playback/player_service.dart' show kMaxCrossfadeSeconds;
@@ -780,7 +781,8 @@ class AppConfig {
     if (_path.isEmpty) return;
     final tmp = File('$_path.tmp');
     tmp.writeAsStringSync(const JsonEncoder().convert(_json));
-    tmp.renameSync(_path);
+    // 被别的程序占着（杀毒软件在扫刚写出来的文件）时等一下再改名。
+    renameOverSync(tmp, File(_path));
   }
 }
 

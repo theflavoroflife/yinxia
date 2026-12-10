@@ -17,6 +17,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import '../../core/atomic_file.dart' show renameOver;
 import 'online_lyrics.dart';
 
 /// 缓存里记的时长和现在这首差超过这个数，就当不是同一首（同名同人的两首歌，
@@ -140,7 +141,7 @@ class LyricsCache {
     // 临时文件 + rename：写到一半断电/被杀，留下的也只是个 .tmp。
     final tmp = File('${file.path}.tmp');
     await tmp.writeAsString(jsonEncode(entry.toJson()), flush: true);
-    await tmp.rename(file.path);
+    await renameOver(tmp, file);
   }
 
   File _pathOf(String key) {

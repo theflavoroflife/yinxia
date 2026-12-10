@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../core/atomic_file.dart' show renameOverSync;
 import '../../core/ffi/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 
@@ -95,7 +96,7 @@ class BackupRepository {
     // 同步写 + tmp + rename（§15.7 陷阱 4 那套）：备份文件写一半不该留。
     final tmp = File('$path.tmp');
     tmp.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(data));
-    tmp.renameSync(path);
+    renameOverSync(tmp, File(path));
     return path;
   }
 

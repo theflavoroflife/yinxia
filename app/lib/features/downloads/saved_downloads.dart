@@ -18,6 +18,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../../core/atomic_file.dart' show renameOverSync;
 import '../../core/models/json.dart';
 import '../../core/paths.dart' show rebaseAbsolutePath;
 
@@ -202,7 +203,7 @@ class SavedDownloadStore {
       }),
       flush: true,
     );
-    tmp.renameSync(file.path);
+    renameOverSync(tmp, file);
   }
 
   Future<T> _serial<T>(Future<T> Function() op) {
