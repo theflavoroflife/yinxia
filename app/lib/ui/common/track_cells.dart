@@ -1,5 +1,7 @@
 // 歌曲行上的几个小件（§7.3 落地注，2026-12-02），歌曲页、播放栏、各曲目
-// 列表共用：红心、行尾 ⋯ 菜单、「正在播放」的小音柱。
+// 列表共用：红心、行尾 ⋯ 菜单、右键菜单（2026-12-10）、「正在播放」的小
+// 音柱。两个菜单的项是同一份（[trackMenuItems]），只是右键多「播放」和
+// 「收藏」两头。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -81,8 +83,97 @@ class FavoriteButton extends ConsumerWidget {
   }
 }
 
-/// 行尾 ⋯：「加入歌单」（M4）、「编辑标签…」（FR-1.9）和「转换格式…」
-/// （M6，§6.6 的单文件入口）。多选批量、右键菜单留后续。
+/// 这首在不在远程音乐源上、有没有缓存到本机：决定菜单里给「缓存到本机 /
+/// 移除离线缓存」还是「编辑标签… / 转换格式…」。行尾 ⋯ 在 build 里取
+/// （[watch] 为 true，变了跟着重建）；右键菜单是点下去那一刻才算，用 read。
+({bool remote, bool cached}) trackLocation(
+  WidgetRef ref,
+  Track track, {
+  required bool watch,
+}) {
+  final roots =
+      (watch ? ref.watch(libraryRootsProvider) : ref.read(libraryRootsProvider))
+          .valueOrNull;
+  final root = roots?.where((root) => root.id == track.rootId).firstOrNull;
+  final cachedIds = (watch
+          ? ref.watch(cachedTrackIdsProvider)
+          : ref.read(cachedTrackIdsProvider))
+      .valueOrNull;
+  return (
+    remote: root?.isRemote ?? false,
+    cached: cachedIds?.contains(track.id) ?? false,
+  );
+}
+
+/// 行尾 ⋯ 和右键菜单共用的菜单项：「加入歌单」（M4）、「缓存到本机 /
+/// 移除离线缓存」、「编辑标签…」（FR-1.9）、「转换格式…」（M6，§6.6 的单
+/// 文件入口）。右键菜单多两头：最上面「播放」、后面「收藏 / 取消收藏」
+/// （[play] / [favorite]）；[extra] 是这一行特有的项（歌单详情的「从歌单
+/// 移除」），隔一条线排在最后。多选批量留后续。
+List<PopupMenuEntry<String>> trackMenuItems({
+  required bool remote,
+  required bool cached,
+  bool favored = false,
+  bool play = false,
+  bool favorite = false,
+  List<PopupMenuEntry<String>> extra = const [],
+}) =>
+    [
+      if (play) const PopupMenuItem(value: 'play', child: Text('播放')),
+      if (play || favorite) const PopupMenuDivider(),
+      if (favorite)
+        PopupMenuItem(value: 'favorite', child: Text(favored ? '取消收藏' : '收藏')),
+      const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
+      if (remote && !cached)
+        const PopupMenuItem(value: 'cache', child: Text('缓存到本机')),
+      if (remote && cached)
+        const PopupMenuItem(value: 'uncache', child: Text('移除离线缓存')),
+      if (!remote) const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
+      if (transcodeAvailable && !remote)
+        const PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
+      if (extra.isNotEmpty) ...[const PopupMenuDivider(), ...extra],
+    ];
+
+/// 两个菜单里共用项的去处。[action] 不是共用项（[trackMenuItems] 的
+/// `play` / `favorite` 和 [extra]）时什么都不做，由调用方处理。
+Future<void> runTrackMenuAction(
+  BuildContext context,
+  WidgetRef ref,
+  Track track,
+  String action,
+) async {
+  if (action == 'playlist') {
+    await showAddToPlaylistDialog(context, ref, track.id);
+  } else if (action == 'cache' || action == 'uncache') {
+    try {
+      final cache = await ref.read(offlineCacheProvider.future);
+      if (action == 'cache') {
+        await cache.download(track.id);
+      } else {
+        await cache.remove(track.id);
+      }
+      ref.invalidate(cachedTrackIdsProvider);
+      ref.invalidate(offlineCacheStatsProvider);
+    } on Object catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('缓存操作失败：$error')),
+        );
+      }
+    }
+  } else if (action == 'tags') {
+    // FR-1.9：单曲编辑，文件和曲库一起改；改完核心发 library.changed 刷新。
+    await showTagEditDialog(context, ref, tracks: [track]);
+  } else if (action == 'transcode') {
+    // Track.path 是相对 root 的：转码要绝对路径，得对回 root 拼接。
+    final roots =
+        ref.read(libraryRootsProvider).valueOrNull ?? const <LibraryRoot>[];
+    await showTranscodeDialog(context,
+        inputs: [absoluteTrackPath(track, roots)], title: track.title);
+  }
+}
+
+/// 行尾 ⋯。项见 [trackMenuItems]。
 class TrackRowMenu extends ConsumerWidget {
   const TrackRowMenu({super.key, required this.track});
 
@@ -90,62 +181,61 @@ class TrackRowMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final root = ref
-        .watch(libraryRootsProvider)
-        .valueOrNull
-        ?.where(
-          (root) => root.id == track.rootId,
-        )
-        .firstOrNull;
-    final remote = root?.isRemote ?? false;
-    final cached =
-        ref.watch(cachedTrackIdsProvider).valueOrNull?.contains(track.id) ??
-            false;
+    final (:remote, :cached) = trackLocation(ref, track, watch: true);
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_vert, size: 18),
       tooltip: '更多',
-      itemBuilder: (context) => [
-        const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
-        if (remote && !cached)
-          const PopupMenuItem(value: 'cache', child: Text('缓存到本机')),
-        if (remote && cached)
-          const PopupMenuItem(value: 'uncache', child: Text('移除离线缓存')),
-        if (!remote) const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
-        if (transcodeAvailable && !remote)
-          const PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
-      ],
-      onSelected: (action) async {
-        if (action == 'playlist') {
-          await showAddToPlaylistDialog(context, ref, track.id);
-        } else if (action == 'cache' || action == 'uncache') {
-          try {
-            final cache = await ref.read(offlineCacheProvider.future);
-            if (action == 'cache') {
-              await cache.download(track.id);
-            } else {
-              await cache.remove(track.id);
-            }
-            ref.invalidate(cachedTrackIdsProvider);
-            ref.invalidate(offlineCacheStatsProvider);
-          } on Object catch (error) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('缓存操作失败：$error')),
-              );
-            }
-          }
-        } else if (action == 'tags') {
-          // FR-1.9：单曲编辑，文件和曲库一起改；改完核心发 library.changed 刷新。
-          await showTagEditDialog(context, ref, tracks: [track]);
-        } else if (action == 'transcode') {
-          // Track.path 是相对 root 的：转码要绝对路径，得对回 root 拼接。
-          final roots = ref.read(libraryRootsProvider).valueOrNull ??
-              const <LibraryRoot>[];
-          await showTranscodeDialog(context,
-              inputs: [absoluteTrackPath(track, roots)], title: track.title);
-        }
-      },
+      itemBuilder: (context) => trackMenuItems(remote: remote, cached: cached),
+      onSelected: (action) => runTrackMenuAction(context, ref, track, action),
     );
+  }
+}
+
+/// 右键菜单（桌面，§7.2 落地注「单击选中 / 双击播放 / 右键菜单」）：在
+/// [position]（全局坐标）弹出。「播放」交给 [onPlay]；[extra] 里选中的
+/// 原样交给 [onExtra]；其余共用项走 [runTrackMenuAction]。
+Future<void> showTrackContextMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Track track, {
+  required Offset position,
+  required VoidCallback onPlay,
+  List<PopupMenuEntry<String>> extra = const [],
+  ValueChanged<String>? onExtra,
+}) async {
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+  final (:remote, :cached) = trackLocation(ref, track, watch: false);
+  final favored =
+      ref.read(favoriteIdsProvider).valueOrNull?.contains(track.id) ?? false;
+  final action = await showMenu<String>(
+    context: context,
+    // 菜单的左上角贴着鼠标；靠边时 showMenu 自己往回收。
+    position: RelativeRect.fromRect(
+      Rect.fromPoints(position, position),
+      Offset.zero & (overlay?.size ?? Size.zero),
+    ),
+    items: trackMenuItems(
+      remote: remote,
+      cached: cached,
+      favored: favored,
+      play: true,
+      favorite: true,
+      extra: extra,
+    ),
+  );
+  if (action == null || !context.mounted) return;
+  switch (action) {
+    case 'play':
+      onPlay();
+    case 'favorite':
+      await FavoriteButton.toggle(ref, track.id);
+    default:
+      if (extra.any(
+          (item) => item is PopupMenuItem<String> && item.value == action)) {
+        onExtra?.call(action);
+      } else {
+        await runTrackMenuAction(context, ref, track, action);
+      }
   }
 }
 

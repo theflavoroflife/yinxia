@@ -1367,6 +1367,49 @@ abstract class MusicSource {
 > - 没验证的：只在临时截图里看过样子（深色主题、1280 宽）；真窗口里的观感、手机上
 >   一个 80px 的格里看不清封面的情形、浅色主题下的样子都没看过。
 
+> **落地注（2026-12-10，单击选中 / 双击播放 / 右键菜单）**：网易云桌面端的曲目行
+> 是「单击选中、双击播放、右键出菜单」；我们原来是单击就播、操作都在行尾的 ⋯ 里。
+> 现在鼠标下和网易云一致，**手指 / 触控笔点一下照旧直接播放**（手机上没有悬停和
+> 双击的位置感，不改操作习惯，§13.1）。都在 `ui/common/track_table.dart` 的
+> `TrackRow` 和 `ui/common/track_cells.dart`：
+>
+> - **选中**：鼠标左键 / 右键按在这一行上，就把它记进 `selectedTrackIdProvider`
+>   （`StateProvider<String?>`，存曲目 id），行底色常亮——用的就是悬停色 `hover`，
+>   没有另取「选中色」。只有选中和取消选中的两行重建
+>   （`ref.watch(...select((id) => id == track.id))`），不是整张表。换页清掉：
+>   `app_shell.dart` 的 `_select` / `_selectPlaylist` 里把它置回 null——选中只属于
+>   刚才那一页。
+> - **播放**：鼠标下 `InkWell.onTap` 不再播放——`_handleTap` 认 `onTapUp` 报上来的
+>   指针种类，是鼠标就直接返回；双击由一个只认鼠标的
+>   `GestureDetector(onDoubleTap)` 接住，去调这一行的 `onTap`。它只包「内容」那一段
+>   （序号到末尾一格），不包行尾按钮：在红心 / ⋯ / 拖拽手柄上连点两下是点按钮，
+>   不会开始播放。两种布局（多列、紧凑行）都是内容包在 `Expanded` 里、行尾按钮照旧
+>   排在外面，布局没变。
+> - **为什么要让鼠标的单击变成空操作**：外面有了双击识别器，单击要等过双击的判定
+>   时间（`kDoubleTapTimeout`，300 ms）、确定不是双击的第一下才算数。照旧播放的话
+>   就是「点一下、过小半秒才响」，而且双击会响两次。手指和键盘触发（没有
+>   `onTapUp`）照旧一点就播。
+> - **右键菜单**：`InkWell.onSecondaryTapUp` → `showTrackContextMenu`，菜单的左上角
+>   开在按下鼠标的地方（`showMenu` 的 `position`；贴边时框架自己往回收）。项是
+>   「播放」+「收藏 / 取消收藏」+ 行尾 ⋯ 的那一份（`trackMenuItems`，两个菜单共用：
+>   加入歌单…、缓存到本机 / 移除离线缓存、编辑标签…、转换格式…）+ 这一行特有的项
+>   （`TrackRow.extraMenuItems` / `onExtraMenuSelected`；歌单详情给「从歌单移除」，
+>   和行尾的 ✕ 做同一件事）。行尾 ⋯ 的菜单没变（没有「播放」「收藏」）。
+> - 刻意没做：多选（Ctrl / Shift 点选、拖框）、键盘 ↑↓ / Enter 播放选中的行、点空白处
+>   取消选中、网易云右键里我们没有对应功能的项（下载到本机、查看所有来源、复制歌名
+>   之类）。中键不响应。播放栏的「播放队列」面板用的是 `ListTile`，仍是单击播放。
+>   双击的间隔用的是 Flutter 的 300 ms，不跟系统「双击速度」的设置。§19 的界面清单
+>   里写的「右键『下载到本机 / 移除缓存 / 查看所有来源』」，现在只有「移除离线缓存」
+>   这一项（缓存那两项里的后一个），另外两项没做。
+> - 用例：`test/ui/track_table_test.dart` 的「鼠标」一组（不碰核心：单击只选中、
+>   选中挪行、双击播放一次、行尾按钮上连点两下不播放、右键选中 + 菜单开在鼠标处 +
+>   「播放」和行特有的项各归各的），加一条「手指点一下照旧播放」和一条比菜单项的
+>   纯函数用例；`test/ui/playlist_pages_test.dart` 有一条走真核心 + 壳的（1280 宽：
+>   单击只选中、侧栏换页清掉、双击才去播）。写鼠标用例的两个坑见 §15.7 第 8 条。
+> - 没验证的：只在临时截图里看过（深浅两套、1280 宽：选中的行、右键菜单）；真窗口
+>   里真的鼠标 / 触控板、窄于 720 的桌面窗口、贴着屏幕边缘右键、读屏和键盘都没验
+>   （handoff「待人工验收」第 41 条）。交付目录的 `yinxia.exe` 没有重新生成。
+
 ### 7.3 视觉规范
 
 > 2026-12-02 整套按网易云音乐 2.10 桌面端的设计语言重定（用户要求「界面风格向网易云靠拢」，落地注在表后面）。下表是现行值；旧的绿 + 近黑那一套已经不用了。
@@ -2279,6 +2322,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §6.2「手动换一条」 / §7.1 落地注「手动换一条」 | 在线歌词自动匹配错了怎么换；换完管多久；本地有纯文本歌词时给不给入口 | **列候选让用户挑**（出处栏的「换一条」，空状态的「选择歌词」），候选按自动匹配的同一套打分排序；选中的**一直用到点「重新搜索」为止**（只记在这首歌的缓存里，重开 App 还是这条），不做逐首歌的「钉住」开关；网上没找到、退回去显示本地纯文本歌词时**不给入口**（没有出处栏可放），有人提再加；不在 App 里改词（2026-12-09） |
 | design.md §7.1 落地注「手机端重排」 | 手机端照网易云手机端重排之后：「播放列表」Tab 和「我的」页里的歌单列表重复了，底部要不要并成三个 Tab；迷你播放栏的唱片什么时候转 | **底部是三个 Tab**（发现 / 音乐库 / 我的，缺省落音乐库）：**用户 2026-12-10 定的**。当天先按四个做完（少一个一按就到的地方会改变每天的用法，没有擅自改，当时的默认值是「仍是四个」），汇报时把这一条提给用户，用户同意并掉——`_mobileNavBar` 去掉「播放列表」那一格，窄屏的 Tab 换成枚举 `_MobileTab`（`app_shell.dart`），歌单列表只从「我的」进；「播放列表」总览页只剩桌面侧栏在用。唱片**有曲目资料、而且正在播放才转**，暂停停在当时的角度，系统「减少动态效果」时不转（和播放页的唱盘是同一段代码）；入口的圆底色用这里自定的三个，不搬网易云的插画（2026-12-10） |
 | design.md §6.3 落地注「交叉淡化」 | 交叉淡化缺省开还是关、时长范围多宽；哪些场合不叠 | **缺省关**（`playback.crossfade = 0`），滑块 0–12 秒、整秒一档，打开的人自己挑（建议 3 秒左右）。理由：叠着放会改动「专辑里前后两首本来是接上的」那种衔接（现场录音、古典乐），而且手机上两个解码器同时出声还没验过——不动已有的听歌习惯，等用户主动打开。**不叠**的场合：单曲循环、顺序播放的末曲、随机播放一轮的末曲（没有下一首）；试听；手动点的「下一首」和换队列（用户要的是立刻换歌）。想改成缺省开，只改 `AppConfig.playbackCrossfade` 的缺省值和 §8.2，别的都不用动（2026-12-10） |
+| design.md §7.2 落地注「单击选中 / 双击播放 / 右键菜单」 | 桌面上曲目行照网易云改成「单击选中、双击播放、右键出菜单」之后：手机上要不要跟着改；选中的行用什么颜色；换页之后选不留；行尾 ⋯ 的菜单要不要也加「播放」「收藏」 | **手机不改**：手指 / 触控笔点一下照旧直接播放（没有悬停和双击的位置感，不改操作习惯；只有鼠标才分单击 / 双击）。选中的行**用悬停色**——没有另取「选中色」（网易云的选中色没量过，用户觉得选中和悬停分不清再取）。**换页就清掉**，点空白处不清。行尾 ⋯ 的菜单**不加**「播放」「收藏」（那一列单点就生效，放「播放」容易误触；要这两项用右键）。双击的间隔用 Flutter 的 300 ms，不跟系统「双击速度」的设置（2026-12-10） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -2916,7 +2960,7 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
 - **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。（2026-11-30 起共享库在 MinGW 下 `-static` 链运行时，§9.2 落地注，dll 自己不再依赖这三个运行时 dll；PATH 照垫无妨，cmake 本来就要。）
 
-**testWidgets 的七个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后两个是之后写用例踩到的）：
+**testWidgets 的八个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后三个是之后写用例踩到的）：
 
 1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
 2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描要循环「`call` 查状态 + `tester.pump(50ms)`」——pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。
@@ -2925,6 +2969,7 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 5. **`runAsync` 里点起来的流程，续体排在真事件循环上**（2026-12-01 写歌词「保存到歌曲旁边」用例时踩到，陷阱 4 的续篇）。`tester.runAsync(() => tap(按钮))` 里起的那次 `_save`，它后面每一步 `await` 的续体都挂在真事件循环上；`runAsync` 结束后普通的 `tester.tap` + `pumpAndSettle` 冲不走它们——按钮看着恢复了、其实还灰着（`_busy` 没来得及清），下一次点下去没反应。所以同一条流程后面的按钮（对话框上的「替换」之类）也得在 `runAsync` 里点。详见 §7.1 落地注。
 6. **同一个 `testWidgets` 里第二次 `pumpWidget` 换掉 `overrideWith` 的闭包，不生效**（2026-12-09 写歌词「换一条」的用例时踩到）。以为再 pump 一遍 `ProviderScope(overrides: [...])`、换一个新的 `lyricsServiceProvider.overrideWith(...)` 闭包，就能让同一个用例的后半段读到另一份服务——读到的还是第一遍那个（用一条临时探针确认过：第二遍 pump 之后新 provider 的计数不动，用例末尾读到的仍是第一遍的值）。被 override 的 provider 第一遍就已经按那个闭包建好了，Riverpod 不会因为闭包换了就重建它。**一个场景一个用例**；同一个用例里真要变行为，让 provider 依赖的那个 `Notifier` 的 state 变，别换 override。顺带：`find.byTooltip('…')` 找到的是包在外面的 `RawTooltip`，不是按钮本身，要按钮用 `find.widgetWithIcon(IconButton, icon)`。
 7. **会出错的 Future，交给 `FutureBuilder` 之前就得有人接**（2026-12-09，同一条用例顺带查出产品里的一个洞）。`final f = 起搜索(); await 别的; showDialog(... FutureBuilder(future: f))` 这种写法里，搜索在对话框建出来之前就失败了的话，这个错误没有人接，`testWidgets` 直接报未处理的异步异常（产品里对话框晚一拍也能显示出错的那句话，但这个错误照样会被当成未处理异常报上去，调试控制台里一条红字）。写法是**给 `FutureBuilder` 传函数、由它在 `initState` 里起 Future**，起完紧接着的 build 就接上了，中间不插微任务。样板：`ui/playback/lyrics_pick_dialog.dart` 的 `showLyricsCandidateDialog`。
+8. **鼠标的双击用例，每点一下都要新建一个手势**（2026-12-10 写曲目行「双击播放」的用例时踩到）。`final g = await tester.createGesture(kind: PointerDeviceKind.mouse); await g.down(at); await g.up(); await g.down(at);` 第二下 `down` 撞框架断言 `arena.dart: 'isOpen': is not true`——同一个 pointer 编号复用时，双击识别器还攥着上一下的擂台。真实使用里每次按下都是新的 pointer 编号，用例照这个来：**一下一个 `createGesture`**（`test/ui/track_table_test.dart` 的 `click`）。但也别同时挂两根鼠标指针：前一根没 `removePointer` 就再加一根，撞 `mouse_tracker.dart` 的断言（一台设备只算一个「鼠标位置」）。顺带三条：右键是 `createGesture(kind: mouse, buttons: kSecondaryButton)` 再 `down` / `up`（`down` 自己没有 `buttons` 参数）；行外面挂了双击识别器之后，鼠标单击的 `onTap` 要等过 `kDoubleTapTimeout`（300 ms）才来，用例里先 `pump(400ms)` 再断言；截图的 `RepaintBoundary` 要包住 `MaterialApp`，右键菜单画在 Navigator 的 overlay 里，包在里面拍不到。
 
 ### 15.8 语义树里的「孤儿节点」：滑块的浮层与 Windows 引擎的崩溃（2026-12-02）
 

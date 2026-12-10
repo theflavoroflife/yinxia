@@ -16,6 +16,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -238,6 +239,47 @@ void main() {
           find.byType(ReorderableDelayedDragStartListener), findsNWidgets(2));
       expect(find.byTooltip('从歌单移除'), findsNWidgets(2));
       expect(tester.takeException(), isNull);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('桌面端：鼠标单击歌曲行只是选中，双击才去播；侧栏换页清掉选中', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpWideShell(tester, f);
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+      final row = find.byType(TrackRow).first;
+
+      // 每一下都是新的一根指针（和真实使用一致：双击识别器还攥着上一下
+      // 的擂台，复用同一个手势会撞上框架的断言）。
+      Future<void> click() async {
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.down(tester.getRect(row).center);
+        await mouse.up();
+      }
+
+      await click();
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      // 只选中。没走到播放：假后端给不出路径，真去播了壳会提示「无法播放」。
+      expect(container.read(selectedTrackIdProvider),
+          tester.widget<TrackRow>(row).track.id);
+      expect(find.textContaining('无法播放'), findsNothing);
+
+      // 侧栏换页：选中只属于刚才那一页。
+      await tester.tap(find.text('我喜欢的'));
+      await settle(tester);
+      expect(container.read(selectedTrackIdProvider), isNull);
+
+      // 回到歌曲页，双击：真的去播了（从这一首起入队）。
+      await tester.tap(find.text('音乐库'));
+      await settle(tester);
+      expect(find.textContaining('无法播放'), findsNothing);
+      await click();
+      await tester.pump(const Duration(milliseconds: 100));
+      await click();
+      await settle(tester);
+      expect(find.textContaining('无法播放'), findsWidgets);
 
       await f.finishInBody();
     });

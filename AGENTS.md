@@ -72,6 +72,7 @@ dart format <改过的文件> && flutter analyze && flutter test
   - ListView 折叠线以下的项不 build，全页交互的用例把视口拉高。
   - 在 `tester.runAsync` 里点起来的异步流程（要碰真文件的按钮），续体排在**真事件循环**上：之后对话框上的按钮也得在 `runAsync` 里点，普通的 `tap` + `pumpAndSettle` 冲不走（design.md §7.1 落地注）。
   - 同一个 `testWidgets` 里第二次 `pumpWidget` 换 `overrideWith` 的闭包**不生效**（provider 第一遍就建好了，Riverpod 不重建）：一个场景一个用例。会出错的 Future 别先起好再交给 `FutureBuilder`，给函数、让它在 `initState` 里起（design.md §15.7 陷阱 6、7）。
+  - 鼠标的单击 / 双击用例：**每点一下新建一个手势**（新的 pointer 编号），复用同一个 `TestGesture` 点第二下会撞 `arena.dart` 的断言；右键是 `createGesture(kind: mouse, buttons: kSecondaryButton)` 再 `down` / `up`（design.md §15.7 陷阱 8）。
 - `dart format` 只跑改过的文件：跑整个 `lib/` 会把一堆没碰过的文件也重排。
 - `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。

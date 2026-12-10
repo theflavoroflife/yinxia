@@ -46,6 +46,7 @@ import '../platform/tray_controller.dart';
 import '../playback/player_providers.dart';
 import 'common/actions.dart';
 import 'common/search_focus.dart';
+import 'common/track_table.dart' show selectedTrackIdProvider;
 import 'common/views.dart' show ScanProgressStrip;
 import 'discover/discover_page.dart';
 import 'downloads/downloads_page.dart';
@@ -261,16 +262,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (!on) _caption.clear();
   }
 
-  /// 侧栏点了某一项。「音乐库」记住上次的子标签，别的分区照切。
+  /// 侧栏点了某一项。「音乐库」记住上次的子标签，别的分区照切。曲目行
+  /// 的「鼠标单击选中」只属于刚才那一页，换页清掉（§7.2 落地注）。
   void _select(YxSection s) => setState(() {
         _section = s;
         _desktopPlaylistId = null;
         if (kLocalTabs.contains(s)) _librarySub = s;
+        ref.read(selectedTrackIdProvider.notifier).state = null;
       });
 
   void _selectPlaylist(String id) => setState(() {
         _section = YxSection.playlists;
         _desktopPlaylistId = id;
+        ref.read(selectedTrackIdProvider.notifier).state = null;
       });
 
   /// 顶栏搜索框的文字变了：人不在音乐库就先切过去（搜索是搜音乐库的，

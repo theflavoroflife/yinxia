@@ -6,6 +6,10 @@
 // 各页只管给数据和行尾放什么。歌曲页自己那张表多一列「格式」、表头可排序，
 // 也走这两个 widget。
 //
+// 鼠标下的点法（2026-12-10，§7.2 落地注）：单击选中（底色常亮，和悬停是
+// 同一个颜色），双击播放，右键在鼠标处弹菜单（track_cells.dart 的
+// showTrackContextMenu）。手指 / 触控笔点一下就播，和以前一样。
+//
 // 窄窗口（< [trackTableMinWidth]，手机竖屏）下同一套数据换紧凑布局（网易云
 // 手机端的那一行）：44px 小封面 + 标题 / 一行小字（来源 · 艺术家 · 时长，末尾
 // 一格的文字也并进来）+ 行尾按钮；序号、艺术家 / 专辑两列和时长格都不单独
@@ -14,6 +18,7 @@
 // `TrackListHeader` 的封面格子里画的是 `playlist_cover.dart` 的东西：歌单、
 // 「我喜欢的」是头几首封面的拼图，其余是渐变块 + 图标。
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -150,12 +155,22 @@ class TrackTableHeader extends StatelessWidget {
   }
 }
 
+/// 鼠标单击选中的那一行（曲目 id）。只有鼠标写它：单击 / 右键选中该行，
+/// 点别的行挪过去，侧栏换页时壳清掉。触屏没有「选中」，点了就播。
+final selectedTrackIdProvider = StateProvider<String?>((ref) => null);
+
 /// 一行。[index] 是序号（从 0 起）；[subtitle] 是标题下的小字（专辑详情里
 /// 特征曲的艺术家）；[tailText] 是时长后面那一格的文字（歌曲页的「格式」、
 /// 最近播放的「上次播放」），宽 [tailWidth]；[actions] 是行尾的按钮，各占
-/// [trackActionWidth]。点行做什么由 [onTap] 决定。窗口窄于 [trackTableMinWidth]
+/// [trackActionWidth]。
+///
+/// 点行做什么按输入设备分（§7.2 落地注「单击选中 / 双击播放 / 右键菜单」）：
+/// 鼠标单击只选中（[selectedTrackIdProvider]），双击调 [onTap]（各页都是从
+/// 这首开始播放），右键选中并在鼠标处弹菜单（[showTrackContextMenu]）；
+/// 手指 / 触控笔点一下就调 [onTap]。右键菜单里这一行特有的项走
+/// [extraMenuItems] / [onExtraMenuSelected]。窗口窄于 [trackTableMinWidth]
 /// 时是紧凑布局（见文件头）。
-class TrackRow extends ConsumerWidget {
+class TrackRow extends ConsumerStatefulWidget {
   const TrackRow({
     super.key,
     required this.track,
@@ -165,24 +180,56 @@ class TrackRow extends ConsumerWidget {
     this.tailText,
     this.tailWidth = trackActionWidth,
     this.actions = const [],
+    this.extraMenuItems = const [],
+    this.onExtraMenuSelected,
   });
 
   final Track track;
   final int index;
+
+  /// 鼠标双击、手指 / 触控笔单击时做什么。
   final VoidCallback onTap;
   final String? subtitle;
   final String? tailText;
   final double tailWidth;
   final List<Widget> actions;
 
+  /// 右键菜单里这一行特有的项，排在共用项后面（歌单详情的「从歌单移除」）。
+  final List<PopupMenuEntry<String>> extraMenuItems;
+
+  /// [extraMenuItems] 里选了哪一项。
+  final ValueChanged<String>? onExtraMenuSelected;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TrackRow> createState() => _TrackRowState();
+}
+
+class _TrackRowState extends ConsumerState<TrackRow> {
+  /// 刚才那一下按下用的是什么。InkWell 先报 onTapUp 再调 onTap，中间不会
+  /// 重建；调完 onTap 清掉——键盘触发没有 onTapUp，照「不是鼠标」算。
+  PointerDeviceKind? _tapKind;
+
+  /// 手指 / 触控笔点一下就播；鼠标单击只选中（选中是 Listener 在按下时
+  /// 做的），双击才播。
+  void _handleTap() {
+    final kind = _tapKind;
+    _tapKind = null;
+    if (kind == PointerDeviceKind.mouse) return;
+    widget.onTap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final track = widget.track;
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
     // 只在「这首是不是当前在播」变了的时候重建（select）。
     final playing = ref.watch(
             nowPlayingProvider.select((v) => v.valueOrNull?.id == track.id)) ==
         true;
+    // 选中的行常亮：同样用 select，换选中行时只有前后两行重建。
+    final selected =
+        ref.watch(selectedTrackIdProvider.select((id) => id == track.id));
     final source = trackSourceCaption(ref, track);
     final titleStyle = theme.textTheme.bodyLarge?.copyWith(
       color: playing ? colors.primary : null,
@@ -194,18 +241,51 @@ class TrackRow extends ConsumerWidget {
         theme.textTheme.bodyMedium?.copyWith(color: colors.textTertiary);
     final captionStyle =
         theme.textTheme.bodySmall?.copyWith(color: colors.textSecondary);
+    final radius = BorderRadius.circular(8);
+
+    // 双击播放只盖「内容」这一段，不含行尾按钮：对着红心 / ⋯ 连点两下是
+    // 在点按钮，不该把歌唱起来。
+    Widget doubleTapArea(Widget child) => GestureDetector(
+          supportedDevices: const {PointerDeviceKind.mouse},
+          onDoubleTap: widget.onTap,
+          child: child,
+        );
 
     // 点得着的壳：两种布局共用。
     Widget shell(Widget child) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
           child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              hoverColor: colors.hover,
-              highlightColor: colors.hover,
-              onTap: onTap,
-              child: SizedBox(height: trackRowExtent - 6, child: child),
+            // 选中的行底色常亮，和鼠标悬停是同一个颜色；鼠标挪走也留着。
+            color: selected ? colors.hover : Colors.transparent,
+            borderRadius: radius,
+            child: Listener(
+              // 鼠标一按下就选中：左键、右键都算，落在行尾按钮上也一样。
+              // 不经过手势识别器，单击 / 双击 / 长按都先看到「这行被点住
+              // 了」。中键不算。
+              onPointerDown: (event) {
+                if (event.kind != PointerDeviceKind.mouse) return;
+                if (event.buttons & (kPrimaryButton | kSecondaryButton) == 0) {
+                  return;
+                }
+                ref.read(selectedTrackIdProvider.notifier).state = track.id;
+              },
+              child: InkWell(
+                borderRadius: radius,
+                hoverColor: colors.hover,
+                highlightColor: colors.hover,
+                onTapUp: (details) => _tapKind = details.kind,
+                onTap: _handleTap,
+                onSecondaryTapUp: (details) => showTrackContextMenu(
+                  context,
+                  ref,
+                  track,
+                  position: details.globalPosition,
+                  onPlay: widget.onTap,
+                  extra: widget.extraMenuItems,
+                  onExtra: widget.onExtraMenuSelected,
+                ),
+                child: SizedBox(height: trackRowExtent - 6, child: child),
+              ),
             ),
           ),
         );
@@ -216,43 +296,49 @@ class TrackRow extends ConsumerWidget {
       // 来——多数时候比艺术家还长，一行放不下。
       final caption = [
         source,
-        if (subtitle != null) subtitle!,
+        if (widget.subtitle != null) widget.subtitle!,
         track.displayArtist,
         formatDuration(track.durationMs),
-        if (tailText != null) tailText!,
+        if (widget.tailText != null) widget.tailText!,
       ].where((value) => value.isNotEmpty).join(' · ');
       return shell(Row(
         children: [
-          TrackCover(trackId: track.id, size: _compactCoverSize),
-          const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: doubleTapArea(Row(
               children: [
-                Text(
-                  track.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: titleStyle,
-                ),
-                if (caption.isNotEmpty)
-                  Text(
-                    caption,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: captionStyle,
+                TrackCover(trackId: track.id, size: _compactCoverSize),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle,
+                      ),
+                      if (caption.isNotEmpty)
+                        Text(
+                          caption,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: captionStyle,
+                        ),
+                    ],
                   ),
+                ),
               ],
-            ),
+            )),
           ),
-          for (final action in actions)
+          for (final action in widget.actions)
             SizedBox(width: trackActionWidth, child: Center(child: action)),
         ],
       ));
     }
 
-    final caption = [source, if (subtitle != null) subtitle!]
+    final caption = [source, if (widget.subtitle != null) widget.subtitle!]
         .where((value) => value.isNotEmpty)
         .join(' · ');
 
@@ -267,66 +353,73 @@ class TrackRow extends ConsumerWidget {
 
     return shell(Row(
       children: [
-        SizedBox(
-          width: trackIndexWidth,
-          child: Center(
-            child: playing
-                ? const PlayingBars(size: 14)
-                : Text('${index + 1}', style: tertiary),
-          ),
-        ),
         Expanded(
-          flex: 3,
-          child: Row(
+          child: doubleTapArea(Row(
             children: [
-              const SizedBox(width: 8),
-              TrackCover(trackId: track.id, size: 40),
-              const SizedBox(width: 12),
+              SizedBox(
+                width: trackIndexWidth,
+                child: Center(
+                  child: playing
+                      ? const PlayingBars(size: 14)
+                      : Text('${widget.index + 1}', style: tertiary),
+                ),
+              ),
               Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                flex: 3,
+                child: Row(
                   children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: titleStyle,
-                    ),
-                    if (caption.isNotEmpty)
-                      Text(
-                        caption,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: captionStyle,
+                    const SizedBox(width: 8),
+                    TrackCover(trackId: track.id, size: 40),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: titleStyle,
+                          ),
+                          if (caption.isNotEmpty)
+                            Text(
+                              caption,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: captionStyle,
+                            ),
+                        ],
                       ),
+                    ),
                   ],
                 ),
               ),
+              cell(track.displayArtist, flex: 2),
+              cell(track.album, flex: 2),
+              SizedBox(
+                width: trackDurationWidth,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child:
+                      Text(formatDuration(track.durationMs), style: tertiary),
+                ),
+              ),
+              if (widget.tailText != null)
+                SizedBox(
+                  width: widget.tailWidth,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(widget.tailText!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tertiary),
+                  ),
+                ),
             ],
-          ),
+          )),
         ),
-        cell(track.displayArtist, flex: 2),
-        cell(track.album, flex: 2),
-        SizedBox(
-          width: trackDurationWidth,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text(formatDuration(track.durationMs), style: tertiary),
-          ),
-        ),
-        if (tailText != null)
-          SizedBox(
-            width: tailWidth,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Text(tailText!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tertiary),
-            ),
-          ),
-        for (final action in actions)
+        for (final action in widget.actions)
           SizedBox(width: trackActionWidth, child: Center(child: action)),
       ],
     ));

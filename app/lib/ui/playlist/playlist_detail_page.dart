@@ -271,6 +271,11 @@ class _PlaylistReorderList extends ConsumerWidget {
             ],
             // 库内曲目按视图顺序入队，从该行开始（§6.3）。
             onTap: () => onPlay(item.id),
+            // 右键菜单（桌面）多一项，和行尾的 ✕ 做同一件事。
+            extraMenuItems: const [
+              PopupMenuItem(value: 'remove', child: Text('从歌单移除')),
+            ],
+            onExtraMenuSelected: (_) => _removeItem(context, ref, item),
           ),
         );
       },
