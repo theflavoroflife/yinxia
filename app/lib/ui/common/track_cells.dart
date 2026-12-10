@@ -215,6 +215,11 @@ Future<void> showTrackContextMenu(
   List<PopupMenuEntry<String>> extra = const [],
   ValueChanged<String>? onExtra,
 }) async {
+  // showMenu 把菜单开在离 context 最近的 Navigator 那一层（它的
+  // useRootNavigator 缺省是 false），位置按那一层的 overlay 算：手机上曲目
+  // 行在内容区自己的 Navigator 里（app_shell.dart 的落地注「手机的二级
+  // 页」），它的 overlay 比整窗小一圈、不从 (0,0) 开始，按「从 (0,0) 开始
+  // 的整窗」算菜单位置就偏了。
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   final (:remote, :cached) = trackLocation(ref, track, watch: false);
   final favored =
@@ -224,7 +229,9 @@ Future<void> showTrackContextMenu(
     // 菜单的左上角贴着鼠标；靠边时 showMenu 自己往回收。
     position: RelativeRect.fromRect(
       Rect.fromPoints(position, position),
-      Offset.zero & (overlay?.size ?? Size.zero),
+      overlay == null
+          ? Rect.zero
+          : overlay.localToGlobal(Offset.zero) & overlay.size,
     ),
     items: trackMenuItems(
       remote: remote,

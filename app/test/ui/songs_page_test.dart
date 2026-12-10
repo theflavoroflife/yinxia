@@ -153,8 +153,9 @@ void main() {
         const Duration(seconds: 1),
       );
       // RenderFlex 溢出会作为 FlutterError 让用例直接失败；这里再确认
-      // 卡片真的画出来了（不是空网格侥幸过关）。
-      expect(find.textContaining('2 首'), findsOneWidget);
+      // 卡片真的画出来了（不是空网格侥幸过关）。「2 首」有两处：卡片自己的
+      // 元信息，和「音乐库」标题行里的曲目数。
+      expect(find.textContaining('2 首'), findsNWidgets(2));
       // 无专辑标签的散曲：卡片标题给「未知专辑」，不是一行空白。
       expect(find.text('未知专辑'), findsOneWidget);
       expect(tester.takeException(), isNull);

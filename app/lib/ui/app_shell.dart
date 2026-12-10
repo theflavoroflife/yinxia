@@ -2,12 +2,15 @@
 // shell/sidebar.dart、shell/top_bar.dart）：左边一条 200px 的分组文字导航
 // （歌单直接列在里面），右边自上而下是顶栏（搜索 / 主题 / 设置）、内容、
 // 播放栏。专辑 / 艺术家 / 文件夹收进了「音乐库」的页内标签。
-// 移动端（<900px）是底部 3 Tab：发现 / 音乐库 / 我的。「音乐库」Tab 里用
-// chips 切歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；「我的」
+// 移动端（<900px）是底部 3 Tab：发现 / 音乐库 / 我的。「音乐库」Tab 是
+// 标题 + 曲目数 + 一排页内标签（歌曲/专辑/艺术家，和桌面同一种标签；
+// 文件夹是桌面浏览方式，§7.2，窄屏不进）；「我的」
 // 是一行图标入口（我喜欢的/最近播放/下载/设置）加歌单列表
-// （playlist/mine_page.dart，2026-12-10 按网易云手机端重排），四个入口
-// Navigator.push 进带 AppBar 的二级页——内容页都是壳的内嵌分区，路由这层补
-// Scaffold。歌单列表在手机上只在这个 Tab 里：原来的「播放列表」Tab 列的是
+// （playlist/mine_page.dart，2026-12-10 按网易云手机端重排），四个入口推成
+// 带 AppBar 的二级页——内容页都是壳的内嵌分区，路由这层补 Scaffold。二级页
+// 推在内容区自己的 Navigator 上（2026-12-10，§7.1 落地注「手机的二级页」）：
+// 只盖住内容区，迷你播放栏留在底下，底部 Tab 让位。
+// 歌单列表在手机上只在这个 Tab 里：原来的「播放列表」Tab 列的是
 // 同一批，2026-12-10 用户同意并掉（§13.1）；「播放列表」总览页只剩桌面侧栏在用。
 // 扫描进度（§7.4，ScanProgressStrip）宽屏在侧边栏底部，窄屏在内容区最上面。
 //
@@ -85,8 +88,27 @@ class _AppShellState extends ConsumerState<AppShell> {
   _MobileTab _mobileTab = _MobileTab.library;
 
   /// 「音乐库」里的子分区（歌曲 / 专辑 / 艺术家 / 文件夹）：窄屏是「音乐库」
-  /// Tab 的 chips，宽屏是「音乐库」页内的标签。宽窄共用一个状态。
+  /// Tab 里的页内标签（2026-12-10 起和桌面同一种标签，§7.3 落地注「窄屏的
+  /// 音乐库」），宽屏是「音乐库」页内的标签。宽窄共用一个状态。
   YxSection _librarySub = YxSection.songs;
+
+  /// 窄屏内容区自己的 Navigator（§7.1 落地注「手机的二级页」）。根是三个
+  /// Tab 的内容页，从内容页推进去的二级页（歌单 / 专辑 / 艺术家详情、「我的」
+  /// 的四个入口）只盖住内容区——迷你播放栏留在底下。壳的 context 在它外
+  /// 面，壳自己推二级页（[_pushSection]）要走这个 key。
+  final _mobileNavKey = GlobalKey<NavigatorState>();
+
+  /// 上面那个 Navigator 的观察者：数着压了几页二级页，并把它记进全局的
+  /// routeDepthProvider（自绘标题栏那一条要让出来给二级页的 AppBar 点，
+  /// window_frame.dart 的 CaptionStripGuard 只看这个数）。在 initState 里建。
+  late final _MobileNavObserver _mobileNav;
+
+  /// 给 Navigator 的 observers。按列表本身认（换一个列表等于换了一套观察
+  /// 者），所以要一直用同一个实例。
+  late final List<NavigatorObserver> _mobileNavObservers;
+
+  /// 内容区上压着几页二级页：>0 时底部 Tab 让位。
+  final _mobileSubPages = ValueNotifier<int>(0);
 
   /// 宽屏顶栏的搜索框（搜音乐库）。窄屏没有顶栏，搜索框在歌曲页里。
   final _search = TextEditingController();
@@ -117,6 +139,11 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    _mobileNav = _MobileNavObserver(
+      depth: ref.read(routeDepthProvider.notifier),
+      onStacked: (count) => _mobileSubPages.value = count,
+    );
+    _mobileNavObservers = [_mobileNav];
     _lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         // §7.6：关窗 ≠ 退出。托盘接住就取消退出，播放不断。
@@ -250,6 +277,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     unawaited(_maximizedSub?.cancel());
     _searchDebounce?.cancel();
     _search.dispose();
+    // 内容区 Navigator 拆的时候不会逐页通知观察者：还压着的二级页在这里
+    // 一次退掉，不然 routeDepthProvider 多出来的数没人还。
+    _mobileNav.release();
+    _mobileSubPages.dispose();
     super.dispose();
   }
 
@@ -313,6 +344,14 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 桌面悬浮歌词（§7.8）同理：控制器不挂在 widget 树上，壳读一次让它活到退出。
     ref.watch(floatingLyricsControllerProvider);
     if (wide) {
+      // 窄屏的内容区 Navigator 跟着窄屏布局一起拆了，拆的时候不会逐页通知
+      // （[_MobileNavObserver.release] 的注）：还压着二级页就把层数退回去。
+      // build 里不能改 provider（Riverpod 不让），下一帧再退。
+      if (_mobileNav.stacked > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _mobileNav.release();
+        });
+      }
       return _withShortcuts(Scaffold(
         body: Row(
           children: [
@@ -354,13 +393,56 @@ class _AppShellState extends ConsumerState<AppShell> {
         child: Column(
           children: [
             const ScanProgressStrip(),
-            Expanded(child: _mobileBody()),
+            Expanded(
+              // 内容区自己带一层 Navigator（§7.1 落地注「手机的二级页」）：
+              // 从内容页推进去的二级页只盖住内容区，迷你播放栏留在底下。
+              // 系统返回键交给 NavigatorPopHandler：内容区上压着二级页时它
+              // 先退二级页（两边的回调都要自己判条件，见 [_withShortcuts]）。
+              child: NavigatorPopHandler<Object?>(
+                onPopWithResult: (result) =>
+                    _mobileNavKey.currentState?.maybePop(result),
+                // 壳的 Scaffold 已经按键盘缩过一次、状态栏和手势条由外面
+                // 的 SafeArea / 播放栏管：二级页自己的 Scaffold 不再扣第二遍。
+                // 必须从 SafeArea 里面的 context 取 MediaQuery（所以要这层
+                // Builder）：拿壳自己的 context 取到的是 SafeArea 之前的那份，
+                // 状态栏留白还在，二级页的 AppBar 会再让一遍——标题底下多出
+                // 一条空白（有状态栏留白才看得出来，用例里要专门给）。
+                child: Builder(
+                  builder: (context) => MediaQuery.removeViewInsets(
+                    context: context,
+                    removeBottom: true,
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: true,
+                      child: Navigator(
+                        key: _mobileNavKey,
+                        observers: _mobileNavObservers,
+                        // 根就是三个 Tab 的内容页本身；壳 setState 时 Navigator
+                        // 会让它重画（换 Tab、换子分区）。
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => _mobileBody(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
-        children: [const PlayerBar(), _mobileNavBar()],
+        children: [
+          const PlayerBar(),
+          // 内容区上压着二级页时底部 Tab 让位（只留返回键和迷你播放栏），
+          // 和没有嵌套 Navigator 之前一样。
+          ValueListenableBuilder<int>(
+            valueListenable: _mobileSubPages,
+            builder: (context, count, _) =>
+                count > 0 ? const SizedBox.shrink() : _mobileNavBar(),
+          ),
+        ],
       ),
     ));
   }
@@ -436,15 +518,16 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  /// 窄屏内容区（§7.1 三 Tab）。和宽屏的 `_section` 各持各的状态：
-  /// 拖窗跨 900px 来回切不会把一边的分区漏到另一边。
+  /// 窄屏内容区（§7.1 三 Tab），画在内容区 Navigator 的根那一页上。和宽屏
+  /// 的 `_section` 各持各的状态：拖窗跨 900px 来回切不会把一边的分区漏到
+  /// 另一边。
   Widget _mobileBody() {
     return switch (_mobileTab) {
       _MobileTab.discover => _titled(YxSection.discover),
       _MobileTab.library => Column(
           children: [
-            _heading('音乐库'),
-            _libraryChips(),
+            _libraryHeading(),
+            _libraryTabs(),
             Expanded(child: _page(_librarySub)),
           ],
         ),
@@ -452,23 +535,53 @@ class _AppShellState extends ConsumerState<AppShell> {
     };
   }
 
-  /// 「音乐库」Tab 的子分区 chips（歌曲/专辑/艺术家）。
-  Widget _libraryChips() {
-    Widget chip(String label, YxSection s) => ChoiceChip(
-          label: Text(label),
-          selected: _librarySub == s,
-          onSelected: (_) => setState(() => _librarySub = s),
-        );
+  /// 「音乐库」Tab 的子分区（歌曲 / 专辑 / 艺术家）：页内标签，样子和桌面
+  /// 「音乐库」那一排一样（选中主色加粗 + 底下一条短线；2026-12-10 起不用
+  /// chips，§7.3 落地注「窄屏的音乐库」）。文件夹是桌面的浏览方式，不进。
+  Widget _libraryTabs() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      // 标签自己带 12 的左右留白：8 + 12 = 20，字和上面的标题对齐。
+      padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
       child: Row(
         children: [
-          chip('歌曲', YxSection.songs),
-          const SizedBox(width: 8),
-          chip('专辑', YxSection.albums),
-          const SizedBox(width: 8),
-          chip('艺术家', YxSection.artists),
+          for (final s in const [
+            YxSection.songs,
+            YxSection.albums,
+            YxSection.artists,
+          ])
+            _LocalTab(
+              label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
+              selected: _librarySub == s,
+              height: _mobileTabHeight,
+              onTap: () => setState(() => _librarySub = s),
+            ),
         ],
+      ),
+    );
+  }
+
+  /// 「音乐库」Tab 的标题行：名字 + 曲目数（和桌面那一行同一份信息）。
+  Widget _libraryHeading() {
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    final stats = ref.watch(libraryStatsProvider).valueOrNull;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(kSectionTitles[YxSection.songs]!,
+                style: theme.textTheme.titleLarge),
+            const SizedBox(width: 8),
+            Text(
+              stats == null ? '' : '${stats.tracks} 首',
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: colors.textSecondary),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -488,7 +601,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 照旧。
   void _pushSection(YxSection s) {
     final hasHeader = s == YxSection.favorites || s == YxSection.recent;
-    Navigator.of(context).push(MaterialPageRoute(
+    // 推到内容区自己的 Navigator 上：壳的 context 在它外面，用
+    // Navigator.of(context) 会推到整窗那层去。
+    _mobileNavKey.currentState?.push(MaterialPageRoute(
       builder: (_) => Scaffold(
         appBar: AppBar(title: hasHeader ? null : Text(kSectionTitles[s]!)),
         body: _page(s),
@@ -539,11 +654,20 @@ class _AppShellState extends ConsumerState<AppShell> {
     // Android 首页按返回（§18.7）：默认会销毁 Activity，Flutter 引擎跟着
     // 没了，正在放的歌也就停了。拦下来改成「整个任务退到后台」，和系统
     // 音乐 App 一样；推进来的二级页（专辑详情等）照常返回，不经这里。
+    //
+    // 窄屏的二级页在内容区自己的 Navigator 上（build 里的 NavigatorPopHandler）：
+    // 系统返回到来时这一条和 NavigatorPopHandler 那一条挂在同一页上、都会被
+    // 调到，谁先谁后不定。NavigatorPopHandler 调的是内容区 Navigator 的
+    // maybePop，它是异步的（先 await 一下才真的 pop），两条回调都跑完之后
+    // 二级页才退、层数才减；所以这里按「观察者数着的层数」判断就行：有二级
+    // 页时 >0，不退到后台，只让 NavigatorPopHandler 退那一页。
     if (Platform.isAndroid) {
       child = PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) ref.read(desktopHostProvider).moveTaskToBack();
+          if (!didPop && _mobileNav.stacked == 0) {
+            ref.read(desktopHostProvider).moveTaskToBack();
+          }
         },
         child: child,
       );
@@ -672,8 +796,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _mobileNavBar() {
     return NavigationBar(
       selectedIndex: _mobileTab.index,
-      onDestinationSelected: (i) =>
-          setState(() => _mobileTab = _MobileTab.values[i]),
+      onDestinationSelected: _selectMobileTab,
       destinations: const [
         NavigationDestination(
             icon: Icon(Icons.travel_explore_outlined),
@@ -690,25 +813,94 @@ class _AppShellState extends ConsumerState<AppShell> {
       ],
     );
   }
+
+  /// 换底部 Tab。内容区上还压着二级页时先退回内容区的根（二级页开着时
+  /// 底栏已经让位，这里只是兜底：真要换 Tab 就不该带着别的 Tab 的二级页）。
+  void _selectMobileTab(int index) {
+    _mobileNavKey.currentState?.popUntil((route) => route.isFirst);
+    setState(() => _mobileTab = _MobileTab.values[index]);
+  }
 }
 
-/// 窄屏的底部 Tab（§7.1）：次序就是底栏上从左到右的次序（`index` 直接交给
+/// 窄屏内容区那个 Navigator 的观察者（[_AppShellState._mobileNav]）：记着
+/// 上面压了几页二级页（底栏让不让位看它），同时把同样的数记进全局的
+/// [routeDepthProvider]——自绘标题栏那一条要让出来给二级页的 AppBar 点
+/// （window_frame.dart 的 CaptionStripGuard 只看这个数；根 navigator 那边
+/// 由 RouteDepthObserver 记，两个各管各的层数、加在同一个数上）。
+///
+/// 框架在推、退、移除的那一下同步通知（都在 NavigatorState 的同一次操作
+/// 里）；换页（pushReplacement）少一页多一页，层数不变。内容区 Navigator
+/// 被整个拆掉（窗口拖宽）时框架不会逐页通知，剩下的层数由 [release] 一次
+/// 退掉。
+class _MobileNavObserver extends NavigatorObserver {
+  _MobileNavObserver({required this.depth, required this.onStacked});
+
+  /// 全局层数（routeDepthProvider）的 notifier。initState 里从 ref 取一次，
+  /// 之后的改动都经它——观察者不持有 WidgetRef（壳拆了以后 ref 不能用）。
+  final StateController<int> depth;
+
+  /// 压着的二级页数变了（已经 >0 或回到 0）。
+  final ValueChanged<int> onStacked;
+
+  int _stacked = 0;
+
+  /// 现在压着几页。
+  int get stacked => _stacked;
+
+  void _bump(int delta) {
+    _stacked = (_stacked + delta).clamp(0, 1000);
+    depth.state = (depth.state + delta).clamp(0, 1000);
+    onStacked(_stacked);
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    // 第一页是内容区自己（previousRoute 为 null），不算二级页。
+    if (previousRoute != null) _bump(1);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _bump(-1);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _bump(-1);
+
+  /// pushReplacement 走这里：少一页多一页，层数不变。
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {}
+
+  /// Navigator 整个拆掉时把没退的层数退回去；已经退完就不动。
+  void release() {
+    if (_stacked > 0) _bump(-_stacked);
+  }
+}
+
 /// NavigationBar）。歌单列表在「我的」里，没有单独的「播放列表」Tab
 /// （2026-12-10 用户同意并掉，§13.1）。
 enum _MobileTab { discover, library, mine }
 
+/// 手机上「音乐库」页内标签那一排的高度（桌面用的是顶栏的高度，手机上
+/// 没有顶栏，矮一点、离上面的标题近一点）。
+const _mobileTabHeight = 44.0;
+
 /// 「音乐库」的页内标签（歌曲 / 专辑 / 艺术家 / 文件夹）：选中时字是
-/// 主色、加粗，底下压一条 3px 的圆角短线；平时是次级色。
+/// 主色、加粗，底下压一条 3px 的圆角短线；平时是次级色。桌面那排在顶栏
+/// 的高度里，手机上矮一点（[_mobileTabHeight]）。
 class _LocalTab extends StatelessWidget {
   const _LocalTab({
     required this.label,
     required this.selected,
     required this.onTap,
+    this.height = YxShell.topBarHeight,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+
+  /// 整个标签的高度（点得着的范围）。
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -720,7 +912,7 @@ class _LocalTab extends StatelessWidget {
       hoverColor: colors.fill,
       highlightColor: colors.fill,
       child: SizedBox(
-        height: YxShell.topBarHeight,
+        height: height,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Column(

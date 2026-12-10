@@ -1,5 +1,6 @@
 // §7.1 移动端导航（<900px）的 widget 用例：底部 3 Tab（发现/音乐库/我的）、
-// 音乐库 chips 切子分区、「我的」push 二级页、MiniPlayer 常驻。
+// 音乐库的页内标签切子分区（2026-12-10 起和桌面同一种标签，§7.3 落地注
+// 「窄屏的音乐库」）、「我的」push 二级页、MiniPlayer 常驻。
 //
 // 「我的」页 2026-12-10 按网易云手机端重排（§7.1 落地注「手机端重排」）：
 // 顶上一行图标入口，下面直接列歌单。入口照旧 push 二级页；歌单行、标题行的
@@ -24,6 +25,7 @@
 // 想验的只是「状态说在扫时界面上有什么」，没必要。
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,6 +43,7 @@ import 'package:yinxia/ui/discover/discover_page.dart';
 import 'package:yinxia/ui/library/album_detail_page.dart';
 import 'package:yinxia/ui/library/albums_page.dart';
 import 'package:yinxia/ui/library/artist_detail_page.dart';
+import 'package:yinxia/ui/library/artists_page.dart';
 import 'package:yinxia/ui/library/songs_page.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
 import 'package:yinxia/ui/playlist/favorites_page.dart';
@@ -49,6 +52,7 @@ import 'package:yinxia/ui/playlist/playlist_detail_page.dart';
 import 'package:yinxia/ui/playlist/playlists_page.dart';
 import 'package:yinxia/ui/playlist/recent_page.dart';
 import 'package:yinxia/ui/settings/settings_page.dart';
+import 'package:yinxia/ui/shell/window_frame.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 
 import '../core_test_util.dart';
@@ -146,6 +150,40 @@ void main() {
 
       // 播放栏（MiniPlayer）压在底部 Tab 上面（§7.1 常驻）。
       expect(find.byType(PlayerBar), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('音乐库：标题行带曲目数，页内标签切歌曲/专辑/艺术家', (tester) async {
+      final f = await scannedFixture(tester, tracks: 3);
+      // 手机竖屏：曲目表不画列头（800 宽下宽布局的列头里也有一个「专辑」）。
+      await pumpShell(tester, f, phoneWidth: 360);
+
+      // 标题行和桌面那一行同一份信息：名字 + 曲目数（两处「音乐库」是页标题
+      // 和底部 Tab）。没有文件夹——那是桌面的浏览方式。
+      expect(find.text('音乐库'), findsNWidgets(2));
+      expect(find.text('3 首'), findsOneWidget);
+      expect(find.text('歌曲'), findsOneWidget);
+      expect(find.text('专辑'), findsOneWidget);
+      expect(find.text('艺术家'), findsOneWidget);
+      expect(find.text('文件夹'), findsNothing);
+      expect(find.byType(ChoiceChip), findsNothing);
+
+      await tester.tap(find.text('专辑'));
+      await settle(tester);
+      expect(find.byType(AlbumsPage), findsOneWidget);
+      expect(find.byType(SongsPage), findsNothing);
+      // 标题行不随子分区走。
+      expect(find.text('3 首'), findsOneWidget);
+
+      await tester.tap(find.text('艺术家'));
+      await settle(tester);
+      expect(find.byType(ArtistsPage), findsOneWidget);
+
+      // 回到歌曲。
+      await tester.tap(find.text('歌曲'));
+      await settle(tester);
+      expect(find.byType(SongsPage), findsOneWidget);
 
       await f.finishInBody();
     });
@@ -600,6 +638,130 @@ void main() {
       expect(find.byType(ArtistDetailPage), findsOneWidget);
       expect(find.text('未知艺术家'), findsNWidgets(2));
       expect(find.text('播放全部'), findsOneWidget);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('二级页只盖住内容区：迷你播放栏还在，底部 Tab 让位；返回后回来', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpShell(tester, f, phoneWidth: 360);
+
+      expect(find.byType(NavigationBar), findsOneWidget);
+      await tester.tap(find.text('我的'));
+      await settle(tester);
+      await tester.tap(find.text('最近播放'));
+      await settle(tester);
+      expect(find.byType(RecentPage), findsOneWidget);
+
+      // 迷你播放栏还在底下，二级页不盖它；底部 Tab 不画了（只留返回键）。
+      expect(find.byType(PlayerBar), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(tester.getRect(find.byType(RecentPage)).bottom,
+          lessThanOrEqualTo(tester.getRect(find.byType(PlayerBar)).top));
+      // 全局的层数记上了：自绘标题栏那一条要让出来给二级页的 AppBar 点。
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+      expect(container.read(routeDepthProvider), 1);
+
+      await tester.pageBack();
+      await settle(tester);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(container.read(routeDepthProvider), 0);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('系统返回：内容区上有二级页时先退它；退到根再按不做事', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpShell(tester, f, phoneWidth: 360);
+      await tester.tap(find.text('我的'));
+      await settle(tester);
+      await tester.tap(find.text('设置'));
+      await settle(tester);
+      expect(find.byType(SettingsPage), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(find.byType(MinePage), findsOneWidget);
+
+      // 内容区的根那一页退不掉（不是 Android，这里也不该有别的事发生）：
+      // 还在「我的」，Tab 还在。
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(find.byType(MinePage), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('窗口从窄拖到宽：二级页的层数退回 0；再拖回来内容区只剩根那一页', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpShell(tester, f, phoneWidth: 360);
+      await tester.tap(find.text('我的'));
+      await settle(tester);
+      await tester.tap(find.text('设置'));
+      await settle(tester);
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+      expect(container.read(routeDepthProvider), 1);
+
+      tester.view.physicalSize = const Size(1280, 740);
+      await settle(tester);
+      // 宽屏是另一套布局（侧栏 + 顶栏），窄屏的二级页跟着内容区一起没了。
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(container.read(routeDepthProvider), 0);
+
+      tester.view.physicalSize = const Size(360, 740);
+      await settle(tester);
+      // 回到窄屏：还停在「我的」，二级页没有了，底部 Tab 回来。
+      expect(find.byType(MinePage), findsOneWidget);
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(container.read(routeDepthProvider), 0);
+
+      await f.finishInBody();
+    });
+
+    testWidgets('二级页里的右键菜单开在鼠标处：内容区上面有状态栏留白也不偏', (tester) async {
+      final f = await scannedFixture(tester);
+      final items = (await LibraryRepository(f.core).queryTracks()).items;
+      final playlists = PlaylistRepository(f.core);
+      for (final t in items) {
+        await playlists.setFavorite(t.id, true);
+      }
+      await pumpShell(tester, f, phoneWidth: 360);
+      // 状态栏留白：内容区（和它自己那一层 overlay）从 y=24 开始。
+      tester.view.padding = const FakeViewPadding(top: 24);
+      await settle(tester);
+
+      await tester.tap(find.text('我的'));
+      await settle(tester);
+      await tester.tap(find.text('我喜欢的'));
+      await settle(tester);
+      expect(find.byType(FavoritesPage), findsOneWidget);
+      // 二级页的 AppBar 让过一次状态栏（上沿在 24、高 56），不重复让。
+      expect(tester.getRect(find.byType(AppBar)).top, 24);
+      expect(tester.getSize(find.byType(AppBar)).height, 56);
+      expect(tester.getRect(find.byType(FavoritesPage)).top, 80);
+
+      // 鼠标右键点第一行的标题。
+      final at = tester.getCenter(find.text(items.first.title));
+      final mouse = await tester.createGesture(
+          kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+      await mouse.down(at);
+      await mouse.up();
+      await settle(tester);
+
+      // 菜单的左上角就是按下鼠标的地方：菜单开在内容区那一层 overlay 上
+      // （它从 y=24 开始），位置要按它算，不是按整窗。
+      final menu = find
+          .ancestor(of: find.text('播放'), matching: find.byType(Material))
+          .first;
+      expect((tester.getTopLeft(menu) - at).distance, lessThan(0.5));
+      expect(tester.takeException(), isNull);
 
       await f.finishInBody();
     });
