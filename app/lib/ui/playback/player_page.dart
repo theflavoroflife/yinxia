@@ -26,6 +26,7 @@ import '../common/track_cells.dart' show FavoriteButton;
 import '../shell/window_frame.dart';
 import '../theme/theme.dart';
 import 'floating_lyrics_actions.dart';
+import 'lyrics_editor_page.dart' show showLyricsEditor;
 import 'lyrics_view.dart';
 import 'player_bar.dart';
 import 'vinyl_deck.dart';
@@ -236,6 +237,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         // 倍速放标题栏：控制行在手机竖屏上已经排满了。
         actions: [
           controlsInCaption(Row(mainAxisSize: MainAxisSize.min, children: [
+            // 改歌词（design.md §6.2「改歌词」）：库里没有在播的曲目（在线
+            // 试听、没在播）时没有可改的对象。
+            if (track != null)
+              IconButton(
+                tooltip: '编辑歌词',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => showLyricsEditor(context, ref, track.id),
+              ),
             // 桌面悬浮歌词（design.md §7.8）：和网易云一样放在播放页上。开关
             // 状态取控制器的那份——用户也可能是在那个窗口自己的菜单里关掉的。
             if (ref.watch(desktopHostProvider).supported) ...[

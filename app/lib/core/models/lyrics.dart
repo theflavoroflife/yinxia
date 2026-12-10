@@ -81,8 +81,8 @@ class Lyrics {
 
   static const none = Lyrics(source: null, synced: false, lines: []);
 
-  /// `sidecar`（同名 .lrc）/ `embedded`（内嵌标签）/ `online`（在线歌词）/
-  /// null（没有歌词）。
+  /// `edit`（在 App 里改过的，§6.2「改歌词」）/ `sidecar`（同名 .lrc）/
+  /// `embedded`（内嵌标签）/ `online`（在线歌词）/ null（没有歌词）。
   final String? source;
 
   /// 为 true 时 [lines] 按 timeMs 升序，可以滚动高亮；false 只能静态展示。

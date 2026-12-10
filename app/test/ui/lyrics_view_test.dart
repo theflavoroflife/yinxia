@@ -17,10 +17,12 @@ import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/features/lyrics/lyric_match.dart';
+import 'package:yinxia/features/lyrics/lyrics_edits.dart';
 import 'package:yinxia/features/lyrics/lyrics_service.dart';
 import 'package:yinxia/features/lyrics/online_lyrics.dart';
 import 'package:yinxia/features/lyrics/providers.dart';
 import 'package:yinxia/playback/player_providers.dart';
+import 'package:yinxia/ui/playback/lyrics_editor_page.dart';
 import 'package:yinxia/ui/playback/lyrics_view.dart';
 import 'package:yinxia/ui/playback/player_page.dart';
 import 'package:yinxia/ui/theme/theme.dart';
@@ -46,12 +48,32 @@ class _FakeRepo extends LibraryRepository {
   final Track track;
   final String root;
 
+  static final _timestamped = RegExp(r'^\[\d+:\d+(?:[.:]\d+)?\](.*)$');
+
   @override
   Future<Track> getTrack(String id) async =>
       id == track.id ? track : throw StateError('no such track');
 
   @override
   Future<List<LibraryRoot>> roots() async => [fakeRoot(root, id: track.rootId)];
+
+  /// 够用的解析（核心不在）：带 `[分:秒.厘秒]` 的行才算歌词。
+  @override
+  Future<Lyrics> parseLyrics({
+    required String text,
+    String translation = '',
+    String transliteration = '',
+    String source = 'online',
+  }) async {
+    final lines = <LyricLine>[];
+    for (final line in text.split('\n')) {
+      final match = _timestamped.firstMatch(line.trim());
+      if (match != null) {
+        lines.add(LyricLine(timeMs: 1000, text: match.group(1)!.trim()));
+      }
+    }
+    return Lyrics(source: source, synced: lines.isNotEmpty, lines: lines);
+  }
 }
 
 class _NoCore implements CoreClient {
@@ -207,8 +229,9 @@ void main() {
     await pumpView(tester, lyrics: Lyrics.none);
     expect(find.text('暂无歌词'), findsOneWidget);
     expect(find.text('把同名的 .lrc 文件放在歌曲旁边即可显示'), findsOneWidget);
-    // 在线歌词关着：没有「重新搜索」。
+    // 在线歌词关着：没有「重新搜索」；能自己写一份（§6.2「改歌词」）。
     expect(find.text('重新搜索'), findsNothing);
+    expect(find.text('添加歌词'), findsOneWidget);
   });
 
   testWidgets('在线试听单独说明', (tester) async {
@@ -308,6 +331,38 @@ void main() {
     });
   });
 
+  // 保存 / 改歌词都要碰真文件：FakeAsync 里等不到真 IO（design.md §15.7 陷阱 4），
+  // 点下去那一段放 runAsync 里跑。**对话框上的按钮也得这么点**：后面的流程是
+  // 在 runAsync 里起的，续体排在真事件循环上，普通的 tap + pumpAndSettle 冲不
+  // 走它们——按钮看着恢复了，其实还灰着，下一次点下去没反应。
+  Future<void> tapForReal(WidgetTester tester, Finder finder,
+      {bool Function()? until}) async {
+    await tester.runAsync(() async {
+      await tester.tap(finder);
+      // 有条件就等到它成立（最多 2 秒），没有就干等一小会儿。
+      for (var i = 0; i < (until == null ? 30 : 200); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        if (until != null && until()) break;
+      }
+      // 条件成立之后还有收尾（提示、重读歌词）：再让一小会儿。
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    await tester.pump();
+    await tester.pumpAndSettle();
+  }
+
+  File sidecarOf(Directory dir) => File(
+      '${dir.path}${Platform.pathSeparator}Adele${Platform.pathSeparator}01 Hello.lrc');
+
+  const savedText = '[00:01.00]Hello\n[00:03.00]world\n';
+
+  Future<Directory> musicDir() async {
+    final dir = Directory.systemTemp.createTempSync('yx-lyrics-save-');
+    Directory('${dir.path}${Platform.pathSeparator}Adele').createSync();
+    addTearDown(() => deleteTempDir(dir));
+    return dir;
+  }
+
   group('在线歌词', () {
     const online = Lyrics(
       source: 'online',
@@ -342,6 +397,7 @@ void main() {
       expect(find.text('把同名的 .lrc 文件放在歌曲旁边即可显示'), findsOneWidget);
       expect(find.text('重新搜索'), findsOneWidget);
       expect(find.text('选择歌词'), findsOneWidget);
+      expect(find.text('添加歌词'), findsOneWidget);
     });
 
     testWidgets('在线歌词关着：空状态没有「选择歌词」', (tester) async {
@@ -703,38 +759,6 @@ void main() {
       expect(find.byTooltip('换一条'), findsOneWidget);
     });
 
-    // 保存要碰真文件：FakeAsync 里等不到真 IO（design.md §15.7 陷阱 4），
-    // 点下去那一段放 runAsync 里跑。**对话框上的按钮也得这么点**：_save 是在
-    // runAsync 里起的，它的续体排在真事件循环上，普通的 tap + pumpAndSettle
-    // 冲不走它们——按钮看着恢复了，其实还灰着，下一次点下去没反应。
-    Future<void> tapForReal(WidgetTester tester, Finder finder,
-        {bool Function()? until}) async {
-      await tester.runAsync(() async {
-        await tester.tap(finder);
-        // 有条件就等到它成立（最多 2 秒），没有就干等一小会儿。
-        for (var i = 0; i < (until == null ? 30 : 200); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          if (until != null && until()) break;
-        }
-        // 条件成立之后还有收尾（提示、重读歌词）：再让一小会儿。
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      });
-      await tester.pump();
-      await tester.pumpAndSettle();
-    }
-
-    File sidecarOf(Directory dir) => File(
-        '${dir.path}${Platform.pathSeparator}Adele${Platform.pathSeparator}01 Hello.lrc');
-
-    const savedText = '[00:01.00]Hello\n[00:03.00]world\n';
-
-    Future<Directory> musicDir() async {
-      final dir = Directory.systemTemp.createTempSync('yx-lyrics-save-');
-      Directory('${dir.path}${Platform.pathSeparator}Adele').createSync();
-      addTearDown(() => deleteTempDir(dir));
-      return dir;
-    }
-
     testWidgets('「保存到歌曲旁边」：写出同名 .lrc，之后当本地歌词读', (tester) async {
       final dir = await musicDir();
       final track = fakeTrack();
@@ -793,6 +817,143 @@ void main() {
       expect(find.text('覆盖已有的歌词？'), findsOneWidget);
       await tapForReal(tester, find.text('替换'));
       expect(sidecarOf(dir).readAsStringSync(), savedText);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+  });
+
+  // §6.2「改歌词」：空状态的「添加歌词」打开编辑器（lyrics_editor_page.dart）。
+  // 存哪儿、初始文本、保存到哪的细目在 test/features/lyrics/lyrics_edits_test；
+  // 这里走的是界面这条路（读文件、写文件都要在 runAsync 里跑）。
+  group('添加歌词', () {
+    String fieldText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    /// 和上面的 tapForReal 一样，只是每等一小会儿就 pump 一下：[until] 要看
+    /// 界面（编辑器开没开）的时候用这个。
+    Future<void> tapAndWatch(WidgetTester tester, Finder finder,
+        {bool Function()? until}) async {
+      await tester.runAsync(() async {
+        await tester.tap(finder);
+        for (var i = 0; i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+          if (until != null && until()) break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      });
+      await tester.pump();
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pumpEmpty(
+      WidgetTester tester,
+      Directory dir,
+      Future<Lyrics> Function(String id) load,
+    ) async {
+      await pumpView(
+        tester,
+        lyrics: Lyrics.none,
+        overrides: [
+          libraryRepositoryProvider
+              .overrideWithValue(_FakeRepo(fakeTrack(), dir.path)),
+          lyricsEditStoreProvider.overrideWith((ref) async =>
+              LyricsEditStore('${dir.path}${Platform.pathSeparator}data')),
+        ],
+        load: load,
+      );
+    }
+
+    testWidgets('从空白开始：写一句保存 → 写出歌曲旁边的 .lrc，歌词区换成新的', (tester) async {
+      final dir = await musicDir();
+      final repo = _FakeRepo(fakeTrack(), dir.path);
+      var loads = 0;
+      await pumpEmpty(tester, dir, (_) async {
+        loads++;
+        final file = sidecarOf(dir);
+        return file.existsSync()
+            ? await repo.parseLyrics(text: file.readAsStringSync())
+            : Lyrics.none;
+      });
+      bool editorOpen() => find.byType(LyricsEditorPage).evaluate().isNotEmpty;
+      await tapAndWatch(tester, find.text('添加歌词'), until: editorOpen);
+
+      expect(find.text('编辑歌词'), findsOneWidget);
+      expect(find.textContaining('保存后写回歌曲旁边的 .lrc'), findsOneWidget);
+      expect(find.text('把歌词写在这里'), findsOneWidget); // 空白起步
+      expect(find.text('删除歌词文件'), findsNothing); // 本来没有 .lrc
+
+      await tester.enterText(
+          find.byType(TextField), '[00:02.00]written by me\n');
+      await tester.pump();
+      // 等到歌词区真的换成了新的再断言：文件写出来之后还有收尾（去掉覆盖层、
+      // 关页面、重读歌词），只等「文件出现了」再干等一小会儿的话，整 suite
+      // 一起跑、机器忙的时候那一小会儿不够（§15.7 陷阱 15）。
+      await tapAndWatch(tester, find.text('保存'),
+          until: () => find.text('written by me').evaluate().isNotEmpty);
+
+      expect(sidecarOf(dir).readAsStringSync(), '[00:02.00]written by me');
+      expect(find.byType(LyricsEditorPage), findsNothing);
+      expect(find.text('已保存到歌曲旁边'), findsOneWidget);
+      expect(loads, 2);
+      expect(find.text('written by me'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('歌曲旁边已经有 .lrc：编辑器里是文件原文（标签留着），次要动作是「删除歌词文件」', (tester) async {
+      final dir = await musicDir();
+      sidecarOf(dir)
+          .writeAsStringSync('[ti:Hello]\r\n[00:01.00]in the file\r\n');
+      await pumpEmpty(tester, dir, (_) async => Lyrics.none);
+      bool editorOpen() => find.byType(LyricsEditorPage).evaluate().isNotEmpty;
+      await tapAndWatch(tester, find.text('添加歌词'), until: editorOpen);
+
+      expect(find.byType(LyricsEditorPage), findsOneWidget);
+      expect(fieldText(tester), '[ti:Hello]\n[00:01.00]in the file\n');
+      expect(find.text('删除歌词文件'), findsOneWidget);
+      // 没改过：保存是灰的。
+      final save =
+          tester.widget<FilledButton>(find.widgetWithText(FilledButton, '保存'));
+      expect(save.onPressed, isNull);
+
+      // 删除：先问一声，取消就什么都不动。
+      await tapAndWatch(tester, find.text('删除歌词文件'));
+      expect(find.textContaining('删除歌曲旁边的 .lrc？'), findsOneWidget);
+      await tapForReal(tester, find.text('取消'));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(sidecarOf(dir).existsSync(), isTrue);
+
+      await tapAndWatch(tester, find.text('删除歌词文件'));
+      expect(find.textContaining('删除歌曲旁边的 .lrc？'), findsOneWidget);
+      // 同上：等提示出来（页面关掉之后才显示），不是等文件消失。
+      await tapAndWatch(
+        tester,
+        find.widgetWithText(FilledButton, '删除歌词文件'),
+        until: () => find.text('已删除歌曲旁边的歌词文件').evaluate().isNotEmpty,
+      );
+      expect(sidecarOf(dir).existsSync(), isFalse);
+      expect(find.byType(LyricsEditorPage), findsNothing);
+      expect(find.text('已删除歌曲旁边的歌词文件'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('试听 / 曲目读不出来：提示一声，不开编辑器', (tester) async {
+      final dir = await musicDir();
+      // 页面认的是 t2，库里只有 t1。
+      await pumpView(
+        tester,
+        lyrics: Lyrics.none,
+        trackId: 't2',
+        overrides: [
+          libraryRepositoryProvider
+              .overrideWithValue(_FakeRepo(fakeTrack(), dir.path)),
+        ],
+      );
+      await tapForReal(tester, find.text('添加歌词'));
+      expect(find.byType(LyricsEditorPage), findsNothing);
+      expect(find.text('没能打开歌词编辑，稍后再试'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
     });

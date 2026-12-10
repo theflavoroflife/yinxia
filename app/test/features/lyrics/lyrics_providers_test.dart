@@ -12,7 +12,9 @@ import 'package:yinxia/features/discover/providers.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/lyrics/lyric_match.dart';
+import 'package:yinxia/features/lyrics/lyrics_edits.dart';
 import 'package:yinxia/features/lyrics/providers.dart';
+import 'package:yinxia/core/models/lyrics.dart';
 import 'package:yinxia/playback/player_providers.dart' show lyricsProvider;
 
 import '../../core_test_util.dart';
@@ -118,6 +120,15 @@ void main() {
     return c;
   }
 
+  /// lyricsProvider 是 autoDispose 的，用例里没有界面盯着它：只 `read(.future)`
+  /// 的话，等结果的那一会儿它已经被放掉了（数据目录一到位它重算一遍，原来
+  /// 那次加载的结果就没人接）。先挂一个监听者把它按住。
+  Future<Lyrics> readLyrics(ProviderContainer c, String id) {
+    final subscription = c.listen(lyricsProvider(id), (_, __) {});
+    addTearDown(subscription.close);
+    return c.read(lyricsProvider(id).future);
+  }
+
   test('HTTP 没注入、核心也没起：给一个空壳，lookup 恒 null，不冒错误', () async {
     final c = container(null, config: AppConfig.forTesting());
     final service = await c.read(lyricsServiceProvider.future);
@@ -161,7 +172,7 @@ void main() {
       final c =
           container(f, config: AppConfig.forTesting(), qq: qq, lrclib: lrclib);
 
-      final lyrics = await c.read(lyricsProvider(id).future);
+      final lyrics = await readLyrics(c, id);
 
       expect(lyrics.isOnline, isTrue);
       expect(lyrics.provider, 'qq');
@@ -172,7 +183,7 @@ void main() {
       expect(lrclib.requests, isEmpty); // QQ 给出了就不再问下一家
 
       c.invalidate(lyricsProvider(id));
-      final again = await c.read(lyricsProvider(id).future);
+      final again = await readLyrics(c, id);
       expect(again.lines.single.text, 'Hello from QQ');
       expect(qq.requests, hasLength(2)); // 缓存命中
     });
@@ -186,7 +197,7 @@ void main() {
           qq: qq,
           lrclib: _ScriptedHttp((_) => _notFound));
 
-      final lyrics = await c.read(lyricsProvider(id).future);
+      final lyrics = await readLyrics(c, id);
 
       expect(lyrics.source, 'sidecar');
       expect(lyrics.lines.single.text, 'local line');
@@ -200,7 +211,7 @@ void main() {
       final config = AppConfig.forTesting()..lyricsOnline = false;
       final c = container(f, config: config, qq: qq);
 
-      final lyrics = await c.read(lyricsProvider(id).future);
+      final lyrics = await readLyrics(c, id);
 
       expect(lyrics.isEmpty, isTrue);
       expect(qq.requests, isEmpty);
@@ -216,7 +227,7 @@ void main() {
           qq: qq,
           lrclib: _ScriptedHttp((_) => _notFound));
 
-      final lyrics = await c.read(lyricsProvider(id).future);
+      final lyrics = await readLyrics(c, id);
 
       expect(lyrics.isEmpty, isTrue);
       expect(qq.requests, hasLength(1));
@@ -267,7 +278,7 @@ void main() {
           lrclib: _ScriptedHttp((_) => _notFound));
       final service = await c.read(lyricsServiceProvider.future);
 
-      final auto = await c.read(lyricsProvider(id).future);
+      final auto = await readLyrics(c, id);
       expect(auto.lines.single.text, 'the wrong one');
       expect(auto.manual, isFalse);
       expect(auto.refKey, 'qq:WRONG');
@@ -282,7 +293,7 @@ void main() {
       // 播放页重读（lyricsProvider 被 invalidate 之后）：走缓存，不再发请求。
       final requestsSoFar = qq.requests.length;
       c.invalidate(lyricsProvider(id));
-      final again = await c.read(lyricsProvider(id).future);
+      final again = await readLyrics(c, id);
       expect(again.lines.single.text, 'the right one');
       expect(again.isOnline, isTrue);
       expect(again.manual, isTrue);
@@ -295,10 +306,82 @@ void main() {
       final (id, _) = await scannedTrack(f, withSidecar: true);
       final c = container(f, config: AppConfig.forTesting());
 
-      final lyrics = await c.read(lyricsProvider(id).future);
+      final lyrics = await readLyrics(c, id);
 
       expect(lyrics.source, 'sidecar');
       expect(lyrics.lines.single.text, 'local line');
+    });
+
+    // §6.2「改歌词」：音匣数据目录里的覆盖层排在最前（lyrics_edits.dart）。
+
+    test('改过的盖在最前：盖过本地 .lrc，不上网；恢复之后回到本来那份', () async {
+      final f = await CoreFixture.open();
+      final (id, seconds) = await scannedTrack(f, withSidecar: true);
+      final qq = _ScriptedHttp((url) => qqAnswer(url, durationSec: seconds));
+      final c = container(f,
+          config: AppConfig.forTesting(),
+          qq: qq,
+          lrclib: _ScriptedHttp((_) => _notFound));
+
+      // 覆盖层在数据目录下的 lyrics/edits。
+      final store = await c.read(lyricsEditStoreProvider.future);
+      expect(
+        store.dir,
+        '${f.dir.path}${Platform.pathSeparator}lyrics'
+        '${Platform.pathSeparator}edits',
+      );
+      await store.write(id, '[ti:改过]\n[00:02.00]改过的那句\n');
+
+      final lyrics = await readLyrics(c, id);
+
+      expect(lyrics.source, 'edit');
+      expect(lyrics.synced, isTrue);
+      expect(lyrics.lines.single.text, '改过的那句');
+      expect(qq.requests, isEmpty);
+
+      await revertLyricsEdit(store, id);
+      c.invalidate(lyricsProvider(id));
+      final restored = await readLyrics(c, id);
+      expect(restored.source, 'sidecar');
+      expect(restored.lines.single.text, 'local line');
+    });
+
+    test('本地没有歌词的歌：改过的盖过在线歌词', () async {
+      final f = await CoreFixture.open();
+      final (id, seconds) = await scannedTrack(f);
+      final qq = _ScriptedHttp((url) => qqAnswer(url, durationSec: seconds));
+      final c = container(f,
+          config: AppConfig.forTesting(),
+          qq: qq,
+          lrclib: _ScriptedHttp((_) => _notFound));
+      final store = await c.read(lyricsEditStoreProvider.future);
+      await store.write(id, '只是一句没有时间的词\n');
+
+      final lyrics = await readLyrics(c, id);
+
+      expect(lyrics.source, 'edit');
+      expect(lyrics.synced, isFalse);
+      expect(lyrics.lines.single.text, '只是一句没有时间的词');
+      expect(qq.requests, isEmpty);
+    });
+
+    test('覆盖层里那份解不出歌词（只有标签）：当没有，照常本地 → 在线', () async {
+      final f = await CoreFixture.open();
+      final (id, _) = await scannedTrack(f, withSidecar: true);
+      final c = container(f, config: AppConfig.forTesting());
+      final store = await c.read(lyricsEditStoreProvider.future);
+      await store.write(id, '[ti:只有标签]\n');
+
+      final lyrics = await readLyrics(c, id);
+
+      expect(lyrics.source, 'sidecar');
+      expect(lyrics.lines.single.text, 'local line');
+    });
+
+    test('核心没起（数据目录拿不到）：覆盖层是个存不了的空实现，不报错', () async {
+      final c = container(null, config: AppConfig.forTesting());
+      final store = await c.read(lyricsEditStoreProvider.future);
+      expect(identical(store, LyricsEditStore.disabled), isTrue);
     });
   });
 }

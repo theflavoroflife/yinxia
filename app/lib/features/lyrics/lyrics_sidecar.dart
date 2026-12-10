@@ -3,6 +3,9 @@
 //
 // 只在桌面端给这个动作：手机上音乐目录多半没有写权限（SAF / MediaStore），
 // 在线歌词本来就缓存在数据目录里，离线也看得到。
+//
+// 「改歌词」（§6.2）在桌面上写的也是这个文件：`writeLyricsBesideTrack` 是
+// 原文版（用户改过的 LRC 文本），手机上那份存在 lyrics_edits.dart 里。
 library;
 
 import 'dart:convert';
@@ -52,6 +55,11 @@ Future<Lyrics> readRemoteSidecar(LibraryRepository library,
   return library.parseLyrics(text: text, source: 'sidecar');
 }
 
+/// 能不能往歌曲旁边写文件（「保存到歌曲旁边」、§6.2「改歌词」存哪儿）：
+/// 只在桌面端。手机上音乐目录多半没有写权限（SAF / MediaStore），那里改过
+/// 的歌词存在音匣自己的数据目录里（features/lyrics/lyrics_edits.dart）。
+final canSaveLyricsBeside = !(Platform.isAndroid || Platform.isIOS);
+
 /// 写到歌曲旁边，返回写好的文件。已存在且 [overwrite] 为 false 时抛
 /// [LyricsSidecarExists]（本地那份哪怕只是纯文本歌词，也是用户的东西，
 /// 不问一声不能盖）。别的失败（没权限、只读盘）原样抛 FileSystemException。
@@ -60,12 +68,47 @@ Future<File> saveLyricsBesideTrack({
   required List<LibraryRoot> roots,
   required Lyrics lyrics,
   bool overwrite = false,
+}) =>
+    _writeBeside(track, roots, toLrcText(lyrics), overwrite);
+
+/// [saveLyricsBesideTrack] 的「原文」版（§6.2「改歌词」）：写的是用户改过的
+/// LRC 文本，不是从一份解析好的歌词重新拼出来的。规矩一样。
+Future<File> writeLyricsBesideTrack({
+  required Track track,
+  required List<LibraryRoot> roots,
+  required String text,
+  bool overwrite = false,
+}) =>
+    _writeBeside(track, roots, text, overwrite);
+
+/// 删掉歌曲旁边的 `.lrc`（§6.2「改歌词」的「删除歌词文件」）。只动这一个
+/// 文件；歌的根不在 [roots] 里（刚被移除）或者是远程的时不碰任何东西，
+/// 抛 UnsupportedError。
+Future<void> deleteLyricsBesideTrack({
+  required Track track,
+  required List<LibraryRoot> roots,
 }) async {
-  if (roots.any((root) => root.id == track.rootId && root.isRemote)) {
-    throw UnsupportedError('远程歌词只读');
-  }
-  final file = File(sidecarPathFor(absoluteTrackPath(track, roots)));
+  final file = File(_sidecarOf(track, roots));
+  if (await file.exists()) await file.delete();
+}
+
+/// 歌曲旁边那份 .lrc 的路径，顺带把关：根不在列表里时 [absoluteTrackPath]
+/// 回的是相对路径，拿它去写 / 删就落到了进程的当前目录里——宁可不写。
+String _sidecarOf(Track track, List<LibraryRoot> roots) {
+  final root = roots.where((root) => root.id == track.rootId).firstOrNull;
+  if (root == null) throw UnsupportedError('找不到这首歌所在的音乐目录');
+  if (root.isRemote) throw UnsupportedError('远程歌词只读');
+  return sidecarPathFor(absoluteTrackPath(track, roots));
+}
+
+Future<File> _writeBeside(
+  Track track,
+  List<LibraryRoot> roots,
+  String text,
+  bool overwrite,
+) async {
+  final file = File(_sidecarOf(track, roots));
   if (!overwrite && await file.exists()) throw LyricsSidecarExists(file.path);
-  await file.writeAsString(toLrcText(lyrics), encoding: utf8, flush: true);
+  await file.writeAsString(text, encoding: utf8, flush: true);
   return file;
 }

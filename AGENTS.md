@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；927 条，另 1 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；973 条，另 1 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -75,6 +75,8 @@ dart format <改过的文件> && flutter analyze && flutter test
   - 鼠标的单击 / 双击用例：**每点一下新建一个手势**（新的 pointer 编号），复用同一个 `TestGesture` 点第二下会撞 `arena.dart` 的断言；右键是 `createGesture(kind: mouse, buttons: kSecondaryButton)` 再 `down` / `up`（design.md §15.7 陷阱 8）。
   - widget 用例里等扫描结束用 `test/core_test_util.dart` 的 `pumpUntilScanFinishes(tester, core)`（上限按真实时间算），别自己写「最多 N 次 pump」的循环；收尾删临时目录用同一个文件里的 `deleteTempDir`，直接 `deleteSync` 会被偶尔占着文件的杀毒 / 索引弄得偶发红。
   - **在 `tester.runAsync` 里调过核心（`core.call`）之后**，FakeAsync 这边再调 `core.call` 会一直挂着——包括收尾的 `fixture.finishInBody()`（症状是「did not complete」的超时）。要读核心来断言就放在同一个 `runAsync` 里，收尾写成 `await tester.runAsync(fixture.finishInBody)`（design.md §15.7 陷阱 9）。
+  - autoDispose 的 provider 没人盯着时，`ref.read(x).valueOrNull` 读到的是「还没有」，不是它的值；要值就先挂一个监听把它按住、再 `await container.read(x.future)`（`WidgetRef` 没有 `container`，用 `ProviderScope.containerOf(context, listen: false)`；design.md §15.7 陷阱 16）。
+  - 等真异步的收尾（写完文件之后还要关页面、重读）别写成「文件出现了 + 干等一小会儿」：等它最后在界面上露出来的那个东西（提示、重读后的内容），不然整个 suite 一起跑、机器忙的时候会偶发红（design.md §15.7 陷阱 15）。
   - `MediaQuery.removePadding` / `removeViewInsets` 的 `context` 要从 `SafeArea` **里面**取（套一层 `Builder`）：拿外层的 context 取到的是让留白之前的那份，等于把留白又加了回去，页面下移一条、AppBar 高 80——**只在有状态栏留白时看得出来**，用例里要专门给 `tester.view.padding = const FakeViewPadding(top: 24)`（design.md §15.7 陷阱 10）。
   - 手写 `showMenu(position:)`：它开在**离 context 最近的 Navigator** 上（`useRootNavigator` 缺省 false），位置要按那一层 overlay 算（`Overlay.of(context)`）。手机上二级页在内容区自己的 Navigator 里，按整窗算会偏。`showModalBottomSheet` 同样缺省开在最近的那层（`showDialog` 相反，缺省开在根上）（design.md §15.7 陷阱 11）。
   - **鼠标悬停过的那一行会被列表一直留着**（InkWell 带着悬停高亮时 `AutomaticKeepAlive` 生效），滚远了它还挂在列表上、却没有位置——算出来是 NaN。拿行的位置前先看 `mounted` / `attached` / `hasSize`、坐标是不是有限的（样板在 `track_selection.dart` 的 `_laidOut`；design.md §15.7 陷阱 13）。

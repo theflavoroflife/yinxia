@@ -581,11 +581,23 @@ commit（单写线程）
   - **调度**（`features/lyrics/lyrics_service.dart` 的 `OnlineLyricsService`）：先查磁盘缓存；没有就按顺序问，谁先给出**带时间轴**的用谁（后面的不再问），某家只给得出纯文本的先攥着垫底；每家都明确说没有才记负缓存（7 天），有一家没问成（网络错误）不记、下次接着问。解析不在这儿——文本经 `lyrics.parse` 交回核心（`LibraryRepository.parseLyrics`），所以本地和在线是同一套语法。
   - **手动换一条**（✅ 2026-12-09，§7.1 落地注「手动换一条」）：自动匹配找错了（同名不同人的、翻唱的、现场版）或者什么都没认出来时，用户可以从候选里自己挑一条。每家多给两个方法：`candidates(query)` 搜歌、`fetch(candidate)` 按候选取词；`lookup` 仍是「搜 + 打分 + 取词」一步到位，只是把最后取词的那一条的 key 也记下来。`OnlineLyricsService.candidates(query)` 把启用的各家搜到的合成一张列表，用**同一个打分**排序（`rankCandidates`：分高的在前，标题对不上本地这首歌的排最后，平分按各家给的先后）；某一家没问成就跳过它，一条都没搜到、而且有哪家没问成才抛网络错误——「没问成」不当成「没有」。`choose(query, hit)` 取词、交核心解析，解出了东西才**覆盖缓存**（原来记着「没找到」或者自动匹配那一条都盖掉），并标成手选（`OnlineLyrics.manual` + `candidateKey`，缓存文件里只在非缺省时写这两个键，老缓存读回来是 false / 空）；没取到、解不出一行东西都回 null，缓存不动。**手选的这条一直用到用户点「重新搜索」为止**（`forget` 清缓存，回到自动匹配）；重开 App 还是这条。候选的 key 各家自己定，见 §13.6。
   - **缓存**（`lyrics_cache.dart`）：`<数据目录>/lyrics/<sha256(归一化标题|艺术家)>.json`，存**原始文本**而不是解析结果（解析器以后改了，旧缓存自动跟着变好）；条目带当时的时长，读的时候核对，差 5 秒以上当不是同一首（键里不带时长：同一首歌换个编码会差零点几秒）。写入「临时文件 + rename」。不放歌曲旁边：手机上音乐目录多半没有写权限（SAF / MediaStore）。
-  - **接线**：`lyricsOnlineProvider`（config `lyrics.online`）/ `lyricsServiceProvider`（缓存 + 启用的各家 + 解析入口，缓存目录问核心的 `app.info`）/ `lyricsHttpProvider(<id>)`（每家一道 ≤1 req/s 的限速闸，定义在 `features/discover/providers.dart`，**由 main override 注入**——没注入时 `lyricsServiceProvider` 退成一个空壳、`lookup` 恒 null，于是用例里的在线歌词天然是断的，不会真发请求）。`playback/player_providers.dart` 的 `lyricsProvider`：`lyrics.get` 带时间轴 → 直接用；否则在线开着就 `service.lookup(LyricsQuery.of(track))`；在线这条路上任何失败都退回本地那一份（可能是空）。
+  - **接线**：`lyricsOnlineProvider`（config `lyrics.online`）/ `lyricsServiceProvider`（缓存 + 启用的各家 + 解析入口，缓存目录问核心的 `app.info`）/ `lyricsHttpProvider(<id>)`（每家一道 ≤1 req/s 的限速闸，定义在 `features/discover/providers.dart`，**由 main override 注入**——没注入时 `lyricsServiceProvider` 退成一个空壳、`lookup` 恒 null，于是用例里的在线歌词天然是断的，不会真发请求）。`playback/player_providers.dart` 的 `lyricsProvider`（先看在 App 里改过的那一份，见下面「改歌词」）：`lyrics.get` 带时间轴 → 直接用；否则在线开着就 `service.lookup(LyricsQuery.of(track))`；在线这条路上任何失败都退回本地那一份（可能是空）。
   - **UI**（§7.1 落地注）：译文 / 音译行小一号不加粗；带逐字时间的行按字扫过去；在线歌词底部标「歌词来自 X」（手选的多一个「（手动选择）」），带「换一条」（列候选让用户挑，`ui/playback/lyrics_pick_dialog.dart`）、「重新搜索」（忘掉这首歌的缓存再读一遍，也是「放弃手选」）和桌面端的「保存到歌曲旁边」（`toLrcText` 写回同名 `.lrc`，已经有先问一声；存完它就是本地歌词了）。自动匹配什么都没认出来时，空状态上除了「重新搜索」还有「选择歌词」。网上没找到、退回去显示本地的纯文本歌词时没有出处栏，也就没有这两个入口（§13.1）。
   - **设置**：设置页「歌词」卡（§8.2 `lyrics.*`）。在线歌词会把歌名 / 歌手 / 时长发给歌词接口——卡的副标题里写明，关了就不发。
   - 桌面悬浮歌词**已做**（2026-12-02，Windows，§7.8）；网易云源；在线歌词的音译（两家接口都不给，音译只认得出本地 `.lrc` 里自带的）；LRCLIB 的逐字歌词（它说 `hasWordSync`，但 `syncedLyrics` 里不带内联标记）。
-  - 探针：`app/tool/lyrics_probe.dart <标题> <艺术家> [时长秒] [专辑]` 对真接口跑一遍（逐家单问 + 「换一条」的候选列表和手选 + 调度 + 缓存）。用例：`core/tests/test_lyrics.cpp` 29 条（解析 25、`lyrics.get` / `lyrics.parse` 端到端 4）；Dart `test/features/lyrics/`（匹配 15、QQ 9、LRCLIB 12、缓存 7、调度 23（其中「换一条」10）、装配 8、保存 3）、`test/ui/lyrics_view_test.dart` 34（其中「换一条」12）、`test/core/models/lyrics_test.dart` 14。
+  - 探针：`app/tool/lyrics_probe.dart <标题> <艺术家> [时长秒] [专辑]` 对真接口跑一遍（逐家单问 + 「换一条」的候选列表和手选 + 调度 + 缓存）。用例：`core/tests/test_lyrics.cpp` 29 条（解析 25、`lyrics.get` / `lyrics.parse` 端到端 4）；Dart `test/features/lyrics/`（匹配 15、QQ 9、LRCLIB 12、缓存 7、调度 23（其中「换一条」10）、装配 12、保存 3、改歌词的存储 22）、`test/ui/lyrics_view_test.dart` 37（其中「换一条」12、「添加歌词」3）、`test/ui/lyrics_editor_page_test.dart` 16、`test/core/models/lyrics_test.dart` 14。
+- **改歌词**（✅ 2026-12-10，FR-5.9）：在 App 里对着 LRC 原文改，或者从零写一份。存储和规则在 `features/lyrics/lyrics_edits.dart`，页面在 `ui/playback/lyrics_editor_page.dart`，几个待定的取舍写在 §13.1。
+  - **入口**：播放页标题栏的「编辑歌词」（`Icons.edit_outlined`；**在播的是库里的曲目时才有**——试听、没在播时没有可改的对象）；歌词区空状态上的「添加歌词」（在线开着时排在「重新搜索」「选择歌词」后面）。曲目行尾的 ⋯ 菜单和右键菜单里**没有**入口（§13.1）。
+  - **存哪儿**（`lyricsEditTargetFor`）：桌面端、歌在本机的音乐目录里 → 直接写回**歌曲旁边的同名 `.lrc`**（`lyrics_sidecar.dart` 的 `writeLyricsBesideTrack`：UTF-8 不带 BOM、`\n` 换行、去掉首尾空白），存完它就是本地歌词，离线可看、跟着文件走；其余（手机 / 平板、远程音乐源上的曲目）→ 存进音匣自己的数据目录 `<数据目录>/lyrics/edits/<曲目 id>.lrc`（下面叫「覆盖层」；`LyricsEditStore`，临时文件 + `renameOver`，目录问核心的 `app.info`，和在线歌词的缓存同根；核心没起来时是一个存不了的空实现 `LyricsEditStore.disabled`）。桌面端往歌曲旁边写失败（只读盘、盘没插着、音乐目录刚被移除）时退而存进覆盖层，提示里说明「歌曲所在的目录写不进去，这份歌词改存进了音匣里」。
+  - **读的顺序**（`playback/player_providers.dart` 的 `lyricsProvider`）：覆盖层（`Lyrics.source == 'edit'`）→ 本地 `.lrc` / 内嵌 → 远程曲目的 sidecar → 在线。覆盖层排在最前，所以它盖过在线歌词；覆盖层里那份解不出一行歌词时当没有（保存时验过，几乎不可能）。往歌曲旁边写成功时顺带删掉覆盖层里的那一份——不然以前写不进去时存的那份会一直盖着文件。
+  - **文本框里的初始文本**（`loadLyricsEdit`，按「离用户手改的那份最近」排）：① 覆盖层里有一份 → 它的原文；② 歌曲旁边有 `.lrc`、而且是 UTF-8（不超过 1 MiB；去掉 BOM、换行统一成 `\n`）→ **文件原文**——核心解析时不留 `[ti:]` `[ar:]` `[offset:]` 这些标签，从解析结果重新拼会丢，能用原文就用原文；③ 现在显示的那份重新拼成 LRC（`toLrcText`）——内嵌歌词、在线歌词，也包括**不是 UTF-8（GBK / ANSI）或者超过 1 MiB 的 `.lrc`**：那种文件的原文不进文本框（硬按 UTF-8 读出来是乱码，再存回去就把文件弄坏了），进的是核心解码之后重新拼的那一份，`[ti:]` 之类的标签不在；④ 都没有 → 空白。
+  - **保存**（`saveLyricsEdit`）：先过一遍核心的解析（`lyrics.parse`，和本地 / 在线是同一套语法）——空的、超过 1 MiB 的、一行歌词都解不出来的（只有 `[ti:]` 之类的标签）不收，原因写在文本框下面、页面不关；纯文字行也算歌词（不同步），照收。歌曲旁边已经有 `.lrc`、而文本框里的不是它的原文（覆盖层里有一份，或者那个文件不是 UTF-8 / 太大、文本框里是重新拼的）→ 先问「覆盖已有的歌词？」（不替换 = 什么都不做，回到编辑器）；选了「替换」，写回去的就是 UTF-8 的文件。存完 `ref.invalidate(lyricsProvider(id))`，歌词区立刻换成新的；SnackBar 说一声存到了哪儿。
+  - **恢复**：编辑页标题栏的次要动作。覆盖层里有一份 →「恢复原歌词」（删掉覆盖层里的那一份，先问）；否则歌曲旁边有 `.lrc` →「删除歌词文件」（只删这一个文件，先问；删不掉说一声）。两样都有时先给「恢复原歌词」——盖着的是它；恢复之后再进编辑器才是「删除歌词文件」。都没有就没有这个按钮。
+  - **页面**：`LyricsEditorPage` 只管界面（初始文本、「存到哪儿」的一句话、保存和次要动作的回调都由 `showLyricsEditor` 交进来，所以用例不碰文件就能测）。页首是歌名、「歌手 · 存到哪儿」和一句格式提示（每行开头写时间 `[01:23.45]`，不带时间的行不跟着滚动）；下面是一个撑满的多行文本框（等宽数字，时间戳的列对得齐），打开时光标就在里面；没改过时「保存」是灰的。改过之后按返回键 / Esc 先问「还有没保存的改动，关闭之后就没有了」（继续编辑 / 放弃）；桌面快捷键 **Ctrl+S 保存**（§7.5；不用 Ctrl+Enter，原因写在那里）。编辑页推在**播放页所在的那个 Navigator** 上——手机上是内容区那一层，和别的二级页一样只盖住内容区（§7.1 落地注「手机端重排第二批」）。
+  - **`lyricsProvider` 里等数据目录的写法**（Riverpod 2.6.1，踩过）：想「数据目录还没定就先不等」而写 `ref.watch(lyricsEditStoreProvider).valueOrNull` 是错的——`.valueOrNull` 虽然不阻塞，但它照样登记了依赖：数据目录一到位，正在加载的 `lyricsProvider` 被重算一遍，在线歌词白找一次（请求发了两遍）；用例里只 `read(.future)`、没有界面盯着它的时候，被重算的那一次还会报 `Bad state: The provider … was disposed during loading state, yet no value could be emitted`。反正后面要用这个值，就 `await ref.watch(lyricsEditStoreProvider.future)`（和 `lyricsServiceProvider` 里等 `appInfoProvider.future` 是同一个写法）：`.future` 只在值**变**的时候通知，第一次解析不会触发重算。连带的一条用例规矩：读 autoDispose provider 的 `.future` 之前先挂一个监听者把它按住（`lyrics_providers_test.dart` 的 `readLyrics`）。
+  - **打开编辑器时先等「现在的歌词」**（`showLyricsEditor` 的 `_currentLyrics`）：初始文本要用 `lyricsProvider(id)` 的结果，而它是 autoDispose 的。宽窗口（≥720）的播放页一直建着歌词区，有人盯着它，值是现成的；手机和不到 720 宽的窗口默认显示唱片、歌词区不在树里，没人读它——原来这里写 `ref.read(lyricsProvider(id)).valueOrNull`，读到的是「还没有」，内嵌 / 在线歌词明明有，文本框却是空白（2026-12-10 提交前对着真核心走验收步骤时发现的）。现在等它出结果：先 `container.listen(lyricsProvider(id), …)` 挂一个什么都不做的监听把 provider 按住（同上一条），再 `await container.read(lyricsProvider(id).future)`，读完把监听拆掉；读失败当作没有歌词。后果有两个：① 这首歌的歌词是点「编辑歌词」时才去找的，在线歌词要去一次网络，手机上从点击到页面出来可能要等一下（没有超时；在线那条路自己会退回本地那一份）；② `lyricsProvider` 抛出来的错在这里被吞掉——它内部已经把在线那条路的失败兜住了，剩下的只有核心读不了库之类的情况。`ProviderContainer` 用 `ProviderScope.containerOf(context, listen: false)` 拿（flutter_riverpod 2.6.1 的 `WidgetRef` 没有 `container`）。桌面端窗口再窄也不受这个问题影响：悬浮歌词的控制器（`floatingLyricsControllerProvider` → `currentLyricsProvider`）一直盯着当前这首歌的歌词，早就找好了——所以这一条的回归用例要拿 `FakeDesktopHost(supported: false)` 把悬浮歌词那条线掐掉才测得到（§15.7 陷阱 16）。
+  - **刻意没做**：打轴（点一句定时间、逐句微调）和逐句的结构化编辑——用户对着 LRC 原文改，和用记事本改 `.lrc` 是一回事，只是不用离开音匣；译文 / 音译行不单独编辑（它们是原文里的行，一起改）；把在线歌词连同译文合并写进本地文件以外的批量操作；专门「把 GBK 的 `.lrc` 转成 UTF-8」的入口（那种文件在编辑器里显示的是解码后重新拼的一份，改过东西再选「替换」，写回去的自然是 UTF-8；没改过时「保存」是灰的，不会原样重写一遍文件）；覆盖层不进备份、不同步到别的设备（§13.1）。
+  - **用例**：`test/features/lyrics/lyrics_edits_test.dart` 22 条（存哪儿、初始文本的四种来路、保存的校验和「写不进歌曲旁边就存进覆盖层」、恢复）；`lyrics_providers_test.dart` 里 4 条（覆盖层盖过本地和在线、解不出歌词时当没有、核心没起时不报错）；`test/ui/lyrics_view_test.dart` 的「添加歌词」3 条（从空白写、已有 `.lrc` 时原文进文本框和「删除歌词文件」、打不开时提示）；`test/ui/lyrics_editor_page_test.dart` 17 条（页面本身 13 条：保存的灰 / 亮、回传原文、不收的原因、取消、别的错、Esc / 返回先问、Ctrl+S、次要动作、窄屏；播放页的入口 2 条；**对着真核心走一遍** 2 条：播放页 → 编辑歌词 → 文本框里是 `.lrc` 的原文 → 改一句 → 保存写回文件 → 歌词区换成新的；手机上没人盯着歌词时，点「编辑歌词」才去找在线歌词、文本框里是找到的那份而不是空白）。桌面 1000 宽（深浅两套）和手机 390 宽的页面渲染成图看过；**真窗口 / 真机没验**（handoff 待人工验收第 45 条）。
 
 ### 6.3 播放（Dart 侧）
 
@@ -1003,12 +1015,36 @@ abstract class MusicSource {
 > **刻意没做**：① 网上没找到、退回去显示本地的纯文本歌词时，不给「换一条」和
 > 「选择歌词」——那时没有出处栏可放，要加得先想清楚入口放哪儿（§13.1）；② 不做
 > 逐首歌的「钉住」开关，手选只记在缓存里，靠「重新搜索」放弃；③ 不在 App 里改
-> 词（那是编辑 `.lrc`，另一件事）；④ 候选列表只有搜索接口给的那些，LRCLIB
+> 词（那是编辑 `.lrc`，另一件事——**2026-12-10 已经做了**，见下面「编辑歌词」那条）；
+> ④ 候选列表只有搜索接口给的那些，LRCLIB
 > `/api/get` 一字不差命中的那一条不在里面。真接口用 `tool/lyrics_probe.dart` 对
 > 真的 QQ 音乐 / LRCLIB 跑过一次（晴天 / 周杰伦：QQ 给 10 条、LRCLIB 给 20 条，
 > 手选 LRCLIB 的一条取到 44 行，重读走缓存）。对话框在 1280 宽和 360 宽的临时截图
 > 里看过；**真窗口 / 真机上没验**（handoff 待人工验收第 36 条）。用例见 §6.2 末行。
 >
+> **落地注（2026-12-10，编辑歌词）**：§6.2「改歌词」在界面上的两个入口。
+> ① `_PlayerPageState` 的 AppBar 右侧那一排按钮里，「桌面歌词」按钮前面多一个
+> `IconButton(tooltip: '编辑歌词')`——`nowPlayingProvider` 有值（在播的是库里的
+> 曲目）才建，点了走 `showLyricsEditor(context, ref, track.id)`
+> （`ui/playback/lyrics_editor_page.dart`）。它和旁边的按钮一样包在
+> `controlsInCaption` 里（播放页的 AppBar 就在顶栏那一条上，那是拖窗口的区域）。
+> 编辑页自己盖住整页，它顶栏上的「保存」由 `CaptionStripGuard` 让出来，不用再管。
+> ② `LyricsView` 的空状态：`action` 从「在线开着才有」改成一律有一排
+> `TextButton`，最后一颗是「添加歌词」；提示语在手机上从「把同名的 .lrc 文件
+> 放在歌曲旁边即可显示」换成「也可以自己写一份」（手机上往歌曲目录里放文件
+> 不现实）。原来写死在 `lyrics_view.dart` 里的 `_canSaveBeside` 挪成
+> `lyrics_sidecar.dart` 的公开常量 `canSaveLyricsBeside`，编辑页的「保存」提示和
+> 存哪儿共用它。
+> `showLyricsEditor` 把要用的东西先从 `ref` 里读出来（repo、当前歌词、覆盖层的
+> 目录、曲目、音乐目录），再去 push——push 完回来时 widget 可能已经不在了，
+> 那之后只用局部变量；真正写盘在编辑页的 `onSave` 回调里（用户点「保存」才做）。
+> 「当前歌词」是**等** `lyricsProvider` 出结果拿的：手机和不到 720 宽的窗口里播放页
+> 不建歌词区，这份歌词是点「编辑歌词」时才去找的，所以从点击到页面出来可能要等
+> 一下（在线歌词要去一次网络）。写法和原因见 §6.2「打开编辑器时先等「现在的
+> 歌词」」。
+> 任何一步没成（曲目刚被移出库、数据目录读不到）都只在播放页底部提示「没能打开
+> 歌词编辑，稍后再试」，播放页不该因为歌词编辑报错。用例和没验的东西见 §6.2
+> 「改歌词」。
 > **落地注（2026-12-02，桌面壳按网易云的路数重排）**：宽屏（≥900）不再用
 > `NavigationRail`，改成 `ui/shell/sidebar.dart` 的 `YxSidebar`（200 宽、通到窗口底，
 > 右边一条分隔线）：顶部标志行（和顶栏等高）→「发现音乐」「本地音乐」→「我的音乐」
@@ -1716,8 +1752,9 @@ abstract class MusicSource {
 | `Ctrl + F` | 聚焦搜索 |
 | `Ctrl + O` | 添加音乐文件夹 |
 | `Ctrl + T` | 打开转码对话框 |
+| `Ctrl + S` | 编辑歌词的页面里保存（§6.2「改歌词」）；别处没有作用 |
 | `Ctrl + Q` | 退出 |
-| `Esc` | 关闭弹层 / 清空搜索 / 取消曲目行的选中 |
+| `Esc` | 关闭弹层 / 清空搜索 / 取消曲目行的选中；在编辑歌词的页面里是关闭它（改过先问） |
 
 > **落地注（2026-11-30）**：除 `Ctrl + T` 外全部落地，挂在 `AppShell._withShortcuts`
 > （CallbackShortcuts，宽窄两个分支共用）：
@@ -1760,6 +1797,16 @@ abstract class MusicSource {
 >   ↑ / ↓ 还是音量。壳里另外加了 `Ctrl + ↑ / ↓`（同样 `_nudgeVolume(±5%)`）：选着行的
 >   时候想调音量不用先取消选中。`SingleActivator` 的修饰键要完全对上，所以带 Ctrl 的
 >   ↑ / ↓ 表那边不匹配、自然落到壳里，不用在表里写排除。
+> - **编辑歌词页里的 Ctrl+S / Esc（2026-12-10，§6.2「改歌词」）**：绑定写在页面自己的
+>   `CallbackShortcuts` 上（`ui/playback/lyrics_editor_page.dart`），文本框一打开就有焦点
+>   （`autofocus`），按键从它往上冒，先到页面、后到壳——所以 Esc 在这里是「关掉编辑页」
+>   （改过先问），不会被壳拿去清搜索 / 取消选中；壳的快捷键表里没有 Ctrl+S，不冲突。
+>   **保存用 Ctrl+S 而不是 Ctrl+Enter**：回车是字符键，桌面端的文字输入通道可能顺手往
+>   文本框里再敲进一个换行（这台开发机上不能注入按键，验不了）；Ctrl+S 不产生字符，
+>   没有这个悬案。`_save` 自己也看「改没改」：没改过的时候按 Ctrl+S 什么都不做，和
+>   按钮灰着一致。用例里 Ctrl+S 是在文本框有焦点时按的
+>   （`lyrics_editor_page_test.dart`「Ctrl+S 保存」）——`CallbackShortcuts` 收得到、
+>   文本框里不会多出字符；真键盘没验（handoff 待人工验收第 45 条）。
 
 ### 7.6 系统托盘（Windows 桌面）
 
@@ -2527,13 +2574,16 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §20.4 阶段 2 落地注「Google 登录」 | iOS 上 Google Drive 登录用哪个 OAuth 客户端、怎么弹授权页 | **复用桌面那套流程和「桌面应用」那份 OAuth JSON**（回环地址 + PKCE + refresh token），授权页由系统的授权窗口（`ASWebAuthenticationSession`）弹出；**不另外在 Google Cloud 注册 iOS 客户端**，`Info.plist` 不加 URL scheme，也不加构建期变量。真机上这一条走不通的话再换成「iOS 客户端 + 反写 Bundle ID 的回调 scheme」（§20.6 #16）（2026-12-09） |
 | design.md §19.16 阶段 6 | 已配对 yinxiad 的老配置升级时，`sync.mode` 要不要迁移（写回文件）；把 yinxiad 从卡顶的选择里拿掉之后，已配对但选了别的模式的用户怎么切回去 | **不做写回式迁移**：配置里没有 `sync.mode` 时按「有没有配对过」推（`AppConfig.syncMode` 的 getter），配对过就算 yinxiad、行为和升级前一样，用户第一次在「关闭 / 网盘同步」里做了选择才落盘。切回去的入口是「高级」里的「改用这台服务器同步」按钮，**不在卡顶恢复第三档**（2026-12-09） |
 | design.md §7.2 落地注「歌单封面」 | 歌单封面取哪几首的、要不要生成并缓存一张合成图；哪些页面用；要不要支持自选封面 | 按歌单顺序看开头 16 首，取最多 4 张**不同**的封面，**界面上直接拼、不生成合成文件**；歌单详情和「我喜欢的」用（最近收藏的在前），最近播放保持渐变块。自选封面暂不做，要做时先把「封面图存哪、随不随歌单同步」提给用户定（2026-12-09） |
-| design.md §6.2「手动换一条」 / §7.1 落地注「手动换一条」 | 在线歌词自动匹配错了怎么换；换完管多久；本地有纯文本歌词时给不给入口 | **列候选让用户挑**（出处栏的「换一条」，空状态的「选择歌词」），候选按自动匹配的同一套打分排序；选中的**一直用到点「重新搜索」为止**（只记在这首歌的缓存里，重开 App 还是这条），不做逐首歌的「钉住」开关；网上没找到、退回去显示本地纯文本歌词时**不给入口**（没有出处栏可放），有人提再加；不在 App 里改词（2026-12-09） |
+| design.md §6.2「手动换一条」 / §7.1 落地注「手动换一条」 | 在线歌词自动匹配错了怎么换；换完管多久；本地有纯文本歌词时给不给入口 | **列候选让用户挑**（出处栏的「换一条」，空状态的「选择歌词」），候选按自动匹配的同一套打分排序；选中的**一直用到点「重新搜索」为止**（只记在这首歌的缓存里，重开 App 还是这条），不做逐首歌的「钉住」开关；网上没找到、退回去显示本地纯文本歌词时**不给入口**（没有出处栏可放），有人提再加；在 App 里改词——当时定的默认是「不做」，**用户 2026-12-10 定了要做**，缺省做法见下面「改歌词」那一行（2026-12-09 / 2026-12-10） |
 | design.md §7.1 落地注「手机端重排」 | 手机端照网易云手机端重排之后：「播放列表」Tab 和「我的」页里的歌单列表重复了，底部要不要并成三个 Tab；迷你播放栏的唱片什么时候转 | **底部是三个 Tab**（发现 / 音乐库 / 我的，缺省落音乐库）：**用户 2026-12-10 定的**。当天先按四个做完（少一个一按就到的地方会改变每天的用法，没有擅自改，当时的默认值是「仍是四个」），汇报时把这一条提给用户，用户同意并掉——`_mobileNavBar` 去掉「播放列表」那一格，窄屏的 Tab 换成枚举 `_MobileTab`（`app_shell.dart`），歌单列表只从「我的」进；「播放列表」总览页只剩桌面侧栏在用。唱片**有曲目资料、而且正在播放才转**，暂停停在当时的角度，系统「减少动态效果」时不转（和播放页的唱盘是同一段代码）；入口的圆底色用这里自定的三个，不搬网易云的插画（2026-12-10） |
 | design.md §6.3 落地注「交叉淡化」 | 交叉淡化缺省开还是关、时长范围多宽；哪些场合不叠 | **缺省关**（`playback.crossfade = 0`），滑块 0–12 秒、整秒一档，打开的人自己挑（建议 3 秒左右）。理由：叠着放会改动「专辑里前后两首本来是接上的」那种衔接（现场录音、古典乐），而且手机上两个解码器同时出声还没验过——不动已有的听歌习惯，等用户主动打开。**不叠**的场合：单曲循环、顺序播放的末曲、随机播放一轮的末曲（没有下一首）；试听；手动点的「下一首」和换队列（用户要的是立刻换歌）。想改成缺省开，只改 `AppConfig.playbackCrossfade` 的缺省值和 §8.2，别的都不用动（2026-12-10） |
 | design.md §7.2 落地注「单击选中 / 双击播放 / 右键菜单」 | 桌面上曲目行照网易云改成「单击选中、双击播放、右键出菜单」之后：手机上要不要跟着改；选中的行用什么颜色；换页之后选不留；行尾 ⋯ 的菜单要不要也加「播放」「收藏」 | **手机不改**：手指 / 触控笔点一下照旧直接播放（没有悬停和双击的位置感，不改操作习惯；只有鼠标才分单击 / 双击）。选中的行**用悬停色**——没有另取「选中色」（网易云的选中色没量过，用户觉得选中和悬停分不清再取）。**换页就清掉；点列表的空白处也清掉**（2026-12-10 做多选时改的，和网易云一致，见下一行）。行尾 ⋯ 的菜单**不加**「播放」「收藏」（那一列单点就生效，放「播放」容易误触；要这两项用右键）。双击的间隔用 Flutter 的 300 ms，不跟系统「双击速度」的设置（2026-12-10） |
 | design.md §7.2 落地注「键盘和多选」 | 桌面曲目表做多选和键盘时的几个取舍：选着行的时候 ↑ / ↓ 是音量还是挪光标；Ctrl + A、行首勾选框、拖框、多选拖拽排序做不做；光标行和框进来的行要不要分深浅；歌单里重复的歌怎么算；什么时候键盘算「在表里」 | **选着行时 ↑ / ↓ 归列表挪光标**，音量用 `Ctrl + ↑ / ↓`；没有选中的行时 ↑ / ↓ 还是音量。**不做** Ctrl + A / 行首勾选框 / 拖框 / PageUp / PageDown / Home / End / 多选拖拽排序（要的时候再加，不改现在的结构）。光标行和框进来的行**一样亮**（都是悬停色；网易云里选中和光标有没有深浅之分没量过）。选中按曲目 id 记：歌单里同一首歌加了两回，两行一起亮、「从歌单移除」把两条都移除（要分开得给歌单条目单独做一套 id）。键盘只在**鼠标按过这张表的某一行之后**、并且**还有选中的行**时才归表管；触屏上没有键盘和多选（2026-12-10） |
 | design.md §8.2 落地注「改名被占用时重试」 | 「临时文件改名盖掉原文件」被别的程序占着（Windows 上的杀毒 / 索引）时，是等一下再试还是直接报错；哪些地方接 | **重试**：间隔逐次加长、一共半秒，还不行才报错；只重试「拒绝访问」「被占用」这两种错误。只接小状态文件的四处（配置、已保存曲目的账本、在线歌词缓存、备份导出）——这些写盘失败没有重试入口，失败就是设置没存上。离线缓存 / 专辑导出 / 转换的大文件不接，那里失败是一次可以重试的任务（2026-12-10） |
-| design.md §19.2 #23、§19.5.5 落地注 | 应用内代理（FR-7.7）落地时的几个取舍：只支持什么代理；哪些连接经过代理；手机上「跟随系统」怎么办；改了设置以后什么时候生效；要不要「测试连接」按钮；带用户名密码的地址怎么写 | **只支持 HTTP 代理**（Dart 的 `HttpClient` 没有 SOCKS；https 的请求也是经 HTTP 代理的 CONNECT 隧道），`socks://` 开头的地址在「手动填写」里不给保存。**带用户名密码的地址按 URL 的规矩写**（`http://用户名:密码@主机:端口`）：密码里的 `@` 写成 `%40`、`%` 写成 `%25`，中文可以直接写；用户名里不能有 `:` 和 `@`，用户名和密码里不能有空格，密码里不能有分号——填了直接说明原因（§19.5.5 落地注「用户名密码里的特殊字符」）。**只管出 App 的存储类连接**：Google 登录、Google Drive，以及开了「走代理」的 WebDAV / 百度网盘账号；在线歌词、发现页的曲源、yinxiad 同步、核心用 libcurl 的下载、libmpv 的直连播放都不经过代理。**本机回环地址一律直连**。**手机上读不到系统代理**（Android / iOS 没有对应的实现）：「跟随系统」在手机上等于直连（和以前一样还会去看 `http_proxy` 环境变量，手机上没有这个变量）——手机上要用代理就选「手动填写」。设置**对新建的连接生效**，开关账号的「走代理」会丢掉这个账号缓存的连接池（正在进行的请求会断一次）。**不加「测试连接」按钮**：代理通不通只有连真正的 Google 才算数，状态行已经写明「将经过代理 x」还是「直连（原因）」（2026-12-10） || design.md §7.1 落地注「手机端重排第二批」 | 手机上进了二级页（歌单 / 专辑 / 艺术家详情，「我的」里的各页）之后：迷你播放栏和底部 Tab 留不留；手机最窄支持到多宽 | **迷你播放栏留着、底部 Tab 让位**（2026-12-10；这是照「不改操作习惯」定的默认值，用户没单独说过）：二级页只盖住内容区，暂停 / 切歌随处可用；底部 Tab 不留，是因为内容区只有一条返回栈——留着的话，点另一个 Tab 得先把二级页退光，或者每个 Tab 各存一栈，「返回」回到哪里就说不清了。想改成「二级页里也留着 Tab」，只改 `app_shell.dart` 里 `bottomNavigationBar` 外面那层 `ValueListenableBuilder` 的判断，其余不用动。**最窄按 320 逻辑像素宽做**（用例里 320 宽的曲目行不溢出），再窄不保证（2026-12-10） |
+| design.md §19.2 #23、§19.5.5 落地注 | 应用内代理（FR-7.7）落地时的几个取舍：只支持什么代理；哪些连接经过代理；手机上「跟随系统」怎么办；改了设置以后什么时候生效；要不要「测试连接」按钮；带用户名密码的地址怎么写 | **只支持 HTTP 代理**（Dart 的 `HttpClient` 没有 SOCKS；https 的请求也是经 HTTP 代理的 CONNECT 隧道），`socks://` 开头的地址在「手动填写」里不给保存。**带用户名密码的地址按 URL 的规矩写**（`http://用户名:密码@主机:端口`）：密码里的 `@` 写成 `%40`、`%` 写成 `%25`，中文可以直接写；用户名里不能有 `:` 和 `@`，用户名和密码里不能有空格，密码里不能有分号——填了直接说明原因（§19.5.5 落地注「用户名密码里的特殊字符」）。**只管出 App 的存储类连接**：Google 登录、Google Drive，以及开了「走代理」的 WebDAV / 百度网盘账号；在线歌词、发现页的曲源、yinxiad 同步、核心用 libcurl 的下载、libmpv 的直连播放都不经过代理。**本机回环地址一律直连**。**手机上读不到系统代理**（Android / iOS 没有对应的实现）：「跟随系统」在手机上等于直连（和以前一样还会去看 `http_proxy` 环境变量，手机上没有这个变量）——手机上要用代理就选「手动填写」。设置**对新建的连接生效**，开关账号的「走代理」会丢掉这个账号缓存的连接池（正在进行的请求会断一次）。**不加「测试连接」按钮**：代理通不通只有连真正的 Google 才算数，状态行已经写明「将经过代理 x」还是「直连（原因）」（2026-12-10） |
+| design.md §7.1 落地注「手机端重排第二批」 | 手机上进了二级页（歌单 / 专辑 / 艺术家详情，「我的」里的各页）之后：迷你播放栏和底部 Tab 留不留；手机最窄支持到多宽 | **迷你播放栏留着、底部 Tab 让位**（2026-12-10；这是照「不改操作习惯」定的默认值，用户没单独说过）：二级页只盖住内容区，暂停 / 切歌随处可用；底部 Tab 不留，是因为内容区只有一条返回栈——留着的话，点另一个 Tab 得先把二级页退光，或者每个 Tab 各存一栈，「返回」回到哪里就说不清了。想改成「二级页里也留着 Tab」，只改 `app_shell.dart` 里 `bottomNavigationBar` 外面那层 `ValueListenableBuilder` 的判断，其余不用动。**最窄按 320 逻辑像素宽做**（用例里 320 宽的曲目行不溢出），再窄不保证（2026-12-10） |
+| design.md §6.2「改歌词」 / §7.1 落地注「编辑歌词」 | 在 App 里改歌词落地时的几个取舍：改过的存哪儿；手机上、远程音乐源上的歌怎么办；往歌曲旁边写不进去时怎么办；哪些地方给入口；怎么改（原文还是逐句）；改过的那份要不要同步 / 备份；原文不是 UTF-8 的 `.lrc` 怎么办 | **桌面上、歌在本机音乐目录里的，直接写回歌曲旁边的同名 `.lrc`**（和「保存到歌曲旁边」是同一个文件，存完就是本地歌词）；**手机 / 平板和远程音乐源上的曲目存进音匣的数据目录** `<数据目录>/lyrics/edits/<曲目 id>.lrc`，读的时候盖在最前——手机上的音乐目录多半没有写权限，远程的不该被一台设备擅自改掉。桌面端往歌曲旁边写失败时**退而存进音匣的数据目录**，提示里说明。**入口只给两处**：播放页标题栏的「编辑歌词」和歌词区空状态的「添加歌词」；曲目行尾的 ⋯ 菜单和右键菜单里不加（那里是「对这首歌做什么」，改歌词是从播放页顺手做的事，有人提再加）。**对着 LRC 原文改**，不做打轴和逐句编辑；保存时整份替换，歌曲旁边已有 `.lrc`、而文本框里的不是从它来的时先问「覆盖已有的歌词？」。覆盖层**不进备份、不同步**（和在线歌词的缓存一个待遇；要跨设备时先得想清楚「两台设备各改了一份听谁的」）。**不是 UTF-8（GBK / ANSI）或者超过 1 MiB 的 `.lrc` 不把文件原文装进文本框**——装的是音匣解码之后重新拼的那一份（`[ti:]` 之类的标签不在）；这种文件算「歌曲旁边已有 `.lrc`、而文本框里的不是它的原文」，所以保存时先问「覆盖已有的歌词？」，选了「替换」写回去的就是 UTF-8 的文件（没改过时「保存」是灰的，不会原样重写文件）；专门转码的入口不做。保存的快捷键用 **Ctrl+S**，不用 Ctrl+Enter（§7.5）（2026-12-10） |
+| design.md §6.6 / `app/windows/mflac_tools.cmake` | Windows 的包在**构建时**要从 `git.um-react.app` 下载两个固定的工具包（`um` 和 `qmpc-mmkv-cli`，CMake 的 `FetchContent`，按 SHA256 校验）。那台主机不通的时候怎么办（2026-12-10 晚它返回 522 / 523，`b775d62` 的 Windows 检查因此红了，用例都过） | **CI：等它恢复，重跑 Windows 那一个作业**（`POST …/actions/jobs/<id>/rerun`），不改 workflow。**不把这两个 zip 放进仓库、也不改从别处下载**——那是别人发布的二进制，换一个地方分发要用户拍板。本机要出包而主机不通时，设环境变量 `YINXIA_MFLAC_ARCHIVE_DIR`，指向一个同时放着 `um-windows-amd64-v0.2.20.zip` 和 `qmpc-mmkv-cli-v1.0.4-amd64.zip` 的目录（上一次成功构建留下的两份在 `G:\YinXia\PC\.flutter-build\windows\x64\_deps\yinxia_um-subbuild\yinxia_um-populate-prefix\src\` 和 `…\yinxia_qmpc-subbuild\yinxia_qmpc-populate-prefix\src\`，不在同一个目录，要先拷到一处）；CMake 照旧按 SHA256 校验。以后要是这台主机经常不稳，再考虑给 CI 加一层缓存（按这两个哈希做 key），现在没做 |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -3171,7 +3221,7 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
 - **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。（2026-11-30 起共享库在 MinGW 下 `-static` 链运行时，§9.2 落地注，dll 自己不再依赖这三个运行时 dll；PATH 照垫无妨，cmake 本来就要。）
 
-**testWidgets 的十四个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后九个是之后写用例踩到的）：
+**testWidgets 的十六个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后十一个是之后写用例踩到的）：
 
 1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
 2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描用 `core_test_util.pumpUntilScanFinishes(tester, core)`——循环「`call` 查状态 + `tester.pump(50ms)`」，pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。**上限按真实时间算（缺省 30 秒），不按 pump 的次数**（2026-12-10）：界面上还没东西的时候一次 pump 不到一毫秒，以前各份用例里写的「最多 400 次」在机器忙时不够，扫描没结束就放行，用例拿到空的曲库、报出来的却是 `trackIds must not be empty` 这种看不出由来的错；现在到上限还没扫完直接报「扫描没有结束」。
@@ -3189,6 +3239,10 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 13. **鼠标悬停过的那一行，滚远了也还挂在列表上**（2026-12-10 写曲目表「光标挪出视口」的用例时踩到）。`ListView` 只建视口附近的行，但 `InkWell` 带着悬停高亮的时候要列表把这一行留着（`AutomaticKeepAliveClientMixin`，`ink_well.dart`）——鼠标点过一行再把列表滚远，别的行都拆了，被点的这一行还在。它没有位置：`localToGlobal` 算出来是 NaN。凡是「按建出来的行算位置」（拿某一行的坐标估另一行在哪、`Scrollable.ensureVisible`）的地方，用之前都要看它量没量出位置（`SelectableTrackList._laidOut`：`mounted` + `attached` + `hasSize` + 坐标是有限数），没有的当它没建出来。用例里的表现是 `Found 0 widgets with text "曲 13"`——光标行其实建出来了，只是参照行拿错了，跳到了 NaN 的位置。
 
 14. **`ConsumerState` 里 `late final x = ref.read(...)` 写成带初始化的字段，会在 `dispose` 里炸**（同一个用例里踩到）。`late final TrackSelectionNotifier _selection = ref.read(…notifier)` 是懒的：第一次读它的时候才求值。只在 `dispose` 里读它的 State，求值就发生在拆掉之后，报 `Bad state: Cannot use "ref" after the widget was disposed.`（拆的时候要留着 notifier 用，恰恰是为了这个）。要在 `initState` 里赋值：`late final T _x;` + `initState` 里 `_x = ref.read(…)`。
+
+15. **路由的退场动画只认假时间；`runAsync` 里点了按钮之后，等「出现了什么」，别等「文件在了」「页面没了」**（2026-12-10 写「播放页 → 编辑歌词 → 保存 → 歌词区换成新的」这条端到端用例时踩到，陷阱 3、5 的续篇）。`runAsync(() => tap(保存))` 里起的保存要写文件、问核心，都得走真实时间。等它做完，条件要写成**出现了什么**（SnackBar 的那句「已保存到歌曲旁边」）；「`.lrc` 文件存在」这种条件本来就成立，「编辑页从树里没了」又永远不成立——页面退场是个 `AnimationController`，只认假时间，不带时长的 `tester.pump()` 一帧都不往前走。`pumpAndSettle()` 也不行：编辑页一退场，下面的播放页就露出来了，唱片在转（§7.3），永远有动画在跑，直接超时。写法分三步：`runAsync`（让真实时间走 50 ms）和 `pump()` 交替，直到要等的东西出现；再用**固定步长**把退场动画走完（`pump(500ms)` + `pump()`）；这时才能断言页面没了。两个顺带：`runAsync` 里点编辑页上的按钮之前先 `pumpAndSettle()` 把进场动画走完（这时播放页被一条不透明的路由盖着，它的动画是停的，settle 得下来；动画没走完时整页还偏在右边，点不到）；收尾把 SnackBar 的定时器走完（`pump(5s)` + `pump(1s)`），不然框架报「还有 timer」。样板：`test/ui/lyrics_editor_page_test.dart` 的「编辑歌词 → 保存：写回歌曲旁边的 .lrc，歌词区换成新的」。**同一天又撞到它更隐蔽的一个形态**：「等到文件出现，再干等 150 毫秒」——`lyrics_view_test.dart` 的「添加歌词」用例原先这么写，单跑这个文件一直是绿的，整个 suite 一起跑时红了一次（文件写出来之后还有收尾：去掉覆盖层里的那一份、关页面、重读歌词，机器忙的时候 150 毫秒不够）。改成等这条链上**最后一个在界面上出现的东西**（歌词区里出现了新写的那句、SnackBar 的那句提示）。规矩：`until` 的条件别取中间产物（文件在不在），取收尾做完才有的那个。
+
+16. **provider 里要等另一个 provider 就绪，写 `await ref.watch(它.future)`；读 `.valueOrNull` 碰运气会白跑一遍**（2026-12-10 给 `lyricsProvider` 加「先看在 App 里改过的那一份」时踩到）。`ref.watch(xProvider).valueOrNull` 也登记了依赖：x 还在加载时这个 provider 先按「null」跑一遍，x 一就绪**又重建一遍**。放在在线歌词那条线上，第一遍会把在线歌词找一遍（查网络、写缓存），白找。被等的如果是 autoDispose 的 provider、又没有人挂着监听，只在某个函数里读一次它的 `.future`，它会在加载途中被回收，报 `Bad state: The provider … was disposed during loading state, yet no value could be emitted`。写法：**在第一个 `await` 之前**把 Future 取出来（`final store = ref.watch(lyricsEditStoreProvider.future);`，autoDispose 的 provider 过了第一个 `await` 就不能再碰 `ref`），后面 `await` 它——代码只跑一遍，拿到的就是就绪的值。用例里要读一个 autoDispose provider 的 `.future`，先给它挂监听（`ProviderContainer.listen`），读完再关。样板：`playback/player_providers.dart` 的 `lyricsProvider`、`test/features/lyrics/lyrics_providers_test.dart` 的 `readLyrics`。**反过来也一样——在界面之外（一个普通的 async 函数里）要拿一个 autoDispose provider 的值**：没人盯着它的时候 `ref.read(x).valueOrNull` 读到的是「还没有」，不是它的值。写法相同：先 `container.listen(x, …)` 把它按住，`await container.read(x.future)`，`finally` 里关掉监听；`ProviderContainer` 从 `ProviderScope.containerOf(context, listen: false)` 拿（flutter_riverpod 2.6.1 的 `WidgetRef` 没有 `container`）。踩到它的地方：`showLyricsEditor` 在手机上打开时文本框是空白的——窄屏的播放页不建歌词区，没人盯着 `lyricsProvider`（§6.2「打开编辑器时先等「现在的歌词」」）。用这种 provider 的值做断言的用例也要注意：别处有没有人在盯着它，决定了它在被读之前有没有跑过——桌面宿主支不支持悬浮歌词，会改变这条用例的前提，所以那条用例拿 `FakeDesktopHost(supported: false)` 把悬浮歌词那条线掐掉。
 
 ### 15.8 语义树里的「孤儿节点」：滑块的浮层与 Windows 引擎的崩溃（2026-12-02）
 

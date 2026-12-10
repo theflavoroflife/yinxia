@@ -34,10 +34,8 @@ import '../../features/lyrics/providers.dart';
 import '../../playback/lyrics_timing.dart';
 import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
+import 'lyrics_editor_page.dart' show showLyricsEditor;
 import 'lyrics_pick_dialog.dart';
-
-/// 「保存到歌曲旁边」只在桌面端给：手机上音乐目录多半没有写权限。
-final _canSaveBeside = !(Platform.isAndroid || Platform.isIOS);
 
 const _sidecarHint = '把同名的 .lrc 文件放在歌曲旁边即可显示';
 
@@ -129,23 +127,32 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
             if (lyrics.isEmpty) {
               return _Message(
                 '暂无歌词',
-                hints: [if (online) '网上也没找到', _sidecarHint],
+                // 手机上往歌曲旁边放文件不现实：那里提「添加歌词」。
+                hints: [
+                  if (online) '网上也没找到',
+                  canSaveLyricsBeside ? _sidecarHint : '也可以自己写一份',
+                ],
                 // 自动匹配没认哪一条，不等于没搜到：让用户自己从候选里挑。
-                action: online
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          TextButton(
-                            onPressed: _busy ? null : _refresh,
-                            child: const Text('重新搜索'),
-                          ),
-                          TextButton(
-                            onPressed: _busy ? null : _pick,
-                            child: const Text('选择歌词'),
-                          ),
-                        ],
-                      )
-                    : null,
+                // 都没有就自己写：打开编辑器（§6.2「改歌词」）。
+                action: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (online) ...[
+                      TextButton(
+                        onPressed: _busy ? null : _refresh,
+                        child: const Text('重新搜索'),
+                      ),
+                      TextButton(
+                        onPressed: _busy ? null : _pick,
+                        child: const Text('选择歌词'),
+                      ),
+                    ],
+                    TextButton(
+                      onPressed: () => showLyricsEditor(context, ref, id),
+                      child: const Text('添加歌词'),
+                    ),
+                  ],
+                ),
               );
             }
             final body =
@@ -164,7 +171,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                     busy: _busy,
                     onRefresh: _refresh,
                     onPick: _pick,
-                    onSave: _canSaveBeside && !isRemote
+                    onSave: canSaveLyricsBeside && !isRemote
                         ? () => _save(lyrics)
                         : null,
                   ),
