@@ -930,7 +930,8 @@ abstract class MusicSource {
 
 > **落地注（2026-11-30，M5 收尾）**：移动端导航已按上面落地
 > （`app_shell.dart` 窄屏分支）：「音乐库」Tab 里用 ChoiceChip 切
-> 歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进）；「我的」是
+> 歌曲/专辑/艺术家（文件夹是桌面浏览方式，§7.2，窄屏不进；2026-12-10 起 chips
+> 换成了和桌面同一种页内标签，见 §7.1 落地注「手机端重排第二批」）；「我的」是
 > 落地列表，四项（我喜欢的/最近播放/下载/设置）`Navigator.push` 进带
 > AppBar 的二级页——内容页本身是壳的内嵌分区（无 Scaffold），路由这层补。
 > 宽窄各持各的分区状态，拖窗跨 900px 来回切不串台。默认 Tab 是音乐库
@@ -1018,8 +1019,9 @@ abstract class MusicSource {
 > 左边常驻的搜索框——药丸、36 高、搜本地曲库；右边主题三选一 + 设置）、内容、
 > 播放栏。「专辑 / 艺术家 / 文件夹」从侧栏拿掉，收进「本地音乐」的页内标签（和
 > 网易云一样：标题 + 曲目数在左，`歌曲 | 专辑 | 艺术家 | 文件夹` 四个标签在右，
-> 选中主色加粗 + 3px 圆角短线），标签状态和窄屏「音乐库」Tab 的 chips 共用
-> `_librarySub`。「我喜欢的」「最近播放」页面自带头部（`TrackListHeader`，上面有
+> 选中主色加粗 + 3px 圆角短线），标签状态和窄屏「音乐库」Tab 的页内标签共用
+> `_librarySub`（窄屏 2026-12-10 之前是 chips，之后是同一种标签，见下面落地注
+> 「手机端重排第二批」）。「我喜欢的」「最近播放」页面自带头部（`TrackListHeader`，上面有
 > 「播放全部」），壳不再给它们加标题。分区枚举和名字挪到了
 > `ui/shell/section.dart`（`YxSection`、`kSectionTitles`，`app_shell.dart` re-export）；
 > 名字改了两个：发现 →「发现音乐」、歌曲 →「本地音乐」。窄屏（<900）的底部当时
@@ -1027,8 +1029,9 @@ abstract class MusicSource {
 > 重排了，见下面落地注「手机端重排」）。
 > **扫描进度在窄屏上的位置（2026-12-08 补）**：以前 `ScanProgressStrip` 只挂在侧边栏底部，
 > 窄屏没有侧边栏，扫描时（第一次「添加音乐文件夹」就在手机上）界面上没有任何进度。
-> 现在窄屏的 `Scaffold.body` 是 `SafeArea(Column[ScanProgressStrip, Expanded(_mobileBody)])`
-> （`app_shell.dart`）：同一条进度挂在内容区最上面，三个 Tab 都看得见，和宽屏一样不挑
+> 现在窄屏的 `Scaffold.body` 是 `SafeArea(Column[ScanProgressStrip, Expanded(内容区)])`
+> （`app_shell.dart`；内容区 2026-12-10 起是内容区自己的 Navigator，根上画 `_mobileBody`，
+> 见落地注「手机端重排第二批」）：同一条进度挂在内容区最上面，三个 Tab 都看得见，和宽屏一样不挑
 > 分区；没在扫时它是 `SizedBox.shrink()`，不占地方。放在内容区顶上而不是「歌曲」页里面，
 > 是因为扫描不只在歌曲页发生（监视文件夹、下载入库都会带起扫描）。用例：
 > `app_shell_mobile_test.dart`「扫描时内容区顶部有进度条（窄屏没有侧边栏），换个 Tab
@@ -1056,8 +1059,9 @@ abstract class MusicSource {
 >
 > **落地注（2026-12-10，手机端重排）**：手机那套布局（窄屏 <900）照网易云手机端的
 > 结构重排了两处，用户 2026-12-10 定的方向——**不改操作习惯**：入口还是那四个、点的
-> 地方和推出来的二级页都没变。曲目行、各二级页都没动（底部 Tab 是同一天稍后
-> 并成三个的，见下面「底部 Tab」）。
+> 地方和推出来的二级页都没变。曲目行、各二级页当时都没动（底部 Tab 是同一天稍后
+> 并成三个的，见下面「底部 Tab」；曲目行、列表头和二级页是同一天稍后按下面「手机端
+> 重排第二批」改的）。
 >
 > - **「我的」页**（`ui/playlist/mine_page.dart` 的 `MinePage`）：原来是「标题 + 四个
 >   落地列表行」；现在顶上是一张卡片，一行四个圆底图标入口（我喜欢的 / 最近播放 /
@@ -1116,6 +1120,68 @@ abstract class MusicSource {
 >   在真机上顺不顺（和播放页的唱盘同一套画法）——handoff 待人工验收第 37 条。
 > - **刻意没做**：网易云手机端顶上那条全局搜索、「收藏的歌单」这类音匣没有的内容、
 >   自选歌单封面（§13.1 已有默认值）。
+>
+> **落地注（2026-12-10，手机端重排第二批：曲目行、列表头、音乐库、二级页）**：接着
+> 上一条，把手机上剩下的几块也按网易云手机端的结构重排了（用户 2026-12-10 定的
+> 方向「手机布局按网易云手机端重排，前提是不改操作习惯」）。两个提交：`1961251`
+> （曲目行和列表头，§7.3 的落地注「窄屏的曲目行 / 窄屏的列表头」）和 `146c8f9`
+> （壳：音乐库页和二级页，这一条）。操作习惯没变：手指点一下还是直接播放，入口
+> 还是那四个，返回键还在左上角。色值一个都没取（网易云手机端的色值没有可核对的
+> 来源），只取了结构和尺寸。
+>
+> - **「音乐库」Tab**（`app_shell.dart`）：原来是「标题 + 一排 chips」，现在是标题行
+>   （「音乐库」+ 灰色的「N 首」，和桌面「本地音乐」那一行是同一份信息，数目来自
+>   `libraryStatsProvider`）+ 一排页内标签（歌曲 / 专辑 / 艺术家，用的是桌面那颗
+>   `_LocalTab`，只是矮一点：`_mobileTabHeight` 44，桌面是顶栏的 56）。文件夹是桌面
+>   的浏览方式，不进（和 chips 的时候一样）。标签状态还是 `_librarySub`，宽窄共用。
+> - **二级页只盖住内容区**：窄屏壳的内容区现在是自己的一层 `Navigator`
+>   （`_mobileNavKey`），根那一页画 `_mobileBody()`（三个 Tab 的内容）；从内容页
+>   `Navigator.of(context).push` 进去的二级页（歌单 / 专辑 / 艺术家详情、发现页里的
+>   各页）和壳自己推的「我的」四个入口（`_pushSection`，走 `_mobileNavKey`——壳的
+>   context 在这层 Navigator 外面）都只盖住内容区。**迷你播放栏留在底下**（点它进
+>   播放页照旧，播放页开在整窗那层），**底部 Tab 让位**：二级页开着时不画底栏，多出
+>   的 56 给列表——和没有嵌套 Navigator 之前（二级页盖满整窗）看到的一样，不算改
+>   习惯；要留底栏的话改 `bottomNavigationBar` 里那个 `ValueListenableBuilder` 的
+>   一个条件就行（§13.1）。
+> - **系统返回**：`NavigatorPopHandler` 包着这层 Navigator，内容区上压着二级页时
+>   系统返回先退它。Android 上壳还有一条「在根上按返回 = 退到后台」的 `PopScope`
+>   （§18.7），两条挂在同一个根路由上、系统返回时都会被调到、先后不定：那条现在
+>   按「内容区压着几页」判断（`_mobileNav.stacked == 0` 才退到后台）。
+>   `NavigatorPopHandler` 调的 `maybePop` 是异步的（先 `await` 一下才真的 pop），两条
+>   回调都跑完之后二级页才退、层数才减，所以同一次返回里不会「退了二级页又退到
+>   后台」。
+> - **数层数**（`_MobileNavObserver`，文件末尾）：推一页 +1（根那一页不算）、退 / 移除
+>   −1、换页（`pushReplacement`，歌单「仅本机」切换时用）不变；同时把同样的数加进
+>   全局的 `routeDepthProvider`（`ui/shell/window_frame.dart`）——Windows 上把窗口拖到
+>   900 以下时，自绘标题栏那一条靠这个数让出来给二级页的返回键点（`CaptionStripGuard`），
+>   整窗那层的 `RouteDepthObserver` 和这个各管各的层数、加在同一个数上。窗口从窄拖到宽
+>   时这层 Navigator 被整个拆掉，框架不会逐页通知观察者：壳在 `dispose` 里退掉剩下
+>   的层数，拖宽的那一帧在 `build` 里记下、下一帧退（build 里不能改 provider）。
+> - **两个坑**（都写成了用例）：① 给这层 Navigator 里的页面去掉底部留白 / 键盘高度时，
+>   `MediaQuery.removePadding` / `removeViewInsets` 的 `context` 必须取 `SafeArea`
+>   **里面**的（套一层 `Builder`）——拿壳自己的 context 取到的是让出状态栏之前的那份，
+>   二级页的 AppBar 会把状态栏留白再让一遍，标题底下多出一条空白（用例里要给
+>   `tester.view.padding = FakeViewPadding(top: 24)` 才看得出来）；② `showMenu` 把菜单开在
+>   离 context **最近**的 Navigator 上（它的 `useRootNavigator` 缺省是 false），位置要按
+>   那一层 overlay 的 RenderBox 的全局位置算——以前按「整窗、从 (0,0) 开始」算，
+>   二级页里的右键菜单会往下偏一截（`track_cells.dart` 的 `showTrackContextMenu`）。
+>   盖住整窗的那几样不受影响：对话框（`showDialog` 缺省就开在根 Navigator 上）、
+>   播放页和播放队列面板（都是从播放栏的 context 打开的，播放栏在这层 Navigator
+>   外面）。以后在二级页里新加 `showModalBottomSheet` / `showMenu` 要记得：它们
+>   **缺省开在最近的那层**，只盖住内容区，迷你播放栏还会露在遮罩外面——要盖住
+>   整窗得显式要根 Navigator。
+> - **用例**（`test/ui/app_shell_mobile_test.dart`）：音乐库的标题行和页内标签；二级页
+>   开着时迷你播放栏还在、底栏不画、二级页不压到播放栏、`routeDepthProvider` 是 1，
+>   返回后都回来；系统返回（`tester.binding.handlePopRoute()`）先退二级页、到根再按
+>   不做事；窗口 360 → 1280 → 360 时层数退回 0、内容区只剩根那一页；带状态栏留白时
+>   二级页的 AppBar 高 56、右键菜单开在鼠标处。
+> - **看过的**：360 / 320 宽、深浅两套渲染成图看过（歌曲、专辑网格、专辑 / 艺术家详情、
+>   歌单详情、我喜欢的、最近播放、「我的」），二级页是「返回箭头 + 页头 + 紧凑行 +
+>   迷你播放栏」、没有底栏。**没验的**：真机上的观感和 Android 的系统返回键
+>   （`Platform.isAndroid` 在开发机和 CI 上都是 false，那条「压着二级页时不退到后台」
+>   只对着框架源码推过、没有用例能跑到），iOS 的边缘右滑返回——handoff「待人工验收」。
+> - **刻意没做**：平板 / 折叠屏横屏（900 以上走桌面那套）、二级页的进入动画换成
+>   网易云那种（用的是 Material 缺省的）、在二级页上滑动切换底部 Tab。
 >
 > **落地注（2026-12-04，桌面歌单详情内嵌）**：`AppShell` 用歌单 ID 记录当前选中项，`YxSidebar` 和 `PlaylistsPage` 的总览行共用打开回调。详情填满顶栏与底部播放栏之间的内容区，打开歌单时隐藏总览的「播放列表」标题和「新建歌单」按钮。选中的歌单在侧栏高亮，点详情返回按钮或侧栏「播放列表」回总览，恢复总览标题与按钮。`PlaylistDetailPage` 沿用曲目表、拖拽排序、移除和随身携带，窄屏继续通过原有二级路由打开。`playlist_pages_test.dart` 覆盖两个桌面入口、详情的上下边界、移除曲目和返回总览。
 > `YxSidebar` 用列表图标和 `bodyLarge` 区分「播放列表」总览，自建歌单使用带音符的列表图标和 `bodyMedium`，选中时沿用侧栏高亮。两个入口的图标和字号差异由 `playlist_pages_test.dart` 验证。
@@ -1295,12 +1361,15 @@ abstract class MusicSource {
 > 歌单和「我喜欢的」的封面换成头几首封面的拼图，见下面落地注「歌单封面」）。专辑网格不套
 > 卡片底了：封面圆角 10 带阴影，下面专辑名（14 / 500）和「艺术家 · N 首」，鼠标移
 > 上去右下角浮出主色的播放按钮。发现页的风格标签是描边药丸（选中主色）。手机那套
-> 布局当时没改结构，只跟着换了色（2026-12-10 起「我的」页和迷你播放栏按网易云手机端
-> 重排了，见 §7.1 落地注「手机端重排」）。
+> 布局当时没改结构，只跟着换了色（2026-12-10 起「我的」页、迷你播放栏、曲目行、
+> 各列表页的页头按网易云手机端重排了，见 §7.1 落地注「手机端重排」「手机端重排
+> 第二批」和下面落地注「窄屏的曲目行」「窄屏的列表头」）。
 
 > **落地注（2026-12-04，手机宽度下的紧凑行）**：`TrackRow` 原来只有多列布局，在
 > 360 逻辑宽的安卓上每列只剩几十像素、行尾按钮溢出 1.7px。现在共用曲目行自己在
-> 手机宽度下换紧凑布局，规则都在 `ui/common/track_table.dart`：
+> 手机宽度下换紧凑布局，规则都在 `ui/common/track_table.dart`（**紧凑行长什么样
+> 2026-12-10 又改过一次**，见下面落地注「窄屏的曲目行」；分档、表头、歌单详情
+> 那几条不变）：
 >
 > - 分档按**窗口宽度**算（`MediaQuery.size.width < trackTableMinWidth`，720；和壳的
 >   `<900` 手机分档、歌曲页的排序菜单同一把尺），不看行自己的宽度——用到这一行的
@@ -1326,6 +1395,53 @@ abstract class MusicSource {
 >   `test/ui/app_shell_mobile_test.dart` 后半组（360 宽走真实导航：歌单详情的移除 +
 >   按住手柄拖拽排序、我喜欢的 / 最近播放、专辑详情；320 宽最近播放头部换行）；
 >   `test/ui/playlist_pages_test.dart` 里切到 Windows 平台的那条看 ✕ 没被盖。
+
+> **落地注（2026-12-10，窄屏的曲目行）**：紧凑行换成网易云手机端曲目行的结构
+> （`1961251`，`ui/common/track_table.dart` 的 `TrackRow`，窗口宽 <720 时生效）。原来是
+> 「44px 小封面 + 标题 / 一行小字」，现在是：
+>
+> - 左边 40 的序号格（`_compactIndexWidth`）：序号，正在播的那行换成小音柱；**不缩略
+>   封面**。
+> - 右边两行：第一行标题（14，在播时主色），远程音乐源上的曲子**标题后面挂来源标签**
+>   （`_SourceTag`：细边框的小字，「Google Drive」「百度网盘」，缓存过的再加一个
+>   「已缓存」）；第二行「艺术家 - 专辑」（13，次级色），时长和 `tailText`（歌曲页的
+>   「格式」、最近播放的「播放时间」）用「·」连起来靠右贴在这一行行尾。本机的曲目
+>   不挂标签——手机上的库多数全是本机的，每行一个「本机」是噪音（宽布局标题下的
+>   小字照旧写「本机」）。
+> - 同一页里有一半是多余的时候可以关：专辑详情的行不写专辑名（`compactAlbum: false`）、
+>   艺术家详情不写艺术家（`compactArtist: false`）；给了 `subtitle` 就整行换成它。
+>   没有艺术家也没有专辑的曲子第二行是空的（行高不变）。
+> - 行尾按钮照旧各 40 宽；行高还是 56，`itemExtent` 不用改。鼠标的点法（单击选中 /
+>   双击播放 / 右键菜单）在紧凑行上一样。
+> - 来源、在不在远程音乐源上、有没有缓存这三个值抽成了 `trackSource`
+>   （`ui/common/track_cells.dart`；`trackSourceCaption` / `trackLocation` 都建在它上面），
+>   宽布局的小字和窄屏的标签共用一份算法。
+> - 刻意没做：每行右侧网易云手机端那种「视频 / SQ」小角标（音匣没有对应的音质
+>   分级）、行内滑动出操作、多选勾选框。
+> - 用例：`test/ui/track_table_test.dart` 头两条（360 / 320 宽的结构和不溢出）、
+>   `test/ui/app_shell_mobile_test.dart` 里 360 宽走真实导航的几个页面。
+
+> **落地注（2026-12-10，窄屏的列表头）**：`TrackListHeader`（歌单详情、「我喜欢的」、
+> 「最近播放」，以及这一批开始使用它的专辑 / 艺术家详情）在窗口宽 <720 时改成横排，
+> 之前是「160 的封面居中、名字和操作竖着排在下面」，头部要占掉半屏：
+>
+> - 封面缩到 108（`TrackListHeader.narrowCoverSize`）贴在左边（封面按 160 画，整张用
+>   `FittedBox` 等比缩），右边是名字（最多两行）和那行小字；操作（「播放全部」等）
+>   排在下面另起的一行（`Wrap`）。宽屏的布局没变。
+> - 新增 `coverRadius`：封面圆角，宽窄共用，缺省 `YxRadii.cover`；艺术家详情给圆形
+>   （头像）。
+> - **专辑 / 艺术家详情**（`ui/library/album_detail_page.dart`、`artist_detail_page.dart`）
+>   现在也用这个页头：封面（艺术家是 `_Avatar` 圆头像）+ 名字 + 「艺术家 · N 首 · 共多久」
+>   + **「播放全部」**（宽窄都有；以前这两个页面没有这个按钮，要播整张得点第一行）。
+>   点了是把这一页的曲目按页面顺序入队、从第一首开始（和歌单详情同一个做法）。
+> - **AppBar 不重复写名字**：窄屏下这些二级页自己有页头，AppBar 只留返回键和右上的
+>   操作（`title: null`）；歌单详情、「我喜欢的」「最近播放」同理（「我的」的四个入口
+>   由壳推路由，`_pushSection` 按分区决定写不写标题）。宽屏下专辑 / 艺术家详情还是
+>   内嵌页，顶栏照旧写名字。没有曲目的歌单（页头不画名字）AppBar 仍写歌单名。
+> - 用例：`test/ui/app_shell_mobile_test.dart`（360 宽的歌单 / 我喜欢的 / 最近播放 /
+>   专辑 / 艺术家页，1280 宽两个详情页的「播放全部」和 AppBar 标题）、
+>   `test/ui/track_table_test.dart`（紧凑行的表头不画）。看过的 / 没验的同 §7.1 落地注
+>   「手机端重排第二批」。
 
 > **落地注（2026-12-09，歌单封面）**：`TrackListHeader` 原来一律画「渐变块 + 图标」
 > 当封面。网易云的歌单头是真实封面（新歌单的封面取自头几首歌的专辑封面，拼成
@@ -2338,7 +2454,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §6.3 落地注「交叉淡化」 | 交叉淡化缺省开还是关、时长范围多宽；哪些场合不叠 | **缺省关**（`playback.crossfade = 0`），滑块 0–12 秒、整秒一档，打开的人自己挑（建议 3 秒左右）。理由：叠着放会改动「专辑里前后两首本来是接上的」那种衔接（现场录音、古典乐），而且手机上两个解码器同时出声还没验过——不动已有的听歌习惯，等用户主动打开。**不叠**的场合：单曲循环、顺序播放的末曲、随机播放一轮的末曲（没有下一首）；试听；手动点的「下一首」和换队列（用户要的是立刻换歌）。想改成缺省开，只改 `AppConfig.playbackCrossfade` 的缺省值和 §8.2，别的都不用动（2026-12-10） |
 | design.md §7.2 落地注「单击选中 / 双击播放 / 右键菜单」 | 桌面上曲目行照网易云改成「单击选中、双击播放、右键出菜单」之后：手机上要不要跟着改；选中的行用什么颜色；换页之后选不留；行尾 ⋯ 的菜单要不要也加「播放」「收藏」 | **手机不改**：手指 / 触控笔点一下照旧直接播放（没有悬停和双击的位置感，不改操作习惯；只有鼠标才分单击 / 双击）。选中的行**用悬停色**——没有另取「选中色」（网易云的选中色没量过，用户觉得选中和悬停分不清再取）。**换页就清掉**，点空白处不清。行尾 ⋯ 的菜单**不加**「播放」「收藏」（那一列单点就生效，放「播放」容易误触；要这两项用右键）。双击的间隔用 Flutter 的 300 ms，不跟系统「双击速度」的设置（2026-12-10） |
 | design.md §8.2 落地注「改名被占用时重试」 | 「临时文件改名盖掉原文件」被别的程序占着（Windows 上的杀毒 / 索引）时，是等一下再试还是直接报错；哪些地方接 | **重试**：间隔逐次加长、一共半秒，还不行才报错；只重试「拒绝访问」「被占用」这两种错误。只接小状态文件的四处（配置、已保存曲目的账本、在线歌词缓存、备份导出）——这些写盘失败没有重试入口，失败就是设置没存上。离线缓存 / 专辑导出 / 转换的大文件不接，那里失败是一次可以重试的任务（2026-12-10） |
-| design.md §19.2 #23、§19.5.5 落地注 | 应用内代理（FR-7.7）落地时的几个取舍：只支持什么代理；哪些连接经过代理；手机上「跟随系统」怎么办；改了设置以后什么时候生效；要不要「测试连接」按钮；带用户名密码的地址怎么写 | **只支持 HTTP 代理**（Dart 的 `HttpClient` 没有 SOCKS；https 的请求也是经 HTTP 代理的 CONNECT 隧道），`socks://` 开头的地址在「手动填写」里不给保存。**带用户名密码的地址按 URL 的规矩写**（`http://用户名:密码@主机:端口`）：密码里的 `@` 写成 `%40`、`%` 写成 `%25`，中文可以直接写；用户名里不能有 `:` 和 `@`，用户名和密码里不能有空格，密码里不能有分号——填了直接说明原因（§19.5.5 落地注「用户名密码里的特殊字符」）。**只管出 App 的存储类连接**：Google 登录、Google Drive，以及开了「走代理」的 WebDAV / 百度网盘账号；在线歌词、发现页的曲源、yinxiad 同步、核心用 libcurl 的下载、libmpv 的直连播放都不经过代理。**本机回环地址一律直连**。**手机上读不到系统代理**（Android / iOS 没有对应的实现）：「跟随系统」在手机上等于直连（和以前一样还会去看 `http_proxy` 环境变量，手机上没有这个变量）——手机上要用代理就选「手动填写」。设置**对新建的连接生效**，开关账号的「走代理」会丢掉这个账号缓存的连接池（正在进行的请求会断一次）。**不加「测试连接」按钮**：代理通不通只有连真正的 Google 才算数，状态行已经写明「将经过代理 x」还是「直连（原因）」（2026-12-10） |
+| design.md §19.2 #23、§19.5.5 落地注 | 应用内代理（FR-7.7）落地时的几个取舍：只支持什么代理；哪些连接经过代理；手机上「跟随系统」怎么办；改了设置以后什么时候生效；要不要「测试连接」按钮；带用户名密码的地址怎么写 | **只支持 HTTP 代理**（Dart 的 `HttpClient` 没有 SOCKS；https 的请求也是经 HTTP 代理的 CONNECT 隧道），`socks://` 开头的地址在「手动填写」里不给保存。**带用户名密码的地址按 URL 的规矩写**（`http://用户名:密码@主机:端口`）：密码里的 `@` 写成 `%40`、`%` 写成 `%25`，中文可以直接写；用户名里不能有 `:` 和 `@`，用户名和密码里不能有空格，密码里不能有分号——填了直接说明原因（§19.5.5 落地注「用户名密码里的特殊字符」）。**只管出 App 的存储类连接**：Google 登录、Google Drive，以及开了「走代理」的 WebDAV / 百度网盘账号；在线歌词、发现页的曲源、yinxiad 同步、核心用 libcurl 的下载、libmpv 的直连播放都不经过代理。**本机回环地址一律直连**。**手机上读不到系统代理**（Android / iOS 没有对应的实现）：「跟随系统」在手机上等于直连（和以前一样还会去看 `http_proxy` 环境变量，手机上没有这个变量）——手机上要用代理就选「手动填写」。设置**对新建的连接生效**，开关账号的「走代理」会丢掉这个账号缓存的连接池（正在进行的请求会断一次）。**不加「测试连接」按钮**：代理通不通只有连真正的 Google 才算数，状态行已经写明「将经过代理 x」还是「直连（原因）」（2026-12-10） || design.md §7.1 落地注「手机端重排第二批」 | 手机上进了二级页（歌单 / 专辑 / 艺术家详情，「我的」里的各页）之后：迷你播放栏和底部 Tab 留不留；手机最窄支持到多宽 | **迷你播放栏留着、底部 Tab 让位**（2026-12-10；这是照「不改操作习惯」定的默认值，用户没单独说过）：二级页只盖住内容区，暂停 / 切歌随处可用；底部 Tab 不留，是因为内容区只有一条返回栈——留着的话，点另一个 Tab 得先把二级页退光，或者每个 Tab 各存一栈，「返回」回到哪里就说不清了。想改成「二级页里也留着 Tab」，只改 `app_shell.dart` 里 `bottomNavigationBar` 外面那层 `ValueListenableBuilder` 的判断，其余不用动。**最窄按 320 逻辑像素宽做**（用例里 320 宽的曲目行不溢出），再窄不保证（2026-12-10） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -2976,7 +3092,7 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 - **Windows 插件构建要符号链接支持**：path_provider / file_selector 都是插件，`flutter build windows` 前必须开系统「开发者模式」，否则直接拒绝构建（不是警告）。
 - **加载 DLL 的测试要 MinGW 运行时**：`flutter test` 前把 `/c/mingw64/bin` 垫进 PATH（`PATH="/c/mingw64/bin:$PATH" flutter test`），否则 `LoadLibrary` 错 127、端到端组整组跳过。（2026-11-30 起共享库在 MinGW 下 `-static` 链运行时，§9.2 落地注，dll 自己不再依赖这三个运行时 dll；PATH 照垫无妨，cmake 本来就要。）
 
-**testWidgets 的九个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后四个是之后写用例踩到的）：
+**testWidgets 的十二个陷阱**（前五个是 2026-11-29/30 排查真 CoreClient + FakeAsync 时记下的，`CoreFixture.open` 的注释里有完整机制；后七个是之后写用例踩到的）：
 
 1. **teardown 阶段不泵微任务**。testWidgets 把用例跑在 FakeAsync 里，body 结束后的 teardown 中**第一个 `await core.*` 就永远挂住**——`CoreClient._serialized` 的微任务链没人驱动。所以加载真核心的 widget 用例必须 `CoreFixture.open(registerTeardown: false)`，在 body 里显式 `await f.finishInBody()` 收尾；普通 `test()` 没这个问题（默认路径不变）。
 2. **`Future.delayed` 不走真实时间**。`core_test_util.waitForScan` 这种轮询在 testWidgets 里会挂死（fake timer 只在 pump 时推进）。widget 用例里等扫描用 `core_test_util.pumpUntilScanFinishes(tester, core)`——循环「`call` 查状态 + `tester.pump(50ms)`」，pump 既推进 fake 时钟，也让真实时间流逝给扫描线程。**上限按真实时间算（缺省 30 秒），不按 pump 的次数**（2026-12-10）：界面上还没东西的时候一次 pump 不到一毫秒，以前各份用例里写的「最多 400 次」在机器忙时不够，扫描没结束就放行，用例拿到空的曲库、报出来的却是 `trackIds must not be empty` 这种看不出由来的错；现在到上限还没扫完直接报「扫描没有结束」。
@@ -2987,6 +3103,9 @@ M5 的 UI 消费层（2026-11-29）照同一套结构建：`features/discover/pr
 7. **会出错的 Future，交给 `FutureBuilder` 之前就得有人接**（2026-12-09，同一条用例顺带查出产品里的一个洞）。`final f = 起搜索(); await 别的; showDialog(... FutureBuilder(future: f))` 这种写法里，搜索在对话框建出来之前就失败了的话，这个错误没有人接，`testWidgets` 直接报未处理的异步异常（产品里对话框晚一拍也能显示出错的那句话，但这个错误照样会被当成未处理异常报上去，调试控制台里一条红字）。写法是**给 `FutureBuilder` 传函数、由它在 `initState` 里起 Future**，起完紧接着的 build 就接上了，中间不插微任务。样板：`ui/playback/lyrics_pick_dialog.dart` 的 `showLyricsCandidateDialog`。
 8. **鼠标的双击用例，每点一下都要新建一个手势**（2026-12-10 写曲目行「双击播放」的用例时踩到）。`final g = await tester.createGesture(kind: PointerDeviceKind.mouse); await g.down(at); await g.up(); await g.down(at);` 第二下 `down` 撞框架断言 `arena.dart: 'isOpen': is not true`——同一个 pointer 编号复用时，双击识别器还攥着上一下的擂台。真实使用里每次按下都是新的 pointer 编号，用例照这个来：**一下一个 `createGesture`**（`test/ui/track_table_test.dart` 的 `click`）。但也别同时挂两根鼠标指针：前一根没 `removePointer` 就再加一根，撞 `mouse_tracker.dart` 的断言（一台设备只算一个「鼠标位置」）。顺带三条：右键是 `createGesture(kind: mouse, buttons: kSecondaryButton)` 再 `down` / `up`（`down` 自己没有 `buttons` 参数）；行外面挂了双击识别器之后，鼠标单击的 `onTap` 要等过 `kDoubleTapTimeout`（300 ms）才来，用例里先 `pump(400ms)` 再断言；截图的 `RepaintBoundary` 要包住 `MaterialApp`，右键菜单画在 Navigator 的 overlay 里，包在里面拍不到。
 9. **在 `runAsync` 里调过核心之后，FakeAsync 这边的 `core.call` 会挂住——收尾的 `finishInBody` 也算**（2026-12-10 写音乐源页「走代理」的用例时踩到）。`CoreClient` 把每次调用串在同一条队列上（`_serialized`，`_lock = previous.then(...)`），而一个 Future 的完成是排在**它被创建时所在的那个 zone** 的微任务队列里的。在 `runAsync` 里（真 zone）调一次 `core.call`，队列的尾巴就成了真 zone 里的 Future；`runAsync` 结束后在 FakeAsync 这边再调一次，它要等真事件循环先转一圈，接着才排一个 FakeAsync 的微任务——而 FakeAsync 的微任务只在一轮 `pump()` 里冲（或者有 `runAsync` 挂着时由测试循环代冲），测试正停在 `await` 上，两边都不触发，永远挂着。症状是「did not complete」的 10 分钟超时，停在 `await fixture.finishInBody()`（它头一步就是 `core.call`）；排查时在收尾前后插临时 `print` 看停在哪一行最快。两条规矩：**要读核心来断言的，放在和动作同一个 `runAsync` 里**；**在 `runAsync` 里调过核心之后，收尾写成 `await tester.runAsync(fixture.finishInBody)`**。整条用例没碰过 `runAsync` 的，照旧在 body 里直接 `await fixture.finishInBody()`（陷阱 1）。样板：`test/ui/sources_page_test.dart` 的「账号的「⋯」菜单里有「走代理」开关」。
+10. **`MediaQuery.removePadding` / `removeViewInsets` 的 `context` 要从里面取**（2026-12-10 写手机二级页的用例时踩到，同时查出产品里的一个错位）。这几个函数是按传进去的 `context` **当场**找一份 MediaQuery 来改的：拿外层的 context，取到的是 `SafeArea` / `Scaffold` 让留白**之前**的那份，等于把刚扣掉的留白又加了回去。症状是二级页的 AppBar 高 80 而不是 56、整页下移一条——**只在有状态栏留白时才看得出来**（桌面窗口和测试的默认视口留白都是 0），所以用例里要专门给：`tester.view.padding = const FakeViewPadding(top: 24)`，收尾 `addTearDown(tester.view.reset)`（`reset` 把留白、尺寸、像素比一起还原）。写法是在 `SafeArea` 里面套一层 `Builder`，用它的 `context`。样板：`app_shell.dart` 窄屏内容区外面那层 `Builder`；用例 `test/ui/app_shell_mobile_test.dart` 的「二级页里的右键菜单开在鼠标处」。
+11. **`showMenu` 开在离 `context` 最近的 Navigator 上，位置按那一层的 overlay 算**（2026-12-10，同一条用例查出的产品错位）。`showMenu` 的 `useRootNavigator` 缺省是 **false**（和 `showDialog` 相反）：菜单画在最近的 Navigator 的 overlay 里，`position`（`RelativeRect`）相对的是**那一层 overlay**。页面都推在根 Navigator 上时两层 overlay 重合，看不出差别；手机上曲目行进了内容区自己的 Navigator（§7.1 落地注「手机端重排第二批」）之后，那一层比整窗小一圈、也不从 (0,0) 开始，按「整窗、从 (0,0) 开始」算出来的位置就偏下去一截。写法：`final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;`，`position: RelativeRect.fromRect(Rect.fromPoints(position, position), overlay.localToGlobal(Offset.zero) & overlay.size)`（`ui/common/track_cells.dart` 的 `showTrackContextMenu`）。`PopupMenuButton` 自己按它所在的 overlay 算，不用管；以后手写 `showMenu(position:)` 都照这个来。
+12. **截图用的 `GlobalKey` 在换 `ProviderScope` 时会把整棵树搬过去**（2026-12-10 给手机布局截图时踩到）。把界面存成 PNG 的做法是 handoff.md「用户偏好」末尾那个（`RepaintBoundary` + `GlobalKey` + `toImage`）。一个用例里换着宽度 / 主题截好几张图时，第二次 `pumpWidget` 传的是新的 `ProviderScope`，**同一个 GlobalKey 会让框架把原来那个子树连同它的 State 原样搬进新树**——上一轮停在哪个 Tab，下一张图就还在哪个 Tab。每一轮换一个新的 `GlobalKey`。同一个 `PlayerService` 也不能跨两次 `ProviderScope` 复用（它里边的监听跟着上一个容器）；两次 `ProviderScope` 的 override 数量要一样，不一样会撞 Riverpod 的断言 `Tried to change the number of overrides…`——真要换数量，给新的 `ProviderScope` 一个新的 `Key`（比如 `UniqueKey()`），让框架当它是另一个。推成路由的页面这么截是黑的，要看的页面直接当 `home` 画。
 
 ### 15.8 语义树里的「孤儿节点」：滑块的浮层与 Windows 引擎的崩溃（2026-12-02）
 
@@ -3399,7 +3518,7 @@ Dart 侧 `lib/features/library/data/saf_import.dart` 调用 `listAudioFiles` 拿
 - **通道复用 Windows SMTC 那条 `yinxia/desktop` 的媒体一半**（协议见 `lib/platform/desktop_host.dart`）：Dart → 原生 `media {status,title,artist,album,coverPath,canPrevious,canNext,positionMs,durationMs}`；原生 → Dart `mediaButton play/pause/stop/next/previous`、`mediaSeek ms`。`DesktopHost` 在 Android 上 `supported=false`（没托盘）、`mediaSupported=true`，托盘方法不发。Dart 侧 `media_controls.dart` 和 Windows 共用。
 - **行为**：播放中前台服务 + 通知（锁屏卡片、进度条可拖）；暂停退出前台但通知留着，点 ▶ 接着播；`closed` 撤通知停服务。首次真正开始播放前不发通知（启动恢复的上次会话是 paused，冒通知只会让人困惑）。
 - **音频焦点**：别的 App 抢焦点（来电、视频）暂停；临时失去（来电等 LOSS_TRANSIENT）回来自动续播，可压低音量的（导航播报）交给系统自己 duck；拔耳机（`BECOMING_NOISY`）暂停。耳机线控 / 蓝牙按键经 `MediaSession` 进来。
-- **返回键 = 退到后台**：`app_shell.dart` 在 Android 上包一层 `PopScope(canPop:false)`，根页面按返回调 `moveTaskToBack`（`MediaBridge` 里 `activity.moveTaskToBack(true)`），Activity 不销毁、不停播；再点图标回到同一个任务。**从最近任务里划掉 = 杀进程**，播放随之停止——这是有意的：那是用户「我要关掉它」的唯一明确手势。
+- **返回键 = 退到后台**：`app_shell.dart` 在 Android 上包一层 `PopScope(canPop:false)`，根页面按返回调 `moveTaskToBack`（`MediaBridge` 里 `activity.moveTaskToBack(true)`），Activity 不销毁、不停播；再点图标回到同一个任务。**从最近任务里划掉 = 杀进程**，播放随之停止——这是有意的：那是用户「我要关掉它」的唯一明确手势。**2026-12-10 起（`146c8f9`）手机布局的内容区有了自己的 Navigator**：内容区上压着二级页时，返回键先退二级页（`NavigatorPopHandler`），这条「退到后台」只在内容区回到根（`_mobileNav.stacked == 0`）时才生效——详见 §7.1 落地注「手机端重排第二批」。这条分支在开发机和 CI 上都走不到（`Platform.isAndroid` 是 false），只对着框架源码推过，**真机没验**（handoff「待人工验收」第 43 条）。
 - **日志导出**：手机上没有「打开文件夹」，设置页「导出日志…」把日志和崩溃记录复制到 `<filesDir>/log-export/` 后经 `FileProvider` 交给系统分享面板（`StorageBridge.shareFiles`，目录外的路径拒绝）。
 
 ### 18.8 选音乐目录：SAF 选 + 还原真实路径（M8 落地）
@@ -4654,7 +4773,7 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 | `platform/desktop_host.dart`（`DesktopHost` 构造时的 `mediaSupported`：决定收不收系统媒体控制的回调、放不放行 `openUrl`） | Windows / Android 为真 | ✅ 阶段 1：`isIOS` 加进去了 |
 | `ui/common/actions.dart`（「添加音乐文件夹」） | 走 `yinxia/storage` 的 `pickMusicFolder`，登记选到的路径 | ✅ 阶段 1：同一个调用，原生把歌复制进 App；多了进度框和「导入了多少首」的提示 |
 | `ui/common/actions.dart`（「分享诊断」） | 走 `shareFiles` 弹系统分享面板 | ✅ 阶段 2：拷进 `Documents/Logs` 之后接着弹系统分享面板 |
-| `ui/app_shell.dart`（返回键） | 调 `moveTaskToBack` | 不用改：那段只在 Android 上跑（iOS 没有返回键，也没有这个手势） |
+| `ui/app_shell.dart`（返回键） | 调 `moveTaskToBack` | 不用改：那段只在 Android 上跑。**屏幕左边缘右滑返回**（2026-12-10 `146c8f9` 起）：手机布局的内容区有自己的 Navigator，推上去的二级页是 Material 的页面路由，在 iOS 上带 Cupertino 转场的右滑返回——按框架的行为，右滑退的是内容区上的二级页，没有二级页时不响应。真机没验（handoff「待人工验收」第 43 条） |
 | `features/downloads/album_export.dart`、`ui/downloads/downloads_page.dart`、`ui/playback/player_page.dart`（提示文字和导出按钮） | 经 MediaStore 导出到公共音乐目录 | ✅ 阶段 1：下载目录本来就在「文件」App 里看得到，导出按钮不显示，提示改成位置 |
 | `features/downloads/providers.dart`、`ui/discover/discover_page.dart`、`features/sources/providers.dart`、`features/sync/providers.dart`（仅 Wi-Fi；四处都经 `meteredNetworkProvider` 问 `isMeteredNetwork`） | `isMeteredNetwork` | ✅ 阶段 2：`NWPathMonitor`。阶段 1 的时候 `meteredNetworkProvider` 在 iOS 上恒回「不计费」（不拦），现在和 Android 一样会拦 |
 | `features/sources/google_auth.dart`、`account_repository.dart`、`features/sources/providers.dart`、`ui/settings/sources_page.dart`（Google Drive） | 用 Google Play 服务授权 | ✅ 阶段 2：走桌面那条流程（回环地址 + PKCE + refresh token，同一份「桌面应用」OAuth JSON），授权页由系统的授权窗口弹出（`ASWebAuthenticationSession`）；不用另外注册 iOS 客户端。入口在 iOS 上显示 |
@@ -4745,3 +4864,4 @@ Dart 侧的通道协议照用（通道名、方法名、参数都不变），所
 - **阶段 2 的代码到此做完**。`MPMediaLibrary` 不做（§20.2）。阶段 3 是真机验收，由用户来做（handoff.md「待人工验收」第 22–31 条）；在用户报回真机上的表现之前，iOS 这一侧没有排定要写的代码。
 - **2026-12-10**（`ea7fb4b`，手机端布局按网易云手机端重排，§7.1 落地注「手机端重排」）：没动 iOS 的原生代码，但「我的」页和迷你播放栏是三个平台共用的一份，所以照旧看了一眼 iOS 的 CI——**三档全绿**（`core-tests`、`simulator`、`ipa` 三个作业都成功：核心单测在模拟器里全过，App 装进 iPhone 模拟器启动后进程还在，`ipa` 照常出包）。模拟器冒烟只证明「启动后不崩」，新的手机布局在 iPhone 上的样子没有人看过（handoff.md「待人工验收」第 37 条是按 Android 写的，iPhone 上可以照着走一遍）。
 - **2026-12-10**（`78e82d4`，手机底部并成三个 Tab，§7.1 落地注「手机端重排」）：同样没动 iOS 的原生代码，照旧看了一眼 iOS 的 CI——**三档全绿**（`core-tests`、`simulator`、`ipa` 三个作业都成功，这轮没有重跑）。三个 Tab 的底栏在 iPhone 上的样子没有人看过。
+- **2026-12-10（续）**（`fb4f270` 交叉淡化、`ba57368` 下载器改用 Windows Terminal、`9e20bdc` 写盘改名被占用时重试、`df2de9b` 应用内代理、`0e5643c` 代理地址里的用户名密码 + 用例加固）：这几轮都没有动 iOS 的原生代码（改的是三个平台共用的 Dart 代码和 Windows 的启动代码），每一轮的 iOS 检查都是三档全绿（`ba57368` 那一轮 `simulator` 一档 36 分钟；`0e5643c` 那一轮只跑完了 iOS——Windows 和 Android 被两分钟后的下一次推送取消，那一次推送的三条都绿）。交叉淡化在 iOS 上用的是同一套「两个解码器轮换」的代码，iPhone 上有没有真的叠上没有人听过；应用内代理在 iOS 上同样是只支持 HTTP 代理，「跟随系统」同样等于直连（§19.5.5），没有验过。
