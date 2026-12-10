@@ -20,9 +20,11 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../core/paths.dart' show rebaseAbsolutePath;
 import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;
+import '../playback/player_service.dart' show kMaxCrossfadeSeconds;
 import '../playback/playback_queue.dart';
 
 class AppConfig {
@@ -132,6 +134,17 @@ class AppConfig {
   }
 
   set playbackFade(bool value) => _group('playback')['fade'] = value;
+
+  /// 交叉淡化（FR-5.7，§6.3）：两首叠着放多少秒，0 = 关，上限见
+  /// [kMaxCrossfadeSeconds]。缺省关——叠着放会改动专辑里前后两首的衔接
+  /// （现场版、古典），想听的人自己在设置里拖开；坏值 / 越界按 0 算。
+  int get playbackCrossfade {
+    final v = _group('playback')['crossfade'];
+    return v is int && v > 0 ? math.min(v, kMaxCrossfadeSeconds) : 0;
+  }
+
+  set playbackCrossfade(int seconds) =>
+      _group('playback')['crossfade'] = math.max(0, seconds);
 
   /// 均衡器开关。缺省关：默认声音就是录音师给的。
   bool get eqEnabled {

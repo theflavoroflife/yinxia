@@ -9,6 +9,11 @@
 //  · resolvePath — trackId → 可播放 URI（本地文件是 root 拼接的绝对
 //    路径，试听是 http）。返回 null = 曲目已不在库里：按错误分支处理。
 //
+// 交叉淡化（FR-5.7）要两首同时出声，所以有**两个**后端：构造时给的那个，
+// 加上打开交叉淡化后才建的第二个（[createStandby]）。两个轮流当「当前」：
+// 快播完时把下一首打开在另一个上（不出声、停在开头），到了交叉淡化窗口
+// 两个换位、各走一条音量斜坡，旧曲那一边播完尾巴就停。
+//
 // 通知（SnackBar 的内容）走 [notices] 广播流，由当前挂载的 UI 接收。
 library;
 
@@ -30,6 +35,23 @@ const kFadeOutMs = 1500;
 const _transportFadeMs = 180;
 const _transportFadeStep = Duration(milliseconds: 16);
 
+/// 交叉淡化最长多少秒（设置页滑块的上限）。0 = 关。
+const kMaxCrossfadeSeconds = 12;
+
+/// 离结尾还有「交叉淡化时长 + 这么多」时就把下一首打开在另一个后端上
+/// （给解析路径、载入文件留时间；本地文件用不了这么久，在线曲源要）。
+const kCrossfadePreloadMs = 3000;
+
+/// 交叉淡化至少叠这么久：拖进度条直接跳进最后一瞬间时，剩下的时间比
+/// 设置的短，也不留一个几毫秒的斜坡。
+const kCrossfadeMinMs = 300;
+
+/// 旧曲在斜坡走完之前就播完了（libmpv 报「播完」比时长早两三百毫秒，
+/// 随包的 Windows 版量过）：新曲不再等满，在这么久之内补到满音量。
+const kCrossfadeTailMs = 150;
+
+const _crossfadeStep = Duration(milliseconds: 33);
+
 /// §6.3 的状态机。
 enum PlayerStatus {
   /// 没有队列（或 sequential 播完即停之后）。
@@ -46,6 +68,18 @@ enum PlayerStatus {
   error,
 }
 
+/// 交叉淡化进行到哪一步了（PlayerService 的内部状态）。
+enum _Handover {
+  /// 没有交叉淡化的事在进行。
+  none,
+
+  /// 下一首正在（或已经）打开在另一个后端上，没出声。
+  preloading,
+
+  /// 已经换位：新曲在当前后端上出声，旧曲在另一个上走尾巴。
+  blending,
+}
+
 typedef PlaybackSession = ({
   String trackId,
   int positionMs,
@@ -56,25 +90,37 @@ typedef PlaybackSession = ({
 class PlayerService extends ChangeNotifier {
   PlayerService({
     required AudioBackend backend,
+    AudioBackend Function()? createStandby,
     required Future<void> Function(String trackId) recordPlay,
     required Future<void> Function(String trackId, int positionMs) savePosition,
     required Future<void> Function(PlaybackSession session) persistSession,
     required Future<String?> Function(String trackId) resolvePath,
-  })  : _backend = backend,
+  })  : _primary = backend,
+        _backend = backend,
+        _createStandby = createStandby,
         _recordPlay = recordPlay,
         _savePosition = savePosition,
         _persistSession = persistSession,
         _resolvePath = resolvePath {
-    _subscriptions = [
-      _backend.playing.listen(_onPlaying),
-      _backend.completed.listen(_onCompleted),
-      _backend.positionMs.listen(_onPosition),
-      _backend.durationMs.listen(_onDuration),
-      _backend.errors.listen(_onBackendError),
-    ];
+    _attach(backend);
   }
 
-  final AudioBackend _backend;
+  /// 构造时给的那个后端。交叉淡化关着时只有它一个。
+  final AudioBackend _primary;
+
+  /// 当前出声的后端：交叉淡化换位之后就不是 [_primary] 了。
+  AudioBackend _backend;
+
+  /// 第二个后端，交叉淡化第一次打开时才建——关着的人不该多养一个解码器。
+  AudioBackend? _standby;
+  final AudioBackend Function()? _createStandby;
+
+  /// 另一个后端（不是当前出声的那个）；第二个还没建时是 null。
+  AudioBackend? get _other {
+    final standby = _standby;
+    return standby == null ? null : (standby == _backend ? _primary : standby);
+  }
+
   final Future<void> Function(String trackId) _recordPlay;
   final Future<void> Function(String trackId, int positionMs) _savePosition;
   final Future<void> Function(PlaybackSession session) _persistSession;
@@ -115,8 +161,8 @@ class PlayerService extends ChangeNotifier {
   double get rate => _rate;
 
   /// 淡入淡出（FR-5.7）。用音量斜坡做——mpv 的 afade 滤镜和均衡器一样靠
-  /// libavfilter，随包的 libmpv 没有；真·交叉淡化（两首叠着放）要两个播放器，
-  /// 不在 v1。斜坡只动后端音量，[volume]（用户设的）不变。
+  /// libavfilter，随包的 libmpv 没有。斜坡只动后端音量，[volume]（用户设的）
+  /// 不变。两首叠着放的交叉淡化另算，见 [_crossfadeMs]。
   bool _fade = false;
   bool get fade => _fade;
 
@@ -130,12 +176,52 @@ class PlayerService extends ChangeNotifier {
   /// 本曲（或这次恢复）开始出声的时刻；null = 还没开始，不出淡入。
   int? _fadeStartedAt;
 
+  // —— 交叉淡化（FR-5.7）——
+
+  /// 叠多少毫秒；0 = 关（config `playback.crossfade`）。
+  int _crossfadeMs = 0;
+
+  /// 设置页用的秒数。
+  int get crossfadeSeconds => _crossfadeMs ~/ 1000;
+
+  /// 两个后端此刻的关系：
+  ///  · [none] — 没有交叉淡化的事在进行；
+  ///  · [preloading] — 下一首正在（或已经）打开在另一个后端上，没出声；
+  ///  · [blending] — 已经换位：新曲在当前后端上出声，旧曲在另一个上走尾巴。
+  _Handover _handover = _Handover.none;
+
+  /// 预载的曲目；编号一变，之前那次预载的后续（路径回来得晚之类）都作废。
+  String? _loadedId;
+  int _loadedToken = 0;
+  int _loadedDurationMs = 0;
+
+  /// 这一首预载失败过：当前这首播完之前不再试（换曲时清）。
+  String? _preloadFailedId;
+
+  /// 另一个后端此刻的音量倍率：预载时是 0，交接中是旧曲的斜坡。
+  double _otherGain = 0.0;
+
+  /// 交接开始那一刻旧曲的倍率（淡入淡出可能已经把它降下去一截）。
+  double _outgoingRamp = 1.0;
+  Timer? _crossfadeTimer;
+  int _crossfadeElapsedMs = 0;
+  int _crossfadeDurationMs = kCrossfadeMinMs;
+
+  /// 非 null 表示旧曲已经在斜坡走完之前播完了：记着新曲当时的倍率，
+  /// 新曲从它直线补到满，不再等剩下的斜坡。
+  double? _tailFrom;
+
+  /// 倍速 / 无缝 / 均衡器最近一次设置的值：第二个后端建出来时照着打一遍。
+  bool _gapless = true;
+  bool _eqConfigured = false;
+  List<double>? _eqGains;
+
   /// 队列切换立即生效；解析、打开和 seek 只为仍然有效的曲目更新状态。
   int _openToken = 0;
   int? _backendToken;
   Future<void> _backendWork = Future.value();
   Future<void> _positionWrites = Future.value();
-  late final List<StreamSubscription<Object?>> _subscriptions;
+  final List<StreamSubscription<Object?>> _subscriptions = [];
   bool _stopped = false;
   Future<void>? _shutdownFuture;
 
@@ -223,7 +309,11 @@ class PlayerService extends ChangeNotifier {
   /// 什么都不做——和 toggle 的区别就在这儿。
   Future<void> pause() async {
     if (_receivesBackendEvents && _status == PlayerStatus.playing) {
-      await _runBackend(_openToken, _backend.pause);
+      await _runBackend(_openToken, () async {
+        await _backend.pause();
+        // 两首正叠着：旧曲也一起停，不再回来。
+        if (_handover == _Handover.blending) _endBlend();
+      });
     }
   }
 
@@ -235,7 +325,19 @@ class PlayerService extends ChangeNotifier {
     try {
       await _runBackend(token, () async {
         await _fadeToSilence(canPause);
-        if (canPause()) await _backend.pause();
+        if (canPause()) {
+          // 两首正叠着时暂停：两个后端一起淡出，旧曲停了就不再回来（继续
+          // 播放只放新曲）。
+          final blending = _handover == _Handover.blending;
+          if (blending) _endBlend();
+          await _backend.pause();
+          // 淡入淡出关着时，这次淡出只是为了给旧曲收尾：新曲停着时的音量
+          // 要放回满的，否则继续播放时没有声音。
+          if (blending && !_fade) {
+            _ramp = 1.0;
+            await _applyVolume();
+          }
+        }
       });
     } finally {
       if (_pendingPauseToken == token) _pendingPauseToken = null;
@@ -284,8 +386,58 @@ class PlayerService extends ChangeNotifier {
     await _applyVolume();
   }
 
-  /// mpv 已有音量曲线，这里只叠加淡入淡出的倍率（§6.3）。
-  Future<void> _applyVolume() => _backend.setVolume(_volume * _ramp);
+  /// mpv 已有音量曲线，这里只叠加淡入淡出 / 交叉淡化的倍率（§6.3）。
+  /// 两个后端正叠着时，另一个也按它自己的倍率走。
+  Future<void> _applyVolume() async {
+    await _backend.setVolume(_volume * _ramp);
+    final other = _other;
+    if (other != null && _handover != _Handover.none) {
+      await other.setVolume(_volume * _otherGain);
+    }
+  }
+
+  /// 交叉淡化（FR-5.7）：两首叠着放多少秒，0 = 关。打开时把第二个后端建出来
+  /// （倍速 / 无缝 / 均衡器照当前设置打一遍）；关掉时正在叠的两首立刻分开
+  /// （新曲回满音量，旧曲停）。预载要等下一个进度事件才发生。
+  Future<void> setCrossfade(int seconds) async {
+    if (_stopped) return;
+    _crossfadeMs = seconds.clamp(0, kMaxCrossfadeSeconds) * 1000;
+    if (_crossfadeMs == 0) {
+      // 正叠着：新曲直接回满音量，旧曲停。只预载了：那份作废。
+      if (_handover == _Handover.blending) {
+        _finishCrossfade();
+      } else {
+        _cancelHandover();
+      }
+    } else {
+      _ensureStandby();
+    }
+  }
+
+  /// 第二个后端：没有就建。建不了（没给 [PlayerService.createStandby]，或
+  /// 解码器起不来）就当交叉淡化用不了——预载时发现是 null，照常切歌。
+  AudioBackend? _ensureStandby() {
+    final existing = _standby;
+    if (existing != null) return existing;
+    final create = _createStandby;
+    if (create == null) return null;
+    try {
+      final created = create();
+      _standby = created;
+      _attach(created);
+      unawaited(_syncDeckSettings(created).catchError((Object _) {}));
+      return created;
+    } on Object catch (e) {
+      debugPrint('交叉淡化的第二个播放器起不来：$e');
+      return null;
+    }
+  }
+
+  Future<void> _syncDeckSettings(AudioBackend deck) async {
+    if (_rate != 1.0) await deck.setRate(_rate);
+    await deck.setGapless(_gapless);
+    if (_eqConfigured) await deck.setEqualizer(_eqGains);
+  }
 
   /// 淡入淡出开关（FR-5.7）。播放中开启时不重置当前音量。
   Future<void> setFade(bool value) async {
@@ -295,9 +447,14 @@ class PlayerService extends ChangeNotifier {
       _fadeInPending = false;
       _fadeStartedAt = null;
       _stopRamp();
-      _ramp = 1.0;
-      await _applyVolume();
-    } else if (_status == PlayerStatus.playing) {
+      // 两首正叠着：新曲的音量归交叉淡化的斜坡管，这里不动。
+      if (_handover != _Handover.blending) {
+        _ramp = 1.0;
+        await _applyVolume();
+      }
+    } else if (_status == PlayerStatus.playing &&
+        // 两首正叠着：新曲的音量归交叉淡化的斜坡管。
+        _handover != _Handover.blending) {
       _startRamp();
     }
   }
@@ -308,6 +465,11 @@ class PlayerService extends ChangeNotifier {
   }
 
   void _startFadeInWhenReady() {
+    // 交叉淡化的新曲从 0 慢慢升上来，不再叠一层淡入。
+    if (_handover == _Handover.blending) {
+      _fadeInPending = false;
+      return;
+    }
     if (!_fadeInPending ||
         _status != PlayerStatus.playing ||
         (_durationMs <= 0 && _positionMs <= 0)) {
@@ -320,18 +482,31 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> _fadeToSilence(bool Function() isActive) async {
-    if (!_fade || _ramp == 0.0 || !isActive()) return;
+    // 淡入淡出关着时唯一还要淡出的场合：两首正叠着就暂停，旧曲不能「啪」
+    // 一下掐掉。
+    final blending = _handover == _Handover.blending;
+    if ((!_fade && !blending) ||
+        (_ramp == 0.0 && _otherGain == 0.0) ||
+        !isActive()) {
+      return;
+    }
     _stopRamp();
     _fadingToSilence = true;
     final initial = _ramp;
+    final initialOther = _otherGain;
     final elapsed = Stopwatch()..start();
     try {
       while (true) {
         await Future<void>.delayed(_transportFadeStep);
-        if (!_fade || !isActive()) return;
+        // 淡入淡出被关掉时交接还没结束的话照旧淡完（旧曲要收尾）。
+        if ((!_fade && _handover != _Handover.blending) || !isActive()) return;
         final t =
             (elapsed.elapsedMilliseconds / _transportFadeMs).clamp(0.0, 1.0);
-        _ramp = initial * (1 - t * t * (3 - 2 * t));
+        final factor = 1 - t * t * (3 - 2 * t);
+        _ramp = initial * factor;
+        if (_handover == _Handover.blending) {
+          _otherGain = initialOther * factor;
+        }
         await _applyVolume();
         if (t == 1.0) return;
       }
@@ -384,24 +559,44 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
-  /// 倍速，夹到 [kMinRate]–[kMaxRate]（FR-5.3）。
+  /// 倍速，夹到 [kMinRate]–[kMaxRate]（FR-5.3）。两个后端一起改：交叉淡化
+  /// 的两首要按同一个速度放。
   Future<void> setRate(double value) async {
     if (_stopped) return;
     _rate = value.clamp(kMinRate, kMaxRate).toDouble();
     notifyListeners();
     await _backend.setRate(_rate);
+    final other = _other;
+    if (other != null) await other.setRate(_rate);
   }
 
   /// 无缝播放（FR-5.7）与均衡器（FR-5.8）：状态在 config 里（§8.2 playback），
-  /// 这里只是透传给后端；设置页改完调一次、启动时按 config 调一次。
-  Future<bool> setGapless(bool enabled) =>
-      _stopped ? Future.value(false) : _backend.setGapless(enabled);
+  /// 这里只是透传给后端；设置页改完调一次、启动时按 config 调一次。记下最近
+  /// 一次的值，交叉淡化的第二个后端建出来时照着打一遍。
+  Future<bool> setGapless(bool enabled) {
+    if (_stopped) return Future.value(false);
+    _gapless = enabled;
+    return _backend.setGapless(enabled).then((ok) async {
+      final other = _other;
+      if (other != null) await other.setGapless(enabled);
+      return ok;
+    });
+  }
 
-  Future<bool> setEqualizer(List<double>? gainsDb) =>
-      _stopped ? Future.value(false) : _backend.setEqualizer(gainsDb);
+  Future<bool> setEqualizer(List<double>? gainsDb) {
+    if (_stopped) return Future.value(false);
+    _eqConfigured = true;
+    _eqGains = gainsDb == null ? null : List<double>.of(gainsDb);
+    return _backend.setEqualizer(_eqGains).then((ok) async {
+      final other = _other;
+      if (other != null) await other.setEqualizer(_eqGains);
+      return ok;
+    });
+  }
 
-  /// 均衡器在这个构建上能不能用（见 AudioBackend.equalizerSupported）。
-  Stream<bool> get equalizerSupported => _backend.equalizerSupported;
+  /// 均衡器在这个构建上能不能用（见 AudioBackend.equalizerSupported）。两个
+  /// 后端是同一份解码库，听第一个的就够。
+  Stream<bool> get equalizerSupported => _primary.equalizerSupported;
 
   /// Ctrl+Q（§7.5）退出前调用：断点/lastSession 落盘 + 后端关干净，
   /// 都 await 完了才轮到 exit(0) 杀进程。dispose() 里那套是 unawaited
@@ -494,6 +689,7 @@ class PlayerService extends ChangeNotifier {
   int _resetPlayback(PlayerStatus status, {int positionMs = 0}) {
     final token = ++_openToken;
     _stopRamp();
+    _cancelHandover();
     _fadeInPending = false;
     _fadeStartedAt = null;
     _positionMs = positionMs;
@@ -501,10 +697,299 @@ class PlayerService extends ChangeNotifier {
     _durationMs = 0;
     _lastSaveMs = 0;
     _recordedId = null;
+    _preloadFailedId = null;
     _pendingOpenError = null;
     _status = status;
     notifyListeners();
     return token;
+  }
+
+  // —— 交叉淡化（FR-5.7）——
+
+  /// 换曲、退出这类「重新来」的时候调用：预载和交接一并作废，另一个后端上
+  /// 的声音立刻停。叠到一半被打断时新曲的倍率交还给淡入淡出的规则（开着
+  /// 就是接着从 0 淡入，关着就是直接回满音量）。
+  void _cancelHandover() {
+    final blending = _handover == _Handover.blending;
+    if (_handover != _Handover.none) _pauseOther();
+    _handover = _Handover.none;
+    _loadedToken++;
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _otherGain = 0.0;
+    _tailFrom = null;
+    if (blending) {
+      _ramp = _fade ? 0.0 : 1.0;
+      // 退出时这一步紧跟着就是释放后端，赶不上的那次音量写入不用管。
+      unawaited(_applyVolume().catchError((Object _) {}));
+    }
+  }
+
+  /// 交接提前收场（暂停、关掉交叉淡化）：旧曲停下、不再回来。新曲的倍率
+  /// 不动，由调用方决定。
+  void _endBlend() {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _handover = _Handover.none;
+    _otherGain = 0.0;
+    _tailFrom = null;
+    _pauseOther();
+  }
+
+  /// 交接走完：新曲满音量，旧曲停下。旧曲是**自己播完**的（[_tailFrom]
+  /// 非 null）就不去动它：它已经停了，这时候再发暂停只会把它缓冲里的尾巴
+  /// 掐掉。
+  void _finishCrossfade() {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    final endedByItself = _tailFrom != null;
+    _tailFrom = null;
+    _handover = _Handover.none;
+    _otherGain = 0.0;
+    _ramp = 1.0;
+    unawaited(_applyVolume().catchError((Object _) {}));
+    if (!endedByItself) _pauseOther();
+  }
+
+  /// 让另一个后端静音、停下。故意不经 [_runBackend]：旧曲该停就停，和用户
+  /// 这会儿点了什么无关（令牌一变，排进队列的命令会被跳过）。
+  void _pauseOther() {
+    final other = _other;
+    if (other == null) return;
+    unawaited(other.setVolume(0).catchError((Object _) {}));
+    unawaited(other.pause().catchError((Object _) {}));
+  }
+
+  /// 离结尾还有「交叉淡化时长 + 提前量」以内时，把下一首打开在另一个后端上
+  /// （不出声、停在开头）。只在有确定的下一首、而且曲子够长时做。
+  void _maybePreloadNext() {
+    if (_crossfadeMs <= 0 ||
+        _handover != _Handover.none ||
+        _status != PlayerStatus.playing ||
+        _durationMs < _crossfadeMs * 2 + 5000) {
+      return;
+    }
+    final remaining = _durationMs - _positionMs;
+    if (remaining > _crossfadeMs + kCrossfadePreloadMs || remaining <= 0) {
+      return;
+    }
+    unawaited(_preloadNext());
+  }
+
+  Future<void> _preloadNext() async {
+    final nextId = _queue.peekNext(auto: true);
+    if (nextId == null || _stopped || nextId == _preloadFailedId) return;
+    final token = ++_loadedToken;
+    _loadedId = nextId;
+    _loadedDurationMs = 0;
+    _handover = _Handover.preloading;
+    final String? uri;
+    try {
+      uri = await _resolvePath(nextId);
+    } on Object {
+      // 路径解析失败：不在这里报，等旧曲播完走正常的「通知 + 下一首」。
+      _failPreload();
+      return;
+    }
+    // 已经被放弃或交接掉了。
+    if (token != _loadedToken) {
+      return;
+    }
+    if (uri == null || uri.isEmpty) {
+      _failPreload();
+      return;
+    }
+    // 打开在「另一个」上：交接过一次之后两个后端换过位，第二个后端可能
+    // 正是当前出声的那个。
+    if (_ensureStandby() == null) {
+      // 同一首不再重试（和打不开一样），否则每个进度事件都去建一次。
+      _failPreload();
+      return;
+    }
+    final deck = _other!;
+    try {
+      await deck.setVolume(0);
+      if (token != _loadedToken) return;
+      // 停在开头等着：一开始播就把开头丢掉一截可不行。
+      await deck.open(uri, autoPlay: false);
+    } on Object {
+      // 打不开：同样等旧曲播完，由正常的切歌分支报告并跳过它。
+      if (token == _loadedToken) _failPreload();
+    }
+  }
+
+  /// 预载失败（路径解析不了、文件打不开）：记下这一首，这首旧曲播完之前
+  /// 不再试——进度事件 100ms 一条，不记的话最后一秒里会反复去打开同一个
+  /// 坏文件（在线曲源就是反复发请求）。
+  void _failPreload() {
+    _preloadFailedId = _loadedId;
+    _cancelHandover();
+  }
+
+  /// 旧曲进了交叉淡化窗口、下一首也载入好了：换位。
+  void _maybeStartCrossfade() {
+    if (_handover != _Handover.preloading ||
+        _status != PlayerStatus.playing ||
+        _loadedDurationMs <= 0) {
+      return;
+    }
+    final remaining = _durationMs - _positionMs;
+    if (remaining > _crossfadeMs) return;
+    unawaited(_startCrossfade(remaining));
+  }
+
+  Future<void> _startCrossfade(int remainingMs) async {
+    final nextId = _loadedId;
+    final other = _other;
+    if (nextId == null || other == null) return;
+    // 预载期间用户改了播放模式 / 动了队列：这一份不算数。
+    if (_queue.peekNext(auto: true) != nextId) {
+      _cancelHandover();
+      return;
+    }
+    final save = _saveNow(); // 旧曲的断点和会话，先于换位记下。
+    final outgoingRamp = _ramp;
+    // 从这里起这份预载归交接管（_beginOpen 会把还在预载的作废）。
+    _handover = _Handover.none;
+    _loadedId = null;
+    final token = _beginOpen();
+    _queue.next(auto: true);
+    _backend = other;
+    _backendToken = token;
+    _durationMs = _loadedDurationMs;
+    _outgoingRamp = outgoingRamp;
+    _otherGain = outgoingRamp;
+    _ramp = 0.0;
+    _handover = _Handover.blending;
+    // 剩下的时间可能比设置的短（拖进度条跳进来、或载入慢了一拍）。
+    final blendMs = math.max(
+        math.min(_crossfadeMs, math.max(remainingMs, 0)), kCrossfadeMinMs);
+    notifyListeners();
+    unawaited(_writePosition(nextId, 0, saveToLibrary: false));
+    try {
+      await _runBackend(token, () async {
+        await _applyVolume(); // 新曲从 0 起，旧曲保持原来的倍率。
+        await _backend.play();
+        if (_isCurrent(token)) _startBlend(blendMs);
+      });
+    } on Object catch (e) {
+      if (_isCurrent(token)) await _reportFailure(nextId, '$e', autoPlay: true);
+      return;
+    }
+    await save;
+    if (!_isCurrent(token)) return;
+    // 播放中途（换位之后）出错的话上面已经跳走了；这里只剩「play 没让
+    // 它出声」这一种：media_kit 把 open 的失败发在 errors 流上，换位前
+    // 预载那一段收不到，所以再看一眼。
+    final openError = _pendingOpenError;
+    if (openError != null) {
+      _pendingOpenError = null;
+      await _reportFailure(nextId, openError, autoPlay: true);
+    }
+  }
+
+  void _startBlend(int blendMs) {
+    _crossfadeElapsedMs = 0;
+    _tailFrom = null;
+    // 斜坡按实际时间走：2× 倍速时剩下的 N 毫秒曲子只有一半的现实时间。
+    _crossfadeDurationMs = math.max((blendMs / _rate).round(), 1);
+    _crossfadeTimer ??= Timer.periodic(_crossfadeStep, (_) => _crossfadeTick());
+  }
+
+  /// 每 33ms 挪一格。两条曲线是**等功率**的（sin / cos）：两首不相关，
+  /// 功率相加始终是 1，中间不会塌下去；线性交叉（一升一降相加为 1）
+  /// 中段会轻 3 dB。算出来是振幅，mpv 的音量控制值是振幅的三次方
+  /// （§6.3 滑块音量的落地注），所以开三次方再交过去。
+  void _crossfadeTick() {
+    if (_crossfadeTimer == null ||
+        _status != PlayerStatus.playing ||
+        _fadingToSilence) {
+      return;
+    }
+    _crossfadeElapsedMs += _crossfadeStep.inMilliseconds;
+    final t = (_crossfadeElapsedMs / _crossfadeDurationMs).clamp(0.0, 1.0);
+    final tailFrom = _tailFrom;
+    if (tailFrom == null) {
+      _ramp = _controlOf(math.sin(t * math.pi / 2));
+      _otherGain = _outgoingRamp * _controlOf(math.cos(t * math.pi / 2));
+    } else {
+      // 旧曲已经播完：新曲从当时的值直线补到满，旧曲直线降到零。
+      _ramp = tailFrom + (1 - tailFrom) * t;
+      _otherGain *= 1 - t;
+    }
+    unawaited(_applyVolume().catchError((Object _) {}));
+    if (t >= 1.0) _finishCrossfade();
+  }
+
+  static double _controlOf(double amplitude) =>
+      amplitude <= 0 ? 0.0 : math.pow(amplitude, 1 / 3).toDouble();
+
+  /// 另一个后端上的时长：预载的文件载入完了。
+  void _onOtherDuration(int ms) {
+    if (_handover != _Handover.preloading || ms <= 0) return;
+    _loadedDurationMs = ms;
+    _maybeStartCrossfade();
+  }
+
+  /// 预载的文件打不开：放弃这一份。旧曲播完时走正常的切歌分支，到那时
+  /// 才报「无法播放」并跳过它。
+  void _onOtherError() {
+    if (_handover == _Handover.preloading) _failPreload();
+  }
+
+  /// 交接之后旧曲播完了（或者自己停下）。libmpv 报「播完」时斜坡往往还
+  /// 剩一段（随包的 Windows 版比曲子的标称时长早两三百毫秒，§6.3）：新曲
+  /// 不等了，在 [kCrossfadeTailMs] 之内补到满音量。
+  void _onOtherEnded() {
+    if (_handover != _Handover.blending || _tailFrom != null) return;
+    final left = _crossfadeDurationMs - _crossfadeElapsedMs;
+    if (left <= _crossfadeStep.inMilliseconds * 2) {
+      _finishCrossfade();
+      return;
+    }
+    _tailFrom = _ramp;
+    _crossfadeElapsedMs = 0;
+    _crossfadeDurationMs = kCrossfadeTailMs;
+  }
+
+  /// 一个后端的五条流都接到这里，按「它现在是不是当前出声的那个」分派。
+  void _attach(AudioBackend deck) {
+    _subscriptions.addAll([
+      deck.playing.listen((v) => _onPlaying(deck, v)),
+      deck.completed.listen((v) {
+        if (v) _onCompleted(deck);
+      }),
+      deck.positionMs.listen((ms) => _onPosition(deck, ms)),
+      deck.durationMs.listen((ms) => _onDuration(deck, ms)),
+      deck.errors.listen((m) => _onBackendError(deck, m)),
+    ]);
+  }
+
+  void _onPlaying(AudioBackend from, bool playing) {
+    if (from != _backend) {
+      if (playing) return; // 预载的后端不会自己开始播；开始播了也不是它该管的事。
+      _onOtherEnded();
+      return;
+    }
+    if (!_receivesBackendEvents || _status == PlayerStatus.error) return;
+    final token = _openToken;
+    if (playing) {
+      if (_status != PlayerStatus.playing) {
+        _status = PlayerStatus.playing;
+        _fadeInPending = _fade;
+        _startFadeInWhenReady();
+        notifyListeners();
+      }
+      if (_isCurrent(token)) _maybeRecordPlay();
+    } else if (_status == PlayerStatus.playing) {
+      // libmpv 的 pause。手动 pause 也走这里，状态归一。斜坡停在当前值，
+      // 恢复时重新淡入。
+      _status = PlayerStatus.paused;
+      _stopRamp();
+      _fadeInPending = false;
+      unawaited(_saveNow());
+      notifyListeners();
+    }
   }
 
   Future<void> _stopPlayback({required bool pauseBackend}) async {
@@ -588,6 +1073,8 @@ class PlayerService extends ChangeNotifier {
     final token = ++_openToken;
     _waitingForRestoreSeek = false;
     _stopRamp();
+    // 换位之后新曲出错了：旧曲还叠在下面出声，先让它停。
+    _cancelHandover();
     // 一串连败只报第一条：一队坏文件不该刷出几百条 SnackBar。
     if (_failStreak == 0) {
       _notices.add('无法播放 ${id ?? '在线流'}（$reason），已跳到下一首');
@@ -607,28 +1094,6 @@ class PlayerService extends ChangeNotifier {
     if (_backendToken != null) await _runBackend(token, _backend.pause);
   }
 
-  void _onPlaying(bool playing) {
-    if (!_receivesBackendEvents || _status == PlayerStatus.error) return;
-    final token = _openToken;
-    if (playing) {
-      if (_status != PlayerStatus.playing) {
-        _status = PlayerStatus.playing;
-        _fadeInPending = _fade;
-        _startFadeInWhenReady();
-        notifyListeners();
-      }
-      if (_isCurrent(token)) _maybeRecordPlay();
-    } else if (_status == PlayerStatus.playing) {
-      // libmpv 的 pause。手动 pause 也走这里，状态归一。斜坡停在当前值，
-      // 恢复时重新淡入。
-      _status = PlayerStatus.paused;
-      _stopRamp();
-      _fadeInPending = false;
-      unawaited(_saveNow());
-      notifyListeners();
-    }
-  }
-
   /// 开始播了才记历史（§6.3 播放历史）：加载失败的不算播过。「开始播」
   /// 要 playing **且**拿到了时长——libmpv 在 open(play: true) 时会先把
   /// playing 翻成 true（那只是「没暂停」），文件坏的话时长永远不来。
@@ -642,8 +1107,12 @@ class PlayerService extends ChangeNotifier {
     unawaited(_recordPlay(id));
   }
 
-  void _onCompleted(bool completed) {
-    if (!completed || !_receivesBackendEvents) return;
+  void _onCompleted(AudioBackend from) {
+    if (from != _backend) {
+      _onOtherEnded();
+      return;
+    }
+    if (!_receivesBackendEvents) return;
     if (_pendingPauseToken == _openToken) return;
     // 打开失败 / 中途出错时 libmpv 也会报一次 end-file：那边已经在跳了，
     // 这里再跳就是一次失败跳两首。
@@ -653,7 +1122,8 @@ class PlayerService extends ChangeNotifier {
     unawaited(_advance(auto: true));
   }
 
-  void _onPosition(int ms) {
+  void _onPosition(AudioBackend from, int ms) {
+    if (from != _backend) return; // 另一个后端的进度没人看。
     if (!_receivesBackendEvents ||
         _status == PlayerStatus.error ||
         _waitingForRestoreSeek) {
@@ -664,9 +1134,20 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
     if (!_isCurrent(token)) return;
     _startFadeInWhenReady();
+    // 交叉淡化（FR-5.7）：快到结尾了先把下一首打开在另一个后端上；进了
+    // 交叉淡化窗口就换位。往回拖出老远的话预载的这份先卸掉（在线曲源
+    // 的连接一直挂着没意义）。
+    final remaining = _durationMs - ms;
+    if (_handover == _Handover.preloading &&
+        remaining > _crossfadeMs + kCrossfadePreloadMs + 2000) {
+      _cancelHandover();
+    }
+    _maybePreloadNext();
+    _maybeStartCrossfade();
     // 快进到淡出区（或淡入完之后自然播到）：把斜坡表再起来。
     if (_fade &&
         _status == PlayerStatus.playing &&
+        _handover != _Handover.blending &&
         _rampTimer == null &&
         _durationMs > kFadeInMs + kFadeOutMs + 1000 &&
         _durationMs - ms < kFadeOutMs + 300) {
@@ -685,7 +1166,11 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
-  void _onBackendError(String message) {
+  void _onBackendError(AudioBackend from, String message) {
+    if (from != _backend) {
+      _onOtherError();
+      return;
+    }
     if (!_receivesBackendEvents) return;
     // loading 中收到的错误就是 open 的失败（media_kit 不抛、发流，
     // audio_backend 的约定注）——这时 open 链还没走完，不能在这里抢：
@@ -741,7 +1226,11 @@ class PlayerService extends ChangeNotifier {
     return _positionWrites;
   }
 
-  void _onDuration(int ms) {
+  void _onDuration(AudioBackend from, int ms) {
+    if (from != _backend) {
+      _onOtherDuration(ms);
+      return;
+    }
     if (!_receivesBackendEvents || _status == PlayerStatus.error) return;
     final token = _openToken;
     _durationMs = ms;
@@ -757,6 +1246,9 @@ class PlayerService extends ChangeNotifier {
     _saveNow();
     _stopped = true;
     _stopRamp();
+    // 两个后端上还叠着的声音一起淡出（下面 _fadeToSilence 会带上另一个）；
+    // 只预载了的话那份直接作废。
+    if (_handover == _Handover.preloading) _cancelHandover();
     try {
       await Future.wait([
         for (final subscription in _subscriptions) subscription.cancel(),
@@ -765,7 +1257,16 @@ class PlayerService extends ChangeNotifier {
       ]);
       if (fadePlaying) await _fadeToSilence(() => true);
     } finally {
-      await _backend.dispose();
+      _cancelHandover(); // 还在叠的话把斜坡表停掉。
+      // 两个后端各释放一次：换过位之后 _backend 就是第二个后端本身，
+      // 分开列会把同一个释放两遍、把最初那个漏掉。
+      await Future.wait([
+        for (final deck in {
+          _primary,
+          if (_standby case final standby?) standby,
+        })
+          deck.dispose(),
+      ]);
     }
   }
 }

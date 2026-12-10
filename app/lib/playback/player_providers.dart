@@ -33,6 +33,8 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   final config = ref.watch(appConfigProvider);
   final service = PlayerService(
     backend: MediaKitAudioBackend(),
+    // 交叉淡化（FR-5.7）的第二个后端：打开交叉淡化时才建。
+    createStandby: () => MediaKitAudioBackend(),
     recordPlay: (id) async {
       await playback.recordPlay(id);
       // history.* 不发事件（§15.6 落地注）：改完显式失效最近播放。
@@ -56,6 +58,7 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   // 要显式设一次；均衡器关着就不碰 af 属性。
   unawaited(service.setGapless(config.playbackGapless));
   unawaited(service.setFade(config.playbackFade));
+  unawaited(service.setCrossfade(config.playbackCrossfade));
   if (config.eqEnabled) {
     unawaited(service.setEqualizer(config.eqGains));
   }

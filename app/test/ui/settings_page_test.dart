@@ -35,6 +35,7 @@ import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/transcode/data/mflac_converter.dart';
 import 'package:yinxia/features/transcode/providers.dart';
 import 'package:yinxia/platform/desktop_host.dart';
+import 'package:yinxia/playback/player_service.dart' show kMaxCrossfadeSeconds;
 import 'package:yinxia/ui/settings/settings_page.dart';
 import 'package:yinxia/ui/settings/sync_settings_card.dart';
 import 'package:yinxia/ui/settings/sync_wizard.dart';
@@ -940,6 +941,36 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(player.backend.lastEq, isNull);
       expect((await AppConfig.load(dir.path)).eqEnabled, isFalse);
+    });
+
+    testWidgets('交叉淡化滑块：缺省关；拖动时打到播放器，松手写回 config.json', (tester) async {
+      await pumpPage(tester);
+      expect(find.text('交叉淡化'), findsOneWidget);
+      expect(find.text('关'), findsOneWidget);
+      expect(player.service.crossfadeSeconds, 0);
+
+      // 均衡器关着，卡里只有交叉淡化这一个滑块。
+      final slider = find.descendant(
+        of: find.ancestor(of: find.text('交叉淡化'), matching: find.byType(Card)),
+        matching: find.byType(Slider),
+      );
+      expect(slider, findsOneWidget);
+
+      // 往右拖：值跟着走，播放器当场收到。
+      await tester.drag(slider, const Offset(600, 0));
+      await tester.pump();
+      final seconds = player.service.crossfadeSeconds;
+      expect(seconds, inInclusiveRange(1, kMaxCrossfadeSeconds));
+      expect(find.text('$seconds 秒'), findsOneWidget);
+      expect(find.text('关'), findsNothing);
+      expect((await AppConfig.load(dir.path)).playbackCrossfade, seconds);
+
+      // 拖回最左边就是关。
+      await tester.drag(slider, const Offset(-2000, 0));
+      await tester.pump();
+      expect(player.service.crossfadeSeconds, 0);
+      expect(find.text('关'), findsOneWidget);
+      expect((await AppConfig.load(dir.path)).playbackCrossfade, 0);
     });
   });
 

@@ -167,6 +167,49 @@ void main() {
       expect(q.currentId, 'a');
     });
 
+    test('peekNext：答得出下一首的四种情形，而且只看不动', () {
+      // 顺序播放的中间：下一首；末曲：播完即停，答 null。
+      final seq = PlaybackQueue()..playQueue(['a', 'b', 'c']);
+      expect(seq.peekNext(auto: true), 'b');
+      expect(seq.peekNext(), 'b');
+      seq.next();
+      seq.next();
+      expect(seq.currentId, 'c');
+      expect(seq.peekNext(auto: true), isNull);
+      // 列表循环的末曲：环绕回首曲。
+      seq.mode = PlayMode.repeatAll;
+      expect(seq.peekNext(auto: true), 'a');
+      // 单曲循环：自然播完重播本曲，没有可叠的下一首；手动 ⏭ 照样前进。
+      seq.mode = PlayMode.repeatOne;
+      expect(seq.peekNext(auto: true), isNull);
+      expect(seq.peekNext(), 'a');
+      // 洗牌一轮播完要重洗才知道下一首；一轮之内答得出。
+      final sh = PlaybackQueue(random: Random(42))
+        ..mode = PlayMode.shuffle
+        ..playQueue(['a', 'b', 'c', 'd', 'e']);
+      final path = [sh.currentId!];
+      for (var i = 0; i < 4; i++) {
+        expect(sh.peekNext(auto: true), isNotNull);
+        expect(sh.peekNext(auto: true), isNot(sh.currentId));
+        sh.next();
+        path.add(sh.currentId!);
+      }
+      expect(path.toSet(), {'a', 'b', 'c', 'd', 'e'});
+      expect(sh.peekNext(auto: true), isNull); // 一轮播完。
+      // 空队列 / 没开始。
+      expect(PlaybackQueue().peekNext(), isNull);
+    });
+
+    test('peekNext 之后 next 真的落到它说的那一首上', () {
+      final q = PlaybackQueue()..playQueue(['a', 'b', 'c']);
+      while (true) {
+        final peeked = q.peekNext(auto: true);
+        if (peeked == null) break;
+        expect(q.next(auto: true), isTrue);
+        expect(q.currentId, peeked);
+      }
+    });
+
     test('playQueue 越界 startIndex 被钳制而不是炸', () {
       final q = PlaybackQueue();
       q.playQueue(['a', 'b'], startIndex: 99);

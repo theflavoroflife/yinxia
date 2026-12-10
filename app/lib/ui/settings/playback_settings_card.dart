@@ -9,6 +9,7 @@ import '../../config/app_config.dart';
 import '../../config/providers.dart';
 import '../../playback/audio_backend.dart' show kEqBands, kEqGainLimit;
 import '../../playback/player_providers.dart';
+import '../../playback/player_service.dart' show kMaxCrossfadeSeconds;
 import '../common/isolated_semantics.dart';
 import '../theme/theme.dart';
 
@@ -23,7 +24,8 @@ const _eqPresets = <String, List<double>>{
   '人声': [-2, -1, 0, 2, 3, 2, 0],
 };
 
-/// 「播放」（FR-5.7 无缝播放 / FR-5.8 均衡器）：开关 + 预设 + 7 段滑块。
+/// 「播放」（FR-5.7 无缝播放 / 淡入淡出 / 交叉淡化，FR-5.8 均衡器）：开关 +
+/// 交叉淡化滑块 + 预设 + 7 段滑块。
 /// 改完立刻经 PlayerService 打到后端，并写回 config.json。
 class PlaybackSettingsCard extends ConsumerStatefulWidget {
   const PlaybackSettingsCard({super.key});
@@ -60,6 +62,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
     final service = ref.read(playerServiceProvider);
     unawaited(service.setGapless(config.playbackGapless));
     unawaited(service.setFade(config.playbackFade));
+    unawaited(service.setCrossfade(config.playbackCrossfade));
     unawaited(service.setEqualizer(config.eqEnabled ? config.eqGains : null));
     await config.save();
   }
@@ -86,7 +89,8 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                 await _apply();
               },
             ),
-            // 淡入淡出（FR-5.7）：音量斜坡，不是两首叠着放的交叉淡化。
+            // 淡入淡出（FR-5.7）：一首歌自己的音量斜坡，和下面两首叠着放的
+            // 交叉淡化各管各的。
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('淡入淡出'),
@@ -97,6 +101,42 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                 setState(() {});
                 await _apply();
               },
+            ),
+            // 交叉淡化（FR-5.7）：两首叠着放。拖到最左边就是关；开着的时候
+            // 每首歌快完会提前把下一首在另一个后端上备好（player_service.dart）。
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('交叉淡化'),
+              subtitle: Text('上一首快结束时下一首渐起、上一首渐弱，中间不留停顿', style: secondary),
+              trailing: Text(
+                config.playbackCrossfade == 0
+                    ? '关'
+                    : '${config.playbackCrossfade} 秒',
+                style: secondary,
+              ),
+            ),
+            // IsolatedSemantics：见它的文件头（滑块要各占一个语义节点）。
+            IsolatedSemantics(
+              child: Slider(
+                min: 0,
+                max: kMaxCrossfadeSeconds.toDouble(),
+                divisions: kMaxCrossfadeSeconds,
+                value: config.playbackCrossfade.toDouble(),
+                label: config.playbackCrossfade == 0
+                    ? '关'
+                    : '${config.playbackCrossfade} 秒',
+                // 拖动中只改内存里的值并打到播放器；松手再落盘。
+                onChanged: (v) {
+                  config.playbackCrossfade = v.round();
+                  setState(() {});
+                  unawaited(
+                    ref
+                        .read(playerServiceProvider)
+                        .setCrossfade(config.playbackCrossfade),
+                  );
+                },
+                onChangeEnd: (_) => config.save(),
+              ),
             ),
             // FR-5.6：只有 Windows 发「默认输出设备变了」的通知，别的平台整行不出。
             if (Platform.isWindows)

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/playback/playback_queue.dart';
+import 'package:yinxia/playback/player_service.dart' show kMaxCrossfadeSeconds;
 
 void main() {
   late Directory dir;
@@ -48,6 +49,7 @@ void main() {
     expect(config.syncMode, SyncMode.off);
     expect(config.syncShareHistory, isTrue);
     expect(config.playbackFade, Platform.isWindows);
+    expect(config.playbackCrossfade, 0); // 缺省关
     expect(config.playbackPauseOnUnplug, isTrue);
     expect(config.theme, AppThemeMode.dark);
     expect(config.playbackGapless, isTrue);
@@ -146,6 +148,7 @@ void main() {
     config.syncAutoSyncMinutes = 60;
     config.syncCarryPlaylists = ['p1', 'p2'];
     config.playbackFade = true;
+    config.playbackCrossfade = 5;
     config.playbackPauseOnUnplug = false;
     expect(config.toggleCarryPlaylist('p2'), isFalse);
     config.theme = AppThemeMode.light;
@@ -178,6 +181,7 @@ void main() {
     expect(reloaded.syncCarryPlaylists, ['p1']);
     expect(reloaded.syncMode, SyncMode.yinxiad);
     expect(reloaded.playbackFade, isTrue);
+    expect(reloaded.playbackCrossfade, 5);
     expect(reloaded.playbackPauseOnUnplug, isFalse);
     expect(reloaded.theme, AppThemeMode.light);
     expect(reloaded.playbackGapless, isFalse);
@@ -237,6 +241,7 @@ void main() {
       'download': {'concurrency': 'many', 'qualityTier': 3},
       'transcode': {'jobs': -2, 'format': true},
       'sources': 'nope',
+      'playback': {'crossfade': '3s'},
     }));
 
     expect(config.volume, 0.65);
@@ -246,6 +251,21 @@ void main() {
     expect(config.transcodeJobs, 4);
     expect(config.transcodeFormat, 'flac');
     expect(config.jamendoClientId, '');
+    expect(config.playbackCrossfade, 0);
+  });
+
+  test('交叉淡化秒数夹在 0..12：负数、超长、手改的坏值都不会把播放器带偏', () async {
+    final config = await AppConfig.load(dir.path);
+    config.playbackCrossfade = 30;
+    expect(config.playbackCrossfade, kMaxCrossfadeSeconds);
+    config.playbackCrossfade = -3;
+    expect(config.playbackCrossfade, 0);
+
+    final raw = await loadRaw(jsonEncode({
+      'version': 1,
+      'playback': {'crossfade': 99},
+    }));
+    expect(raw.playbackCrossfade, kMaxCrossfadeSeconds);
   });
 
   test('并发度夹在 1–6（核心的槽位范围）', () async {

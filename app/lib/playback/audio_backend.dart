@@ -35,7 +35,8 @@ abstract class AudioBackend {
   /// 跳到位置（毫秒）。
   Future<void> seek(int positionMs);
 
-  /// 0..1 的音量控制值，包含淡入淡出倍率。
+  /// 0..1 的音量控制值，包含淡入淡出 / 交叉淡化的倍率。控制值不是振幅：
+  /// libmpv 把它按三次曲线换算成增益（控制值 50 = 振幅的 1/8）。
   Future<void> setVolume(double level);
 
   /// 播放速度（1.0 = 原速，FR-5.3）。变速不变调；换曲后沿用。
@@ -73,8 +74,10 @@ abstract class AudioBackend {
   Stream<String> get errors;
 }
 
-/// media_kit（libmpv）的真实现。一个 App 一个实例就够了：切换曲目
-/// 复用同一个 `Player`（open 会替换当前源），不销毁重建。
+/// media_kit（libmpv）的真实现。切换曲目复用同一个 `Player`（open 会替换
+/// 当前源），不销毁重建。交叉淡化（FR-5.7）要两首同时出声，所以那种时候
+/// App 里有两个实例、轮流当「当前」——随包的 libmpv 上验过两个能同时播
+/// （2026-12-10，Windows：都处于播放中、进度各自往前走）。
 class MediaKitAudioBackend implements AudioBackend {
   MediaKitAudioBackend() : _player = Player();
 

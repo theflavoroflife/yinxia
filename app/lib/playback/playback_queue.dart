@@ -135,6 +135,19 @@ class PlaybackQueue {
     }
   }
 
+  /// 自然播完之后会落到哪一首——交叉淡化要提前把它打开（§6.3）。**只看不
+  /// 动**：不改游标、不重洗。答得准才答，答不准回 null：单曲循环（重播本曲，
+  /// 不叠）、顺序播放的末曲（播完即停）、洗牌一轮播完（要重洗才知道下一首）。
+  String? peekNext({bool auto = false}) {
+    if (_order.isEmpty || _cursor < 0) return null;
+    if (auto && _mode == PlayMode.repeatOne) return null;
+    if (_cursor + 1 < _order.length) return _ids[_order[_cursor + 1]];
+    return switch (_mode) {
+      PlayMode.repeatAll || PlayMode.repeatOne => _ids[_order[0]],
+      PlayMode.sequential || PlayMode.shuffle => null,
+    };
+  }
+
   /// 后退。序列可回退（shuffle 也沿保存的序列走）。队首时：
   /// 循环模式环绕到最后一首（§10.2 的「首曲 previous 环绕」）；
   /// sequential 无处可退，回本曲开头。

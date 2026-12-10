@@ -6,6 +6,7 @@
 // 队列再断言（testWidgets 里对应 §15.7 陷阱 3 的 runAsync 套路，纯
 // async 用例里 pumpEventQueue 就够）。
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/playback/playback_queue.dart';
@@ -16,6 +17,10 @@ import 'fake_audio_backend.dart';
 void main() {
   late FakeAudioBackend backend;
   late PlayerService service;
+
+  /// 交叉淡化用的第二个后端：交叉淡化打开之前不会被建出来，所以绝大多数
+  /// 用例碰不到它。
+  late FakeAudioBackend standby;
 
   /// 三个持久化桩的记录（recordPlay 只关心 id；另外两个是 (id, ms)）。
   late List<String> recordPlays;
@@ -31,6 +36,7 @@ void main() {
 
   setUp(() {
     backend = FakeAudioBackend();
+    standby = FakeAudioBackend();
     recordPlays = [];
     saved = [];
     sessions = [];
@@ -41,6 +47,7 @@ void main() {
     beforeSave = null;
     service = PlayerService(
       backend: backend,
+      createStandby: () => standby,
       recordPlay: (id) async => recordPlays.add(id),
       savePosition: (id, ms) async {
         final hook = beforeSave;
@@ -64,6 +71,7 @@ void main() {
     await service.shutdown();
     service.dispose();
     await backend.close();
+    await standby.close();
   });
 
   Future<void> startPlaying(List<String> ids, {int startIndex = 0}) async {
@@ -665,6 +673,397 @@ void main() {
       await pumpEventQueue();
       expect(short.lastVolumeLinear!, greaterThan(0.98));
       s.dispose();
+    });
+  });
+
+// ---- 交叉淡化（FR-5.7）：两首叠着放，两个后端轮流当「当前」 ----
+
+  group('交叉淡化', () {
+    /// 假后端的曲子都是 200000ms。交叉淡化设 1 秒：离结尾 4 秒内预载
+    /// （1 秒 + 3 秒提前量），最后 1 秒内换位。
+    const preloadAt = 200000 - 3500;
+    const blendAt = 200000 - 800;
+
+    Future<void> startCrossfading(List<String> ids,
+        {int startIndex = 0}) async {
+      await service.setCrossfade(1);
+      await startPlaying(ids, startIndex: startIndex);
+    }
+
+    /// 等到条件成立（最多 5 秒）。斜坡靠 33ms 的定时器一格一格走，整套
+    /// 用例并行跑、机器忙的时候一格会晚到——「叠完了没有」要看状态，别数着
+    /// 毫秒等。
+    Future<void> until(bool Function() done) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (!done() && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    test('快完时把下一首静着打开在第二个后端上；进了窗口换位，两条等功率斜坡一升一降', () async {
+      await service.setVolume(0.8);
+      await startCrossfading(['a', 'b', 'c']);
+
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(standby.opened, ['/music/b.mp3']);
+      expect(standby.volumesAtOpen, [0.0]); // 静着打开
+      expect(standby.volumesAtPlay, isEmpty); // 还没播
+      expect(service.currentId, 'a');
+      expect(backend.lastVolumeLinear, 0.8); // 旧曲不受影响
+
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+      expect(service.durationMs, 200000); // 用预载时拿到的时长，不用等
+      expect(standby.volumesAtPlay, [0.0]); // 新曲从 0 起
+      expect(backend.lastVolumeLinear, 0.8); // 旧曲保持原音量
+      expect(recordPlays, ['a', 'b']);
+      expect(sessions, contains(('b', 0)));
+
+      // 叠到一半：两个都在响。等功率——控制值是振幅的三次方，两条曲线的
+      // 振幅平方和不变（线性交叉的话这里会塌下去）。
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      final incoming = standby.lastVolumeLinear!;
+      final outgoing = backend.lastVolumeLinear!;
+      expect(incoming, inExclusiveRange(0.0, 0.8));
+      expect(outgoing, inExclusiveRange(0.0, 0.8));
+      final power = math.pow(incoming / 0.8, 6) + math.pow(outgoing / 0.8, 6);
+      expect(power, closeTo(1.0, 0.2));
+
+      // 叠完：新曲满音量，旧曲停下（旧曲那次的播完不会再触发跳下一首）。
+      await until(() => backend.volumesAtPause.isNotEmpty);
+      expect(standby.lastVolumeLinear, 0.8);
+      expect(backend.lastVolumeLinear, 0.0);
+      expect(backend.volumesAtPause, hasLength(1));
+      expect(standby.volumesAtPause, isEmpty);
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+    });
+
+    test('旧曲在叠的过程中就播完：新曲在很短一段里补到满音量，不去动旧曲，不算「该跳下一首」', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final before = standby.lastVolumeLinear!;
+
+      backend.complete();
+      await pumpEventQueue();
+      // libmpv 报「播完」时缓冲里可能还有一点尾巴：这一刻不去暂停旧曲；
+      // 新曲也不突然跳到满音量。
+      expect(backend.volumesAtPause, isEmpty);
+      expect(standby.lastVolumeLinear, before);
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+
+      await until(() => (standby.lastVolumeLinear ?? 0) > before);
+
+      await until(() => standby.lastVolumeLinear == 1.0);
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+      expect(standby.opened, ['/music/b.mp3']);
+      expect(backend.volumesAtPause, isEmpty); // 它已经自己停了
+    });
+
+    test('旧曲到斜坡快走完时才播完：直接收场，不再起一小段', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      // 等斜坡走到只剩两三格（新曲 99.8% 以上）。
+      await until(() => (standby.lastVolumeLinear ?? 0) >= 0.998);
+
+      backend.complete();
+      await pumpEventQueue();
+      expect(standby.lastVolumeLinear, 1.0);
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+    });
+
+    test('两个后端轮流当「当前」：第二次交叉淡化开回最初那个后端', () async {
+      service.setMode(PlayMode.repeatAll);
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b'); // 现在是第二个后端在出声
+
+      await until(() => backend.volumesAtPause.isNotEmpty); // 第一次叠完
+      standby.tick(blendAt); // b 快完了，队列顺序 b → c
+      await pumpEventQueue();
+      expect(service.currentId, 'c');
+      expect(backend.opened, ['/music/a.mp3', '/music/c.mp3']); // 开回了第一个
+      await until(() => standby.volumesAtPause.isNotEmpty); // 第二次也叠完
+      expect(backend.lastVolumeLinear, 1.0);
+      expect(standby.lastVolumeLinear, 0.0);
+      expect(standby.volumesAtPause, hasLength(1));
+
+      // 退出：两个后端各释放一次（换过位之后当前出声的就是第二个后端）。
+      await service.shutdown();
+      expect(backend.disposeCount, 1);
+      expect(standby.disposeCount, 1);
+    });
+
+    test('单曲循环、顺序播放的末曲：没有可叠的下一首，不预载，照常收尾', () async {
+      await startCrossfading(['a', 'b'], startIndex: 1);
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(standby.opened, isEmpty);
+      backend.complete();
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.idle); // 和没开交叉淡化一样
+
+      service.setMode(PlayMode.repeatOne);
+      await service.playQueue(['a', 'b']);
+      await pumpEventQueue();
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(standby.opened, isEmpty);
+      backend.complete();
+      await pumpEventQueue();
+      expect(service.currentId, 'a'); // 单曲循环：重播本曲
+      expect(backend.opened, ['/music/b.mp3', '/music/a.mp3', '/music/a.mp3']);
+    });
+
+    test('预载的下一首打不开：这份预载作废，旧曲播完时照常报错并跳过它', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      standby.errorOnOpen = 'nope';
+      backend.errorOnOpen = 'nope'; // 换哪个后端打不开都是打不开
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(standby.opened, ['/music/b.mp3']);
+      expect(notices, isEmpty); // 这会儿不打扰，旧曲接着放
+
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'a'); // 没有换位
+
+      backend.complete();
+      await pumpEventQueue();
+      expect(notices.single, contains('无法播放 b'));
+      expect(service.currentId, 'c');
+      // 走的是原来的切歌路径：开在最初那个后端上。
+      expect(backend.opened, ['/music/a.mp3', '/music/b.mp3', '/music/c.mp3']);
+      expect(service.status, PlayerStatus.playing);
+    });
+
+    test('预载之后改成单曲循环：这份预载作废，播完重播本曲', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      service.setMode(PlayMode.repeatOne);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'a');
+      expect(standby.volumesAtPause, hasLength(1)); // 预载的那首卸掉了
+      backend.complete();
+      await pumpEventQueue();
+      expect(service.currentId, 'a');
+    });
+
+    test('预载之后又往回拖出老远：预载的那份卸掉，快完时重新预载', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(standby.opened, hasLength(1));
+
+      backend.tick(100000);
+      await pumpEventQueue();
+      expect(standby.volumesAtPause, hasLength(1));
+      expect(service.currentId, 'a');
+
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(standby.opened, ['/music/b.mp3', '/music/b.mp3']);
+    });
+
+    test('叠着的时候暂停：两首一起停；继续播放只放新曲', () async {
+      await startCrossfading(['a', 'b']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+
+      await service.toggle();
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.paused);
+      expect(backend.volumesAtPause, hasLength(1)); // 旧曲也停了
+      expect(standby.volumesAtPause, hasLength(1));
+
+      await service.toggle();
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.playing);
+      expect(service.currentId, 'b');
+      // 淡入淡出关着：继续播放时新曲直接是满音量（暂停时为了给旧曲收尾
+      // 淡出过，这里要放回来）。
+      expect(standby.lastVolumeLinear, 1.0);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(backend.volumesAtPause, hasLength(1)); // 旧曲没有再回来
+      expect(standby.opened, ['/music/b.mp3']); // 新曲也没有重新打开
+    });
+
+    test('叠着的时候手动下一首：旧曲停下，下一首开在当前出声的后端上', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+
+      await service.next();
+      await pumpEventQueue();
+      expect(service.currentId, 'c');
+      expect(service.status, PlayerStatus.playing);
+      expect(standby.opened, ['/music/b.mp3', '/music/c.mp3']);
+      expect(standby.lastVolumeLinear, 1.0);
+      expect(backend.volumesAtPause, hasLength(1)); // 旧曲 a 停了
+    });
+
+    test('关掉交叉淡化：只预载的那份卸掉，之后走原来的切歌路径', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(standby.opened, hasLength(1));
+
+      await service.setCrossfade(0);
+      expect(standby.volumesAtPause, hasLength(1));
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'a'); // 不再换位
+      backend.complete();
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      expect(backend.opened.last, '/music/b.mp3');
+    });
+
+    test('正叠着的时候关掉交叉淡化：新曲马上回满音量，旧曲停', () async {
+      await startCrossfading(['a', 'b', 'c']);
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      expect(standby.lastVolumeLinear, 0.0);
+
+      await service.setCrossfade(0);
+      expect(standby.lastVolumeLinear, 1.0);
+      expect(backend.lastVolumeLinear, 0.0);
+      expect(backend.volumesAtPause, hasLength(1));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.playing);
+    });
+
+    test('叠着的时候拖音量：两首一起变', () async {
+      await service.setVolume(0.8);
+      await startCrossfading(['a', 'b']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await service.setVolume(0.4);
+      await until(() => backend.volumesAtPause.isNotEmpty);
+      expect(standby.lastVolumeLinear, 0.4);
+      expect(backend.lastVolumeLinear, 0.0);
+      expect(service.volume, 0.4);
+    });
+
+    test('倍速、无缝、均衡器也打到第二个后端上；2× 时斜坡按实际时间折半', () async {
+      await service.setRate(2);
+      await service.setGapless(false);
+      await service.setEqualizer([1, 0, 0, 0, 0, 0, 0]);
+      await startCrossfading(['a', 'b']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      expect(standby.lastRate, 2);
+      expect(standby.lastGapless, isFalse);
+      expect(standby.lastEq, [1, 0, 0, 0, 0, 0, 0]);
+      // 剩下的 800ms 曲子按 2× 只占 400ms 实际时间。
+      await until(() => backend.volumesAtPause.isNotEmpty);
+      expect(standby.lastVolumeLinear, 1.0);
+      expect(backend.lastVolumeLinear, 0.0);
+    });
+
+    test('淡入淡出和交叉淡化一起开：新曲不叠第二层淡入', () async {
+      await service.setFade(true);
+      await startCrossfading(['a', 'b']);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(service.currentId, 'b');
+      expect(standby.volumesAtPlay, [0.0]);
+
+      await until(() => backend.volumesAtPause.isNotEmpty);
+      expect(standby.lastVolumeLinear, 1.0);
+      // 叠完之后不会又从 0 淡入一次。
+      standby.tick(5000);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(standby.lastVolumeLinear, 1.0);
+    });
+
+    test('淡入淡出开着、叠着的时候暂停：继续播放时新曲从静音重新淡入', () async {
+      await service.setFade(true);
+      await startCrossfading(['a', 'b']);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      await service.toggle();
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.paused);
+      expect(backend.volumesAtPause, hasLength(1)); // 旧曲停了，不再回来
+
+      await service.toggle();
+      await pumpEventQueue();
+      expect(standby.volumesAtPlay.last, 0.0);
+      await until(() => standby.lastVolumeLinear == 1.0);
+      expect(backend.volumesAtPause, hasLength(1));
+    });
+
+    test('退出时两个后端都释放；没打开过交叉淡化就不建第二个', () async {
+      await startCrossfading(['a', 'b']);
+      backend.tick(preloadAt);
+      await pumpEventQueue();
+      await service.shutdown();
+      expect(backend.disposeCount, 1);
+      expect(standby.disposeCount, 1);
+    });
+
+    test('交叉淡化关着（缺省）：快完时什么也不预载', () async {
+      await startPlaying(['a', 'b']);
+      backend.tick(blendAt);
+      await pumpEventQueue();
+      expect(standby.opened, isEmpty);
+      await service.shutdown();
+      expect(standby.disposeCount, 0); // 第二个后端从没被建出来
+    });
+
+    test('给不出第二个后端（没给 createStandby）：当交叉淡化用不了，照常切歌', () async {
+      final soloBackend = FakeAudioBackend();
+      final solo = PlayerService(
+        backend: soloBackend,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_) async {},
+        resolvePath: (id) async => '/music/$id.mp3',
+      );
+      addTearDown(() async {
+        await solo.shutdown();
+        solo.dispose();
+        await soloBackend.close();
+      });
+
+      await solo.setCrossfade(1);
+      await solo.playQueue(['a', 'b']);
+      await pumpEventQueue();
+      soloBackend.tick(preloadAt);
+      await pumpEventQueue();
+      expect(soloBackend.opened, ['/music/a.mp3']); // 没处预载
+
+      soloBackend.complete();
+      await pumpEventQueue();
+      expect(solo.currentId, 'b');
+      expect(soloBackend.opened, ['/music/a.mp3', '/music/b.mp3']);
     });
   });
 }
