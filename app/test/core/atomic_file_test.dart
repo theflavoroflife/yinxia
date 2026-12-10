@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/core/atomic_file.dart';
 
+import '../core_test_util.dart' show deleteTempDir;
+
 void main() {
   FileSystemException busy() => const FileSystemException(
       'Cannot rename file', 'x.tmp', OSError('拒绝访问。', 5));
@@ -77,7 +79,7 @@ void main() {
 
   test('真的改名：盖掉已有的文件，内容是新写的那份', () {
     final dir = Directory.systemTemp.createTempSync('yinxia_rename_test_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTempDir(dir));
     final target = File('${dir.path}${Platform.pathSeparator}state.json')
       ..writeAsStringSync('旧');
     final tmp = File('${target.path}.tmp')..writeAsStringSync('新');
@@ -92,7 +94,7 @@ void main() {
     var attempts = 0;
     final waits = <Duration>[];
     final dir = Directory.systemTemp.createTempSync('yinxia_rename_test_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTempDir(dir));
     final target = File('${dir.path}${Platform.pathSeparator}lyrics.json');
     final tmp = File('${target.path}.tmp')..writeAsStringSync('词');
 

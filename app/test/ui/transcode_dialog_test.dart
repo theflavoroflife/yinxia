@@ -32,11 +32,7 @@ void main() {
       final repo = LibraryRepository(f.core);
       await repo.addRoot(f.sub('music'));
       await repo.startScan();
-      for (var i = 0; i < 400; i++) {
-        final status = await f.core.call('library.scan.status');
-        if (status['running'] != true) break;
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await pumpUntilScanFinishes(tester, f.core);
       return f;
     }
 

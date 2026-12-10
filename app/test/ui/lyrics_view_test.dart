@@ -25,6 +25,7 @@ import 'package:yinxia/ui/playback/lyrics_view.dart';
 import 'package:yinxia/ui/playback/player_page.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 
+import '../core_test_util.dart' show deleteTempDir;
 import '../fake_player.dart';
 import '../fake_desktop_host.dart';
 import '../features/lyrics/fakes.dart';
@@ -730,7 +731,7 @@ void main() {
     Future<Directory> musicDir() async {
       final dir = Directory.systemTemp.createTempSync('yx-lyrics-save-');
       Directory('${dir.path}${Platform.pathSeparator}Adele').createSync();
-      addTearDown(() => dir.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDir(dir));
       return dir;
     }
 

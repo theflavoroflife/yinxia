@@ -43,13 +43,12 @@ void main() {
       return f;
     }
 
-    testWidgets('有没提示过的崩溃记录 → 弹引导；知道了 → 记账收摊',
-        (tester) async {
+    testWidgets('有没提示过的崩溃记录 → 弹引导；知道了 → 记账收摊', (tester) async {
       // dataDir 指向临时目录，crash\ 里种两份「上次会话」的记录——一份
       // Dart 侧（flutter-*）一份核心侧（core-*，crash_record.h 兜底写的），
       // 跨语言的两种前缀同一条管道。
       final dataDir = Directory.systemTemp.createTempSync('yinxia_prompt_');
-      addTearDown(() => dataDir.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDir(dataDir));
       final crashDir = Directory(p(dataDir.path, 'crash'))..createSync();
       File(p(crashDir.path, 'flutter-20261129-235959-01.txt'))
           .writeAsStringSync('boom');
@@ -71,15 +70,16 @@ void main() {
       // 记账落盘：再来一次启动检测（纯函数直接问）已经没有可报的。
       expect(previousCrashes(crashDir.path), isEmpty);
       // 文件本体还在 crash\ 里——设置页想导随时能导（§7.4 落地注）。
-      expect(File(p(crashDir.path, 'flutter-20261129-235959-01.txt'))
-          .existsSync(), isTrue);
+      expect(
+          File(p(crashDir.path, 'flutter-20261129-235959-01.txt')).existsSync(),
+          isTrue);
 
       await f.finishInBody();
     });
 
     testWidgets('都记过账（或没有记录）→ 不弹', (tester) async {
       final dataDir = Directory.systemTemp.createTempSync('yinxia_prompt_');
-      addTearDown(() => dataDir.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDir(dataDir));
       final crashDir = Directory(p(dataDir.path, 'crash'))..createSync();
       const name = 'flutter-20261130-101010-01.txt';
       File(p(crashDir.path, name)).writeAsStringSync('boom');

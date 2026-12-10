@@ -15,6 +15,7 @@ import 'package:yinxia/playback/floating_lyrics.dart';
 import 'package:yinxia/playback/player_providers.dart';
 import 'package:yinxia/platform/desktop_host.dart';
 
+import '../core_test_util.dart' show deleteTempDir;
 import '../fake_desktop_host.dart';
 import '../fake_player.dart';
 
@@ -327,7 +328,7 @@ void main() {
 
   test('配置：缺省关、双行、中号字、没拖过；写进去读得回来', () async {
     final dir = Directory.systemTemp.createTempSync('yx_floating_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTempDir(dir));
     final config = await AppConfig.load(dir.path);
     expect(config.lyricsFloating, isFalse);
     expect(config.lyricsFloatingLocked, isFalse);

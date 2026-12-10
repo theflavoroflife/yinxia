@@ -17,6 +17,7 @@ import 'package:yinxia/ui/shell/top_bar.dart';
 import 'package:yinxia/ui/shell/window_frame.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 
+import '../core_test_util.dart' show deleteTempDir;
 import '../fake_desktop_host.dart';
 import '../fake_player.dart';
 
@@ -215,7 +216,7 @@ void main() {
 
   test('config：desktop.customTitleBar 缺省开，开关都落盘读得回来', () async {
     final dir = Directory.systemTemp.createTempSync('yx_titlebar_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTempDir(dir));
     expect((await AppConfig.load(dir.path)).desktopCustomTitleBar, isTrue);
 
     final config = await AppConfig.load(dir.path);
@@ -230,7 +231,7 @@ void main() {
 
   test('windowFrameProvider 的初值取设置：开着的话窗口按钮从第一帧就在', () async {
     final dir = Directory.systemTemp.createTempSync('yx_titlebar_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => deleteTempDir(dir));
     final config = await AppConfig.load(dir.path);
 
     final container = ProviderContainer(

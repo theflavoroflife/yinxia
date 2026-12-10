@@ -118,13 +118,7 @@ void main() {
       final repo = LibraryRepository(f.core);
       await repo.addRoot(f.sub('music'));
       await repo.startScan();
-      // FakeAsync 里 fake timer 不走真实时间，不能用 waitForScan；
-      // pump 兼任送帧 + 让真实时间流逝给扫描线程。
-      for (var i = 0; i < 400; i++) {
-        final status = await f.core.call('library.scan.status');
-        if (status['running'] != true) break;
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await pumpUntilScanFinishes(tester, f.core);
       return f;
     }
 

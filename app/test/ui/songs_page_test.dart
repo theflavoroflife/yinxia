@@ -30,14 +30,7 @@ void main() {
         final repo = LibraryRepository(f.core);
         await repo.addRoot(f.sub('music'));
         await repo.startScan();
-        // 不能用 core_test_util 的 waitForScan：它靠 Future.delayed 轮询，
-        // 而 testWidgets 的 FakeAsync 里 fake timer 不走真实时间，会挂死。
-        // 这里的 pump 既是给 UI 送帧，也让真实时间流逝给扫描线程。
-        for (var i = 0; i < 400; i++) {
-          final status = await f.core.call('library.scan.status');
-          if (status['running'] != true) break;
-          await tester.pump(const Duration(milliseconds: 50));
-        }
+        await pumpUntilScanFinishes(tester, f.core);
       }
       return f;
     }

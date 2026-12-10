@@ -21,8 +21,7 @@ bool get coreLibraryAvailable {
 }
 
 /// 跳过时打印的理由，顺便告诉人怎么让它跑起来。
-const String kNoCoreLibraryReason =
-    '没找到核心共享库。先 `cmake --build build`，或者用环境变量 '
+const String kNoCoreLibraryReason = '没找到核心共享库。先 `cmake --build build`，或者用环境变量 '
     '$kCoreLibraryEnvVar 指到 libyinxia_core.dll/so 上。';
 
 /// 一个临时数据目录 + 一个开好的 CoreClient。用 addTearDown 自动收尾，
@@ -55,17 +54,13 @@ class CoreFixture {
   /// 操作系统自己会清。
   Future<void> finishInBody() async {
     await core.dispose();
-    // Windows 上 sqlite 的文件句柄偶尔还没松开，删不掉就算了：
-    // 这是 systemTemp，操作系统自己会清。
-    try {
-      dir.deleteSync(recursive: true);
-    } on FileSystemException {
-      // ignore
-    }
+    // Windows 上 sqlite 的文件句柄偶尔还没松开，删不掉就算了。
+    deleteTempDir(dir);
   }
 
   /// 临时目录下的一个子路径。
-  String sub(String relative) => '${dir.path}${Platform.pathSeparator}$relative';
+  String sub(String relative) =>
+      '${dir.path}${Platform.pathSeparator}$relative';
 }
 
 /// 写一个最小的合法 PCM WAV（8000Hz / 单声道 / 16bit 静音）。
@@ -121,7 +116,8 @@ final Uint8List kOnePixelPng = Uint8List.fromList(const [
 ]);
 
 /// 轮询到扫描结束。核心是异步扫的，查询之前必须等它收尾。
-Future<void> waitForScan(CoreClient core, {Duration timeout = const Duration(seconds: 20)}) async {
+Future<void> waitForScan(CoreClient core,
+    {Duration timeout = const Duration(seconds: 20)}) async {
   final deadline = DateTime.now().add(timeout);
   while (DateTime.now().isBefore(deadline)) {
     final status = await core.call('library.scan.status');
@@ -129,6 +125,36 @@ Future<void> waitForScan(CoreClient core, {Duration timeout = const Duration(sec
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
   fail('扫描在 $timeout 内没有结束');
+}
+
+/// widget 用例里等扫描结束。testWidgets 的 FakeAsync 里 fake timer 不走真实
+/// 时间，[waitForScan] 那种 `Future.delayed` 轮询会挂死——只能一边 pump 送帧，
+/// 一边让真实时间流逝给扫描线程。
+///
+/// 上限按**真实时间**算，不按 pump 的次数：空着的界面上一次 pump 不到一毫秒，
+/// 400 次加起来扫描线程可能还没写完盘（机器忙的时候尤其），按次数放行的结果是
+/// 用例拿到一个空的曲库，报出来的却是「trackIds must not be empty」这种看不出
+/// 由来的错。到上限还没扫完就直接报「扫描没有结束」。
+Future<void> pumpUntilScanFinishes(WidgetTester tester, CoreClient core,
+    {Duration timeout = const Duration(seconds: 30)}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(deadline)) {
+    final status = await core.call('library.scan.status');
+    if (status['running'] != true) return;
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  fail('扫描在 $timeout（真实时间）内没有结束');
+}
+
+/// 用例收尾时删掉临时目录。删不掉不算用例失败：Windows 上刚写出来的文件常被
+/// 杀毒软件 / 搜索索引占着，`deleteSync` 偶发「另一个程序正在使用此文件」。
+/// 这是 systemTemp 下的目录，操作系统自己会清。
+void deleteTempDir(Directory dir) {
+  try {
+    dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // 见上。
+  }
 }
 
 /// 构建树里那个假 ffmpeg（`core/tests/fake/fake_ffmpeg.cpp`）的路径，没有就
@@ -156,7 +182,8 @@ String? get fakeFfmpegPath {
 
 /// 假 ffmpeg 的约定：一个"音频文件"的内容就是假 ffprobe 要吐出来的探测结果。
 /// 和 `core/tests/transcode_fixture.h` 是同一份约定。
-void writeFakeAudio(String path, {String codec = 'pcm_s16le', int sampleRate = 44100}) {
+void writeFakeAudio(String path,
+    {String codec = 'pcm_s16le', int sampleRate = 44100}) {
   final file = File(path);
   file.parent.createSync(recursive: true);
   file.writeAsStringSync(
