@@ -80,7 +80,10 @@ class ProxyAddress {
 /// `http://用户名:密码@主机:端口`、`[::1]:7890`。端口必须写。地址不对时抛
 /// [FormatException]，说明文字直接给用户看。
 ///
-/// 用户名和密码按填的原样交给代理（不做百分号解码）；用户名里不能有 `:` 和 `@`。
+/// 用户名和密码按 URL 的规矩写，交给代理之前解码：特殊字符写成 `% 编码`
+/// （密码里的 `@` 写成 `%40`，`%` 本身写成 `%25`），中文可以直接写。用户名里不能有
+/// `:` 和 `@`（Dart 的 HttpClient 靠这两个字符拆指令）；密码里可以有，但用户名和
+/// 密码里都不能有空格，密码里不能有分号。
 ProxyAddress parseProxyAddress(String text) {
   var value = text.trim();
   if (value.isEmpty) {
@@ -105,6 +108,11 @@ ProxyAddress parseProxyAddress(String text) {
   if (value.contains(RegExp(r'[/?#\s]'))) {
     throw const FormatException('代理地址只写「主机:端口」，不要带路径');
   }
+  // `@` 只能有一个：前面是用户名和密码，后面是主机。多出来的一般是密码里带了 `@`。
+  if ('@'.allMatches(value).length > 1) {
+    throw const FormatException(
+        '代理地址里只能有一个 @（用户名和密码之后那个）：密码里的 @ 请写成 %40，用户名里不能有 @');
+  }
   final uri = Uri.tryParse('http://$value');
   if (uri == null || uri.host.isEmpty) {
     throw const FormatException('看不懂这个地址：请写成「主机:端口」，例如 127.0.0.1:7890');
@@ -117,19 +125,37 @@ ProxyAddress parseProxyAddress(String text) {
   }
   final userInfo = uri.userInfo;
   if (userInfo.isEmpty) return ProxyAddress(host: uri.host, port: uri.port);
+  // 用户名到第一个「:」为止，后面全是密码。
   final separator = userInfo.indexOf(':');
-  final username = separator < 0 ? userInfo : userInfo.substring(0, separator);
-  final password = separator < 0 ? '' : userInfo.substring(separator + 1);
+  final username = _decodeCredential(
+      separator < 0 ? userInfo : userInfo.substring(0, separator));
+  final password =
+      separator < 0 ? '' : _decodeCredential(userInfo.substring(separator + 1));
   if (username.isEmpty || password.isEmpty) {
     throw const FormatException('代理的用户名和密码要一起填');
   }
   if (username.contains(':') ||
       username.contains('@') ||
-      RegExp(r'\s').hasMatch(userInfo)) {
+      RegExp(r'\s').hasMatch('$username$password')) {
     throw const FormatException('代理的用户名里不能有 : 或 @，用户名和密码里不能有空格');
+  }
+  // HttpClient 用分号分隔多条代理指令，密码里的分号会把这一条拆坏。
+  if (password.contains(';')) {
+    throw const FormatException('代理的密码里不能有分号（;）');
   }
   return ProxyAddress(
       host: uri.host, port: uri.port, username: username, password: password);
+}
+
+/// 地址里的用户名 / 密码是 URL 编码的（`Uri` 原样保存：`%40`、中文是 `%E7…`），
+/// 交给代理之前解码。解不出 UTF-8 的（`%FF` 这种）按填错处理。
+String _decodeCredential(String encoded) {
+  try {
+    return Uri.decodeComponent(encoded);
+  } on FormatException {
+    throw const FormatException(
+        '代理的用户名或密码里的 % 编码不对：特殊字符写成「% 加两位十六进制数」，% 本身写成 %25');
+  }
 }
 
 /// 本机回环地址（127.0.0.0/8、::1、localhost）：一律直连。代理软件多半连不到

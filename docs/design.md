@@ -3788,7 +3788,8 @@ class StorageException implements Exception { final StorageErrorCode code; final
   3. 「手动填写」：`parseProxyAddress` 认 `127.0.0.1:7890`、`http://127.0.0.1:7890`、`http://用户名:密码@主机:端口`、`[::1]:7890`；**端口必须写**；首尾空白和结尾的 `/` 去掉。没填 → 直连，原因「还没有填写代理地址」；地址不对 → 直连，原因「代理地址没法使用（……）」，括号里就是输入框下面那句。`socks5://` 开头的是「音匣只支持 HTTP 代理，不支持 SOCKS。代理软件一般同时提供 HTTP 代理端口，请填那一个」。
   4. 「跟随系统」：系统代理开着 → 按协议取 `ProxyServer` 里那一条（`http=a:80;https=b:443`；不带协议名的那一条对所有协议生效；没写端口按 80），在例外名单（`ProxyOverride`，支持 `*` / `?` / `<local>`，每条可以带端口和 `协议://` 前缀）里的地址直连。系统代理没开 → 直连，并且 `findProxy` **退回 `http_proxy` / `https_proxy` 环境变量**（和做这个功能之前的行为一样，`HttpClient.findProxyFromEnvironment`）。
   5. 系统代理设了但音匣用不了的，都说明原因并按直连处理：只配了自动配置脚本（`AutoConfigURL`，Dart 的 `HttpClient` 不会执行 PAC；系统代理同时开着的话按开着的那个走）、只配了 SOCKS、没覆盖这个协议、值写坏了。
-- **只支持 HTTP 代理**：Dart 的 `HttpClient` 认识的代理指令只有 `PROXY [用户名:密码@]主机:端口` 和 `DIRECT`，没有 SOCKS。https 的请求经 HTTP 代理的 CONNECT 隧道，TLS 仍是端到端的。用户名密码直接写进指令，`Proxy-Authorization` 由 `HttpClient` 自己发（Dart SDK `http_impl.dart` 的 `_ProxyConfiguration` 按最后一个 `@`、第一个 `:` 拆）——所以用户名里不能有 `:` 和 `@`，密码里可以有。
+- **只支持 HTTP 代理**：Dart 的 `HttpClient` 认识的代理指令只有 `PROXY [用户名:密码@]主机:端口` 和 `DIRECT`，没有 SOCKS。https 的请求经 HTTP 代理的 CONNECT 隧道，TLS 仍是端到端的。用户名密码直接写进指令，`Proxy-Authorization` 由 `HttpClient` 自己发——第一个请求就带上，不等代理回 407（Dart SDK `http_impl.dart` 的 `_ProxyConfiguration` 按最后一个 `@`、第一个 `:` 拆）——所以用户名里不能有 `:` 和 `@`，密码里可以有。
+- **用户名密码里的特殊字符**（2026-12-10 续，`df2de9b` 之后补的）：地址里的用户名和密码按 URL 的规矩写，`parseProxyAddress` 解码以后再交给代理——密码里的 `@` 写成 `%40`、`%` 本身写成 `%25`，中文可以直接写（`Uri` 原样保存的是 `%E7…`，不解码的话发出去的就是这串）。地址里出现两个 `@` 时单独提示「密码里的 @ 请写成 %40，用户名里不能有 @」（`Uri` 遇到第二个 `@` 整个地址都解析不了，不给这句话的话用户看到的是「看不懂这个地址」）；解不出 UTF-8 的 `%FF` 这类按填错处理。解码以后用户名和密码里不能有空格、密码里不能有分号，都直接说明原因——`HttpClient` 解析指令时会把密码两头的空格去掉（发出去的密码就少了字符），分号被当成两条指令的分隔（指令整个作废，报出来的错里还带着整条指令）。
 - **哪些连接经过代理**：Google 登录里换令牌的请求（`GoogleDesktopAuth` 的 `findProxy`；浏览器里打开的授权页走浏览器自己的代理设置，和这里无关）、Google Drive（桌面授权和 Android 的 Google Play 服务两条路都一样），以及开了「走代理」的 WebDAV / 百度网盘账号（含设备码授权、令牌续期、上传下载）。**不经过代理**：在线歌词、发现页的音乐源、yinxiad 同步、核心用 libcurl 的下载、libmpv 的直连播放。账号没开「走代理」时它自己直连，不受全局设置影响。
 - **什么时候生效**：对之后新建的连接生效，不用重启。开关账号的「走代理」时仓库丢掉这个账号缓存的连接池（正在进行的请求会断一次，和重新授权一样），同步引擎手里可能还拿着旧的连接池，所以音乐源页顺手重建位置列表相关的几个 provider（`mailboxEngineProvider` / `mailboxPeersProvider` / `syncSchedulerProvider`）。
 - **界面**（`sources_page.dart`）：
@@ -3798,9 +3799,9 @@ class StorageException implements Exception { final StorageErrorCode code; final
 - **核心**：`account.upsert` 是整行覆盖，没带 `useProxy` 就按缺省补回——所以 Dart 每次改账号的别的字段时都要把它原样再发一遍（`setUseForSync` / `setUseProxy` 都带着原来的 `config`；重新授权时沿用原账号的值）。
 - **顺手修的两个问题**（都是做这个功能时查出来的）：① 重新授权会把「走代理」重置成缺省（`connectGoogleOnDevice` 原来固定写 true）——现在沿用原账号的值；② 地址输入框的控制器原来是懒初始化的 `late final`，卡片没进过「手动填写」就被销毁时，`dispose` 里那次初始化会在 widget 已经销毁之后才碰 `ref`、直接抛——改成在 `initState` 里建。
 - **用例**：
-  - `test/core/net/proxy_test.dart`（17 条）：解析各种写法和填错时的说明、`toString` 不带地址；`decide` 的每条分支（回环直连、不使用、手动填写、跟随系统的开 / 关、按协议取、例外名单、PAC / 只配 SOCKS / 写坏了）；`offlineHint` 的几种说法；`proxyStatusLine`。
+  - `test/core/net/proxy_test.dart`（18 条）：解析各种写法和填错时的说明（含用户名密码的 `% 编码`：`%40` 解码成 `@`、中文、写坏的编码、空格和分号不给用）、`toString` 不带地址；`decide` 的每条分支（回环直连、不使用、手动填写、跟随系统的开 / 关、按协议取、例外名单、PAC / 只配 SOCKS / 写坏了）；`offlineHint` 的几种说法；`proxyStatusLine`。
   - `test/platform/system_proxy_test.dart`（3 条）：读注册表不抛异常、值是原样的整数 / 字符串；Windows 上和 `reg query` 的结果一致；四个值变成规则（关着的地址不外传）。
-  - `test/features/sources/account_repository_proxy_test.dart`（8 条）：回环 `HttpServer` 当假代理，记下每个收到的请求——开了「走代理」的账号，Google 登录 / Drive / WebDAV 的请求真的到了代理手里；关掉之后不再经过、连接池换掉；全局设成「不使用代理」时也直连；重新授权、「用作同步位置」都不冲掉这个开关；升级前没有这个键的账号按缺省算；`GoogleDesktopAuth` 不传 `findProxy` = 直连。
+  - `test/features/sources/account_repository_proxy_test.dart`（9 条）：回环 `HttpServer` 当假代理，记下每个收到的请求——开了「走代理」的账号，Google 登录 / Drive / WebDAV 的请求真的到了代理手里；关掉之后不再经过、连接池换掉；全局设成「不使用代理」时也直连；重新授权、「用作同步位置」都不冲掉这个开关；升级前没有这个键的账号按缺省算；`GoogleDesktopAuth` 不传 `findProxy` = 直连；带用户名密码的代理：假代理收到的 `Proxy-Authorization` 是「用户名:密码」的 Basic 认证，密码里解码出来的 `@` 没有把指令拆坏。
   - `test/ui/sources_page_test.dart`（2 条）：手动填写时先验地址再保存、状态行跟着设置变；账号 ⋯ 菜单里的开关（Google Drive 给「不经代理」，WebDAV 给「走代理」，点下去落库、菜单文字跟着变）。
   - `test/config/app_config_test.dart`（1 条：缺省跟随系统、落盘读回、不认识的值回跟随系统）。核心 `test_ffi_accounts.cpp`（1 条：三种账号的缺省值、整行覆盖、非布尔值拒绝、别的键照旧不存）。
 - **刻意没做**：

@@ -44,13 +44,31 @@ void main() {
           'PROXY 127.0.0.1:7890');
     });
 
-    test('带用户名密码：原样交给代理，给人看的那份不带密码', () {
+    test('带用户名密码：交给代理，给人看的那份不带密码', () {
       final address =
           parseProxyAddress('http://alice:s3cret@proxy.example.com:8080');
       expect((address.username, address.password), ('alice', 's3cret'));
       expect(address.hasCredentials, isTrue);
       expect(address.directive, 'PROXY alice:s3cret@proxy.example.com:8080');
       expect(address.display, 'alice@proxy.example.com:8080');
+    });
+
+    test('用户名和密码里的 % 编码按 URL 的规矩解码：密码里的 @、中文都能用', () {
+      // 密码里带 @：写成 %40；指令里出现两个 @ 没关系，HttpClient 按最后一个拆。
+      final atSign =
+          parseProxyAddress('http://alice:p%40ss@h.example.com:8080');
+      expect((atSign.username, atSign.password), ('alice', 'p@ss'));
+      expect(atSign.directive, 'PROXY alice:p@ss@h.example.com:8080');
+      // 密码里带 : 本来就可以直接写。
+      final colon = parseProxyAddress('http://alice:p:w@h.example.com:8080');
+      expect((colon.username, colon.password), ('alice', 'p:w'));
+      // 中文直接写（Uri 存成 %E7…，这里解回来）。
+      final chinese = parseProxyAddress('http://用户:密码@h.example.com:8080');
+      expect((chinese.username, chinese.password), ('用户', '密码'));
+      // 密码里原本就有 %40 这几个字符：写成 %2540。
+      final literal =
+          parseProxyAddress('http://alice:p%2540ss@h.example.com:8080');
+      expect(literal.password, 'p%40ss');
     });
 
     test('IPv6 要带方括号，指令里再套回去', () {
@@ -74,7 +92,13 @@ void main() {
         ('127.0.0.1:7890/path', '不要带路径'),
         ('127.0.0.1:7890?x=1', '不要带路径'),
         ('127.0.0.1:abc', '看不懂这个地址'),
-        ('http://a:b@c@h:1', '看不懂这个地址'),
+        ('http://a:b@c@h:1', '只能有一个 @'),
+        ('http://a%40lice:pw@h.example.com:8080', '用户名里不能有'),
+        ('http://a%3Alice:pw@h.example.com:8080', '用户名里不能有'),
+        ('http://alice:p%FFss@h.example.com:8080', '% 编码不对'),
+        // 空格会被 HttpClient 从密码两头去掉，分号会被当成两条指令的分隔。
+        ('http://alice:p%20ss@h.example.com:8080', '不能有空格'),
+        ('http://alice:p%3Bss@h.example.com:8080', '不能有分号'),
         ('alice@proxy.example.com:8080', '用户名和密码要一起填'),
         ('http://:pw@proxy.example.com:8080', '用户名和密码要一起填'),
       ]) {

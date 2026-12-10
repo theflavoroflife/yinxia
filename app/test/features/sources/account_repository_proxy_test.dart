@@ -48,11 +48,21 @@ class _FakeServer {
   _FakeServer._(this.server);
   final HttpServer server;
 
-  final requests = <({String method, String target, String host})>[];
+  final requests = <({
+    String method,
+    String target,
+    String host,
+    String? proxyAuthorization,
+  })>[];
 
   /// 经过代理收到的请求。
-  Iterable<({String method, String target, String host})> get viaProxy =>
-      requests.where((r) => r.host == _unreachable);
+  Iterable<
+      ({
+        String method,
+        String target,
+        String host,
+        String? proxyAuthorization
+      })> get viaProxy => requests.where((r) => r.host == _unreachable);
 
   static Future<_FakeServer> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -63,6 +73,7 @@ class _FakeServer {
         method: request.method,
         target: request.uri.toString(),
         host: request.headers.value(HttpHeaders.hostHeader) ?? '',
+        proxyAuthorization: request.headers.value('proxy-authorization'),
       ));
       final reply = request.response;
       if (request.method == 'PROPFIND') {
@@ -303,6 +314,30 @@ void main() {
           direct.refresh('r').timeout(const Duration(seconds: 30)),
           throwsA(isA<StorageException>()));
       expect(server.requests, hasLength(1));
+    });
+
+    test('代理要用户名密码：地址里的 %40 解码成密码里的 @，随请求发给代理', () async {
+      const withPassword = ProxySettings(
+          mode: ProxyMode.manual,
+          // 密码是 p@ss。指令里因此有两个 @：HttpClient 按最后一个拆。
+          url: 'http://alice:p%40ss@127.0.0.1:1');
+      final rules = ProxyRules(
+          settings: () => withPassword, system: () => SystemProxy.disabled);
+      const client = (id: 'test.apps.googleusercontent.com', secret: 's');
+      final viaProxy = GoogleDesktopAuth(client,
+          tokenEndpoint: Uri.parse('http://$_unreachable/token'),
+          findProxy: (uri) {
+        final address = rules.decide(uri).address!;
+        return ProxyAddress(
+          host: '127.0.0.1',
+          port: server.server.port,
+          username: address.username,
+          password: address.password,
+        ).directive;
+      });
+      expect((await viaProxy.refresh('r')).accessToken, 'access');
+      expect(server.viaProxy.single.proxyAuthorization,
+          'Basic ${base64Encode(ascii.encode('alice:p@ss'))}');
     });
   });
 }
