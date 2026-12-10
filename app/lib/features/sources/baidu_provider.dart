@@ -31,6 +31,8 @@ import 'rate_limiter.dart';
 import 'storage_provider.dart';
 
 class BaiduProvider extends StorageProvider {
+  /// 不传 [client] 时直连。走不走代理由 AccountRepository 按「网络代理」设置
+  /// 决定（design.md §19.2 #23，FR-7.7），它建的连接池会带 findProxy 传进来。
   BaiduProvider(this._token,
       {required String appName,
       HttpClient? client,
@@ -38,8 +40,7 @@ class BaiduProvider extends StorageProvider {
       Uri? locateEndpoint,
       this.listAllGap = const Duration(seconds: 2),
       this.pageLimit = 1000})
-      : _client = client ??
-            storageHttpClient(findProxy: HttpClient.findProxyFromEnvironment),
+      : _client = client ?? storageHttpClient(),
         _endpoint = endpoint ?? Uri.https('pan.baidu.com'),
         _locateEndpoint = locateEndpoint ?? Uri.https('d.pcs.baidu.com'),
         _app = '/apps/$appName',

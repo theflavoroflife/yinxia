@@ -68,9 +68,8 @@ class BaiduAuth {
       HttpClient? client,
       Future<void> Function(Duration)? delay})
       : _oauth = oauthEndpoint ?? Uri.https('openapi.baidu.com', '/oauth/2.0'),
-        _client = client ??
-            (storageHttpClient(findProxy: HttpClient.findProxyFromEnvironment)
-              ..autoUncompress = true),
+        // 不传 client 时直连；代理由 AccountRepository 决定（FR-7.7）。
+        _client = client ?? (storageHttpClient()..autoUncompress = true),
         _delay = delay ?? Future<void>.delayed;
 
   final BaiduApp app;

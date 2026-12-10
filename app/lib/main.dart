@@ -95,8 +95,11 @@ Future<void> main() async {
         debugPrint('启动：iOS 容器路径校正失败：$e');
       }
     }
-    final accounts = storageAccounts =
-        AccountRepository.production(core, SecureCredentialStore());
+    // 代理设置每次建连接时现读（FR-7.7），这里只要把配置对象交给它。
+    final startupConfig = appConfig;
+    final accounts = storageAccounts = AccountRepository.production(
+        core, SecureCredentialStore(),
+        proxySettings: () => startupConfig.proxySettings);
     try {
       // 必须在用户可能点下载之前把落盘目录交给核心（download.configure 的
       // 文档头）：核心在收到它之前不让队列跑。目录/并发度来自 config.json

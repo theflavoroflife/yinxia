@@ -1,12 +1,16 @@
 // design.md §19.15：音乐源在桌面设置内容区打开，保留窗口外壳。
 // 百度网盘（§19.5.3 落地注）：没带应用配置的构建入口禁用；带了的话「连接
 // 百度网盘」弹对话框显示用户码、让原生打开授权页，用户确认后账号进列表。
+// 网络代理（§19.2 #23，FR-7.7）：页尾的卡片三选一 + 手动地址，账号「⋯」菜单里的
+// 「走代理」开关。
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/core/ffi/core_methods.dart';
+import 'package:yinxia/core/net/proxy.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/sources/account_repository.dart';
 import 'package:yinxia/features/sources/build_secrets.dart';
@@ -38,6 +42,16 @@ Future<void> _openSources(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.byType(SourcesPage), findsOneWidget);
 }
+
+/// 「代理地址」那个输入框。顶栏还有一个搜索框，不能按类型找 TextField。
+final _addressField = find.byWidgetPredicate(
+    (widget) => widget is TextField && widget.decoration?.labelText == '代理地址');
+
+/// pumpAndSettle，但最多等 10 秒：卡住时直接报在哪一步，不用等缺省的 10 分钟。
+Future<void> _settle(WidgetTester tester) => tester.pumpAndSettle(
+    const Duration(milliseconds: 100),
+    EnginePhase.sendSemanticsUpdate,
+    const Duration(seconds: 10));
 
 void main() {
   testWidgets('音乐源只替换设置内容区，并用目录名称显示远程根', (tester) async {
@@ -192,5 +206,155 @@ void main() {
     expect(find.textContaining('/apps/yinxia'), findsOneWidget);
     expect(find.textContaining('百度网盘已连接'), findsOneWidget);
     await fixture.finishInBody();
+  }, skip: !coreLibraryAvailable);
+
+  testWidgets('网络代理（FR-7.7）：手动填写时先验地址再保存，状态行跟着设置变', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = await CoreFixture.open(registerTeardown: false);
+    final config = AppConfig.forTesting();
+    // 系统代理给一个固定的值（不读这台机器的注册表），状态行才验得了。
+    final repo = AccountRepository(fixture.core, MemoryCredentialStore(),
+        proxyRules: ProxyRules(
+            settings: () => config.proxySettings,
+            system: () => const SystemProxy(server: '127.0.0.1:7897')));
+    addTearDown(repo.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        coreClientProvider.overrideWithValue(fixture.core),
+        accountRepositoryProvider.overrideWithValue(repo),
+        ...FakePlayer().overridesWith(config),
+      ],
+      child: const MaterialApp(home: AppShell()),
+    ));
+    await _settle(tester);
+    await _openSources(tester);
+    await tester.ensureVisible(find.text('网络代理'));
+    await _settle(tester);
+    // 缺省跟随系统：按系统代理走，没有地址框。
+    expect(find.textContaining('Google Drive 的连接将经过代理 127.0.0.1:7897。'),
+        findsOneWidget);
+    expect(_addressField, findsNothing);
+
+    await tester.ensureVisible(find.text('手动填写'));
+    await tester.tap(find.text('手动填写'));
+    await _settle(tester);
+    expect(config.proxySettings.mode, ProxyMode.manual);
+    expect(_addressField, findsOneWidget);
+
+    // 填错的地址不落盘，框下面说明原因；状态行也说得通。
+    await tester.enterText(_addressField, 'socks5://127.0.0.1:1080');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await _settle(tester);
+    expect(find.textContaining('音匣只支持 HTTP 代理，不支持 SOCKS'), findsOneWidget);
+    expect(config.proxySettings.url, '');
+    expect(find.textContaining('还没有填写代理地址'), findsOneWidget);
+
+    await tester.enterText(_addressField, '127.0.0.1:7890');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await _settle(tester);
+    expect(config.proxySettings,
+        const ProxySettings(mode: ProxyMode.manual, url: '127.0.0.1:7890'));
+    expect(find.text('已保存'), findsOneWidget);
+    expect(find.textContaining('将经过代理 127.0.0.1:7890。'), findsOneWidget);
+    expect(find.textContaining('不支持 SOCKS'), findsNothing);
+
+    // 切回「跟随系统」：地址留着（切回来不用重填），按系统代理走。
+    await tester.ensureVisible(find.text('跟随系统'));
+    await tester.tap(find.text('跟随系统'));
+    await _settle(tester);
+    expect(config.proxySettings,
+        const ProxySettings(mode: ProxyMode.system, url: '127.0.0.1:7890'));
+    expect(_addressField, findsNothing);
+    expect(find.textContaining('将经过代理 127.0.0.1:7897。'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('不使用代理'));
+    await tester.tap(find.text('不使用代理'));
+    await _settle(tester);
+    expect(config.proxySettings.mode, ProxyMode.none);
+    expect(find.textContaining('Google Drive 目前直连：网络代理设成了「不使用代理」。'),
+        findsOneWidget);
+    await fixture.finishInBody();
+  }, skip: !coreLibraryAvailable);
+
+  testWidgets('账号的「⋯」菜单里有「走代理」开关：Google Drive 缺省走，其余缺省不走', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = await CoreFixture.open(registerTeardown: false);
+    await fixture.core.call(CoreMethods.accountUpsert, {
+      'kind': 'gdrive',
+      'identity': 'music@example.com',
+      'displayName': '音乐账号',
+    });
+    await fixture.core.call(CoreMethods.accountUpsert, {
+      'kind': 'webdav',
+      'identity': 'https://nas.example.com/dav/|alice',
+      'displayName': 'NAS',
+      'config': {'baseUrl': 'https://nas.example.com/dav/'},
+    });
+    final repo = AccountRepository(fixture.core, MemoryCredentialStore());
+    addTearDown(repo.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        coreClientProvider.overrideWithValue(fixture.core),
+        accountRepositoryProvider.overrideWithValue(repo),
+        ...fakePlayerOverrides(),
+      ],
+      child: const MaterialApp(home: AppShell()),
+    ));
+    await _settle(tester);
+    await _openSources(tester);
+    expect(find.byTooltip('账号操作'), findsNWidgets(2));
+    // 每个账号那一行里各有一个「⋯」。
+    Finder menuOf(String displayName) => find.descendant(
+        of: find.ancestor(
+            of: find.text(displayName), matching: find.byType(ListTile)),
+        matching: find.byTooltip('账号操作'));
+
+    // Google Drive 的那一行：菜单里给的是「不经代理（直连）」（现在在走）。
+    await tester.tap(menuOf('音乐账号'));
+    await _settle(tester);
+    expect(find.text('不经代理（直连）'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5)); // 点菜单外面关掉
+    await _settle(tester);
+    expect(find.text('不经代理（直连）'), findsNothing);
+
+    // NAS 的那一行：给的是「走代理」；点下去落进账号库，菜单文字跟着变。
+    await tester.tap(menuOf('NAS'));
+    await _settle(tester);
+    expect(find.text('走代理'), findsOneWidget);
+    // 菜单项点下去那一下要送一帧（弹出的菜单收场），随后的账号库写入是真的
+    // FFI 调用——都放在 runAsync 里，顺手把账号库读出来核对。
+    //
+    // 在 runAsync 里调过核心之后，核心串行队列的最后一段挂在真事件循环上：
+    // 之后 FakeAsync 这边的 core.call（包括 dispose 里的那一次）要等它转一圈，
+    // 所以收尾的 finishInBody 也得留在 runAsync 里（§15.7 陷阱 9）。
+    final accounts = await tester.runAsync(() async {
+      await tester.tap(find.text('走代理'));
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      return fixture.core.call(CoreMethods.accountList);
+    });
+    await _settle(tester);
+    final byName = {
+      for (final account in accounts!['accounts'] as List)
+        account['displayName'] as String: account['config'] as Map,
+    };
+    expect(byName['NAS']!['useProxy'], isTrue);
+    expect(byName['音乐账号']!['useProxy'], isTrue);
+    expect(find.textContaining('「NAS」的连接将经过网络代理'), findsOneWidget);
+
+    // 再打开：菜单文字跟着变了（账号列表重新读过账号库）。
+    await tester.tap(menuOf('NAS'));
+    await _settle(tester);
+    expect(find.text('不经代理（直连）'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+    await tester.runAsync(fixture.finishInBody);
   }, skip: !coreLibraryAvailable);
 }

@@ -2,7 +2,8 @@
 // playMode / lastSession；M5 收尾接 scanOnStart / download（dir /
 // concurrency / qualityTier）/ transcode（ffmpeg / format / quality /
 // jobs）/ sources.jamendo.clientId；M7 接 desktop（closeToTray /
-// trayHintShown，§7.6 托盘）；theme 见下面「主题」一段。没接：
+// trayHintShown，§7.6 托盘）；theme 见下面「主题」一段；network.proxy 是应用内
+// 代理（FR-7.7）。没接：
 //   · roots：库根目录的唯一真源是 library.db（设置页读核心），再写一份
 //     进 config 会两头真源打架；
 //   · sync：P1 接上（server / token / deviceName / lastSyncAt，§6.7）；游标在核心。
@@ -22,6 +23,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import '../core/atomic_file.dart' show renameOverSync;
+import '../core/net/proxy.dart';
 import '../core/paths.dart' show rebaseAbsolutePath;
 import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;
 import '../playback/player_service.dart' show kMaxCrossfadeSeconds;
@@ -770,6 +772,30 @@ class AppConfig {
 
   set desktopCustomTitleBar(bool value) =>
       _group('desktop')['customTitleBar'] = value;
+
+  // —— 网络代理（FR-7.7，design.md §19.2 #23；§8.2 network.proxy）：Google 登录 /
+  // Google Drive 在国内要代理。只管 Google Drive、百度网盘、WebDAV 这几条连接，
+  // 不管在线歌词、在线曲源和 yinxiad 同步。每个账号还有自己的「走代理」开关
+  //（存在核心的 accounts 表里，不在 config.json）。 ——
+
+  /// 三选一（`network.proxy.mode`：system / manual / none）加手动模式的地址
+  /// （`network.proxy.url`）。没存过 = 跟随系统；模式存了别的值也按跟随系统算。
+  ProxySettings get proxySettings {
+    final proxy = _group('network')['proxy'];
+    final values = proxy is Map<String, dynamic> ? proxy : const {};
+    for (final mode in ProxyMode.values) {
+      if (mode.name == values['mode']) {
+        return ProxySettings(mode: mode, url: values['url'] as String? ?? '');
+      }
+    }
+    return const ProxySettings();
+  }
+
+  set proxySettings(ProxySettings value) {
+    // 换回「跟随系统」/「不使用」时地址留在盘上，下次选回「手动填写」还在；
+    // 地址里可能有密码，所以不跟着日志输出（ProxySettings.toString 不带它）。
+    _group('network')['proxy'] = {'mode': value.mode.name, 'url': value.url};
+  }
 
   /// 落盘：临时文件 + rename（§8.2）。同一目录下 rename 是原子的，
   /// 断电只可能丢这一次写，不可能留半截。测试实例（没有文件）是空操作。

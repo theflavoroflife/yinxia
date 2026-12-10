@@ -36,7 +36,7 @@ tools/     build-windows.ps1 / build-android.ps1（本机打包）、build-ios-c
 本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
 
 ```bash
-# C++ 核心 + yinxiad：Debug + 单测（658 条，含 server/tests 的 12 条）
+# C++ 核心 + yinxiad：Debug + 单测（659 条，含 server/tests 的 12 条）
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DYINXIA_BUILD_SERVER=ON && cmake --build build
 PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 跑一下 yinxiad 本体（配对码打在终端上）：
@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；852 条，另 1 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；898 条，另 1 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -73,6 +73,7 @@ dart format <改过的文件> && flutter analyze && flutter test
   - 在 `tester.runAsync` 里点起来的异步流程（要碰真文件的按钮），续体排在**真事件循环**上：之后对话框上的按钮也得在 `runAsync` 里点，普通的 `tap` + `pumpAndSettle` 冲不走（design.md §7.1 落地注）。
   - 同一个 `testWidgets` 里第二次 `pumpWidget` 换 `overrideWith` 的闭包**不生效**（provider 第一遍就建好了，Riverpod 不重建）：一个场景一个用例。会出错的 Future 别先起好再交给 `FutureBuilder`，给函数、让它在 `initState` 里起（design.md §15.7 陷阱 6、7）。
   - 鼠标的单击 / 双击用例：**每点一下新建一个手势**（新的 pointer 编号），复用同一个 `TestGesture` 点第二下会撞 `arena.dart` 的断言；右键是 `createGesture(kind: mouse, buttons: kSecondaryButton)` 再 `down` / `up`（design.md §15.7 陷阱 8）。
+  - **在 `tester.runAsync` 里调过核心（`core.call`）之后**，FakeAsync 这边再调 `core.call` 会一直挂着——包括收尾的 `fixture.finishInBody()`（症状是「did not complete」的超时）。要读核心来断言就放在同一个 `runAsync` 里，收尾写成 `await tester.runAsync(fixture.finishInBody)`（design.md §15.7 陷阱 9）。
 - `dart format` 只跑改过的文件：跑整个 `lib/` 会把一堆没碰过的文件也重排。
 - `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。

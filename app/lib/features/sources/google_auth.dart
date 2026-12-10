@@ -137,11 +137,19 @@ GoogleClient googleDesktopClient(String json) {
 }
 
 class GoogleDesktopAuth {
-  GoogleDesktopAuth(this.client, {Uri? tokenEndpoint})
+  /// [findProxy] 决定换令牌的请求走不走代理（design.md §19.2 #23，FR-7.7），
+  /// 由 AccountRepository 按「网络代理」设置给；不传 = 直连。浏览器里打开的
+  /// 授权页走的是浏览器自己的代理设置，和这里无关。
+  GoogleDesktopAuth(this.client,
+      {Uri? tokenEndpoint, String Function(Uri)? findProxy})
       : _tokenEndpoint =
-            tokenEndpoint ?? Uri.https('oauth2.googleapis.com', '/token');
+            tokenEndpoint ?? Uri.https('oauth2.googleapis.com', '/token'),
+        _findProxy = findProxy ?? _direct;
   final GoogleClient client;
   final Uri _tokenEndpoint;
+  final String Function(Uri) _findProxy;
+
+  static String _direct(Uri _) => 'DIRECT';
 
   static String _base64(List<int> data) =>
       base64Url.encode(data).replaceAll('=', '');
@@ -261,9 +269,8 @@ class GoogleDesktopAuth {
 
   Future<GoogleSession> _exchange(Map<String, String> fields) async {
     // 令牌接口返回 JSON，可以解压。音频区间读取需要保留原字节，仍由存储层控制。
-    final http =
-        storageHttpClient(findProxy: HttpClient.findProxyFromEnvironment)
-          ..autoUncompress = true;
+    final http = storageHttpClient(findProxy: _findProxy)
+      ..autoUncompress = true;
     const timeout = Duration(seconds: 20);
     try {
       final request = await http.postUrl(_tokenEndpoint).timeout(timeout);

@@ -4,12 +4,18 @@
 // （§19.6 AuthorizationClient）——构造时传不传 googlePlay 决定走哪条，文件夹选择、
 // 扫描、媒体代理两边共用。百度网盘是设备码授权（§19.5.3 落地注），三个平台同一条
 // 路，应用配置来自构建期。
+// 代理（design.md §19.2 #23，FR-7.7）：每个账号的连接走不走代理看它自己的
+// useProxy（StorageAccount.useProxy），走的话按全局的「网络代理」设置走
+//（ProxyRules，每次建连接时现读配置）。这里建的连接池一律自己指定 findProxy，
+// 各 provider 缺省的直连只留给直接拿类来用的地方（用例）。
 import 'dart:convert';
 import 'dart:io';
 
 import '../../core/ffi/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/account.dart';
+import '../../core/net/proxy.dart';
+import '../../platform/system_proxy.dart' show readSystemProxy;
 import 'baidu_auth.dart';
 import 'baidu_provider.dart';
 import 'build_secrets.dart';
@@ -30,8 +36,15 @@ class AccountRepository {
       BaiduApp? baiduApp,
       Uri? baiduOauthEndpoint,
       Uri? baiduEndpoint,
-      Uri? baiduLocateEndpoint})
-      : _googlePlay = googlePlay,
+      Uri? baiduLocateEndpoint,
+      ProxyRules? proxyRules})
+      : _proxy = proxyRules ??
+            // 没指定：「跟随系统」且不读真注册表——用例里不受这台机器的代理
+            // 设置影响（回环地址本来也一律直连）。
+            ProxyRules(
+                settings: () => const ProxySettings(),
+                system: () => SystemProxy.disabled),
+        _googlePlay = googlePlay,
         _authorizationPrompt = authorizationPrompt,
         _driveEndpoint = driveEndpoint,
         _googleTokenEndpoint = googleTokenEndpoint,
@@ -42,16 +55,21 @@ class AccountRepository {
 
   /// 生产环境用的那一份：Android 上 Google 授权走 Google Play 服务；iOS 上授权页
   /// 用系统的授权窗口弹（不用 openBrowser）；其他平台走桌面 OAuth（系统浏览器）。
-  /// 百度网盘的应用配置来自构建期 dart-define。
+  /// 百度网盘的应用配置来自构建期 dart-define。[proxySettings] 现读配置里的
+  /// 「网络代理」，系统代理读 Windows 的注册表。
   factory AccountRepository.production(
-          CoreClient core, CredentialStore credentials) =>
+          CoreClient core, CredentialStore credentials,
+          {required ProxySettings Function() proxySettings}) =>
       AccountRepository(core, credentials,
+          proxyRules:
+              ProxyRules(settings: proxySettings, system: readSystemProxy),
           googlePlay: Platform.isAndroid ? GooglePlayAuth() : null,
           authorizationPrompt:
               Platform.isIOS ? SystemAuthorization().present : null);
 
   final CoreClient _core;
   final CredentialStore _credentials;
+  final ProxyRules _proxy;
   final GoogleTokenSource? _googlePlay;
 
   /// iOS 上非空：Google 授权页由系统授权窗口弹出来（SystemAuthorization）。
@@ -85,6 +103,32 @@ class AccountRepository {
   Future<bool> googleDriveAvailable() async =>
       await _googlePlay?.available() ?? true;
 
+  /// 这个仓库建的连接池：走代理的账号按「网络代理」设置走，其余直连。
+  /// 回环地址在 ProxyRules 里一律直连，所以用例里指向本机的假服务不受
+  /// 这台机器代理设置的影响。
+  HttpClient _httpClientFor(
+          {required bool useProxy,
+          String fingerprint = '',
+          bool trustFirst = false,
+          void Function(String)? onFingerprint}) =>
+      storageHttpClient(
+          fingerprint: fingerprint,
+          trustFirst: trustFirst,
+          onFingerprint: onFingerprint,
+          findProxy: useProxy ? _proxy.findProxy : _direct);
+
+  static String _direct(Uri _) => 'DIRECT';
+
+  /// 连不上 Google 时代理这一层的提示（FR-7.7）：这个账号没开「走代理」、
+  /// 或者设置里的地址有问题时告诉用户怎么改；没什么可说的（已经经过代理
+  /// 连的）→ null。
+  String? googleOfflineHint({required bool useProxy}) => _proxy.offlineHint(
+      useProxy: useProxy, target: Uri.https('www.googleapis.com', '/'));
+
+  /// 设置页「网络代理」卡片的状态行：拿 Google 的地址按现在的设置判一次。
+  String proxyStatus() =>
+      proxyStatusLine(_proxy.decide(Uri.https('www.googleapis.com', '/')));
+
   Future<List<StorageAccount>> list() async {
     final data = await _core.call(CoreMethods.accountList);
     return [
@@ -106,12 +150,15 @@ class AccountRepository {
         .firstOrNull;
     final pin = existing?.config['certFingerprint'] as String? ?? '';
     var observed = pin;
+    // 新账号缺省不走代理；重新连接的账号沿用它自己的开关。
+    final useProxy = existing?.useProxy ?? false;
     final probe = WebDavProvider(
         base: base,
         username: credential.username,
         password: credential.password,
         allowCleartext: allowCleartext,
-        client: storageHttpClient(
+        client: _httpClientFor(
+            useProxy: useProxy,
             fingerprint: pin,
             trustFirst: base.scheme == 'https' && pin.isEmpty,
             onFingerprint: (fingerprint) => observed = fingerprint));
@@ -130,7 +177,8 @@ class AccountRepository {
       'config': {
         'baseUrl': '$base',
         'allowCleartext': allowCleartext,
-        'certFingerprint': observed
+        'certFingerprint': observed,
+        'useProxy': useProxy,
       },
     });
     final id = data['id'] as String;
@@ -153,13 +201,19 @@ class AccountRepository {
   Future<String> connectGoogle(
       GoogleClient client, Future<void> Function(Uri) openBrowser,
       {StorageAccount? reconnect}) async {
-    final auth = GoogleDesktopAuth(client, tokenEndpoint: _googleTokenEndpoint);
+    // Google 登录：新账号缺省走代理（国内基本要代理才连得上），重新授权的
+    // 账号按它自己的「走代理」开关来。
+    final useProxy = reconnect?.useProxy ?? true;
+    final auth = GoogleDesktopAuth(client,
+        tokenEndpoint: _googleTokenEndpoint,
+        findProxy: useProxy ? _proxy.findProxy : _direct);
     final session = await (inAppGoogle
         ? auth.authorizeWith(_authorizationPrompt!,
             loginHint: reconnect?.identity)
         : auth.authorize(openBrowser, loginHint: reconnect?.identity));
     final probe = GoogleDriveProvider(
         ({required forceRefresh}) async => session.accessToken,
+        client: _httpClientFor(useProxy: useProxy),
         endpoint: _driveEndpoint);
     final ({String email, String name}) identity;
     try {
@@ -180,6 +234,8 @@ class AccountRepository {
       'identity': identity.email,
       'displayName': identity.name,
       'useForSync': existing?.useForSync ?? true,
+      // 库里已经有这个账号（别的设备同步过来的）时沿用它自己的开关。
+      'config': {'useProxy': existing?.useProxy ?? true},
     });
     final id = result['id'] as String;
     try {
@@ -192,8 +248,8 @@ class AccountRepository {
           StorageErrorCode.authRequired, 'Google 授权已完成，但无法将凭证保存到系统凭证库');
     }
     _providers.remove(id)?.close();
-    _providers[id] =
-        _googleProvider(id, client, session.refreshToken, session: session);
+    _providers[id] = _googleProvider(id, client, session.refreshToken,
+        session: session, useProxy: existing?.useProxy ?? true);
     return id;
   }
 
@@ -209,6 +265,7 @@ class AccountRepository {
     final session = await source.token(forceRefresh: false);
     final probe = GoogleDriveProvider(
         ({required forceRefresh}) async => session.accessToken,
+        client: _httpClientFor(useProxy: reconnect?.useProxy ?? true),
         endpoint: _driveEndpoint);
     final ({String email, String name}) identity;
     try {
@@ -229,6 +286,9 @@ class AccountRepository {
       'identity': identity.email,
       'displayName': identity.name,
       'useForSync': existing?.useForSync ?? true,
+      // 和桌面一致：库里已经有这个账号时沿用它自己的「走代理」开关（不带的
+      // 话核心会按 Google Drive 的缺省值补成「走」，用户关过的就被改回去）。
+      'config': {'useProxy': existing?.useProxy ?? true},
     });
     final id = result['id'] as String;
     try {
@@ -243,7 +303,8 @@ class AccountRepository {
           StorageErrorCode.authRequired, 'Google 授权已完成，但无法在本机保存授权记录');
     }
     _providers.remove(id)?.close();
-    _providers[id] = _googlePlayProvider(id, source, session: session);
+    _providers[id] = _googlePlayProvider(id, source,
+        session: session, useProxy: existing?.useProxy ?? true);
     return id;
   }
 
@@ -283,8 +344,11 @@ class AccountRepository {
 
   GoogleDriveProvider _googleProvider(
       String id, GoogleClient client, String refresh,
-      {GoogleSession? session, bool canWrite = true}) {
-    final auth = GoogleDesktopAuth(client, tokenEndpoint: _googleTokenEndpoint);
+      {GoogleSession? session, bool canWrite = true, required bool useProxy}) {
+    // 换令牌和访问 Drive 走同一套代理决定。
+    final auth = GoogleDesktopAuth(client,
+        tokenEndpoint: _googleTokenEndpoint,
+        findProxy: useProxy ? _proxy.findProxy : _direct);
     Future<GoogleSession>? pending;
     Future<GoogleSession> renew() async {
       final token = await auth.refresh(refresh);
@@ -309,14 +373,18 @@ class AccountRepository {
       } finally {
         if (identical(pending, flight)) pending = null;
       }
-    }, endpoint: _driveEndpoint, canWrite: canWrite);
+    },
+        client: _httpClientFor(useProxy: useProxy),
+        endpoint: _driveEndpoint,
+        canWrite: canWrite);
   }
 
   /// Android 的 GoogleDriveProvider：令牌由 Google Play 服务现取，本地只
   /// 缓存到过期前一分钟；过期或被 Drive 拒掉（forceRefresh）时带着旧令牌
-  /// 再要一个，同一时刻只发一次请求。
+  /// 再要一个，同一时刻只发一次请求。令牌由 Google Play 服务去要，不经过
+  /// 这里的连接池；只有访问 Drive 的请求按 [useProxy] 走。
   GoogleDriveProvider _googlePlayProvider(String id, GoogleTokenSource source,
-      {GoogleAccessToken? session}) {
+      {GoogleAccessToken? session, required bool useProxy}) {
     Future<GoogleAccessToken>? pending;
     return GoogleDriveProvider(({required forceRefresh}) async {
       if (!forceRefresh &&
@@ -334,7 +402,7 @@ class AccountRepository {
       } finally {
         if (identical(pending, flight)) pending = null;
       }
-    }, endpoint: _driveEndpoint);
+    }, client: _httpClientFor(useProxy: useProxy), endpoint: _driveEndpoint);
   }
 
   /// 百度网盘设备码授权（design.md §19.5.3 落地注）。[onCode] 拿到用户码后
@@ -351,7 +419,11 @@ class AccountRepository {
       throw const StorageException(
           StorageErrorCode.unsupported, '此构建未配置百度网盘应用');
     }
-    final auth = BaiduAuth(app, oauthEndpoint: _baiduOauthEndpoint);
+    // 百度网盘是国内服务：新账号缺省不走代理，重新授权的按它自己的开关。
+    final useProxy = reconnect?.useProxy ?? false;
+    final auth = BaiduAuth(app,
+        oauthEndpoint: _baiduOauthEndpoint,
+        client: _httpClientFor(useProxy: useProxy)..autoUncompress = true);
     final code = await auth.requestDeviceCode();
     onCode(code);
     await openBrowser(code.verificationUri);
@@ -360,7 +432,8 @@ class AccountRepository {
         (({required forceRefresh}) async => session.accessToken),
         appName: app.appName,
         endpoint: _baiduEndpoint,
-        locateEndpoint: _baiduLocateEndpoint);
+        locateEndpoint: _baiduLocateEndpoint,
+        client: _httpClientFor(useProxy: useProxy));
     final ({String uk, String name}) identity;
     try {
       identity = await probe.account();
@@ -380,7 +453,10 @@ class AccountRepository {
       'identity': identity.uk,
       'displayName': identity.name,
       'useForSync': existing?.useForSync ?? true,
-      'config': {'appName': app.appName},
+      'config': {
+        'appName': app.appName,
+        'useProxy': existing?.useProxy ?? false,
+      },
     });
     final id = result['id'] as String;
     try {
@@ -393,7 +469,8 @@ class AccountRepository {
           StorageErrorCode.authRequired, '百度网盘授权已完成，但无法将凭证保存到系统凭证库');
     }
     _providers.remove(id)?.close();
-    final provider = _baiduProvider(id, app, session: session);
+    final provider = _baiduProvider(id, app,
+        session: session, useProxy: existing?.useProxy ?? false);
     _providers[id] = provider;
     // 新注册的应用第一次用时应用目录可能还不存在：顺手建好，之后列目录 /
     // 同步才不会报「不存在」。建不了（空间满、没权限）不算授权失败，等真正
@@ -441,8 +518,10 @@ class AccountRepository {
   /// refresh_token 只能用一次——换到新的先落盘再返回（§19.6）；续期失败时
   /// 旧的已经作废，直接报需要重新授权，不拿旧的再试。同一时刻只发一次。
   BaiduProvider _baiduProvider(String id, BaiduApp app,
-      {BaiduSession? session}) {
-    final auth = BaiduAuth(app, oauthEndpoint: _baiduOauthEndpoint);
+      {BaiduSession? session, required bool useProxy}) {
+    final auth = BaiduAuth(app,
+        oauthEndpoint: _baiduOauthEndpoint,
+        client: _httpClientFor(useProxy: useProxy)..autoUncompress = true);
     Future<BaiduSession>? pending;
     Future<BaiduSession> renew() async {
       final refresh = session?.refreshToken;
@@ -471,7 +550,8 @@ class AccountRepository {
     },
         appName: app.appName,
         endpoint: _baiduEndpoint,
-        locateEndpoint: _baiduLocateEndpoint);
+        locateEndpoint: _baiduLocateEndpoint,
+        client: _httpClientFor(useProxy: useProxy));
   }
 
   Future<StorageProvider> providerFor(String id) async {
@@ -490,14 +570,15 @@ class AccountRepository {
           throw const StorageException(
               StorageErrorCode.authRequired, '这个 Google 账号是在另一台设备上授权的，请重新授权');
         }
-        return _providers.putIfAbsent(id, () => _googlePlayProvider(id, play));
+        return _providers.putIfAbsent(id,
+            () => _googlePlayProvider(id, play, useProxy: account.useProxy));
       }
       final client = _googleClient(credential);
       final saved = jsonDecode(credential.password) as Map<String, dynamic>;
       return _providers.putIfAbsent(
           id,
           () => _googleProvider(id, client, saved['refresh'] as String,
-              canWrite: _canWriteAppData(saved)));
+              canWrite: _canWriteAppData(saved), useProxy: account.useProxy));
     }
     if (account.kind == 'baidu') {
       final app = _baiduApp;
@@ -507,7 +588,9 @@ class AccountRepository {
             StorageErrorCode.authRequired, '百度网盘需要重新授权');
       }
       return _providers.putIfAbsent(
-          id, () => _baiduProvider(id, app, session: session));
+          id,
+          () => _baiduProvider(id, app,
+              session: session, useProxy: account.useProxy));
     }
     if (account.kind != 'webdav') {
       throw const StorageException(StorageErrorCode.unsupported, '不支持该音乐源');
@@ -519,7 +602,8 @@ class AccountRepository {
               username: credential.username,
               password: credential.password,
               allowCleartext: account.config['allowCleartext'] == true,
-              client: storageHttpClient(
+              client: _httpClientFor(
+                  useProxy: account.useProxy,
                   fingerprint:
                       account.config['certFingerprint'] as String? ?? ''),
             ));
@@ -575,6 +659,21 @@ class AccountRepository {
       'config': account.config,
       'useForSync': value,
     });
+  }
+
+  /// 账号的「走代理」开关（design.md §19.2 #23，FR-7.7）。同样是整行覆盖，
+  /// 所以带着原来的 config 只换这一项；换完把这个账号缓存的连接池丢掉，
+  /// 下一次用按新设置建的。
+  Future<void> setUseProxy(StorageAccount account, bool value) async {
+    await _core.call(CoreMethods.accountUpsert, {
+      'id': account.id,
+      'kind': account.kind,
+      'identity': account.identity,
+      'displayName': account.displayName,
+      'config': {...account.config, 'useProxy': value},
+      'useForSync': account.useForSync,
+    });
+    _providers.remove(account.id)?.close();
   }
 
   Future<void> remove(String id) async {

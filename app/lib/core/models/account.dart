@@ -22,4 +22,12 @@ class StorageAccount {
   final String identity;
   final Map<String, dynamic> config;
   final bool useForSync;
+
+  /// 这个账号的连接走不走代理（design.md §19.2 #23，FR-7.7）。升级前存的账号没有
+  /// 这个键：Google Drive 按走算（国内基本要代理），其余按不走算——和核心补上的
+  /// 缺省值一致。
+  bool get useProxy {
+    final v = config['useProxy'];
+    return v is bool ? v : kind == 'gdrive';
+  }
 }

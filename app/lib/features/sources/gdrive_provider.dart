@@ -31,13 +31,14 @@ String googleDriveFolderId(String input) {
 }
 
 class GoogleDriveProvider extends StorageProvider {
+  /// 不传 [client] 时直连。走不走代理由 AccountRepository 按「网络代理」设置
+  /// 决定（design.md §19.2 #23，FR-7.7），它建的连接池会带 findProxy 传进来。
   GoogleDriveProvider(this._token,
       {HttpClient? client,
       Uri? endpoint,
       Uri? uploadEndpoint,
       bool canWrite = true})
-      : _client = client ??
-            storageHttpClient(findProxy: HttpClient.findProxyFromEnvironment),
+      : _client = client ?? storageHttpClient(),
         _endpoint = endpoint ?? Uri.https('www.googleapis.com', '/drive/v3'),
         _uploadEndpoint = uploadEndpoint ??
             Uri.https('www.googleapis.com', '/upload/drive/v3'),

@@ -90,7 +90,7 @@ void main() {
       expect(linked.single.id, id);
       expect(linked.single.identity, '123456');
       expect(linked.single.displayName, '小明');
-      expect(linked.single.config, {'appName': 'yinxia'});
+      expect(linked.single.config, {'appName': 'yinxia', 'useProxy': false});
       final credential = (await store.read(id))!;
       expect(credential.username, baiduUser);
       final saved = jsonDecode(credential.password) as Map<String, dynamic>;

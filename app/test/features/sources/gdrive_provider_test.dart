@@ -528,7 +528,9 @@ void main() {
       'config': {'accessToken': 'should-not-persist'},
     });
     final accounts = await fixture.core.call(CoreMethods.accountList);
-    expect((accounts['accounts'] as List).single['config'], isEmpty);
+    // config 只留认得的键：accessToken 不落库；useProxy 是 Google Drive 的缺省值
+    //（FR-7.7，§19.5.5）。
+    expect((accounts['accounts'] as List).single['config'], {'useProxy': true});
     final repo = _DriveAccountRepository(fixture.core, provider);
     final locator = googleDriveFolderId(
         'https://drive.google.com/drive/folders/shortcut-id');

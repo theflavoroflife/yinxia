@@ -16,8 +16,12 @@ import 'remote_scanner.dart';
 import 'track_resolver.dart';
 
 final accountRepositoryProvider = Provider<AccountRepository>((ref) {
+  // 代理设置在每次建连接时现读（ProxyRules），所以这里只要拿到配置对象，
+  // 不用盯着它变。
+  final config = ref.watch(appConfigProvider);
   final accounts = AccountRepository.production(
-      ref.watch(coreClientProvider), SecureCredentialStore());
+      ref.watch(coreClientProvider), SecureCredentialStore(),
+      proxySettings: () => config.proxySettings);
   ref.onDispose(accounts.close);
   return accounts;
 });

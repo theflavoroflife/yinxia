@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/core/net/proxy.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_service.dart' show kMaxCrossfadeSeconds;
 
@@ -67,6 +68,7 @@ void main() {
     expect(config.transcodeQuality, '320k');
     expect(config.transcodeJobs, 4);
     expect(config.jamendoClientId, '');
+    expect(config.proxySettings, const ProxySettings()); // 缺省跟随系统
     expect(config.mergeDuplicateTracks, isTrue);
     expect(config.cacheAutoOnPlay, isTrue);
     expect(
@@ -337,6 +339,34 @@ void main() {
     config.volume = 0.9;
     await config.save();
     expect(File(configPath()).existsSync(), isFalse);
+  });
+
+  test('网络代理（design.md §19.2 #23）：缺省跟随系统，落盘读回，不认识的值回跟随系统', () async {
+    final config = await AppConfig.load(dir.path);
+    config.proxySettings =
+        const ProxySettings(mode: ProxyMode.manual, url: '127.0.0.1:7890');
+    await config.save();
+    final saved = jsonDecode(File(configPath()).readAsStringSync())
+        as Map<String, dynamic>;
+    expect(saved['network'], {
+      'proxy': {'mode': 'manual', 'url': '127.0.0.1:7890'}
+    });
+    final reloaded = await AppConfig.load(dir.path);
+    expect(reloaded.proxySettings,
+        const ProxySettings(mode: ProxyMode.manual, url: '127.0.0.1:7890'));
+
+    // 坏值：不认识的模式、地址不是字符串。network 下的其他键原样留着。
+    final bad = await loadRaw(
+        '{"version":1,"network":{"proxy":{"mode":"socks","url":7},"keep":1}}');
+    expect(bad.proxySettings, const ProxySettings());
+    bad.proxySettings = const ProxySettings(mode: ProxyMode.none);
+    await bad.save();
+    final kept = jsonDecode(File(configPath()).readAsStringSync())
+        as Map<String, dynamic>;
+    expect(kept['network'], {
+      'proxy': {'mode': 'none', 'url': ''},
+      'keep': 1
+    });
   });
 
   group('歌词（在线歌词，design.md §6.2）', () {

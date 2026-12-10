@@ -137,13 +137,17 @@ Json handleAccountUpsert(CoreContext& ctx, const Json& args) {
   } else if (kind == "gdrive") {
     if (identity.find('@') == std::string::npos)
       throw std::runtime_error("invalid_arg: invalid Google Drive identity");
+    // 这个账号的连接走不走代理由客户端定（design.md §19.2 #23，FR-7.7）。
+    // Google Drive 在国内基本要代理，缺省走。
+    safe = {{"useProxy", boolOr(cfg, "useProxy", true)}};
   } else if (kind == "baidu") {
-    // 身份 = uk；config 只留应用名（AppKey / SecretKey / 令牌都在客户端的
-    // 凭证库里，和 WebDAV 的密码一样不进 accounts 表）。
+    // 身份 = uk；config 只留应用名和「走不走代理」（AppKey / SecretKey / 令牌
+    // 都在客户端的凭证库里，和 WebDAV 的密码一样不进 accounts 表）。百度网盘
+    // 是国内服务，缺省不走代理。
     const auto appName = requireString(cfg, "appName");
     if (!baiduUser(identity) || !baiduAppName(appName))
       throw std::runtime_error("invalid_arg: invalid Baidu Netdisk identity");
-    safe = {{"appName", appName}};
+    safe = {{"appName", appName}, {"useProxy", boolOr(cfg, "useProxy", false)}};
   } else {
     throw std::runtime_error("invalid_arg: unsupported storage kind");
   }

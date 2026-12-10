@@ -6,6 +6,9 @@
 // 百度网盘（§19.5.3 落地注）两个平台同一条路：设备码授权，对话框里显示用户码、
 // 系统浏览器打开授权页；应用配置（AppKey / SecretKey / 应用名）来自构建期，
 // 没带的构建入口禁用并说明「此构建未配置」（§19.2 #25）。
+// 网络代理（design.md §19.2 #23，FR-7.7）：页尾的「网络代理」卡片三选一，账号
+// 的「⋯」菜单里有每个账号的「走代理」开关；连不上 Google 时在错误后面接一句
+// 代理方面的说明。怎么判、提示怎么说都在 core/net/proxy.dart。
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -13,8 +16,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../config/providers.dart' show appConfigProvider;
 import '../../core/models/account.dart';
 import '../../core/models/library.dart';
+import '../../core/net/proxy.dart';
 import '../../features/library/providers.dart';
 import '../../features/sources/account_repository.dart';
 import '../../features/sources/gdrive_provider.dart';
@@ -46,6 +51,23 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+
+  /// 连不上时的错误说明（FR-7.7）：Google 的连接在网络层面失败（offline /
+  /// protocol）时，在后面接一句代理方面的说明——没开「走代理」、代理地址填错、
+  /// 或者已经经过代理了还连不上。授权类的失败和代理无关，原样返回。
+  /// [useProxy] 是这个账号有没有开「走代理」（新连接的账号按缺省算：走）。
+  String _describe(Object error, {bool google = false, bool useProxy = true}) {
+    final message = '$error';
+    if (!google || error is! StorageException) return message;
+    if (error.code != StorageErrorCode.offline &&
+        error.code != StorageErrorCode.protocol) {
+      return message;
+    }
+    final hint = ref
+        .read(accountRepositoryProvider)
+        .googleOfflineHint(useProxy: useProxy);
+    return hint == null ? message : '$message\n$hint';
   }
 
   /// Google Drive 的入口只在有授权实现、且这台设备能走通时露出：Windows 和
@@ -116,7 +138,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       }
     } on Object catch (error) {
       final message = switch (error) {
-        StorageException() => error.message,
+        StorageException() =>
+          _describe(error, google: true, useProxy: account?.useProxy ?? true),
         FileSystemException() => '无法读取授权文件，请检查文件是否可访问',
         MissingPluginException() => '$step失败（系统接口不可用）',
         _ => '$step失败（${error.runtimeType}）',
@@ -148,6 +171,18 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
+  /// 远程根扫描 / 添加失败时的说明：Google Drive 的根在网络层面失败时带上
+  /// 代理方面的提示（按它所属账号的「走代理」开关）。
+  String _describeRoot(Object error, LibraryRoot root) {
+    final account = ref
+        .read(storageAccountsProvider)
+        .valueOrNull
+        ?.where((a) => a.id == root.accountId)
+        .firstOrNull;
+    return _describe(error,
+        google: root.kind == 'gdrive', useProxy: account?.useProxy ?? true);
+  }
+
   Future<void> _addFolder(StorageAccount account) async {
     final accounts = ref.read(accountRepositoryProvider);
     final library = ref.read(libraryRepositoryProvider);
@@ -172,7 +207,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
               e.code == StorageErrorCode.notFound &&
               account.kind == 'gdrive'
           ? '此 Google 账号无法打开该文件夹，请确认链接指向文件夹且该账号有访问权限'
-          : '添加文件夹失败：$e';
+          : '添加文件夹失败：${_describe(e, google: account.kind == 'gdrive', useProxy: account.useProxy)}';
       if (mounted) setState(() => _scanMessage = message);
       _notice(message);
     }
@@ -209,7 +244,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       if (mounted) setState(() => _scanMessage = '$message$hint');
       _notice('$message$hint');
     } on Object catch (e) {
-      final message = '扫描失败：$e';
+      final message = '扫描失败：${_describeRoot(e, root)}';
       if (mounted) setState(() => _scanMessage = message);
       _notice(message);
     } finally {
@@ -266,6 +301,27 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     _notice(value
         ? '「${account.displayName}」已设为同步位置'
         : '「${account.displayName}」不再用作同步位置');
+  }
+
+  /// 「走代理」开关（design.md §19.2 #23，FR-7.7）：这个账号的连接走不走全局
+  /// 设置里的代理。仓库丢掉这个账号缓存的连接池，之后新建的连接按新设置走；
+  /// 正在进行的请求（比如正在播的这个账号上的歌）会断，和重新授权一样。
+  /// 同步引擎手里可能还拿着旧的连接池，位置列表相关的几个 provider 一并重建。
+  Future<void> _setUseProxy(StorageAccount account, bool value) async {
+    try {
+      await ref.read(accountRepositoryProvider).setUseProxy(account, value);
+    } on Object catch (e) {
+      _notice('设置失败：$e');
+      return;
+    }
+    if (!mounted) return;
+    ref.invalidate(storageAccountsProvider);
+    ref.invalidate(mailboxEngineProvider);
+    ref.invalidate(mailboxPeersProvider);
+    ref.invalidate(syncSchedulerProvider);
+    _notice(value
+        ? '「${account.displayName}」的连接将经过网络代理'
+        : '「${account.displayName}」的连接不再经过网络代理');
   }
 
   Future<void> _removeFolder(LibraryRoot root) async {
@@ -406,6 +462,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 ),
                 if (_scanMessage case final message?)
                   _SourceNotice(message: message),
+                const SizedBox(height: 20),
+                const _SourceSection(
+                    title: '网络代理',
+                    child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 4),
+                        child: _ProxySettings())),
               ],
             ),
           ),
@@ -469,11 +531,19 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   _remove(account);
                 } else if (value == 'sync') {
                   _setUseForSync(account, !account.useForSync);
+                } else if (value == 'proxy') {
+                  _setUseProxy(account, !account.useProxy);
                 }
               },
               itemBuilder: (_) => [
                 if ((_googleSupported() && google) || baidu)
                   const PopupMenuItem(value: 'reauth', child: Text('重新授权')),
+                // 「走代理」（design.md §19.2 #23，FR-7.7）：走不走按全局的
+                // 「网络代理」设置；Google Drive 缺省走，其余缺省不走。
+                PopupMenuItem(
+                  value: 'proxy',
+                  child: Text(account.useProxy ? '不经代理（直连）' : '走代理'),
+                ),
                 // 「用作同步位置」（design.md §19.14）。Google Drive 的同步数据
                 // 放在应用数据目录里，升级前连的账号要重新授权一次才有写权限
                 // ——向导里会说明。
@@ -624,6 +694,161 @@ class _SourceNotice extends StatelessWidget {
           Expanded(child: SelectableText(message)),
         ],
       ),
+    );
+  }
+}
+
+/// 「网络代理」卡片（design.md §19.2 #23，FR-7.7）：三选一，手动模式下多一个
+/// 地址和「保存」。AppConfig 是可变对象、appConfigProvider 不会因为改了它而
+/// 重建（见 settings_page.dart 文件头），所以改完自己 setState。
+///
+/// 地址框是明文：里面可能有代理的用户名密码，但遮起来就没法改，和「连接
+/// WebDAV」对话框的服务器地址一样处理。
+class _ProxySettings extends ConsumerStatefulWidget {
+  const _ProxySettings();
+
+  @override
+  ConsumerState<_ProxySettings> createState() => _ProxySettingsState();
+}
+
+class _ProxySettingsState extends ConsumerState<_ProxySettings> {
+  /// 协议名 → （标题，说明）。「跟随系统」只有 Windows 上真读得到系统代理。
+  static final _labels = <ProxyMode, (String, String)>{
+    ProxyMode.system: (
+      '跟随系统',
+      Platform.isWindows
+          ? '用 Windows「设置 → 网络和 Internet → 代理」里的那个；系统代理没打开时直连'
+          : '这台设备读不到系统代理，选它等于直连',
+    ),
+    ProxyMode.manual: ('手动填写', '填一个 HTTP 代理的主机和端口'),
+    ProxyMode.none: ('不使用代理', '所有音乐源都直连'),
+  };
+
+  // 在 initState 里建好：dispose 一定要用到它，而 late 字段拖到第一次用时才
+  // 初始化——卡片从没进过「手动填写」就被销毁时，dispose 里那次初始化会在
+  // widget 已经销毁之后才碰 ref，直接抛。
+  late final TextEditingController _address;
+  String? _addressError;
+
+  @override
+  void initState() {
+    super.initState();
+    _address = TextEditingController(
+        text: ref.read(appConfigProvider).proxySettings.url);
+  }
+
+  @override
+  void dispose() {
+    _address.dispose();
+    super.dispose();
+  }
+
+  Future<void> _setMode(ProxyMode mode) async {
+    final config = ref.read(appConfigProvider);
+    // 地址留着：切走再切回来不用重填。
+    config.proxySettings =
+        ProxySettings(mode: mode, url: config.proxySettings.url);
+    await _persist();
+  }
+
+  Future<void> _saveAddress() async {
+    final text = _address.text.trim();
+    try {
+      // 先验一遍，填错的地址不落盘。
+      parseProxyAddress(text);
+    } on FormatException catch (e) {
+      setState(() => _addressError = e.message);
+      return;
+    }
+    ref.read(appConfigProvider).proxySettings =
+        ProxySettings(mode: ProxyMode.manual, url: text);
+    await _persist(saved: true);
+  }
+
+  Future<void> _persist({bool saved = false}) async {
+    try {
+      await ref.read(appConfigProvider).save();
+    } on Object catch (e) {
+      _notice('保存失败：$e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _addressError = null);
+    if (saved) _notice('已保存');
+  }
+
+  void _notice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(appConfigProvider).proxySettings;
+    final status = ref.watch(accountRepositoryProvider).proxyStatus();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RadioGroup<ProxyMode>(
+          groupValue: settings.mode,
+          // 3.50 起 RadioListTile 的 groupValue/onChanged 弃用，改用 RadioGroup
+          // 祖先统一管组（同 settings_page.dart 的 _QualityTierCard）。
+          onChanged: (mode) {
+            if (mode != null) _setMode(mode);
+          },
+          child: Column(
+            children: [
+              for (final mode in ProxyMode.values)
+                RadioListTile<ProxyMode>(
+                  value: mode,
+                  title: Text(_labels[mode]!.$1),
+                  subtitle: Text(_labels[mode]!.$2),
+                  dense: true,
+                ),
+            ],
+          ),
+        ),
+        if (settings.mode == ProxyMode.manual)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _address,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      labelText: '代理地址',
+                      hintText: '127.0.0.1:7890 或 http://127.0.0.1:7890',
+                      helperText: '只支持 HTTP 代理；可以带用户名密码'
+                          '（http://用户名:密码@主机:端口）',
+                      helperMaxLines: 3,
+                      errorText: _addressError,
+                      errorMaxLines: 3,
+                    ),
+                    onSubmitted: (_) => _saveAddress(),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: FilledButton(
+                      onPressed: _saveAddress, child: const Text('保存')),
+                ),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: _SourceNotice(
+              message: '$status\n只对 Google 登录、Google Drive 和在账号的「⋯」菜单里'
+                  '打开了「走代理」的账号生效；在线歌词、发现页的音乐源和设备间同步'
+                  '不经过这里。'),
+        ),
+      ],
     );
   }
 }
