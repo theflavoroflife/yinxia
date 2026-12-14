@@ -45,9 +45,13 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；1064 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 里对着真服务跑的 20 条要有核心库，没有时跳过）
+# Dart（在 app/ 下；1068 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 里对着真服务跑的 20 条要有核心库，没有时跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
+
+# 网页端的界面（入口 lib/web_main.dart，design.md §23）：能不能编成 WASM 的真检查，CI windows.yml 也跑这一步。
+# 产物在 app/build/web；棘轮用例（test/web_compat_test.dart）是它的静态版，快得多。
+flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
 ```
 
 - 不设 `YINXIA_CORE_LIB` 会有约 6 条转码/壳用例红——环境问题，不是回归。**`PATH` 里没有 `/c/mingw64/bin` 也会让转码用例红**（假 ffmpeg 是 MinGW 编的，缺 libstdc++ 跑不起来，表现为 `succeeded == 0`）。
