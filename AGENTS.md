@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；1070 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 里对着真服务跑的 20 条要有核心库，没有时跳过）
+# Dart（在 app/ 下；1094 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 和 test/core/web/ 里对着真服务跑的 22 条要有核心库，没有时跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 
@@ -100,6 +100,7 @@ flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
 - 要看界面长什么样又不能动用户的桌面：临时 `testWidgets` 里挂系统字体、把根 `RepaintBoundary` 存成 PNG 再看图，办法和坑在 handoff.md「用户偏好」末尾。
 - **手机窄屏的二级页推在内容区自己的 Navigator 上**（`app_shell.dart`：内容区是一层嵌套的 `Navigator`（`_mobileNavKey`），二级页只盖住内容区，迷你播放栏留在底下）。窄屏的页面里 `Navigator.of(context).push` 拿到的是这一层；壳自己推「我的」的入口走 `_pushSection`。要盖住整窗的（播放页）得从播放栏的 context 打开或显式要根 Navigator。推 / 退时 `_MobileNavObserver` 增减 `routeDepthProvider`（自绘标题栏那一条据此让路）和底栏让不让位的计数。
 - material 已拆包：`import 'package:material_ui/material_ui.dart'`。
+- **网页端（design.md §23）的两条**：`package:web` 在 Dart VM 上编不过，而 `flutter test` 跑在 VM 上——要在用例里验的逻辑放进不碰浏览器的纯文件，import `package:web` 的只有四个只在网页上才编的文件（`lib/web_main.dart`、`core/web/browser_transport.dart`、`config/app_config_web.dart`、`playback/html_audio_backend.dart`）。`lib/` 里新写的代码要用 `dart:io` 这类网页上没有的库时，放进名字带 `_io` 的文件、共用的代码经开关文件拿它（`export 'x_web.dart' if (dart.library.io) 'x_io.dart';`），不然 `test/web_compat_test.dart`（只减不增的棘轮）会红。
 - **`Slider` 外面必须套 `IsolatedSemantics`**（`ui/common/isolated_semantics.dart`）：两个滑块落进同一个语义节点会让 Windows 引擎把无障碍树建坏，之后改窗口大小就闪退。原因和排查办法见 design.md §15.8。
 - **设置页里放 `ExpansionTile` 要隔开页存储**：设置页的 `ListView` 带 `PageStorageKey('settings-overview')`，`Expansible` 会把「展没展开」按 key 链写进页存储，不隔开的话展开一次之后卡里每个输入框都把这个 bool 当滚动位置读、直接崩（`type 'bool' is not a subtype of type 'double?'`）。做法：折叠块自己的 `PageStorageKey` + 内容包一层独立的 `PageStorage`（`sync_settings_card.dart` 的 `_advancedSection` 是样板，原因见 design.md §19.14 落地注）。
 - **「顶栏那一条」里放可点的东西要登记**（Windows 自绘标题栏，design.md §7.1 落地注）：那一条默认是「拖动窗口」的区域。壳里新加的控件包一层 `ExcludeFromCaption`（`ui/shell/window_frame.dart`）；整页盖上去的路由（播放页、详情页、对话框）由 `main.dart` 里的 `CaptionStripGuard` 自动把整条让出来，不用每个页面自己处理。症状是「按钮点不动、一按就变成拖窗口」。

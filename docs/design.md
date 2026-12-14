@@ -2623,8 +2623,9 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §22.3 | 以后真要把核心编进浏览器时怎么编、放在哪 | 只走 **`-pthread` + `-fexceptions`**（编译和链接都要带）；核心跑在 **Web Worker** 上，界面线程对它的调用一律异步（主线程阻塞等它就会死锁）；页面带 COOP / COEP 响应头；要留住的数据接 IDBFS / OPFS；curl 不编。这些只在 node 里验过；动手之前先核实这个 Emscripten 版本把异常降成哪一种、浏览器支持到哪一步（2026-12-14） |
 | design.md §23.3 | 网页访问缺省开不开、用哪个端口、怎么配对、配过的浏览器怎么作废 | **缺省不开**（config `web.enabled`），端口缺省 **8730**（`yinxiad` 是 8720，互不相干）。配对码**只从电脑上设置页的「网页访问」卡里出**：6 位数字、5 分钟内有效、同一时间只有一个、猜错 10 次作废。配过的浏览器记在 `<数据目录>/web-clients.json`，设置卡上逐个「解除」。会话靠 `HttpOnly; SameSite=Strict` 的 cookie，改东西的请求还要同源（带了 `Origin` 头才查，`/api/pair` 也查；curl 这类不带 `Origin` 的不拦——2026-12-14 写服务时定的默认值，§23.3）。`/api/call`、`/api/pair` 的请求体上限 1 MB（413）。**没有 HTTPS**——只在家庭局域网里用，不要把端口映射到公网（设置卡上写这一句）。浏览器和电脑可以同时出声，不做「只让一处播」（2026-12-14） |
 | design.md §23.2 | 在网页上操作时，能碰到电脑上的哪些数据 | **只放行「浏览 + 播放」要用的**：曲目、专辑、艺术家、歌单、收藏、播放历史、播放进度、歌词、封面、扫描状态——读和写都给（在网页上收藏、建歌单，改的就是电脑上那一份；播放记录和进度也记在电脑上）。**其余一律不给**：曲源账号和凭据、音乐目录的增删、扫描、改标签、离线缓存、下载、转码、同步（含同步密钥）、备份、接力记录。新加的核心方法没人归类时用例会红，缺省不给（2026-12-14） |
-| design.md §23.4 / §23.7 | 网页端第一版做到哪一步：有哪些界面；浏览器放不了的格式怎么办；主题这类个人设置存在哪 | **只有浏览 + 播放**：壳去掉发现、下载、文件夹、设置这几项（设置只留主题切换和「解除配对」），有播放页和歌词；窄屏底部是「音乐库」「我的」两个 Tab。不做：编辑标签、转换格式、编辑歌词、缓存到本机、随身携带、接力、备份、无缝 / 均衡器 / 交叉淡化（网页的播放后端不支持，设置项也不显示）。浏览器没有解码器的格式（APE、WavPack、DSD、WMA）**明确提示「浏览器放不了，在电脑上能放」，不做实时转码**。主题、音量、播放模式存在浏览器里；渲染器从音匣自己这台电脑取，不连 CDN（2026-12-14） |
+| design.md §23.4 / §23.7 | 网页端第一版做到哪一步：有哪些界面；浏览器放不了的格式怎么办；主题这类个人设置存在哪 | **只有浏览 + 播放**：壳去掉发现、下载、文件夹这几项，设置页只留主题、解除配对、关于三块，有播放页和歌词；窄屏底部是「音乐库」「我的」两个 Tab。不做：编辑标签、转换格式、编辑歌词、缓存到本机、随身携带、接力、备份、无缝 / 均衡器 / 交叉淡化（网页的播放后端不支持，设置项也不显示）。浏览器没有解码器的格式（APE、WavPack、DSD、WMA）**明确提示「浏览器放不了，在电脑上能放」，不做实时转码**。主题、音量、播放模式存在浏览器里；渲染器从音匣自己这台电脑取，不连 CDN（2026-12-14） |
 | design.md §23.4「渲染器」/ §23.5「网页文件」 | Flutter 网页产物缺省带的两样东西要不要留：service worker（把产物整个缓存进浏览器，约 42 MB）；`wasmAllowList`（缺省只有 Chrome / Edge 走 WASM，Firefox / Safari 走 JS 那一份） | **service worker 去掉**：网页文件只从自己这台电脑上发、每次重新校验（`WebStatic` 给 `Cache-Control: no-cache` + `ETag`），留着它只会多出「换了新版本要刷两次」的麻烦——做法是自己写一份 `app/web/flutter_bootstrap.js`（照构建出来的那份，去掉 `serviceWorkerSettings`），第 7 步做。**`wasmAllowList` 不改**：Firefox / Safari 走 JS 那一份一样能用，只是慢一点；有人嫌慢再配（2026-12-14） |
+| design.md §23.4「网页入口怎么起来」/ §23.9 | 网页上配好了、解除了配对、电脑那边把会话作废之后怎么回到该去的那一页；连不上电脑等多久；配对时没填设备名叫什么 | **整页重新进来**（`window.location.reload()`），不在原地换一份 `ProviderScope`——缓存着的 provider 全得清掉重来，整页重来最省事、不留半截状态。启动时问「配对过没有」最多等 **10 秒**（浏览器的 `fetch` 自己不超时，电脑关着时页面会白很久），超时算连不上。设备名留空按「浏览器」记。浏览器里的配置（localStorage）读不出来或写不进去时退回内存里的一份，不报错（2026-12-14） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -5338,7 +5339,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 范围是 requirements D15（浏览 + 播放），路线是 §22.5 和 §13.1 定的那一条：**浏览器里只放界面，核心留在电脑上**。这一节是正式设计：网页服务的接口（§23.2）、配对与安全（§23.3）、界面怎么改成在浏览器里编得过（§23.4）、怎么装进 Windows 版（§23.5）、Linux 那一档（§23.6）、没验的和刻意不做的（§23.7）、动手的顺序（§23.8）；做到哪一步记在 §23.9 和 handoff.md。
 
-**2026-12-14 的状态**：设计写定，加了一道「只减不增」的用例（§23.9）；`CoreClient` 抽成了接口、网页服务的骨架和 `WebCoreClient` 写完并带了用例（§23.8 第 2 步），**还没有接进 App**；网页入口、设置卡都还没写。用户的要求是**不影响现有功能**——下面每一步做完，桌面 / Android / iOS 的行为都不变，`flutter test` 和 `ctest` 照旧全绿。
+**2026-12-14 的状态**：设计写定，加了一道「只减不增」的用例（§23.9）；`CoreClient` 抽成了接口、网页服务的骨架和 `WebCoreClient` 带着用例（第 2 步）；**第 6 步做完——网页那一支填满了**：传输层（`fetch` + `EventSource`）、配对页、`<audio>` 播放后端、浏览器里的配置、封面和音频的地址、小设置页、歌词（§23.9「把网页那一支填满」）。**网页服务还没有接进 App**：没有设置卡、`web.enabled` 也没读、网页文件不在安装包里——那是第 7 步；在那之前网页还打不开（本机只验到「编得过」）。用户的要求是**不影响现有功能**——每一步做完，桌面 / Android / iOS 的行为都不变，`flutter test` 和 `ctest` 照旧全绿。
 
 ### 23.1 三块东西
 
@@ -5387,7 +5388,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 - 有一条用例盯着这张表：核心方法总表（`CoreMethods`）里的每一个方法都必须出现在「放行」或「不给」里——**新加的核心方法没人归类时用例就红**（没归类的一律不给）。
 - 服务对三个方法的返回值动手脚，网页那一端（`WebCoreClient` 和各个仓库）就不用知道自己是网页：`app.info` 只留 `name` / `version`；`library.roots` 去掉 `path`；`cover.get` 里的 `data.path` 换成 `/api/cover?…` 的**完整地址**（按请求的 `Host` 头拼）。于是封面在网页上就是一个网址，`LibraryRepository.coverPath` 一行不用改。
-- 网页上的播放照常走 `history.record` / `playstate.set`：**在网页上听过的歌、听到哪里，记在电脑上那份库里**，和桌面是同一份历史、同一份进度。
+- 网页上的播放照常走 `history.record` / `playstate.set`：**在网页上听过的歌、听到哪里，记在电脑上那份库里**，和桌面是同一份历史、同一份进度。**写方法成了之后服务调一声 `onWrite(method)`**（构造参数里的回调，第 6 步）：App 侧拿它去戳电脑上的同步触发器（§19.2 #12）——在网页上收藏、建歌单，和电脑上改的一样要安排一轮同步；读方法、白名单外的、核心报错的不调。
 
 **音频怎么取**（`features/webservice/web_audio.dart`）：
 
@@ -5399,7 +5400,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 **事件怎么到网页**：`GET /api/events` 是一条不结束的响应，每来一个核心事件写一行（`data: {"type":"…","payload":{…}}`，一个空行结尾）；连上先发一行注释 `: connected`（浏览器那边的 `onopen` 来得早，用例也靠它知道服务端已经订上了），之后每 30 秒一行 `: keepalive`。浏览器那端用 `EventSource`（它自己会断线重连）；**重连之后 `WebCoreClient` 补发一条 `library.changed` 和一条 `scan.done`**，让各个列表重查一遍、扫描进度重读一次——断线期间漏掉的事件靠这一下追平，服务端不用缓存历史。服务端怎么察觉浏览器断开、怎么收摊见 §23.9 落地注「事件流」那一则。
 
-**`WebCoreClient`**（`lib/core/web/web_core_client.dart`，实现 §23.4 里的 `CoreClient` 接口）：`call` 就是 `POST /api/call`；HTTP 状态不是 2xx 而响应体是信封的，按信封里的 `error` 抛 `CoreException`（和桌面同一种异常，页面里的错误处理不用分平台）；不是 2xx 又没有信封（502、服务没开）记成 `network`；401 抛 `WebSessionException`，界面回到配对页。`events` 就是 SSE 那条流。**它自己不碰平台**：发请求、开事件流都经一个 `WebTransport` 接口，网页上用 `package:web` 实现一份（`fetch` + `EventSource`，§23.8 第 6 步），原生端的用例里用 dart:io 实现一份（`test/features/webservice/io_web_transport.dart`）；所以这个文件是纯 Dart，不进棘轮用例的基线。`package:http` 到第 6 步确认真用得上再加。**每一次 `call` 都是一次 HTTP 往返**：桌面上「每行查一次」的地方（比如播放队列按 id 取曲目）在网页上就是一串小请求，局域网里可以接受，先不合并（§23.7）。
+**`WebCoreClient`**（`lib/core/web/web_core_client.dart`，实现 §23.4 里的 `CoreClient` 接口）：`call` 就是 `POST /api/call`；HTTP 状态不是 2xx 而响应体是信封的，按信封里的 `error` 抛 `CoreException`（和桌面同一种异常，页面里的错误处理不用分平台）；不是 2xx 又没有信封（502、服务没开）记成 `network`；401 抛 `WebSessionException`，界面回到配对页。`events` 就是 SSE 那条流。**它自己不碰平台**：发请求、开事件流都经一个 `WebTransport` 接口，网页上用 `package:web` 实现一份（`fetch` + `EventSource`，§23.8 第 6 步），原生端的用例里用 dart:io 实现一份（`test/features/webservice/io_web_transport.dart`）；所以这个文件是纯 Dart，不进棘轮用例的基线。网页上那一份传输层是 `core/web/browser_transport.dart`（`package:web` 的 `fetch` + `EventSource`，第 6 步）；**用不着 `package:http`**。接口上另有一个 `lyrics(trackId)`：`GET /api/lyrics/{id}`，网页那一支的 `lyricsProvider` 用它（桌面那一边直接问核心，所以不在 `CoreClient` 接口上）。**每一次 `call` 都是一次 HTTP 往返**：桌面上「每行查一次」的地方（比如播放队列按 id 取曲目）在网页上就是一串小请求，局域网里可以接受，先不合并（§23.7）。
 
 ### 23.3 配对与安全
 
@@ -5432,7 +5433,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 所以有两条规矩：**判断「是不是网页」用 `dart.library.js_interop`**——两种网页编译都为真、原生都为假；**不要用 `dart.library.html` 或 `dart.library.js`**，编成 WASM 时它们是假的，条件 import 会选错那一边。
 
-**现状**（`app/test/web_compat_test.dart` 数出来的，§23.9）：**第 5 步做完之后（2026-12-14）从 `lib/web_main.dart` 出发走得到 105 个文件，挡路的一个都没有**（下面那张表每一行都开完了；网页入口的基线是空的）。从 `lib/main.dart` 出发走得到 **152** 个文件，其中 **22 个**还挡路——**全在 `main.dart` 自己的启动代码那一路上**（它直接 import 的下载、曲源账号、诊断导出，和 `dart:ffi` 那几个文件），界面这一边已经一个都不挡；这 22 个不用再动（网页入口走不到它们），但留在基线里，免得哪天又被共用的代码 import 回来。此前：第 3 步做完是 170 / 48，第 3 步之前是 160 / 59（`dart:io` 55 个（文件、`HttpClient`、`Platform`、`Process`、`ServerSocket`）、`dart:ffi` 4 个、`package:ffi` 2 个、`media_kit` 2 个，有的一份数）。
+**现状**（`app/test/web_compat_test.dart` 数出来的，§23.9）：**第 6 步做完之后（2026-12-14）从 `lib/web_main.dart` 出发走得到 118 个文件，挡路的一个都没有**（下面那张表每一行都开完了，网页那一支也填满了；网页入口的基线是空的。第 5 步做完时是 105 个）。从 `lib/main.dart` 出发走得到 **158** 个文件，其中 **22 个**还挡路——**全在 `main.dart` 自己的启动代码那一路上**（它直接 import 的下载、曲源账号、诊断导出，和 `dart:ffi` 那几个文件），界面这一边已经一个都不挡；这 22 个不用再动（网页入口走不到它们），但留在基线里，免得哪天又被共用的代码 import 回来。此前：第 3 步做完是 170 / 48，第 3 步之前是 160 / 59（`dart:io` 55 个（文件、`HttpClient`、`Platform`、`Process`、`ServerSocket`）、`dart:ffi` 4 个、`package:ffi` 2 个、`media_kit` 2 个，有的一份数）。
 
 **三种手法**，按代价从小到大：
 
@@ -5443,59 +5444,71 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
    export 'desktop_host_stub.dart' if (dart.library.io) 'desktop_host_io.dart';
    ```
    原来那一份改名叫 `_io` 的那个文件，**内容不动、行为不变**；要三份（原生、网页有真的实现、都没有）时写成 `export 'x_stub.dart' if (dart.library.js_interop) 'x_web.dart' if (dart.library.io) 'x_io.dart';`。import 它的文件一行不用改。
+   **网页和原生都有真的实现时 stub 就删掉，网页那一支写在最前面、不带条件**：`export 'x_web.dart' if (dart.library.io) 'x_io.dart';`——条件按顺序判，`io` 只在原生为真，网页自然落到第一支。这么写还有一个用处：`flutter analyze` 按写在最前面的那一支检查共用的代码（下面「分析器的五条」），写 web 在前，分析器检查的就是网页那一支的签名（它得和 io 那一支一致）。第 6 步的四个开关（配置、播放后端、封面、播放地址）都是这个写法。
 3. **拆出接口**：一个文件里既有纯逻辑、又有碰文件 / 碰系统的部分时，把纯逻辑留在原处（或挪进纯文件），其余的按第 2 条处理。`CoreClient`、`AppConfig`、`AudioBackend` 属于这一种。
 
 **要开的口子**（每一行都是「原生那一支 = 现在的代码原样」；开完一个就把棘轮用例基线里对应的行删掉，§23.9）：
 
 | 现在的东西 | 改成 | 网页那一支 |
 |---|---|---|
-| `core/ffi/core_client.dart` 里的 `CoreClient` 类（**已开**，2026-12-14，`f0038df`） | 抽成纯接口 `core/core_client.dart`（`CoreClient`、`CoreEvent`、`CoreException`、`CoreErrorCodes`；成员只有 `events` / `call` / `dispose`，签名不变）。FFI 那份改名 `FfiCoreClient`，留在原处；`main.dart` 和 `test/core_test_util.dart` 改用新名字。`core_envelope.dart` 变成纯文件。各个 `*_repository.dart` 只是把 import 换成纯接口那一个 | `core/web/web_core_client.dart` 的 `WebCoreClient`（§23.2；已写，`WebTransport` 的网页实现到第 6 步） |
-| `config/app_config.dart`（读 `dart:io`、写文件、里面三处 `Platform`）（**已开**，2026-12-14，`6bb35b4`） | 现在是纯模型：`AppConfig.fromJson(json, {persist})` 收一份「把整份 JSON 写出去」的回调，`save()` 调它（不给回调时是空操作，`forTesting()` 就是这种）。读、写 `<数据目录>/config.json` 的在 `config/app_config_file.dart`（`loadAppConfig(dataDir)`，顶替原来的 `AppConfig.load`），经开关文件 `config/app_config_store.dart` 拿——`dart.library.io` 时指到它，否则指到只抛 `UnsupportedError` 的 stub。平台判断换成下面那行的 `YxPlatform` | 一份放在内存里的配置，「保存」= 写进浏览器的 localStorage（主题、音量、播放模式留在浏览器里）：`AppConfig.fromJson(从 localStorage 读出来的, persist: 写回 localStorage)`；开关文件加上 `if (dart.library.js_interop)` 那一支（第 6 步） |
+| `core/ffi/core_client.dart` 里的 `CoreClient` 类（**已开**，2026-12-14，`f0038df`） | 抽成纯接口 `core/core_client.dart`（`CoreClient`、`CoreEvent`、`CoreException`、`CoreErrorCodes`；成员只有 `events` / `call` / `dispose`，签名不变）。FFI 那份改名 `FfiCoreClient`，留在原处；`main.dart` 和 `test/core_test_util.dart` 改用新名字。`core_envelope.dart` 变成纯文件。各个 `*_repository.dart` 只是把 import 换成纯接口那一个 | `core/web/web_core_client.dart` 的 `WebCoreClient`（§23.2）；`WebTransport` 的网页实现是 `core/web/browser_transport.dart`（第 6 步，`4da8ef5`） |
+| `config/app_config.dart`（读 `dart:io`、写文件、里面三处 `Platform`）（**已开**，2026-12-14，`6bb35b4`） | 现在是纯模型：`AppConfig.fromJson(json, {persist})` 收一份「把整份 JSON 写出去」的回调，`save()` 调它（不给回调时是空操作，`forTesting()` 就是这种）。读、写 `<数据目录>/config.json` 的在 `config/app_config_file.dart`（`loadAppConfig(dataDir)`，顶替原来的 `AppConfig.load`），经开关文件 `config/app_config_store.dart` 拿——`dart.library.io` 时指到它，否则指到只抛 `UnsupportedError` 的 stub。平台判断换成下面那行的 `YxPlatform` | **已开**（第 6 步，`16708cd`）：`config/app_config_text_store.dart` 的 `loadAppConfigFromStore(store)`——`ConfigTextStore` 只有读、写两个方法，逻辑是纯的（坏 JSON 给默认值，`persist` 把整份 JSON 写回去），用例对着一个假的 store 跑；网页那一支 `app_config_web.dart` 把 `window.localStorage` 包成这个接口（键 `yinxia.config`），读不出来（浏览器不让用）就用内存里的一份、写不进去（配额满了）就丢掉，都不报错。开关文件 `app_config_store.dart` 现在是 `export 'app_config_web.dart' if (dart.library.io) 'app_config_file.dart';`。主题、音量、播放模式留在浏览器里，不跟电脑走 |
 | `core/net/proxy.dart` 里的 `ProxyMode` / `ProxySettings`（**已开**，`50151d5`） | 类型挪到纯文件 `core/net/proxy_settings.dart`；读系统代理、建连接的留在 `proxy.dart`（它把 `proxy_settings.dart` 转出去，原来 import 它的文件不用改） | 不需要（网页没有出 App 的连接） |
 | 代码里的 `Platform.isWindows` / `isAndroid` / `isIOS`（**已开**，`fb088e3`） | `platform/yx_platform.dart` 开关：`YxPlatform.isWindows` 等。`lib/` 里的 `Platform.` 全部换掉了——现在只有 `platform/yx_platform_io.dart` 写 `Platform.`（`test/platform/yx_platform_test.dart` 扫着整个 `lib/`） | `platform/yx_platform_stub.dart`：布尔全是假，`pathSeparator` 是 `/`，`environment` 是空的，`resolvedExecutable` 抛 |
-| `playback/audio_backend.dart`（抽象类和 `media_kit` 的实现写在同一个文件里）（**已开**，`031bbb4`） | 抽象类和 `kEqBandCount` / `kEqGainLimit` 留在原处（纯文件）；`MediaKitAudioBackend` 原样挪到 `playback/media_kit_backend.dart`；`player_providers.dart` 经开关文件 `playback/audio_backend_factory.dart` 的 `createAudioBackend()` 拿后端（现在只有 stub 和 io 两支） | `playback/html_audio_backend.dart`（下面）；开关文件加上 `if (dart.library.js_interop)` 那一支（第 6 步） |
-| `Image.file(File(path))`（`track_cover.dart`、`playlist_cover.dart`、`albums_page.dart`、`album_detail_page.dart`、`player_page.dart`）（**已开**，2026-12-14，`4bea552`） | 共用一个函数：开关文件 `ui/common/cover_image.dart` 的 `coverImage(path, {width, height, cacheWidth, errorBuilder})`，原生那一支 `cover_image_io.dart` 里是 `Image.file`。那五个文件改经开关拿，不再 import `dart:io` | `cover_image_stub.dart` **现在只会抛**（「网页上的封面还没有接」）；第 6 步换成 `Image.network`——`path` 在网页上就是 `/api/cover?…` 的地址（§23.2） |
-| `features/lyrics/providers.dart`（在线歌词：缓存目录、HTTP）和 `player_providers.dart` 里找歌词的那条链（`lyricsProvider`）（**已开**，2026-12-14，`97f0b70`、`d16b83b`） | 两个开关文件。①`playback/lyrics_provider.dart`：原生的 `lyricsProvider`（改过的 → 本地 → 在线）整段搬到 `lyrics_provider_io.dart`；`player_providers.dart` 把它转出去，import 它的页面不用改。②`ui/playback/lyrics_native.dart`：转出在线歌词的开关和服务、`canSaveLyricsBeside`、`showLyricsEditor`，另加 `lyricsEditorSupported` 和 `saveLyricsBeside`（「保存到歌曲旁边」里碰文件的那一段）；`lyrics_view.dart` / `player_page.dart` 据它们不出「编辑歌词」「添加歌词」和那两句提示。`SourceHttpClient` 接口**早已拆出来**（`eae456b`）：接口在 `discover/data/source_http.dart`（纯文件），原生的实现在 `source_http_io.dart`、叫 `IoSourceHttpClient` | `lyrics_provider_stub.dart`：只要核心给的那一份（同名 `.lrc` / 内嵌，经 `WebCoreClient` 问电脑上的核心），没有改过的、没有在线搜索。`lyrics_native_stub.dart`：开关关着、`lyricsEditorSupported` 为假，几个函数调到才抛；它**自己带一个同名的 `OnlineLyricsService` 替身**（不 import 真的那一个——那个为了磁盘缓存走到 `dart:io`）。`GET /api/lyrics/{id}`（服务端跑同一条链：改过的歌词 → 核心 → 远程曲目旁边的 `.lrc` → 在线搜索）和 `createSourceHttpClient` 的网页那一支到第 6 步 |
-| `features/sources/providers.dart` 里的 `trackResolverProvider`、`cachedTrackIdsProvider`、`offlineCacheProvider`、`offlineCacheStatsProvider`（**已开**，2026-12-14，`e52256a`） | 四个开关文件：`playback/track_path_resolver.dart`（「曲目 id → 播放地址」，原生 = `TrackResolver`；`player_providers.dart` 经它拿，从此播放那一圈碰不到曲源、账号、缓存那些文件）、`features/sources/cached_ids.dart`（「已缓存」的名单）、`ui/common/track_cache_actions.dart`（`track_cells.dart` 的 `_cacheTracks` 原样搬过来，另给 `trackCacheSupported`）、`ui/playlist/carry_button.dart`（歌单详情的 `_CarryButton` 原样搬过来）。`offlineCacheProvider` / `offlineCacheStatsProvider` 没有单独开口子：用它们的下载页、设置页网页上没有，缓存动作和「随身携带」是在各自的 `_io` 那一支里直接 import `sources/providers.dart` 的 | 播放地址 = `<网页的来源>/api/audio/{id}`（stub 现在调到才抛）；「已缓存」永远为空集；缓存菜单项和「随身携带」按钮不出现 |
-| `ui/app_shell.dart` 里桌面上才有的那些 import（托盘、系统媒体控制、悬浮歌词、接力、同步调度、崩溃日志、下载 / 发现 / 设置 / 文件夹这几个页面、`actions.dart`）（**已开**，2026-12-14，`16cc10d`、`1456355`、`af48709`） | 三个开关文件。①`ui/shell/pages.dart`：原生那一支转出 `DiscoverPage` / `DownloadsPage` / `FoldersPage` / `SettingsPage`，`kHiddenSections` 为空；网页那一支 `kHiddenSections` 列着这四个分区，另给四个同名的空壳页面顶位（壳里的 switch 是穷尽的）。侧栏、窄屏的底部 Tab、「我的」页的入口、宽屏「音乐库」的页内标签、顶栏的设置按钮都按 `kHiddenSections` 决定出不出现。②`ui/shell/shell_native.dart`：`maybeShowCrashPrompt`（崩溃提示，从 `app_shell.dart` 原样搬过来）、`exitProcess`、`kAppCanQuit`。③`features/sync/sync_trigger_provider.dart`、`sync_scheduler_provider.dart`、`features/relay/relay_controller_provider.dart`：壳、播放栏、歌单仓库、播放记录经它们拿触发器 / 调度器 / 接力控制器，不再 import `sync/providers.dart`、`relay/providers.dart`。托盘、系统媒体控制、悬浮歌词的控制器**没有动**：它们本身是纯文件（碰系统的那一段在 `DesktopHost` 的开关后面），没有原生端时自己退化成空操作，壳照常建它们不碍事 | 四个分区不出（窄屏底部只剩「音乐库」「我的」）；崩溃提示是空操作，退进程抛错，`kAppCanQuit` 为假（Ctrl+Q 不绑）；同步触发器给一个没人接的 `SyncTrigger`（仓库照常 `bump`，空转——**第 6 步要让网页服务在写操作之后戳电脑上的触发器**）；调度器和接力控制器恒为空（播放栏不出「接力」） |
+| `playback/audio_backend.dart`（抽象类和 `media_kit` 的实现写在同一个文件里）（**已开**，`031bbb4`） | 抽象类和 `kEqBandCount` / `kEqGainLimit` 留在原处（纯文件）；`MediaKitAudioBackend` 原样挪到 `playback/media_kit_backend.dart`；`player_providers.dart` 经开关文件 `playback/audio_backend_factory.dart` 的 `createAudioBackend()` 拿后端（现在只有 stub 和 io 两支） | `playback/html_audio_backend.dart`（下面；**已开**，第 6 步 `8ce126d`）。开关文件 `audio_backend_factory.dart` = `export 'audio_backend_factory_web.dart' if (dart.library.io) 'audio_backend_factory_io.dart';`，stub 删了 |
+| `Image.file(File(path))`（`track_cover.dart`、`playlist_cover.dart`、`albums_page.dart`、`album_detail_page.dart`、`player_page.dart`）（**已开**，2026-12-14，`4bea552`） | 共用一个函数：开关文件 `ui/common/cover_image.dart` 的 `coverImage(path, {width, height, cacheWidth, errorBuilder})`，原生那一支 `cover_image_io.dart` 里是 `Image.file`。那五个文件改经开关拿，不再 import `dart:io` | **已开**（第 6 步，`7625d52`）：`cover_image_web.dart` 里是 `Image.network`——`path` 在网页上就是 `/api/cover?…` 的完整地址（§23.2，服务端按请求的 Host 拼的），浏览器带着会话 cookie 自己去取 |
+| `features/lyrics/providers.dart`（在线歌词：缓存目录、HTTP）和 `player_providers.dart` 里找歌词的那条链（`lyricsProvider`）（**已开**，2026-12-14，`97f0b70`、`d16b83b`） | 两个开关文件。①`playback/lyrics_provider.dart`：原生的 `lyricsProvider`（改过的 → 本地 → 在线）整段搬到 `lyrics_provider_io.dart`；`player_providers.dart` 把它转出去，import 它的页面不用改。②`ui/playback/lyrics_native.dart`：转出在线歌词的开关和服务、`canSaveLyricsBeside`、`showLyricsEditor`，另加 `lyricsEditorSupported` 和 `saveLyricsBeside`（「保存到歌曲旁边」里碰文件的那一段）；`lyrics_view.dart` / `player_page.dart` 据它们不出「编辑歌词」「添加歌词」和那两句提示。`SourceHttpClient` 接口**早已拆出来**（`eae456b`）：接口在 `discover/data/source_http.dart`（纯文件），原生的实现在 `source_http_io.dart`、叫 `IoSourceHttpClient` | `lyrics_provider_stub.dart`：只要核心给的那一份（同名 `.lrc` / 内嵌，经 `WebCoreClient` 问电脑上的核心），没有改过的、没有在线搜索。`lyrics_native_stub.dart`：开关关着、`lyricsEditorSupported` 为假，几个函数调到才抛；它**自己带一个同名的 `OnlineLyricsService` 替身**（不 import 真的那一个——那个为了磁盘缓存走到 `dart:io`）。`lyrics_provider_stub.dart` **第 6 步改成向 `GET /api/lyrics/{id}` 要**（`WebCoreClient.lyrics`，`f7ae060`）：服务端跑同一条链（电脑上改过的 → 核心 → 远程曲目旁边的 `.lrc` → 在线搜索），所以网页上的歌词和电脑上是同一份；那条链里 App 侧的回调第 7 步接，没接时服务只问核心。「换一条」「保存到歌曲旁边」「编辑歌词」网页上没有。`createSourceHttpClient` 的网页那一支**用不着**（浏览器不找歌词、不缓存），stub 留着 |
+| `features/sources/providers.dart` 里的 `trackResolverProvider`、`cachedTrackIdsProvider`、`offlineCacheProvider`、`offlineCacheStatsProvider`（**已开**，2026-12-14，`e52256a`） | 四个开关文件：`playback/track_path_resolver.dart`（「曲目 id → 播放地址」，原生 = `TrackResolver`；`player_providers.dart` 经它拿，从此播放那一圈碰不到曲源、账号、缓存那些文件）、`features/sources/cached_ids.dart`（「已缓存」的名单）、`ui/common/track_cache_actions.dart`（`track_cells.dart` 的 `_cacheTracks` 原样搬过来，另给 `trackCacheSupported`）、`ui/playlist/carry_button.dart`（歌单详情的 `_CarryButton` 原样搬过来）。`offlineCacheProvider` / `offlineCacheStatsProvider` 没有单独开口子：用它们的下载页、设置页网页上没有，缓存动作和「随身携带」是在各自的 `_io` 那一支里直接 import `sources/providers.dart` 的 | 播放地址 = `<网页的来源>/api/audio/{id}`（**已开**，第 6 步 `7625d52`：`track_path_resolver_web.dart`）；「已缓存」永远为空集；缓存菜单项和「随身携带」按钮不出现 |
+| `ui/app_shell.dart` 里桌面上才有的那些 import（托盘、系统媒体控制、悬浮歌词、接力、同步调度、崩溃日志、下载 / 发现 / 设置 / 文件夹这几个页面、`actions.dart`）（**已开**，2026-12-14，`16cc10d`、`1456355`、`af48709`） | 三个开关文件。①`ui/shell/pages.dart`：原生那一支转出 `DiscoverPage` / `DownloadsPage` / `FoldersPage` / `SettingsPage`，`kHiddenSections` 为空；网页那一支 `kHiddenSections` 列着这四个分区，另给四个同名的空壳页面顶位（壳里的 switch 是穷尽的）。侧栏、窄屏的底部 Tab、「我的」页的入口、宽屏「音乐库」的页内标签、顶栏的设置按钮都按 `kHiddenSections` 决定出不出现。②`ui/shell/shell_native.dart`：`maybeShowCrashPrompt`（崩溃提示，从 `app_shell.dart` 原样搬过来）、`exitProcess`、`kAppCanQuit`。③`features/sync/sync_trigger_provider.dart`、`sync_scheduler_provider.dart`、`features/relay/relay_controller_provider.dart`：壳、播放栏、歌单仓库、播放记录经它们拿触发器 / 调度器 / 接力控制器，不再 import `sync/providers.dart`、`relay/providers.dart`。托盘、系统媒体控制、悬浮歌词的控制器**没有动**：它们本身是纯文件（碰系统的那一段在 `DesktopHost` 的开关后面），没有原生端时自己退化成空操作，壳照常建它们不碍事 | 发现 / 文件夹 / 下载三个分区不出（窄屏底部只剩「音乐库」「我的」）；**设置页网页上有一份小的**（第 6 步 `7bb4009`：`ui/settings/web_settings_page.dart`，外观、解除配对、关于；`pages_stub.dart` 转出它，`kHiddenSections` 里没有 settings，侧栏 / 顶栏 / 「我的」的设置入口照常出）；崩溃提示是空操作，退进程抛错，`kAppCanQuit` 为假（Ctrl+Q 不绑）；同步触发器给一个没人接的 `SyncTrigger`（浏览器这边 `bump` 空转——真正要动的是电脑那边：网页上的写操作到了服务，服务调 `onWrite`，第 7 步接进 App 时拿它戳电脑上的触发器，§23.2）；调度器和接力控制器恒为空（播放栏不出「接力」） |
 | `ui/common/actions.dart`（添加音乐目录、导出日志）（**已开**，2026-12-14，`1456355`） | 开关文件 `ui/common/add_music_folder.dart`：原生那一支转出 `actions.dart` 的 `addMusicFolder` / `addMusicFolderLabel`；`actions.dart` 本身还在（导出日志等只有原生才用的东西留在里面） | `musicFolderAddingSupported` 为假：歌库空状态不出「添加音乐文件夹」，壳的 Ctrl+O 不绑；函数本身调到才抛 |
 | `features/library/providers.dart` 里的 `folderWatcherProvider`（`Directory.watch`）（**已开**，2026-12-14，`00fb5ff`） | 挪到开关文件 `features/library/folder_watch.dart`；`library/providers.dart` 把它转出去，壳、设置页、用例里的 `fake_player.dart` 的用法不变 | 占位（值恒为空）——曲库在电脑上，由那边的音匣监视，浏览器只收 `/api/events` |
 | `features/settings/diagnostics.dart` 里的 `CrashLog`（**已开**，2026-12-14，`1456355`） | `CrashLog` 留在原处；壳里读崩溃记录、弹提示、导出日志的那一段挪进 `shell_native_io.dart`（`diagnostics.dart` 现在只有 `main.dart` 和设置页走得到） | 不装、不弹（没有文件可写） |
-| `main.dart` 里的 `YinxiaApp`（`MaterialApp` 和它外面那两层）（**已开**，`eabc7fc`） | 挪到 `ui/app.dart`（原样搬的，只 import 纯文件）；`main.dart` 只剩桌面 / 手机 / iOS 的启动代码 | 网页入口用同一个 `YinxiaApp`，没配对时 `home` 换成配对页 |
+| `main.dart` 里的 `YinxiaApp`（`MaterialApp` 和它外面那两层）（**已开**，`eabc7fc`） | 挪到 `ui/app.dart`（原样搬的，只 import 纯文件）；`main.dart` 只剩桌面 / 手机 / iOS 的启动代码 | 网页入口用同一个 `YinxiaApp`（外面套 `ProviderScope`，换掉几样东西，下面「网页入口怎么起来」）；没配对 / 连不上时根上不是 `YinxiaApp`，是一个只有那一页的 `MaterialApp`（第 6 步 `37d3200`） |
 | `player_page.dart`、`lyrics_view.dart` 里桌面上才有的动作（编辑歌词、悬浮歌词、导出已下载的曲目、打开歌词文件所在的目录）（**已开**，2026-12-14，`e6e654d`、`29fdf3b`；编辑歌词在歌词那一行） | 两个开关文件。①`ui/common/track_file_actions.dart`：原生那一支转出 `showTagEditDialog` / `showTranscodeDialog` / `transcodeAvailable`，另给 `tagEditSupported`；曲目行的两个菜单、专辑页的操作排据此不出「编辑标签…」「转换格式…」。②`ui/playback/player_download_button.dart`：播放页「把远程音乐源上的歌下载到本机」的按钮（`PlayerDownloadButton`，连「下载中」的小圈和下载后的提示一起从 `player_page.dart` 搬过来）。悬浮歌词的按钮没有动：它们看的是 `DesktopHost.supported`，网页上没有原生端、不出（播放栏的「词」退回成「进播放页看歌词」，和手机上一样） | `tagEditSupported` / `transcodeAvailable` 为假，两个函数调到才抛；`PlayerDownloadButton` 是不占地方的空部件 |
 
-**网页上有什么、没有什么。** 有的就是 App 的壳减掉几项：侧栏的最近播放、我喜欢的、歌曲（含搜索）、专辑、艺术家、歌单，播放栏，播放页（封面、歌词、进度、队列、播放模式、音量）；窄屏时底部是「音乐库」「我的」两个 Tab（手机上多一个「发现」，网页上没有）。**没有的**：发现、下载、音乐目录（文件夹）页、设置页（只留一个主题切换和「解除配对」）、托盘、系统媒体控制、悬浮歌词、编辑标签、转换格式、编辑歌词、缓存到本机、随身携带、接力、MFLAC 导入、备份。
+**网页上有什么、没有什么。** 有的就是 App 的壳减掉几项：侧栏的最近播放、我喜欢的、歌曲（含搜索）、专辑、艺术家、歌单，播放栏，播放页（封面、歌词、进度、队列、播放模式、音量）；窄屏时底部是「音乐库」「我的」两个 Tab（手机上多一个「发现」，网页上没有）。**设置页只有三块**：外观（主题）、网页访问（解除配对）、关于——和桌面那一页不是一个文件（`ui/settings/web_settings_page.dart`）。**没有的**：发现、下载、音乐目录（文件夹）页、设置页的其余部分（音乐目录、曲源、下载、转码、同步、备份、日志、歌词设置、播放设置）、托盘、系统媒体控制、悬浮歌词、编辑标签、转换格式、编辑歌词、缓存到本机、随身携带、接力、MFLAC 导入、备份。
 
-**播放后端**（`playback/html_audio_backend.dart`，实现 `AudioBackend`）：一个 `<audio>` 元素。`open` = 换 `src`，`play` / `pause` / `seek` / `setRate`（`playbackRate`）/ `setVolume` 直接对应元素上的属性；位置每 100 毫秒读一次 `currentTime`（浏览器自己的 `timeupdate` 事件大约 250 毫秒才来一次，歌词跟着走会一卡一卡的）；`ended` → `completed`。放不了的时候走 `errors` 流，`PlayerService` 照旧「提示 + 下一首」；错误的文案分两种：浏览器没有这种格式的解码器（`MediaError.code` 4）说「浏览器放不了这个格式，在电脑上能放」，别的一律带上浏览器给的错误码。**浏览器放得了的**：MP3、AAC（m4a）、FLAC、Ogg Vorbis / Opus、WAV；**放不了的**：APE、WavPack、DSD、WMA——不做实时转码（D15）。**在网页上不做的**：无缝播放（`setGapless` 返回假）、均衡器（`setEqualizer` 返回假，`equalizerSupported` 发假）、交叉淡化（`player_providers.dart` 里备用的那一个后端在网页上不给）——设置项在网页上不显示，所以也没有「设了不生效」的地方。音量在 iPhone / iPad 上不归网页管（系统规定 `<audio>` 的音量永远是 1），算已知局限。浏览器要求用户点过页面才让出声，而网页上的第一次播放一定是用户点的，不受影响。
+**播放后端**（`playback/html_audio_backend.dart`，实现 `AudioBackend`；第 6 步 `8ce126d`）：一个 `<audio>` 元素。`open` = 换 `src`（`load()`），`play` / `pause` / `seek` / `setRate`（`playbackRate`）/ `setVolume` 直接对应元素上的属性；`seek` 在元数据还没到时最多等 5 秒（`readyState` 到 `HAVE_METADATA` 才能设 `currentTime`），期间又 `open` / `play` / `pause` 过的那一次作废；位置每 100 毫秒读一次 `currentTime`（浏览器自己的 `timeupdate` 事件大约 250 毫秒才来一次，歌词跟着走会一卡一卡的）；`ended` → `completed`。音量按**三次方**映射（mpv 的音量曲线大致如此，网页上和桌面拧到同一格一样响）。放不了的时候走 `errors` 流，`PlayerService` 照旧「提示 + 下一首」；文案（`html_media_errors.dart`，纯文件）按 `MediaError.code` 分：浏览器没有这种格式的解码器（4）说「浏览器放不了这首歌：多半是它不支持这个格式，在电脑上的音匣里能放」，解码出错（3）、取文件时连接断了（2）各一句，用户自己中断的（1）不算错；`play()` 被浏览器拒绝（`NotAllowedError`，页面还没被点过）也走 `errors`——`open(autoPlay: true)` 之后没有 `play` 事件，`PlayerService` 会一直停在「加载中」，所以宁可报错跳下一首（队列里全放不了时和桌面一样只走一圈）。**浏览器放得了的**：MP3、AAC（m4a）、FLAC、Ogg Vorbis / Opus、WAV；**放不了的**：APE、WavPack、DSD、WMA——不做实时转码（D15）。**在网页上不做的**：无缝播放（`setGapless` 返回假）、均衡器（`setEqualizer` 返回假，`equalizerSupported` 发假）、交叉淡化（`player_providers.dart` 里备用的那一个后端在网页上不给）——设置项在网页上不显示，所以也没有「设了不生效」的地方。音量在 iPhone / iPad 上不归网页管（系统规定 `<audio>` 的音量永远是 1），算已知局限。浏览器要求用户点过页面才让出声，而网页上的第一次播放一定是用户点的（配对那一下就算），所以 `NotAllowedError` 实际上碰不到，留着只是兜底。
 
-**渲染器**：`flutter build web --wasm` 用 skwasm + CanvasKit。缺省它们从 Google 的 CDN 取——**改成从音匣自己这台电脑取**（构建时加 `--no-web-resources-cdn`，产物一起放进 `web/` 目录），不然没有外网的局域网里打不开。多线程的渲染要页面带 COOP / COEP 两个响应头（§23.3），不带你也能用、只是渲染是单线程的。**已经核实的**（2026-12-14，本机 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 编过一次，§23.9）：参数名就是 `--no-web-resources-cdn`；第一次（入口还是占位页时）75 秒、产物 42 MB，接上整个主界面之后（2026-12-14，§23.9）增量构建 44 秒、约 44 MB（大部分是渲染器，在 `canvaskit/` 下随产物走，`skwasm*.wasm`、`wimp.wasm` 都在）；文件名不带内容哈希（接上主界面之后 `main.dart.wasm` 2.4 MB、`main.dart.js` 3.1 MB、`main.dart.mjs` 30 KB；占位页时是 1.4 MB / 1.8 MB / 28 KB）；`--wasm` **会**顺带出一份 JS 版本，`flutter_bootstrap.js` 按浏览器挑——Chrome / Edge 缺省走 WASM，**Firefox 和 Safari 缺省走 JS 那一份**（`wasmAllowList` 缺省只给 blink 开；要它们也走 WASM 得自己写 `app/web/flutter_bootstrap.js` 配上，默认不改——JS 那一份一样能用）。缺省还会注册 Flutter 的 service worker（把产物整个缓存到浏览器里，42 MB）。**还没核实**：各浏览器的最低版本（大致是 Chrome 119、Firefox 129、Safari 18.2 以后）、真跑起来的样子——真浏览器到第 8 步才看得到。
+**渲染器**：`flutter build web --wasm` 用 skwasm + CanvasKit。缺省它们从 Google 的 CDN 取——**改成从音匣自己这台电脑取**（构建时加 `--no-web-resources-cdn`，产物一起放进 `web/` 目录），不然没有外网的局域网里打不开。多线程的渲染要页面带 COOP / COEP 两个响应头（§23.3），不带你也能用、只是渲染是单线程的。**已经核实的**（2026-12-14，本机 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 编过一次，§23.9）：参数名就是 `--no-web-resources-cdn`；第一次（入口还是占位页时）75 秒、产物 42 MB，接上整个主界面之后（2026-12-14，§23.9）增量构建 44 秒、约 44 MB（大部分是渲染器，在 `canvaskit/` 下随产物走，`skwasm*.wasm`、`wimp.wasm` 都在）；文件名不带内容哈希（第 6 步做完、网页那一支全接上之后增量构建 49–87 秒，`main.dart.wasm` 2.7 MB、`main.dart.js` 3.2 MB、`main.dart.mjs` 34 KB；占位页时是 1.4 MB / 1.8 MB / 28 KB）；`--wasm` **会**顺带出一份 JS 版本，`flutter_bootstrap.js` 按浏览器挑——Chrome / Edge 缺省走 WASM，**Firefox 和 Safari 缺省走 JS 那一份**（`wasmAllowList` 缺省只给 blink 开；要它们也走 WASM 得自己写 `app/web/flutter_bootstrap.js` 配上，默认不改——JS 那一份一样能用）。缺省还会注册 Flutter 的 service worker（把产物整个缓存到浏览器里，42 MB）。**还没核实**：各浏览器的最低版本（大致是 Chrome 119、Firefox 129、Safari 18.2 以后）、真跑起来的样子——真浏览器到第 8 步才看得到。**中文字体**（第 8 步第一件要看的）：产物里只带图标字体，界面上的中文靠渲染器在运行时找系统字体，缺字时 Flutter 网页会去 `fonts.gstatic.com` 取 Noto 的分片——`--no-web-resources-cdn` **管不到这一条**。在能上网的机器上多半没事；没有外网的局域网里中文可能变成方块。真要是这样，办法是把一份开源的中文字体（思源黑体 / Noto Sans SC，OFL）打进产物（`pubspec.yaml` 的 `fonts:`），代价是产物大一二十 MB；到时按实际情况定。
 
-**网页入口怎么起来**（`lib/web_main.dart`）：
+**网页入口怎么起来**（`lib/web_main.dart`，第 6 步 `37d3200` 按这个写的）：
 
 ```dart
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 网页是从哪台电脑的哪个端口打开的，接口和音频就都在这个地址下。
+  // 网页是从哪台电脑的哪个端口打开的，接口、事件流、音频、封面就都在这个地址下。
   final base = Uri.base;
-  final session = await fetchSession(base); // GET /api/session
-  runApp(ProviderScope(
-    overrides: [
-      coreClientProvider.overrideWithValue(WebCoreClient(base)),
-      appConfigProvider.overrideWithValue(loadBrowserAppConfig()), // AppConfig.fromJson + persist 写 localStorage（第 6 步）
-      // 其余：主题模式、播放地址的解析、歌词——都是 §23.4 表里「网页那一支」
-    ],
-    child: session.ok ? const YinxiaApp() : const PairingPage(),
-  ));
+  final config = await loadAppConfig(''); // localStorage（§23.4 表里「配置」那一行）
+  runApp(_gateway(page: const _ConnectingPage(), mode: config.theme)); // 先画「连接中」再去问
+  final transport = BrowserWebTransport(); // package:web：fetch + EventSource
+  final start = await checkSession(transport, base) // GET /api/session，最多等 10 秒
+      .timeout(kStartTimeout, onTimeout: () => WebStart.unreachable);
+  switch (start) {
+    case WebStart.paired:
+      transport.onUnauthorized = reloadPage; // 之后任何请求 401 → 整页重新进来
+      runApp(ProviderScope(
+        overrides: [
+          coreClientProvider.overrideWith((ref) => WebCoreClient(base: base, transport: transport)),
+          appConfigProvider.overrideWithValue(config),
+          themeModeProvider.overrideWith((_) => config.theme),
+          unpairProvider.overrideWithValue(() async { await unpairBrowser(transport, base); reloadPage(); }),
+        ],
+        child: const YinxiaApp(),
+      ));
+    case WebStart.unpaired: // 401：配对页（ui/web/startup_pages.dart）。配好了 reloadPage()
+    case WebStart.unreachable: // 没回应 / 别的状态：连不上页。「重试」也是 reloadPage()
+  }
 }
 ```
 
-连不上（`/api/session` 没有回应）显示「连不上电脑上的音匣」；401 显示配对页（输入 6 位配对码 → `POST /api/pair` → 成功后换一份 `ProviderScope` 重新进来）。桌面入口 `main.dart` 里那一大段启动代码（核心、下载配置、扫描、同步）网页上都不要。**上面这段是第 6 步做完之后的样子**；现在仓库里的 `lib/web_main.dart` 只有 `runApp(const ProviderScope(child: YinxiaApp()))` 一句（第 5 步接进来主界面、证明从它出发编得过），打开页面会在壳要播放后端时抛错——配对那一层和各项 override 到第 6 步再加。
+要点：**配好了、解除了配对、会话没了、重试，都是整页重新进来**（`window.location.reload()`），不在原地换一份 `ProviderScope`——缓存着的 provider 全得清掉重来，整页重来最省事，也不会留半截状态。配对页、连不上页只管界面，做什么由交进来的回调决定（`onSubmit` / `reload` / `onRetry`），协议在 `core/web/web_session.dart`（`checkSession` / `pairWithCode` / `unpairBrowser`，纯 Dart，用例对着真服务跑）。桌面入口 `main.dart` 里那一大段启动代码（核心、下载配置、扫描、同步）网页上都不要。播放地址、歌词、封面、播放后端这些不用 override：它们各自走 §23.4 表里的开关文件，网页那一支已经填好了。**仓库里 import 了 `package:web` 的只有四个文件**：这个文件（只用 `window.location.reload()`）、`core/web/browser_transport.dart`（`fetch` + `EventSource`）、`config/app_config_web.dart`（`localStorage`）、`playback/html_audio_backend.dart`（`<audio>`）——都只在网页那一档才被 import 到。那个包在 Dart VM 上编不过，而 `flutter test` 跑在 VM 上，所以凡是要在原生端写用例的逻辑都放在单独的纯文件里（`web_session.dart`、`web_error_codes.dart`、`app_config_text_store.dart`、`html_media_errors.dart`），上面这四个文件只做薄薄一层转接、自己没有用例。
 
 **新写代码时守四条**（前三条不然棘轮用例会红，第四条不然 `flutter analyze` 会给出错的主意）：碰文件、系统、子进程的代码放在名字带 `_io` / `_native` 的文件里，共用的文件经开关文件拿它（`lib/` 里只有开关文件可以直接 import `_io` 那一支；`tool/` 和用例不在 `main.dart` 的来路上，可以直接 import）；`Platform.` 只出现在 `platform/yx_platform_io.dart` 里（`test/platform/yx_platform_test.dart` 扫着整个 `lib/`），别处写 `YxPlatform.`；加第三方依赖之前先确认它在网页上能用，并把它归进 `web_compat_test.dart` 的那两张表；**写 stub 时记住 `flutter analyze` 不看条件里的 `dart.library.*`**（下面）。
 
-**`flutter analyze` 把每一条条件 import / export 都按写在最前面的那一支算**（2026-12-14 查的：analyzer 14.7.0 的 `file_state.dart`，只有 `-D` 声明过的变量才算数）。也就是说分析器永远对着 **stub** 检查 import 开关文件的那些代码，编译器和运行时才按条件选边。由此有五条：
+**`flutter analyze` 把每一条条件 import / export 都按写在最前面的那一支算**（2026-12-14 查的：analyzer 14.7.0 的 `file_state.dart`，只有 `-D` 声明过的变量才算数）。也就是说分析器永远对着**写在最前面的那一支**检查 import 开关文件的那些代码（三支的写法里是 stub；`x_web` 在前、`x_io` 在后的两支写法里是网页那一支），编译器和运行时才按条件选边。由此有五条：
 
-1. stub 里的名字、签名要和 call site 用到的一致（这是 stub 的本分）；io 那一支自己是单另检查的，它在原生上对不对，靠 `flutter test` 把它编一遍和 CI 的三个构建。
+1. 写在最前面的那一支里，名字、签名要和 call site 用到的一致（这是 stub 的本分；两支的写法里就是网页那一支要和 io 那一支签名一致）；io 那一支自己是单另检查的，它在原生上对不对，靠 `flutter test` 把它编一遍和 CI 的三个构建。
 2. 只为「让某个 provider 活着、别报找不到」而存在的开关，stub 别写 `Provider<void>`，写 `Provider<Object?>((ref) => null)`——用例按原生那一支的类型去 `overrideWith` 它时要对得上（样板 `features/library/folder_watch.dart`，`syncSchedulerProvider` 同理）。
 3. 用例里要 io 那一支的真类型（比如 `FolderWatcher`）时，直接 import 定义它的文件或 `*_io.dart`：和开关文件转出来的是同一个 provider，override 得上。
 4. 共用代码里有 `Text(x)` 这种分析器会要求 `const` 的地方，stub 里的 `x` 别写成 `const`：分析器会提示 `prefer_const_constructors`，照它改了，io 那一支（`x` 在那边是 getter）就编不过。两边都写成 getter（样板 `ui/common/add_music_folder.dart` 的 `addMusicFolderLabel`）。
@@ -5505,7 +5518,7 @@ Future<void> main() async {
 
 - **配置**：`web.enabled`、`web.port` 两个键（实现时补进 §8.2 的表）。
 - **设置卡**「网页访问」（`ui/settings/web_access_card.dart`，放在「音乐目录」卡后面）：开关；端口；「配对新设备」——点一下出一个 6 位配对码和倒计时（5 分钟）；「已配对的浏览器」列表（名字、最近使用时间、「解除」）；端口被占用、安装包里没有网页文件这类错误写在这张卡上，不影响 App 的其余部分；底部一行「只在家庭局域网里使用，不要把这个端口开放到互联网」。第一次监听局域网地址时 Windows 防火墙会问一次（没核实，见 §23.3）。
-- **什么时候开**：`web.enabled` 为真时，App 启动、核心起来之后就监听；退出路径（`app_shell.dart` 的 `_shutdown`，关播放器之后、`exit(0)` 之前）关掉。设置卡上改开关、改端口时现开现关。网页服务那一层不 import Flutter；它要的「歌词怎么找、音频在哪」两个回调和曲源账号由 App 这边接好。
+- **什么时候开**：`web.enabled` 为真时，App 启动、核心起来之后就监听；退出路径（`app_shell.dart` 的 `_shutdown`，关播放器之后、`exit(0)` 之前）关掉。设置卡上改开关、改端口时现开现关。网页服务那一层不 import Flutter；它要的「歌词怎么找、音频在哪」两个回调、曲源账号，和「写操作之后戳同步触发器」的 `onWrite`（第 6 步加的，接成 `() => ref.read(syncTriggerProvider).bump()`）由 App 这边接好。
 - **网页文件**：`flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 的产物放在安装目录的 `web/` 下（和 `yinxia.exe` 并排），服务从这个目录发。`tools/build-windows.ps1` 多这一步，安装包（`app/installer/`）把它带上；本机的交付目录是 `G:\YinXia\PC\web`。
 - **CI**：`windows.yml` 在 `flutter test` 之后有一步 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`（2026-12-14 加的）——这才是「界面还编不编得过」的真检查（棘轮用例只是它的静态版，快、而且一次列出全部）。
 
@@ -5523,9 +5536,9 @@ Future<void> main() async {
 
 ### 23.7 没验的 / 刻意不做的
 
-**没验的**（这台机器上查不了，动手时核实）：网页上的任何东西都还没在真浏览器里跑过；`package:http`、`package:web` 当时的版本在 dart2wasm 下能不能用（不能就只用 `package:web` 的 `fetch` 自己发）；§23.4「渲染器」里列的三条；`dart compile exe` 编 Linux 那一档（§23.6）；Windows 防火墙的提示（§23.3）。已知局限：浏览器对同一个地址同时只开 6 条连接（HTTP/1.1），事件流和音频各长期占一条，封面多的时候图片会排队（封面带了缓存头，第二次看是秒出）；每一次 `call` 是一次往返（§23.2）；iPhone / iPad 上网页不管音量（§23.4）。
+**没验的**（这台机器上查不了，动手时核实）：网页上的任何东西都还没在真浏览器里跑过（第 6 步只证明编得过：`flutter build web --wasm` 和 CI 的那一步）；`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求、`play()` 被拒绝时的表现、音量曲线听感；§23.4「渲染器」里没核实的那几条（含**中文字体在没有外网的局域网里会不会变成方块**）；`dart compile exe` 编 Linux 那一档（§23.6）；Windows 防火墙的提示（§23.3）。已经核实的（第 6 步）：`package:web` 1.1.2 在 dart2wasm 下编得过（`fetch`、`EventSource`、`localStorage`、`HTMLAudioElement`、`location.reload` 都用上了），`package:http` 用不着。已知局限：浏览器对同一个地址同时只开 6 条连接（HTTP/1.1），事件流和音频各长期占一条，封面多的时候图片会排队（封面带了缓存头，第二次看是秒出）；每一次 `call` 是一次往返（§23.2）；iPhone / iPad 上网页不管音量（§23.4）。
 
-**刻意不做的（第一版）**：下载、转码（D15）；核心编进浏览器（§22.5）；给浏览器解不了的格式做实时转码；网页上的设置页、接力、缓存到本机、随身携带、编辑歌词、编辑标签、备份；HTTPS 和公网访问；几个标签页之间「谁在播」的协调（各自各放）；锁屏 / 系统媒体控制里显示封面（浏览器的 Media Session 接口）；合并 `call` 请求；Linux 那一档（§23.6，排在最后）。
+**刻意不做的（第一版）**：下载、转码（D15）；核心编进浏览器（§22.5）；给浏览器解不了的格式做实时转码；网页上的设置页的其余部分（只留外观、解除配对、关于）、接力、缓存到本机、随身携带、编辑歌词、编辑标签、备份、「换一条」在线歌词；HTTPS 和公网访问；几个标签页之间「谁在播」的协调（各自各放）；锁屏 / 系统媒体控制里显示封面（浏览器的 Media Session 接口）；合并 `call` 请求；Linux 那一档（§23.6，排在最后）。
 
 ### 23.8 动手的顺序
 
@@ -5536,7 +5549,7 @@ Future<void> main() async {
 3. ~~**纯文件的搬家**：`AppConfig`、`ProxySettings`、`YxPlatform`、`AudioBackend`、`YinxiaApp`、`SourceHttpClient`——行为不变，棘轮用例的基线开始变短。~~（2026-12-14，`fb088e3`、`50151d5`、`031bbb4`、`eae456b`、`6bb35b4`、`eabc7fc`，§23.9：基线 59 → 48。）
 4. ~~**网页入口** `lib/web_main.dart`（先只是一个写着「网页端」的空壳），登记进棘轮用例（基线是空的）；`app/web/` 进仓库（`.gitignore` 里 `app/web/` 那一行删掉）；CI `windows.yml` 加 `flutter build web --wasm` 一步。~~（2026-12-14，`127f79c`，§23.9。）
 5. ~~**开剩下的口子**（§23.4 表里壳、封面、歌词、曲源状态、页面动作那几行），直到从 `web_main.dart` 出发一个挡路的文件都没有。~~（2026-12-14，`4bea552` 封面、`97f0b70` + `d16b83b` 歌词、`00fb5ff` 监视文件夹、`af48709` 同步 / 接力、`e52256a` 播放地址 / 已缓存 / 缓存动作 / 随身携带、`e6e654d` 改标签 / 转换格式、`16cc10d` 壳的四页、`1456355` 退进程 / 崩溃提示 / 添加音乐目录、`29fdf3b` 播放页的下载按钮、`ab14636` 网页入口接上主界面，§23.9：从网页入口出发 105 个文件、0 个挡路。）
-6. **把网页那一支填满**：配对页、`WebCoreClient` 接线、`<audio>` 后端、封面和音频的地址、浏览器里的配置、网页文件从自己的电脑取。
+6. ~~**把网页那一支填满**：配对页、`WebCoreClient` 接线、`<audio>` 后端、封面和音频的地址、浏览器里的配置、网页文件从自己的电脑取。~~（2026-12-14，`4da8ef5` 传输层 + 配对协议、`16708cd` 浏览器里的配置、`8ce126d` `<audio>` 后端、`7625d52` 封面 + 音频地址、`37d3200` 网页入口的配对这一层、`7bb4009` 网页上的设置页、`f7ae060` 歌词 + `onWrite`，§23.9。「网页文件从自己的电脑取」是构建参数 `--no-web-resources-cdn`，第 4 步起就在用；把它们装进安装包是第 7 步。）
 7. **Windows 版**：设置卡、服务的开和关、发网页文件、打包脚本和安装包（§23.5）。`WebService` 这一组文件都 import 了 `dart:io`，要经条件 import 的口子接进 App（§23.4）——被 `main.dart` 直接 import 到，它就进了棘轮用例的名单。
 8. **验收**：用无界面的 Chrome 打开一次冒烟（能打开、能配对、能列出曲目、能取到音频的头几个字节）；真的操作（配对、点歌、拖进度、歌词、手机浏览器）交给用户，列进 handoff.md 的「待人工验收」。
 9. **Linux 无界面版**（§23.6）——先问用户。
@@ -5578,13 +5591,13 @@ Future<void> main() async {
 - 接口上表里没写、代码里定了的：方法不对回 405（带 `Allow`）；不认识的 `/api/*` 回 404 + 信封；核心报错是 HTTP 200 + 核心的信封（和 `yx_call` 一样）；服务自己的错误码在 `WebErrorCodes`（`bad_request`、`unauthorized`、`forbidden`、`pairing_rejected`、`too_many_requests`、`too_large`、`gone`、`bad_gateway`、`internal`），找不到曲目和方法不放行两个沿用核心的 `not_found`、`method_not_allowed`；`/api/call` 成功时 `data` 先过 `sanitizeCoreResult`；`/api/lyrics/{id}` 先问 `lyrics` 回调，回调回 `null` 再问核心的 `lyrics.get`（没有歌词的曲目回 `{source: null, synced: false, lines: []}`，不是错误）。
 - **事件流怎么察觉浏览器断开**（踩过的坑，以后写 dart:io 的流式响应都用这个办法）：`dart:io` 的 `HttpServer` 在一条响应进行期间**察觉不到对端断开**——读的那一边被暂停着，往一个对端已经关掉的套接字上写也一直「成功」，`response.done` 不触发。照寻常的写法（`response.write` + 定时写一行探活）每关一次页面就漏一条核心事件的订阅。所以 `/api/events` 用 `response.detachSocket(writeHeaders: true)` 把套接字接过来自己管：响应头还是 dart:io 写（`Transfer-Encoding: chunked`），帧由自己套分块的壳写进去；**读的那一边留着一个监听**，对端一关（关页面、断网）就是 `onDone` / `onError`，据此退订核心事件、销毁套接字。拔网线那种对端一声不响的情况读的那一边不会知道，所以还是每 30 秒写一行 `: keepalive`，写不出去（`onError`）就收摊。这些套接字 `HttpServer` 不再管，`stop()` 时自己逐个销毁。用例「浏览器断开事件流之后服务端退订」盯着这一条。
 - **请求体超过 1 MB**：回 413 之前把剩下的请求体读完（最多再读 16 MB，`kMaxDrainBytes`）。不读完就关连接，对面看到的常常是「连接被重置」而不是 413（浏览器和 dart:io 的 `HttpClient` 都是这样）。
-- 刻意没做：网页上的 `WebTransport`（`package:web`，第 6 步）；接进 `YinxiaApp`、读 `web.enabled`、设置卡（第 7 步；接的时候走条件 import 的口子，理由见 §23.8）；HTTPS；事件流的历史缓存（重连时由 `WebCoreClient` 补发两条，§23.2）；几个标签页之间「谁在播」的协调（§23.7）。
+- 刻意没做：网页上的 `WebTransport`（`package:web`；第 6 步写了，`4da8ef5`）；接进 `YinxiaApp`、读 `web.enabled`、设置卡（第 7 步；接的时候走条件 import 的口子，理由见 §23.8）；HTTPS；事件流的历史缓存（重连时由 `WebCoreClient` 补发两条，§23.2）；几个标签页之间「谁在播」的协调（§23.7）。
 - **没验的**：真浏览器一次都没连过（只从 `HttpClient` 那一头打过）；`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求都要到第 8 步才看得到。IPv6：`start()` 的缺省地址是 `anyIPv4`，`http://[::1]:8730` **连不上**（§23.3 那条「没核实」的答案；要 IPv6 时给 `start(host: '::')`，没试过）。
-- 用例：`app/test/features/webservice/`，六个文件 43 条，都从 `HttpClient` 那一头打绑在 `127.0.0.1` 临时端口上的真服务，服务背后是真核心（`test/core_test_util.dart` 的 `CoreFixture`；没有核心库时这两组跳过，其余 23 条照跑）：白名单 5（其中一条盯着「`CoreMethods` 里的每个方法都归了类」）、动手脚 4、配对码 6、会话名单 4、服务 19、`WebCoreClient` 5（4 条对着假传输层验协议，1 条对着真服务走一遍仓库层）。`io_web_transport.dart` 是用例里的 `WebTransport`（dart:io 实现，手动带 cookie、手动解 SSE）。
+- 用例：`app/test/features/webservice/`，六个文件 43 条，都从 `HttpClient` 那一头打绑在 `127.0.0.1` 临时端口上的真服务，服务背后是真核心（`test/core_test_util.dart` 的 `CoreFixture`；没有核心库时这两组跳过，其余 23 条照跑）：白名单 5（其中一条盯着「`CoreMethods` 里的每个方法都归了类」）、动手脚 4、配对码 6、会话名单 4、服务 19、`WebCoreClient` 5（4 条对着假传输层验协议，1 条对着真服务走一遍仓库层）；第 6 步起服务 20 条、`WebCoreClient` 6 条。`io_web_transport.dart` 是用例里的 `WebTransport`（dart:io 实现，手动带 cookie、手动解 SSE）。
 
 **`WebCoreClient`**（2026-12-14，`lib/core/web/web_core_client.dart`，纯 Dart）
 
-- 实现 `CoreClient`：`call` = `POST /api/call`，`events` = SSE 那条流经 `WebTransport` 交上来。`WebTransport` 只有两个方法（`request`、`events`），网页上那一份到第 6 步再写。地址只用 `base` 的协议、主机、端口，路径一律从根开始（用户在地址栏里多敲了路径或参数也不碍事）。
+- 实现 `CoreClient`：`call` = `POST /api/call`，`events` = SSE 那条流经 `WebTransport` 交上来。`WebTransport` 只有两个方法（`request`、`events`），网页上那一份是第 6 步写的（`core/web/browser_transport.dart`，`4da8ef5`，见下面「把网页那一支填满」）。地址只用 `base` 的协议、主机、端口，路径一律从根开始（用户在地址栏里多敲了路径或参数也不碍事）。
 - 重连：事件流断了（传输层的流结束或抛错）等 `reconnectDelay`（缺省 2 秒）再连；**第二次起每次连上补发一条 `library.changed`（`scope` 留空 = 全部）和一条 `scan.done`（`synthetic: true`）**。一条事件坏了（不是 JSON）跳过，不掐流。`dispose` 之后不再重连。
 - 用例里的坑：`IoWebTransport.request` 把响应体按 UTF-8 解码，取不了图片这类二进制（要取就用普通的 `HttpClient`）；用 `IoWebTransport.connected`（每连上一次事件流发一个 null）等「服务端已经订上核心的事件」再去做想被看见的事。
 
@@ -5603,17 +5616,17 @@ Future<void> main() async {
 | `6bb35b4` `AppConfig` | 纯模型 + `config/app_config_file.dart` + 开关 `config/app_config_store.dart`（§23.4 表里那一行） |
 | `eabc7fc` `YinxiaApp` | 挪到 `ui/app.dart`；`main.dart` 只剩启动代码 |
 
-- **开关文件的写法**（以后新开的口子照这个来）：`export 'x_stub.dart' if (dart.library.io) 'x_io.dart';`。要三支时写成 `export 'x_stub.dart' if (dart.library.js_interop) 'x_web.dart' if (dart.library.io) 'x_io.dart';`——条件按顺序判，`js_interop` 在网页上为真、`io` 只在原生为真。import 开关文件的代码一行不用改，也**不要**绕过开关文件直接 import `_io` 那一支：棘轮用例顺着 import 走，走得到的纯文件直接 import 到 `_io` 文件就挡路。
-- **stub 现在只会抛**：`createAudioBackend()`、`createSourceHttpClient()`、`loadAppConfig()` 在网页那一档都抛 `UnsupportedError`，文案里写着「design.md §23.8 第 6 步」——第 6 步填网页那一支时换掉。`YxPlatform` 的 stub 不抛，给的是假值（布尔全假、`pathSeparator` 是 `/`、`environment` 是空的、`resolvedExecutable` 抛）。
+- **开关文件的写法**（以后新开的口子照这个来）：`export 'x_stub.dart' if (dart.library.io) 'x_io.dart';`。要三支时写成 `export 'x_stub.dart' if (dart.library.js_interop) 'x_web.dart' if (dart.library.io) 'x_io.dart';`——条件按顺序判，`js_interop` 在网页上为真、`io` 只在原生为真。**网页那一支也有真的实现时 stub 删掉，写成 `export 'x_web.dart' if (dart.library.io) 'x_io.dart';`**（第 6 步定的，理由见 §23.4「三种手法」第 2 条）。import 开关文件的代码一行不用改，也**不要**绕过开关文件直接 import `_io` 那一支：棘轮用例顺着 import 走，走得到的纯文件直接 import 到 `_io` 文件就挡路。
+- **stub 现在只会抛**：`createAudioBackend()`、`createSourceHttpClient()`、`loadAppConfig()` 在网页那一档都抛 `UnsupportedError`，文案里写着「design.md §23.8 第 6 步」——第 6 步填网页那一支时换掉（`createAudioBackend` 和 `loadAppConfig` 已经换了，见下面「把网页那一支填满」；`createSourceHttpClient` 网页上用不着，stub 留着）。`YxPlatform` 的 stub 不抛，给的是假值（布尔全假、`pathSeparator` 是 `/`、`environment` 是空的、`resolvedExecutable` 抛）。
 - `closeSourceHttpClient` 单独成一个函数：`SourceHttpClient` 接口上没有 `close`（十几份用例里的假实现只写了 `get`），所以关连接池这件事放在开关文件的另一个函数里，对着不是 `IoSourceHttpClient` 的对象是空操作。顺带查清一件事：dart:io 的 `HttpClient` 关掉之后再 `getUrl`，抛的是 `StateError: Client is closed`，不是 `IOException`——用例里别指望它是后者。
-- `AppConfig` 的变化：`AppConfig.load(dataDir)` 没有了，换成 `loadAppConfig(dataDir)`（在 `app_config_file.dart`）；`AppConfig.fromJson(json, {persist})` 多了一个可选的 `persist` 回调，`save()` 把整份 JSON 交给它；不给回调（`forTesting()`）时 `save()` 照旧是空操作。网页那一档从 localStorage 读出来交给 `fromJson`，`persist` 写成写回 localStorage（第 6 步）。
+- `AppConfig` 的变化：`AppConfig.load(dataDir)` 没有了，换成 `loadAppConfig(dataDir)`（在 `app_config_file.dart`）；`AppConfig.fromJson(json, {persist})` 多了一个可选的 `persist` 回调，`save()` 把整份 JSON 交给它；不给回调（`forTesting()`）时 `save()` 照旧是空操作。网页那一档从 localStorage 读出来交给 `fromJson`，`persist` 写成写回 localStorage（第 6 步做了：`config/app_config_web.dart`，`16708cd`）。
 - 刻意没做：表里其余几行（壳、封面、歌词那条链、曲源状态、页面动作）留到第 5 步。`YxPlatform` 那一步让 `features/lyrics/providers.dart`、`features/sources/providers.dart` 自己不再挡路，但它们还是经 `lyrics_cache.dart`、`offline_cache.dart` 这些文件走得到 `dart:io`——表里那两行并没有做完。
 - 用例：新增 `test/platform/yx_platform_test.dart`（3 条，其中一条扫 `lib/`）、`test/features/discover/source_http_factory_test.dart`（2 条，对着回环地址上的临时 `HttpServer`）、`app_config_test.dart` 里「纯模型」一组 2 条；`widget_test.dart` 改成 import `ui/app.dart`。
 - 这一轮的数字：Dart `flutter test` 1064 条通过（另 2 条跳过；比上一轮多 7 条）；`flutter analyze` 零 issue；棘轮基线 59 → 48；核心没改，`ctest` 没重跑。
 
 **网页入口的空壳**（2026-12-14，§23.8 第 4 步，`127f79c`）
 
-- `lib/web_main.dart`：一页写着「网页端」的占位（`MaterialApp` + 深浅两套主题，只 import `material_ui` 和 `ui/theme/theme.dart`），**不 import `YinxiaApp`**——那要到第 5 步把壳这一路的口子开完才接得进来。网页入口真正的启动代码（`/api/session`、配对页、`WebCoreClient`、浏览器里的配置）是第 6 步的。
+- `lib/web_main.dart`：一页写着「网页端」的占位（`MaterialApp` + 深浅两套主题，只 import `material_ui` 和 `ui/theme/theme.dart`），**不 import `YinxiaApp`**——那要到第 5 步把壳这一路的口子开完才接得进来。网页入口真正的启动代码（`/api/session`、配对页、`WebCoreClient`、浏览器里的配置）是第 6 步的（`37d3200` 接上了）。
 - 棘轮用例 `_baselines` 里多了 `'lib/web_main.dart': {}`：从它出发走得到的文件里，挡路的一个都不许有。往网页入口里接代码时它只会红、不会要人往基线里加——红的那个文件按 §23.4 的办法开口子。
 - `app/web/`（`flutter create . --platforms web` 留下的脚手架）进仓库，`.gitignore` 里 `app/web/` 那一行删了。改过的只有标题、描述、`manifest.json` 的名字（「音匣」）、颜色（浅色主题的底色 `#F7F9FC`）和方向（不限）；图标还是 Flutter 的缺省图标，`index.html` 里 `viewport-fit=cover` 那一行还注释着——两样都等第 7 步打包时一起定。
 - CI `windows.yml` 在 `flutter test` 之后多一步 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`（产物不进安装包，第 7 步再接）。
@@ -5639,9 +5652,40 @@ Future<void> main() async {
 | `29fdf3b` 播放页的下载按钮 | `ui/playback/player_download_button.dart`（`PlayerDownloadButton`） |
 | `ab14636` 网页入口 | `lib/web_main.dart` 从占位页换成 `runApp(const ProviderScope(child: YinxiaApp()))` |
 
-- **网页上按这些开关会是的样子**（照 §23.4「网页上有什么、没有什么」）：窄屏底部只有「音乐库」「我的」两个 Tab；侧栏没有发现、下载、设置；顶栏没有设置按钮；Ctrl+O、Ctrl+Q 不绑；曲目行的菜单没有「缓存到本机」「编辑标签…」「转换格式…」；歌单详情没有「随身携带」；播放页没有「编辑歌词」「添加歌词」和「下载」；播放栏没有「接力」。**但页面现在还打不开**：壳一建就要播放后端，网页那一支的 `createAudioBackend()` 抛「还没有接」——配对那一层和各项 override 是第 6 步的。
+- **网页上按这些开关会是的样子**（照 §23.4「网页上有什么、没有什么」）：窄屏底部只有「音乐库」「我的」两个 Tab；侧栏没有发现、下载、文件夹，有设置（点了开网页自己的那一页，第 6 步给的，三块：外观、解除配对、关于）；Ctrl+O、Ctrl+Q 不绑；曲目行的菜单没有「缓存到本机」「编辑标签…」「转换格式…」；歌单详情没有「随身携带」；播放页没有「编辑歌词」「添加歌词」和「下载」；播放栏没有「接力」。这一步交出去时页面还打不开（壳一建就要播放后端，网页那一支的 `createAudioBackend()` 抛「还没有接」），第 6 步补齐了。
 - **原生上唯一的行为上的小差别**：播放页「下载中」的小圈原先是播放页自己的状态，现在归 `PlayerDownloadButton`——窗口拖过 720 宽的宽窄分界时按钮在树里的位置变了，小圈会收回一下；下载照常跑完，下载完的提示照出。
-- 留给第 6 步的小尾巴：歌库空状态的提示文案在网页上还是「把装音乐的文件夹加进来…」（按钮已经不出）；`coverImage` 的 stub 换成真的；`WebCoreClient` 写操作之后要让电脑上的同步触发器动一下（网页那一支现在是个没人接的 `SyncTrigger`，§23.4 表里壳那一行）。
+- 留给第 6 步的小尾巴（都做了，见下面「把网页那一支填满」）：歌库空状态的提示文案在网页上还是「把装音乐的文件夹加进来…」（按钮已经不出）；`coverImage` 的 stub 换成真的；`WebCoreClient` 写操作之后要让电脑上的同步触发器动一下（网页那一支现在是个没人接的 `SyncTrigger`，§23.4 表里壳那一行）。
 - **分析器的五条**（§23.4 末尾）都是这一步踩出来的，下次开新口子之前先看一遍。
 - 本机 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`：接上主界面之后编得过，增量 44 秒；`main.dart.wasm` 2.4 MB、`main.dart.mjs` 30 KB，另有一份给不支持 WasmGC 的浏览器的 `main.dart.js` 3.1 MB；整个 `app/build/web` 约 44 MB。
 - 这一轮的数字：Dart `flutter test` 1070 条通过（另 2 条原生 mpv 回归缺省跳过；比上一轮多 2 条，是封面的用例）；`flutter analyze` 零 issue；核心没改，`ctest` 没重跑。**没验的**：网页还是一次都没在浏览器里打开过（这一步只证明编得过）。
+
+**把网页那一支填满**（2026-12-14，§23.8 第 6 步；`4da8ef5`、`16708cd`、`8ce126d`、`7625d52`、`37d3200`、`7bb4009`、`f7ae060`）
+
+七个提交，每个只填一处。**原生那一侧行为不变**：这一步碰 `lib/main.dart` 来路上的只有几处注释，加两处只在网页上才走到的文案分支（`songs_page.dart` 空状态的提示、`mine_page.dart` 的入口注释）。做完之后从 `lib/web_main.dart` 出发走得到 118 个文件，挡路的 0 个（第 5 步交出去时 105 个）；`lib/main.dart` 那一侧 158 个文件、22 个挡路（基线没动）。
+
+| 提交 | 填了什么 |
+|---|---|
+| `4da8ef5` 传输层 + 配对三步 | `core/web/browser_transport.dart`（`BrowserWebTransport`：`fetch` 发请求、`EventSource` 收事件流）、`core/web/web_session.dart`（`checkSession` / `pairWithCode` / `unpairBrowser`，纯 Dart）、`features/webservice/web_error_codes.dart`（`WebErrorCodes` 从 `web_envelope.dart` 搬出来成纯文件——网页那一端也要认这些码，而 `web_envelope.dart` import 着 `dart:io`）。`pubspec.yaml` 里 `web: ^1.1.2` 从传递依赖改成直接依赖（版本没变） |
+| `16708cd` 浏览器里的配置 | `config/app_config_web.dart`（localStorage）+ `config/app_config_text_store.dart`（JSON 文本 ↔ `AppConfig` 的纯逻辑，第 3 步留的 `persist` 回调在这里接上）；开关 `app_config_store.dart` 改成两支 |
+| `8ce126d` `<audio>` 后端 | `playback/html_audio_backend.dart`、`playback/html_media_errors.dart`（`MediaError.code` → 文案，纯 Dart）；开关 `audio_backend_factory.dart` 改成两支 |
+| `7625d52` 封面 + 播放地址 | `ui/common/cover_image_web.dart`（`Image.network`，地址是 `/api/cover`）、`playback/track_path_resolver_web.dart`（`/api/audio/{id}`）；两个开关改成两支 |
+| `37d3200` 网页入口 | `lib/web_main.dart` 的启动流程（§23.4「网页入口怎么起来」）、`ui/web/startup_pages.dart`（配对页、连不上页） |
+| `7bb4009` 设置页 | `ui/settings/web_settings_page.dart`；`ui/shell/pages_stub.dart` 导出它、`kHiddenSections` 少了「设置」多了「文件夹」；歌库空状态的提示在网页上换一句 |
+| `f7ae060` 歌词 + 写操作通知 | `WebCoreClient.lyrics(trackId)`；网页那一支的 `lyricsProvider` 走 `GET /api/lyrics/{id}`；`WebService` 多一个 `onWrite` 回调 |
+
+- **状态变了就整页重新进来**（配好了、解除了配对、启动之后任何请求回 401、连不上页点「重试」）：都是 `window.location.reload()`，不在原地换一份 `ProviderScope` 的 overrides——Riverpod 不支持在运行中换（§15.7 陷阱 6、7 就是这一类），而且 `WebCoreClient` 的事件流订阅已经建在旧状态上。代价是重新走一遍启动（静态文件有 `ETag`，第二次多半是 304）。默认值记在 §13.1。
+- **启动时等多久**：`checkSession(...).timeout(10 秒)`，超时按「连不上」处理，不停在转圈上。`transport.onUnauthorized` 是问完「配对过没有」之后才接上的——启动时那一下 401 是正常的「没配对」，不该当成会话失效。
+- **配对页只管界面**：`PairingPage` 收 `onSubmit(code, name)` / `reload` 两个回调，连不上页收 `onRetry`；协议全在 `web_session.dart`，用例对着真服务跑（`test/core/web/web_session_test.dart`）。配对码的输入框同时挂 `digitsOnly` 和 `LengthLimitingTextInputFormatter(6)`，**前者先跑**——「12ab456789」进去剩「124567」，不是「123456」。设备名留空按「浏览器」记（服务端名单里的名字）。配对那一下点击就是浏览器要的用户手势，之后 `play()` 不会被 `NotAllowedError` 拒绝。
+- **import `package:web` 的只有四个文件**（`web_main.dart`、`browser_transport.dart`、`app_config_web.dart`、`html_audio_backend.dart`），都只在网页那一档才被 import 到。那个包在 Dart VM 上编不过，而 `flutter test` 跑在 VM 上：要验的逻辑一律放进纯文件（`web_session.dart`、`web_error_codes.dart`、`app_config_text_store.dart`、`html_media_errors.dart`），这四个文件只做转接、自己没有用例——它们的保证来自三处：`flutter analyze`（分析器按第一支算，§23.4）、棘轮用例（从 `web_main.dart` 出发一个都不挡路）、CI 里 `windows.yml` 的 `flutter build web --wasm`。
+- **名字撞车**：`package:web` 里也有一个 `WebTransport`（浏览器的 HTTP/3 传输接口），和 §23.2 定的接口同名；`browser_transport.dart` 里 `import 'package:web/web.dart' hide WebTransport;`。以后往网页那支加文件时留意。
+- **`EventSource` 的重连交给 `WebCoreClient`**：浏览器的 `EventSource` 断了会自己重连，重连上了不告诉调用方；传输层一出错就把它关掉、结束这条流，重连和「重连之后补发两条」都是 `WebCoreClient` 的事（§23.9「`WebCoreClient`」）。
+- **浏览器里的配置**：整份 JSON 存在 localStorage 的 `yinxia.config` 里，主题、音量、播放模式、上次听到的位置留在「这台设备上的这个浏览器」里；读不出来（不是 JSON）就当空的从默认值起，浏览器不让用 localStorage（禁了站点数据）时退回内存里的一份，写不进去（配额满）时这一次不落盘——都不报错、不影响打开页面。
+- **`<audio>` 后端的几处取舍**（`html_audio_backend.dart`）：音量按三次方（`volume = v³`，libmpv 的音量也是按曲线换算增益的，同一个滑块位置两边一样响；iPhone / iPad 上浏览器不归网页管音量，设了不生效）；播放中的位置每 100 毫秒读一次 `currentTime`（`timeupdate` 约 250 毫秒才来一次，歌词会卡），暂停时拖进度靠 `seeked`；刚换了 `src` 时 `seek` 先等元数据（`readyState` 到 `HAVE_METADATA`，最多 5 秒），等的这会儿换了曲就不跳；`play()` 不等它落定（它要到真的开始出声才落定，这期间的暂停 / 换曲不该排在它后面），落定了没成的走 `errors`（「浏览器不让出声：在页面上点一下再按播放」）；无缝播放、均衡器都回「不支持」。交叉淡化在网页上走不到：它要两个后端同时出声，`player_providers.dart` 没有为网页另写一份，设置项在网页上不显示。
+- **两支的开关**：`config/app_config_store.dart`、`playback/audio_backend_factory.dart`、`ui/common/cover_image.dart`、`playback/track_path_resolver.dart` 现在是 `export 'x_web.dart' if (dart.library.io) 'x_io.dart';`，stub 删了。`createSourceHttpClient` 的 stub 留着（网页上走不到曲源那一圈，文案还是「还没有接（第 6 步）」，下次有人从网页上接到它时再改）。
+- **网页上的设置页只有三块**（外观、解除配对、关于）：桌面上其余的卡管的都是这台电脑，网页上没有意义。外观和桌面共用 `applyThemeMode`（`ui/shell/section.dart`）；关于那块的 `app.info` 经 `/api/call` 读；解除配对先弹确认框，要做的事交 `unpairProvider`——**缺省的实现抛 `StateError`**，由 `web_main.dart` 换成真的（`unpairBrowser` + `reload`）。接漏了用例会红，不是静默什么都不做。
+- **歌词不进白名单的理由变了**：在线搜索和改歌词的方法在网页上不放行（`WebMethodPolicy`），所以歌词由服务端给——`/api/lyrics/{id}` 按和桌面一样的顺序找。第 7 步接进 App 时把 `lyrics` 回调接上（在线搜索那一段），浏览器这边不找歌词、不缓存。
+- **写操作之后让电脑那边知道**：`/api/call` 里放行的写方法（`WebMethodPolicy.accessOf(method)` 是 `write` 的）成了，服务调 `onWrite(method)`；读方法、白名单外的、核心报错的不调。第 7 步接 `() => ref.read(syncTriggerProvider).bump()`。
+- 用例（多 24 条）：`test/core/web/web_session_test.dart` 6 条（5 条对着想回什么就回什么的传输层验分支，1 条用 dart:io 的传输层对着真服务 + 真核心走一遍：没配对 → 输错一次 → 配对 → 认得出配对过 → 解除）、`test/config/app_config_text_store_test.dart` 4 条、`test/playback/html_media_errors_test.dart` 3 条、`test/ui/web/startup_pages_test.dart` 4 条、`test/ui/settings/web_settings_page_test.dart` 5 条；`web_core_client_test.dart` 和 `web_service_test.dart` 各多 1 条（歌词协议 / `onWrite`）。
+- 本机 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`：49–87 秒；`main.dart.wasm` 2.7 MB、`main.dart.js` 3.2 MB、`main.dart.mjs` 34 KB。
+- 这一轮的数字：Dart `flutter test` 1094 条通过（另 2 条原生 mpv 回归缺省跳过；比第 5 步多 24 条）；`flutter analyze` 零 issue；棘轮从网页入口出发 118 个文件、0 个挡路；核心没改，`ctest` 没重跑。
+- **没验的**：真浏览器一次都没打开过。这一步证明的是：分析器零 issue、从网页入口出发没有挡路的文件、能编出 WASM、协议逻辑在 VM 上有用例。要到了浏览器里才看得到的：`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求、`fetch` 带 HttpOnly cookie、`play()` 被拒绝时走哪条路、音量曲线听着对不对、**中文字体**（§23.4「渲染器」：没网的内网里可能全是方块）。都是第 8 步的；在那之前页面还打不开——服务还没接进 App（第 7 步）。
