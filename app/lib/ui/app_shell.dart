@@ -46,6 +46,7 @@ import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/providers.dart'
     show syncSchedulerProvider, syncTriggerProvider;
 import '../platform/desktop_host.dart';
+import '../platform/yx_platform.dart';
 import '../playback/floating_lyrics.dart' show floatingLyricsControllerProvider;
 import '../platform/media_controls.dart';
 import '../platform/tray_controller.dart';
@@ -255,7 +256,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _onAppInfo(Map<String, dynamic> info) {
     final dataDir = info['dataDir']?.toString() ?? '';
     if (dataDir.isEmpty) return;
-    final names = previousCrashes('$dataDir${Platform.pathSeparator}crash');
+    final names = previousCrashes('$dataDir${YxPlatform.pathSeparator}crash');
     if (names.isEmpty) return;
     // appInfo 是异步到的（晚于首帧也常见）：弹窗别跟 build 抢帧。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -267,7 +268,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 这个提示就算处理过了（选目录时取消也一样）——文件本身还在
   /// crash\ 里，设置页想导随时还能导。
   void _showCrashPrompt(String dataDir, List<String> names) {
-    final crashDir = '$dataDir${Platform.pathSeparator}crash';
+    final crashDir = '$dataDir${YxPlatform.pathSeparator}crash';
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -705,7 +706,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     // maybePop，它是异步的（先 await 一下才真的 pop），两条回调都跑完之后
     // 二级页才退、层数才减；所以这里按「观察者数着的层数」判断就行：有二级
     // 页时 >0，不退到后台，只让 NavigatorPopHandler 退那一页。
-    if (Platform.isAndroid) {
+    if (YxPlatform.isAndroid) {
       child = PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {

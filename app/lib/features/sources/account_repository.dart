@@ -16,6 +16,7 @@ import '../../core/ffi/core_methods.dart';
 import '../../core/models/account.dart';
 import '../../core/net/proxy.dart';
 import '../../platform/system_proxy.dart' show readSystemProxy;
+import '../../platform/yx_platform.dart';
 import 'baidu_auth.dart';
 import 'baidu_provider.dart';
 import 'build_secrets.dart';
@@ -63,9 +64,9 @@ class AccountRepository {
       AccountRepository(core, credentials,
           proxyRules:
               ProxyRules(settings: proxySettings, system: readSystemProxy),
-          googlePlay: Platform.isAndroid ? GooglePlayAuth() : null,
+          googlePlay: YxPlatform.isAndroid ? GooglePlayAuth() : null,
           authorizationPrompt:
-              Platform.isIOS ? SystemAuthorization().present : null);
+              YxPlatform.isIOS ? SystemAuthorization().present : null);
 
   final CoreClient _core;
   final CredentialStore _credentials;

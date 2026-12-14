@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import '../../core/atomic_file.dart' show renameOver;
+import '../../platform/yx_platform.dart';
 import 'online_lyrics.dart';
 
 /// 缓存里记的时长和现在这首差超过这个数，就当不是同一首（同名同人的两首歌，
@@ -146,6 +147,6 @@ class LyricsCache {
 
   File _pathOf(String key) {
     final name = sha256.convert(utf8.encode(key)).toString();
-    return File('$dir${Platform.pathSeparator}$name.json');
+    return File('$dir${YxPlatform.pathSeparator}$name.json');
   }
 }

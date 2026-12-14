@@ -5,14 +5,13 @@
 // 两条规矩：
 //   · 只发改过的字段——整专辑一起改时，各首原本不同的艺术家 / 年份不会被动；
 //   · 空串 / 空的数字 = 清掉；手机上不写文件（文件多半不可写），只改库。
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/core_client.dart';
 import '../../../core/models/track.dart';
 import '../../../features/library/providers.dart';
+import '../../platform/yx_platform.dart';
 import '../theme/theme.dart';
 
 /// 返回 true = 保存了。[tracks] 一首 = 单曲编辑（全部字段）；多首 = 专辑级编辑
@@ -147,7 +146,7 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
         changes,
         // 手机上文件多半不可写（SAF 选的目录没有写权限）：只改库，下次扫描
         // 文件还是旧标签——这是 FR-1.9 允许的「移动端可能只写库」。
-        writeFile: !Platform.isAndroid && !Platform.isIOS,
+        writeFile: !YxPlatform.isAndroid && !YxPlatform.isIOS,
       );
       if (!mounted) return;
       final wrote = result.where((r) => r.fileWritten).length;

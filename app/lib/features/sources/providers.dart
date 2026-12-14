@@ -1,11 +1,10 @@
 // design.md §19.4、§19.7、§19.8：音乐源仓库、扫描和播放的依赖注入。
 import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ffi/core_methods.dart';
 import '../../config/providers.dart' show appConfigProvider;
+import '../../platform/yx_platform.dart';
 import '../library/providers.dart';
 import '../settings/providers.dart' show appInfoProvider;
 import '../../platform/android_storage.dart' show meteredNetworkProvider;
@@ -34,10 +33,10 @@ final storageAccountsProvider = FutureProvider.autoDispose(
 /// 没有的机型不显示入口（design.md §19.6 的缺省策略）。别的平台没有授权实现，
 /// 也不显示。
 final googleDriveSupportedProvider = FutureProvider<bool>((ref) async {
-  if (Platform.isAndroid) {
+  if (YxPlatform.isAndroid) {
     return ref.watch(accountRepositoryProvider).googleDriveAvailable();
   }
-  return Platform.isWindows || Platform.isIOS;
+  return YxPlatform.isWindows || YxPlatform.isIOS;
 });
 
 /// 这个构建能不能连百度网盘：看带没带应用配置（AppKey / SecretKey / 应用名，

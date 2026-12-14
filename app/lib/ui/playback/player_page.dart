@@ -16,6 +16,7 @@ import '../../features/library/providers.dart';
 import '../../platform/desktop_host.dart'
     show FloatingLyricsOptions, desktopHostProvider;
 import '../../platform/ios_files.dart' show iosMusicInFiles;
+import '../../platform/yx_platform.dart';
 import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider, setFloatingLyricsLocked;
 import '../../playback/player_providers.dart';
@@ -366,7 +367,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     try {
       final file =
           await ref.read(libraryTrackDownloadProvider).save(track, root);
-      if (Platform.isAndroid) {
+      if (YxPlatform.isAndroid) {
         message = '已下载：${file.uri.pathSegments.last}';
         final saved = await ref.read(savedDownloadStoreProvider).find(track.id);
         if (saved != null) {
@@ -384,7 +385,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             },
           );
         }
-      } else if (Platform.isIOS) {
+      } else if (YxPlatform.isIOS) {
         // iOS 的下载目录在「文件」App 里（design.md §20.2）；容器路径又长又没用。
         message = '已下载：${file.uri.pathSegments.last}（在$iosMusicInFiles 里）';
       } else {

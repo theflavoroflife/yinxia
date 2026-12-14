@@ -23,6 +23,7 @@ import '../../features/discover/providers.dart';
 import '../../features/downloads/providers.dart';
 import '../../platform/android_storage.dart';
 import '../../platform/desktop_host.dart' show desktopHostProvider;
+import '../../platform/yx_platform.dart';
 import '../../playback/player_providers.dart';
 import '../common/search_focus.dart';
 import '../common/views.dart';
@@ -547,9 +548,9 @@ Future<void> openSourcePage(
     }
     return;
   }
-  if (Platform.isLinux) {
+  if (YxPlatform.isLinux) {
     await Process.run('xdg-open', [url]);
-  } else if (Platform.isMacOS) {
+  } else if (YxPlatform.isMacOS) {
     await Process.run('open', [url]);
   }
 }

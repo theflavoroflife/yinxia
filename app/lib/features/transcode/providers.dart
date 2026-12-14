@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/providers.dart';
+import '../../platform/yx_platform.dart';
 import '../library/providers.dart' show coreClientProvider;
 import 'data/mflac_converter.dart';
 import 'data/transcode_repository.dart';
@@ -27,5 +28,5 @@ final transcodeFfmpegPathProvider = Provider<String?>((ref) {
 /// §6.6：从实际运行的 yinxia.exe 定位随包安装的工具，与启动目录无关。
 final bundledMflacToolsProvider = Provider.autoDispose<MflacTools?>(
   (ref) =>
-      MflacConverter.bundledTools(File(Platform.resolvedExecutable).parent),
+      MflacConverter.bundledTools(File(YxPlatform.resolvedExecutable).parent),
 );

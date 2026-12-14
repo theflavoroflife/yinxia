@@ -14,6 +14,8 @@
 // 注册表里读出来交到这里；这里不碰 IO，任何平台的用例都能跑。
 import 'dart:io';
 
+import '../../platform/yx_platform.dart';
+
 /// `network.proxy.mode` 的线上值。名字就是线上值。
 enum ProxyMode {
   /// 跟随系统：Windows 读「设置 → 网络和 Internet → 代理」；系统代理没开时退回
@@ -381,7 +383,7 @@ class ProxyRules {
         if (problem != null) return ProxyDecision(reason: problem);
         if (!system.enabled) {
           return ProxyDecision(
-            reason: Platform.isWindows ? '系统代理没有打开' : '这台设备上没有可读的系统代理',
+            reason: YxPlatform.isWindows ? '系统代理没有打开' : '这台设备上没有可读的系统代理',
             fallThrough: true,
           );
         }

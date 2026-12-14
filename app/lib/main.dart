@@ -34,6 +34,7 @@ import 'features/sources/credential_store.dart';
 import 'features/sources/providers.dart';
 import 'features/sources/remote_scanner.dart';
 import 'features/sync/data/sync_repository.dart';
+import 'platform/yx_platform.dart';
 import 'ui/app_shell.dart';
 import 'ui/shell/window_frame.dart' show CaptionStripGuard, RouteDepthObserver;
 import 'ui/theme/theme.dart';
@@ -58,10 +59,10 @@ Future<void> main() async {
     // §7.4「崩溃」的 Dart 一半：装在核心初始化之前——核心起不起得来，
     // 未捕获错误都得先有地方落盘（<dataDir>\crash，§8.1）。用户可见的
     // 出口是设置页的「导出日志」。
-    CrashLog('$dataDir${Platform.pathSeparator}crash').install();
+    CrashLog('$dataDir${YxPlatform.pathSeparator}crash').install();
     final client = await FfiCoreClient.init(
       dataDir: dataDir,
-      logDir: '$dataDir${Platform.pathSeparator}logs',
+      logDir: '$dataDir${YxPlatform.pathSeparator}logs',
     );
     try {
       appConfig = await AppConfig.load(dataDir);
@@ -89,7 +90,7 @@ Future<void> main() async {
     // iOS：重装后 App 容器换目录名，先把库里的绝对路径搬到新容器下（design.md
     // §20.5）。必须排在 download.configure 之前——那一步会把下载目录登记成
     // 库根，先登记的话这里就把它当成「撞上了」。失败不挡启动：下次启动再搬。
-    if (Platform.isIOS) {
+    if (YxPlatform.isIOS) {
       try {
         await _rebaseIosPaths(core, appConfig, startupDataDir!);
       } on Object catch (e) {
@@ -189,7 +190,7 @@ Future<void> _rebaseIosPaths(
     rebaseCore: (from, to) =>
         core.call(CoreMethods.libraryRebasePaths, {'from': from, 'to': to}),
     rebaseLedger: (from, to) => SavedDownloadStore(() async =>
-            File('$dataDir${Platform.pathSeparator}saved-downloads.json'))
+            File('$dataDir${YxPlatform.pathSeparator}saved-downloads.json'))
         .rebasePaths(from, to),
   );
   if (moved) debugPrint('启动：iOS 的 App 容器换了，库里的路径已经搬到新容器下。');
@@ -252,24 +253,24 @@ Future<void> _scanOnStart(LibraryRepository library, AccountRepository accounts,
 /// 如此），核心会自己把它登记成音乐目录——下载的歌才进得了曲库（FR-3.1，
 /// design.md §18.8 落地注）。
 Future<String> defaultDownloadDir() async {
-  if (Platform.isWindows) {
-    final home = Platform.environment['USERPROFILE'];
+  if (YxPlatform.isWindows) {
+    final home = YxPlatform.environment['USERPROFILE'];
     if (home != null && home.isNotEmpty) return '$home\\Music\\Yinxia';
     return 'Music\\Yinxia';
   }
-  if (Platform.isIOS) {
+  if (YxPlatform.isIOS) {
     final documents = await getApplicationDocumentsDirectory();
     return '${documents.path}/Music/Yinxia';
   }
   final support = await getApplicationSupportDirectory();
-  return '${support.path}${Platform.pathSeparator}Music'
-      '${Platform.pathSeparator}Yinxia';
+  return '${support.path}${YxPlatform.pathSeparator}Music'
+      '${YxPlatform.pathSeparator}Yinxia';
 }
 
 /// §8.1 的数据目录。目录本身不用提前建——核心那边 `createDirs` 会建。
 Future<String> defaultDataDir() async {
-  if (Platform.isWindows) {
-    final appData = Platform.environment['APPDATA'];
+  if (YxPlatform.isWindows) {
+    final appData = YxPlatform.environment['APPDATA'];
     if (appData != null && appData.isNotEmpty) {
       return '$appData\\Yinxia';
     }

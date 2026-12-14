@@ -22,7 +22,6 @@
 //   4. retryPending；每个够得着的位置写 cursors.yxs（对端进度有变化时）；
 //   5. 至少一个位置成功才记 lastSyncAt；所有位置都连不上连续 3 轮 → 黄色状态。
 import 'dart:convert';
-import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, debugPrint, listEquals;
@@ -31,6 +30,7 @@ import '../../app_version.dart';
 import '../../config/app_config.dart';
 import '../../core/core_client.dart';
 import '../../core/models/sync.dart';
+import '../../platform/yx_platform.dart';
 import '../sources/storage_provider.dart';
 import 'data/mailbox_key_store.dart';
 import 'data/mailbox_repository.dart';
@@ -104,7 +104,7 @@ class MailboxEngine implements SyncRunner {
         _locations = locations,
         _keys = keys,
         _config = config,
-        _platform = platform ?? Platform.operatingSystem,
+        _platform = platform ?? YxPlatform.operatingSystem,
         _now = now ?? DateTime.now;
 
   final MailboxRepository _repo;

@@ -23,10 +23,10 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'yx_platform.dart';
 
 /// 选目录的结局。
 sealed class FolderPick {
@@ -192,6 +192,6 @@ final androidStorageProvider =
 /// 「现在是不是计费网络」（§18.9 仅 Wi-Fi 下载）。Android 和 iOS 去问原生（各有
 /// 实现），别的平台恒 false。函数而不是值：每次点下载现问，网络随时在变。用例 override。
 final meteredNetworkProvider = Provider<Future<bool> Function()>((ref) {
-  if (!Platform.isAndroid && !Platform.isIOS) return () async => false;
+  if (!YxPlatform.isAndroid && !YxPlatform.isIOS) return () async => false;
   return ref.read(androidStorageProvider).isMeteredNetwork;
 });

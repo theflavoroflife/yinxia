@@ -15,11 +15,10 @@
 // 原生通道。每次建连接都会读一遍（ProxyRules.findProxy），一次几微秒，不做缓存
 // ——省得「刚在系统里打开代理，音匣还要等一会儿才认」。
 import 'dart:ffi' as ffi;
-import 'dart:io';
-
 import 'package:ffi/ffi.dart';
 
 import '../core/net/proxy.dart';
+import 'yx_platform.dart';
 
 const _subKey = r'Software\Microsoft\Windows\CurrentVersion\Internet Settings';
 
@@ -61,7 +60,7 @@ typedef _RegGetValueDart = int Function(
 _RegGetValueDart? _regGetValue;
 
 _RegGetValueDart? _lookup() {
-  if (!Platform.isWindows) return null;
+  if (!YxPlatform.isWindows) return null;
   return _regGetValue ??= ffi.DynamicLibrary.open('advapi32.dll')
       .lookupFunction<_RegGetValueNative, _RegGetValueDart>('RegGetValueW');
 }

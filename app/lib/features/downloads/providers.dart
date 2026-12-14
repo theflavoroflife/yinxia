@@ -18,6 +18,7 @@ import '../../config/providers.dart';
 import '../../core/models/download.dart';
 import '../../core/models/json.dart' show asString;
 import '../../platform/android_storage.dart' show meteredNetworkProvider;
+import '../../platform/yx_platform.dart';
 import '../library/providers.dart';
 import '../settings/providers.dart' show appInfoProvider;
 import '../sources/providers.dart';
@@ -57,7 +58,7 @@ final savedDownloadStoreProvider = Provider<SavedDownloadStore>((ref) {
   return SavedDownloadStore(() async {
     final info = await ref.read(appInfoProvider.future);
     final dataDir = asString(info['dataDir']);
-    return File('$dataDir${Platform.pathSeparator}saved-downloads.json');
+    return File('$dataDir${YxPlatform.pathSeparator}saved-downloads.json');
   });
 });
 

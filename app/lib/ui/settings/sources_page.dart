@@ -28,6 +28,7 @@ import '../../features/sources/providers.dart';
 import '../../features/sources/storage_provider.dart';
 import '../../features/sync/providers.dart';
 import '../../platform/desktop_host.dart';
+import '../../platform/yx_platform.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 
@@ -74,7 +75,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   /// iOS 恒可以；Android 要有 Google Play 服务（查完之前先不显示）。
   bool _googleSupported() =>
       ref.watch(googleDriveSupportedProvider).valueOrNull ??
-      (Platform.isWindows || Platform.isIOS);
+      (YxPlatform.isWindows || YxPlatform.isIOS);
 
   Future<void> _connect() async {
     final repo = ref.read(accountRepositoryProvider);
@@ -716,7 +717,7 @@ class _ProxySettingsState extends ConsumerState<_ProxySettings> {
   static final _labels = <ProxyMode, (String, String)>{
     ProxyMode.system: (
       '跟随系统',
-      Platform.isWindows
+      YxPlatform.isWindows
           ? '用 Windows「设置 → 网络和 Internet → 代理」里的那个；系统代理没打开时直连'
           : '这台设备读不到系统代理，选它等于直连',
     ),

@@ -14,6 +14,7 @@ import 'dart:io';
 import '../../core/models/library.dart';
 import '../../core/models/lyrics.dart';
 import '../../core/models/track.dart';
+import '../../platform/yx_platform.dart';
 import '../library/data/library_repository.dart' show LibraryRepository;
 import '../library/data/library_repository.dart' show absoluteTrackPath;
 import '../sources/account_repository.dart';
@@ -58,7 +59,7 @@ Future<Lyrics> readRemoteSidecar(LibraryRepository library,
 /// 能不能往歌曲旁边写文件（「保存到歌曲旁边」、§6.2「改歌词」存哪儿）：
 /// 只在桌面端。手机上音乐目录多半没有写权限（SAF / MediaStore），那里改过
 /// 的歌词存在音匣自己的数据目录里（features/lyrics/lyrics_edits.dart）。
-final canSaveLyricsBeside = !(Platform.isAndroid || Platform.isIOS);
+final canSaveLyricsBeside = !(YxPlatform.isAndroid || YxPlatform.isIOS);
 
 /// 写到歌曲旁边，返回写好的文件。已存在且 [overwrite] 为 false 时抛
 /// [LyricsSidecarExists]（本地那份哪怕只是纯文本歌词，也是用户的东西，

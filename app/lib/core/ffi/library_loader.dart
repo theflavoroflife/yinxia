@@ -4,6 +4,8 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
 
+import '../../platform/yx_platform.dart';
+
 /// 找不到核心库时抛这个，而不是让 `DynamicLibrary.open` 原始的
 /// "The specified module could not be found." 冒到 UI——那句话不告诉任何人
 /// 该去哪儿放文件。这里把试过的路径一起带上。
@@ -38,7 +40,7 @@ const String kCoreLibraryEnvVar = 'YINXIA_CORE_LIB';
 /// 打开核心共享库。[overridePath] 优先级最高（测试直接传），其次是
 /// 环境变量，最后才是各平台的默认查找。
 ffi.DynamicLibrary openCoreLibrary({String? overridePath}) {
-  final explicit = overridePath ?? Platform.environment[kCoreLibraryEnvVar];
+  final explicit = overridePath ?? YxPlatform.environment[kCoreLibraryEnvVar];
   if (explicit != null && explicit.isNotEmpty) {
     // 显式指定了就**不做回退**：路径写错时直接报错，比悄悄加载到另一个版本好。
     return ffi.DynamicLibrary.open(explicit);
@@ -46,7 +48,7 @@ ffi.DynamicLibrary openCoreLibrary({String? overridePath}) {
 
   // iOS 上核心是静态链进 Runner 的（没有单独的 .dylib 可以 dlopen），
   // 符号直接在进程里。
-  if (Platform.isIOS) return ffi.DynamicLibrary.process();
+  if (YxPlatform.isIOS) return ffi.DynamicLibrary.process();
 
   final candidates = _candidates();
   Object? lastError;
@@ -62,7 +64,8 @@ ffi.DynamicLibrary openCoreLibrary({String? overridePath}) {
       errors.add('$candidate -> $e');
     }
   }
-  throw CoreLibraryNotFound(candidates, lastError ?? 'no candidate paths', errors);
+  throw CoreLibraryNotFound(
+      candidates, lastError ?? 'no candidate paths', errors);
 }
 
 /// [openCoreLibrary] 实际会按顺序试的候选。公开出来只给测试用：发布形态的
@@ -71,7 +74,7 @@ ffi.DynamicLibrary openCoreLibrary({String? overridePath}) {
 List<String> coreLibraryCandidates() => _candidates();
 
 /// 按优先级列出候选。发布形态排在最前：库和可执行文件在同一个目录，
-/// 用**可执行文件的绝对路径**拼出来（见 [Platform.resolvedExecutable]）。
+/// 用**可执行文件的绝对路径**拼出来（见 [YxPlatform.resolvedExecutable]）。
 /// 后面的裸库名是给 Android 的（APK 装进 nativeLibraryDir，见 §9.2，系统
 /// loader 自己找得到）；最后是开发形态——从 app/ 跑 `flutter run` /
 /// `flutter test` 时去 CMake 的构建目录里捞。
@@ -84,10 +87,10 @@ List<String> _candidates() {
   // 进程活着但核心起不来，报「找不到核心库」，而 dll 就躺在 exe 旁边。
   // 别赌搜索顺序，直接给绝对路径。Android 的库在 nativeLibraryDir 而不是
   // 可执行文件旁边，所以这条只给桌面端。
-  if (Platform.isWindows) {
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
+  if (YxPlatform.isWindows) {
+    final exeDir = File(YxPlatform.resolvedExecutable).parent.path;
     for (final name in names) {
-      result.add('$exeDir${Platform.pathSeparator}$name');
+      result.add('$exeDir${YxPlatform.pathSeparator}$name');
     }
   }
 
@@ -106,8 +109,10 @@ List<String> _candidates() {
 /// 同一个平台上可能有两种文件名：MSVC 产出 `yinxia_core.dll`，
 /// MinGW/GCC 会自动加 `lib` 前缀产出 `libyinxia_core.dll`。两个都试。
 List<String> _libraryNames() {
-  if (Platform.isWindows) return const ['yinxia_core.dll', 'libyinxia_core.dll'];
-  if (Platform.isMacOS) return const ['libyinxia_core.dylib'];
+  if (YxPlatform.isWindows) {
+    return const ['yinxia_core.dll', 'libyinxia_core.dll'];
+  }
+  if (YxPlatform.isMacOS) return const ['libyinxia_core.dylib'];
   // Android / Linux
   return const ['libyinxia_core.so'];
 }

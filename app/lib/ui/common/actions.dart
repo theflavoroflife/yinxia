@@ -24,6 +24,7 @@ import '../../features/library/providers.dart';
 import '../../features/settings/diagnostics.dart';
 import '../../platform/android_storage.dart';
 import '../../platform/ios_files.dart';
+import '../../platform/yx_platform.dart';
 
 /// 出一条 SnackBar。[messenger] 由调用方在 await 之前取好（ScaffoldMessenger.maybeOf）：
 /// 这两个动作都是「等系统对话框 / 等复制」之后才报结果，那时发起动作的页面
@@ -36,17 +37,17 @@ void _say(ScaffoldMessengerState? messenger, String text) {
 
 /// 「添加音乐文件夹」在按钮上的说法。iOS 是从「文件」App 选文件夹、把歌复制
 /// 进来（design.md §20.5），按钮上直说「导入」，别让用户去找「添加文件夹」。
-String get addMusicFolderLabel => Platform.isIOS ? '从「文件」导入音乐' : '添加音乐文件夹';
+String get addMusicFolderLabel => YxPlatform.isIOS ? '从「文件」导入音乐' : '添加音乐文件夹';
 
 /// 选一个目录加入音乐库并开扫。用户取消（没选目录）静默返回。
 /// 桌面走 file_selector，手机走 [addMobileMusicFolder]。
 Future<void> addMusicFolder(BuildContext context, WidgetRef ref) async {
-  if (Platform.isAndroid || Platform.isIOS) {
+  if (YxPlatform.isAndroid || YxPlatform.isIOS) {
     await addMobileMusicFolder(
       context,
       storage: ref.read(androidStorageProvider),
       // 只有 iOS 的复制导入要知道「哪些扩展名算歌」；Android 的选择器不看参数。
-      scanExtensions: Platform.isIOS
+      scanExtensions: YxPlatform.isIOS
           ? () async {
               final result = await ref
                   .read(coreClientProvider)
@@ -215,8 +216,8 @@ class _ImportProgressDialog extends StatelessWidget {
 /// 用户取消静默返回。返回实际拷出的文件数——调用方想引导后续动作
 /// （比如「还没日志可导」换个说法）时用得上，不想用就忽略。
 Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
-  if (Platform.isAndroid) return _shareDiagnostics(context, dataDir);
-  if (Platform.isIOS) {
+  if (YxPlatform.isAndroid) return _shareDiagnostics(context, dataDir);
+  if (YxPlatform.isIOS) {
     // 先把 messenger 拿在手里：下面要 await path_provider，之后不再用 context。
     final messenger = ScaffoldMessenger.maybeOf(context);
     final documents = await getApplicationDocumentsDirectory();
@@ -229,7 +230,7 @@ Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
   }
   final dest = await getDirectoryPath(confirmButtonText: '导出到这里');
   if (dest == null) return 0; // 用户取消。
-  final sep = Platform.pathSeparator;
+  final sep = YxPlatform.pathSeparator;
   final files = await exportLogs(
     logsDir: '$dataDir${sep}logs',
     crashDir: '$dataDir${sep}crash',

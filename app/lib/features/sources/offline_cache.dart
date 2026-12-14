@@ -6,6 +6,7 @@ import 'dart:io';
 import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/track.dart';
+import '../../platform/yx_platform.dart';
 import '../library/data/library_repository.dart';
 import 'account_repository.dart';
 import 'storage_provider.dart';
@@ -46,8 +47,8 @@ class OfflineCache {
   int _active = 0;
 
   static String legacyDirectory(String dataDir) =>
-      '${Directory(dataDir).absolute.path}${Platform.pathSeparator}cache'
-      '${Platform.pathSeparator}audio';
+      '${Directory(dataDir).absolute.path}${YxPlatform.pathSeparator}cache'
+      '${YxPlatform.pathSeparator}audio';
 
   /// 只在独立子目录里管理缓存文件，避免清理用户所选文件夹中的其他文件。
   static String customDirectory(String parent) =>
@@ -95,7 +96,7 @@ class OfflineCache {
         if (pinned) await pin([trackId], true);
         return true;
       }
-      if (Platform.isAndroid && wifiOnly && await isMetered()) {
+      if (YxPlatform.isAndroid && wifiOnly && await isMetered()) {
         throw const StorageException(
             StorageErrorCode.offline, '当前为移动网络，已按“仅 Wi-Fi 下载”跳过');
       }
@@ -125,7 +126,7 @@ class OfflineCache {
       await _directory.create(recursive: true);
       final name = '${track.id}.${_extension(track)}';
       final finalFile =
-          File('${_directory.path}${Platform.pathSeparator}$name');
+          File('${_directory.path}${YxPlatform.pathSeparator}$name');
       final partFile = File('${finalFile.path}.part');
       finalPath = finalFile.path;
       partPath = partFile.path;
@@ -241,7 +242,7 @@ class OfflineCache {
 
   File? _fileFor(String name) {
     if (!_cacheName.hasMatch(name)) return null;
-    return File('${_directory.path}${Platform.pathSeparator}$name');
+    return File('${_directory.path}${YxPlatform.pathSeparator}$name');
   }
 
   static final _cacheName =

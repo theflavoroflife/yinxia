@@ -33,6 +33,7 @@ import '../../../features/sources/providers.dart'
 import '../../../features/settings/providers.dart';
 import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
 import '../../../platform/desktop_host.dart';
+import '../../platform/yx_platform.dart';
 import '../common/actions.dart';
 import '../common/views.dart';
 import '../../../platform/ios_files.dart' show iosMusicInFiles;
@@ -70,7 +71,7 @@ String _directoryKey(String path) {
       .normalizePath()
       .toFilePath()
       .replaceFirst(RegExp(r'[/\\]+$'), '');
-  return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  return YxPlatform.isWindows ? normalized.toLowerCase() : normalized;
 }
 
 bool _showDirectoryConflict(BuildContext context, String download,
@@ -138,7 +139,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         padding: const EdgeInsets.all(16),
                         child: Text(
                             // iOS 是从「文件」App 导入（design.md §20.5）。
-                            Platform.isIOS
+                            YxPlatform.isIOS
                                 ? '还没有音乐。从「文件」App 导入一个文件夹，扫完就能听。'
                                 : '还没有音乐目录。加一个，扫完就能听。',
                             style: TextStyle(
@@ -184,7 +185,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const _SectionTitle('音质档位'),
         const _QualityTierCard(),
         const SizedBox(height: 24),
-        if (Platform.isWindows) ...[
+        if (YxPlatform.isWindows) ...[
           const _SectionTitle('下载目录'),
           const Card(child: _DownloadDirectoryTile()),
           const SizedBox(height: 24),
@@ -193,7 +194,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const _OfflineCacheSettingsCard(),
         const SizedBox(height: 24),
         // 仅 Wi-Fi 下载（§18.9）只在手机上有意义：桌面没有计费网络这回事。
-        if (Platform.isAndroid || Platform.isIOS) ...[
+        if (YxPlatform.isAndroid || YxPlatform.isIOS) ...[
           const _SectionTitle('下载'),
           const Card(child: _WifiOnlyTile()),
           const SizedBox(height: 24),
@@ -204,7 +205,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           const _TranscodeCard(),
           const SizedBox(height: 24),
         ],
-        if (!Platform.isAndroid && !Platform.isIOS) ...[
+        if (!YxPlatform.isAndroid && !YxPlatform.isIOS) ...[
           const _SectionTitle('桌面'),
           const _DesktopCard(),
           const SizedBox(height: 24),
@@ -444,7 +445,7 @@ class _OfflineCacheSettingsCardState
                 '已有缓存文件留在原目录。',
               ],
             ].join('\n')),
-            trailing: Platform.isWindows
+            trailing: YxPlatform.isWindows
                 ? Wrap(
                     children: [
                       if (chosenParent.isNotEmpty)
@@ -889,7 +890,7 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
                 ),
               ],
             ),
-            if (Platform.isWindows) ...[
+            if (YxPlatform.isWindows) ...[
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () => showMflacImportDialog(context),
@@ -998,7 +999,7 @@ class _RootRow extends ConsumerWidget {
         [
           if (isDownloadDir) '下载目录',
           // iOS 上的目录都是从「文件」App 复制进来的（design.md §20.5）。
-          if (Platform.isIOS && !isDownloadDir) '导入的副本 · 在$iosMusicInFiles 里',
+          if (YxPlatform.isIOS && !isDownloadDir) '导入的副本 · 在$iosMusicInFiles 里',
           if (!root.enabled) '已停用',
           '${root.trackCount} 首',
         ].join(' · '),
@@ -1019,7 +1020,7 @@ class _RootRow extends ConsumerWidget {
   /// 又长、每次重装还变，只写 Documents 以下的那一段（Music/<文件夹>）——
   /// 和「文件」App 里看到的层级对得上。
   static String _rootLabel(String path) {
-    if (!Platform.isIOS) return path;
+    if (!YxPlatform.isIOS) return path;
     const marker = '/Documents/';
     final at = path.indexOf(marker);
     return at < 0 ? path : path.substring(at + marker.length);
@@ -1035,7 +1036,7 @@ class _RootRow extends ConsumerWidget {
     final summary = count == 0
         ? '这个目录下没有已入库的歌，移除后不会再扫描它。'
         : '这个目录下的 $count 首歌会从这台设备的曲库里移除，'
-            '${Platform.isIOS ? '导入时复制进$iosMusicInFiles 的文件不会被删除，不需要的话可以在「文件」App 里删掉' : '硬盘上的文件不会被删除'}。';
+            '${YxPlatform.isIOS ? '导入时复制进$iosMusicInFiles 的文件不会被删除，不需要的话可以在「文件」App 里删掉' : '硬盘上的文件不会被删除'}。';
     final deleteTracks = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(

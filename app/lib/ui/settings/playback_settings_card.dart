@@ -1,12 +1,11 @@
 // 设置页的播放参数和均衡器（design.md §6.3、§7.2）。
 import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../config/app_config.dart';
 import '../../config/providers.dart';
+import '../../platform/yx_platform.dart';
 import '../../playback/audio_backend.dart' show kEqBands, kEqGainLimit;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart' show kMaxCrossfadeSeconds;
@@ -139,7 +138,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
               ),
             ),
             // FR-5.6：只有 Windows 发「默认输出设备变了」的通知，别的平台整行不出。
-            if (Platform.isWindows)
+            if (YxPlatform.isWindows)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('拔耳机时暂停'),

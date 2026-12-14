@@ -25,6 +25,7 @@ import 'dart:math' as math;
 import '../core/atomic_file.dart' show renameOverSync;
 import '../core/net/proxy.dart';
 import '../core/paths.dart' show rebaseAbsolutePath;
+import '../platform/yx_platform.dart';
 import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;
 import '../playback/player_service.dart' show kMaxCrossfadeSeconds;
 import '../playback/playback_queue.dart';
@@ -43,7 +44,7 @@ class AppConfig {
   /// 从 `config.json` 读入。[dataDir] 是 §8.1 的数据目录。文件不存在/
   /// 损坏都给默认值——首次启动和配置损坏是同一条路径。
   static Future<AppConfig> load(String dataDir) async {
-    final path = '$dataDir${Platform.pathSeparator}config.json';
+    final path = '$dataDir${YxPlatform.pathSeparator}config.json';
     var json = <String, dynamic>{};
     final file = File(path);
     if (file.existsSync()) {
@@ -134,7 +135,7 @@ class AppConfig {
   /// 淡入淡出（FR-5.7，§6.3）。Windows 默认开启，保留用户明确保存过的选择。
   bool get playbackFade {
     final v = _group('playback')['fade'];
-    return v is bool ? v : Platform.isWindows;
+    return v is bool ? v : YxPlatform.isWindows;
   }
 
   set playbackFade(bool value) => _group('playback')['fade'] = value;
@@ -263,7 +264,7 @@ class AppConfig {
 
   /// 实际生效的值（平台缺省算进去）。
   bool get watchFoldersEffective =>
-      watchFolders ?? !(Platform.isAndroid || Platform.isIOS);
+      watchFolders ?? !(YxPlatform.isAndroid || YxPlatform.isIOS);
 
   // —— 下载（§8.2 download）。设置页（§7.2）不含下载条目：dir /
   // concurrency 没有控件，手编 config.json 于下次启动生效；qualityTier
@@ -483,7 +484,7 @@ class AppConfig {
   /// design.md §20.2）。
   int get cacheMaxBytes {
     final v = _group('cache')['maxBytes'];
-    final fallback = Platform.isAndroid || Platform.isIOS
+    final fallback = YxPlatform.isAndroid || YxPlatform.isIOS
         ? 2 * 1024 * 1024 * 1024
         : 8 * 1024 * 1024 * 1024;
     return v is int && v >= 0 ? v : fallback;

@@ -23,6 +23,7 @@ import '../../core/models/json.dart' show asString;
 import '../../core/models/library.dart';
 import '../../core/models/lyrics.dart';
 import '../../core/models/track.dart';
+import '../../platform/yx_platform.dart';
 import '../library/data/library_repository.dart'
     show LibraryRepository, absoluteTrackPath;
 import '../settings/providers.dart' show appInfoProvider;
@@ -97,7 +98,7 @@ class LyricsEditStore {
       trackId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
 
   File _fileOf(String trackId) =>
-      File('$dir${Platform.pathSeparator}${fileNameOf(trackId)}.lrc');
+      File('$dir${YxPlatform.pathSeparator}${fileNameOf(trackId)}.lrc');
 
   /// 这首歌改过的原文；没有、太大或者这里存不了，回 null。
   Future<String?> read(String trackId) async {
@@ -138,7 +139,7 @@ final lyricsEditStoreProvider = FutureProvider<LyricsEditStore>((ref) async {
     final dataDir = asString(info['dataDir']);
     if (dataDir.isEmpty) return LyricsEditStore.disabled;
     return LyricsEditStore(
-      '$dataDir${Platform.pathSeparator}lyrics${Platform.pathSeparator}edits',
+      '$dataDir${YxPlatform.pathSeparator}lyrics${YxPlatform.pathSeparator}edits',
     );
   } on Object {
     return LyricsEditStore.disabled;

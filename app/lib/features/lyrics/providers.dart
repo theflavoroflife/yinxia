@@ -11,14 +11,13 @@
 // 歌词——在线歌词是锦上添花，不该让播放页报错。
 library;
 
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app_version.dart';
 import '../../config/providers.dart';
 import '../../core/models/json.dart' show asString;
 import '../../core/models/lyrics.dart';
+import '../../platform/yx_platform.dart';
 import '../discover/data/source_http.dart';
 import '../discover/providers.dart' show lyricsHttpProvider;
 import '../library/providers.dart';
@@ -65,7 +64,7 @@ final lyricsServiceProvider = FutureProvider<OnlineLyricsService>((ref) async {
           appVersion: appVersion,
         );
     return OnlineLyricsService(
-      cache: LyricsCache('$dataDir${Platform.pathSeparator}lyrics'),
+      cache: LyricsCache('$dataDir${YxPlatform.pathSeparator}lyrics'),
       parse: (raw) => repo
           .parseLyrics(
             text: raw.text,

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../../core/models/library.dart';
 import '../../core/models/track.dart';
+import '../../platform/yx_platform.dart';
 import '../sources/media_proxy.dart' show RemoteMedia;
 import '../sources/storage_provider.dart';
 import 'saved_downloads.dart';
@@ -52,7 +53,7 @@ class LibraryTrackDownload {
     if (path == null || path.isEmpty) throw StateError('下载目录不可用');
     final destination = await Directory(path).create(recursive: true);
     final staging = await destination.createTemp('.yinxia-');
-    final temp = File('${staging.path}${Platform.pathSeparator}audio.part');
+    final temp = File('${staging.path}${YxPlatform.pathSeparator}audio.part');
     try {
       final cached = await cachedFile(track);
       if (cached != null) {
@@ -126,7 +127,7 @@ class LibraryTrackDownload {
     for (var index = 1;; index++) {
       final candidate = index == 1 ? name : '$stem ($index)$extension';
       final target =
-          File('${directory.path}${Platform.pathSeparator}$candidate');
+          File('${directory.path}${YxPlatform.pathSeparator}$candidate');
       if (FileSystemEntity.typeSync(target.path, followLinks: false) !=
           FileSystemEntityType.notFound) {
         continue;

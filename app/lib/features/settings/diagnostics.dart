@@ -20,6 +20,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../platform/yx_platform.dart';
+
 /// 装崩溃钩子 + 落盘。main 在核心初始化之前装：核心起不起得来，
 /// 未捕获错误都得先有地方去。
 class CrashLog {
@@ -58,12 +60,10 @@ class CrashLog {
       d.createSync(recursive: true);
       final now = DateTime.now();
       final seq = (++_seq).toString().padLeft(2, '0');
-      final file = File(
-          '$dir${Platform.pathSeparator}flutter-'
+      final file = File('$dir${YxPlatform.pathSeparator}flutter-'
           '${now.year}${_pad2(now.month)}${_pad2(now.day)}-'
           '${_pad2(now.hour)}${_pad2(now.minute)}${_pad2(now.second)}-$seq.txt');
-      file.writeAsStringSync(
-          'time: ${now.toIso8601String()}\nkind: $kind\n'
+      file.writeAsStringSync('time: ${now.toIso8601String()}\nkind: $kind\n'
           'error: $error\n\nstack:\n$stack\n');
       _trim();
     } on Object {
@@ -111,7 +111,7 @@ Future<List<String>> exportLogs({
   required String crashDir,
   required String destDir,
 }) async {
-  final sep = Platform.pathSeparator;
+  final sep = YxPlatform.pathSeparator;
   final copied = <String>[];
   final logFiles = _files(logsDir, (name) => _logName.hasMatch(name));
   final crashFiles = _files(crashDir, (name) => name.endsWith('.txt'));
@@ -174,7 +174,7 @@ bool _isCrashRecord(String name) =>
 void acknowledgeCrashes(String crashDir, List<String> names) {
   if (names.isEmpty) return;
   try {
-    final f = File('$crashDir${Platform.pathSeparator}.seen');
+    final f = File('$crashDir${YxPlatform.pathSeparator}.seen');
     final prev = f.existsSync() ? f.readAsStringSync() : '';
     f.writeAsStringSync(
         prev.isEmpty ? names.join('\n') : '$prev\n${names.join('\n')}');
@@ -185,7 +185,7 @@ void acknowledgeCrashes(String crashDir, List<String> names) {
 
 Set<String> _seenNames(String crashDir) {
   try {
-    final f = File('$crashDir${Platform.pathSeparator}.seen');
+    final f = File('$crashDir${YxPlatform.pathSeparator}.seen');
     if (!f.existsSync()) return const {};
     return f
         .readAsStringSync()

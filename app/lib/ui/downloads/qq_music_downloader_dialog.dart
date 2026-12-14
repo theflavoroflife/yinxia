@@ -7,10 +7,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/library/providers.dart';
 import '../../platform/desktop_host.dart';
+import '../../platform/yx_platform.dart';
 
 final qqMusicDownloaderDirectoryProvider = Provider<Directory>(
   (ref) => Directory.fromUri(
-    File(Platform.resolvedExecutable).parent.uri.resolve('qqmusic-downloader/'),
+    File(YxPlatform.resolvedExecutable)
+        .parent
+        .uri
+        .resolve('qqmusic-downloader/'),
   ),
 );
 

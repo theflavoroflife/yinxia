@@ -23,12 +23,13 @@ import '../../config/providers.dart';
 import '../../core/models/transcode.dart';
 import '../../features/transcode/data/transcode_repository.dart';
 import '../../features/transcode/providers.dart';
+import '../../platform/yx_platform.dart';
 import '../theme/theme.dart';
 
 /// 这个平台有没有转码（FR-3.11：转码只在 PC，Android 构建里也不带
 /// ffmpeg / yinxia-convert）。为 false 时各入口（行菜单、专辑页、文件夹页、
 /// 设置页的转码卡）一律不显示，而不是点了才报错。
-final bool transcodeAvailable = !(Platform.isAndroid || Platform.isIOS);
+final bool transcodeAvailable = !(YxPlatform.isAndroid || YxPlatform.isIOS);
 
 Future<void> showTranscodeDialog(
   BuildContext context, {
@@ -393,11 +394,11 @@ class _SummaryView extends StatelessWidget {
 
   Future<void> _openOutDir(String dir) async {
     // explorer 即使成功也返回退出码 1，结果不检查。
-    if (Platform.isWindows) {
+    if (YxPlatform.isWindows) {
       await Process.run('explorer', [dir]);
-    } else if (Platform.isLinux) {
+    } else if (YxPlatform.isLinux) {
       await Process.run('xdg-open', [dir]);
-    } else if (Platform.isMacOS) {
+    } else if (YxPlatform.isMacOS) {
       await Process.run('open', [dir]);
     }
   }

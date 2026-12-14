@@ -83,11 +83,11 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'yx_platform.dart';
 
 /// 托盘菜单的一项。[separator] 为 true 时其余字段无意义。
 class TrayMenuItem {
@@ -252,10 +252,10 @@ class FloatingLyricsOptions {
 class DesktopHost {
   DesktopHost({MethodChannel? channel, bool? supported, bool? mediaSupported})
       : _channel = channel ?? const MethodChannel('yinxia/desktop'),
-        supported = supported ?? Platform.isWindows,
+        supported = supported ?? YxPlatform.isWindows,
         mediaSupported = mediaSupported ??
             supported ??
-            (Platform.isWindows || Platform.isAndroid || Platform.isIOS) {
+            (YxPlatform.isWindows || YxPlatform.isAndroid || YxPlatform.isIOS) {
     if (this.supported || this.mediaSupported) {
       _channel.setMethodCallHandler(_onCall);
     }

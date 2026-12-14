@@ -33,6 +33,7 @@ import '../../features/sources/providers.dart'
         offlineCacheProvider,
         offlineCacheStatsProvider;
 import '../../platform/ios_files.dart';
+import '../../platform/yx_platform.dart';
 import '../common/export_snackbar.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -244,7 +245,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 Expanded(
                   child: Text(
                     // iOS 的容器路径又长又没用（每次重装还变），说它在「文件」里的位置。
-                    Platform.isIOS
+                    YxPlatform.isIOS
                         ? '下载到：$iosMusicInFiles'
                         : '下载到：$downloadDir',
                     maxLines: 1,
@@ -255,7 +256,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                         ?.copyWith(color: YxColors.of(context).textSecondary),
                   ),
                 ),
-                if (Platform.isWindows)
+                if (YxPlatform.isWindows)
                   TextButton.icon(
                     onPressed: () =>
                         showQqMusicDownloaderDialog(context, downloadDir),
@@ -463,7 +464,7 @@ class _SavedHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (Platform.isIOS)
+          if (YxPlatform.isIOS)
             // 文件已经在「文件」App 里了，没有「导出」这一步；写一句位置。
             Padding(
               padding: const EdgeInsets.only(right: 12),
@@ -476,7 +477,7 @@ class _SavedHeader extends StatelessWidget {
           else
             IconButton(
               icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-              tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              tooltip: YxPlatform.isAndroid ? '导出到系统音乐目录' : '导出到…',
               onPressed: onExport,
             ),
         ],
@@ -526,10 +527,10 @@ class _SavedTile extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!Platform.isIOS)
+          if (!YxPlatform.isIOS)
             IconButton(
               icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-              tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              tooltip: YxPlatform.isAndroid ? '导出到系统音乐目录' : '导出到…',
               onPressed: onExport,
             ),
           IconButton(
@@ -593,10 +594,10 @@ class _AlbumHeader extends StatelessWidget {
             ),
           ),
           // FR-3.8：没有下好的文件就没东西可导；iOS 上文件本来就在「文件」App 里。
-          if (album.doneCount > 0 && !Platform.isIOS)
+          if (album.doneCount > 0 && !YxPlatform.isIOS)
             IconButton(
               icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-              tooltip: Platform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              tooltip: YxPlatform.isAndroid ? '导出到系统音乐目录' : '导出到…',
               onPressed: onExport,
             ),
           IconButton(

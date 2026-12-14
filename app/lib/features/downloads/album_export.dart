@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/download.dart';
 import '../../platform/android_storage.dart';
 import '../../platform/ios_files.dart';
+import '../../platform/yx_platform.dart';
 import 'album_groups.dart';
 import 'saved_downloads.dart';
 
@@ -170,7 +171,7 @@ class AndroidMusicExportTarget implements AlbumExportTarget {
 /// override 成直接给一个临时目录（目录选择器在测试里弹不出来）。
 final albumExportTargetProvider =
     Provider<Future<AlbumExportTarget?> Function()>((ref) {
-  if (Platform.isAndroid) {
+  if (YxPlatform.isAndroid) {
     final storage = ref.read(androidStorageProvider);
     return () async {
       if (!await storage.requestExportPermission()) {
@@ -180,7 +181,7 @@ final albumExportTargetProvider =
       return AndroidMusicExportTarget(storage);
     };
   }
-  if (Platform.isIOS) {
+  if (YxPlatform.isIOS) {
     // iPhone 上下载目录本身就在「文件」App 里（我的 iPhone → 音匣 → Music），
     // 歌从那儿直接能拿走，没有「再拷一份到别处」这一步；下载页的导出按钮在
     // iOS 上不出（design.md §20.2）。分享面板（存到「文件」、发微信）是阶段 2 的事。
@@ -214,7 +215,7 @@ class DirectoryExportTarget implements AlbumExportTarget {
 
   @override
   Future<bool> put(File source, String relativeDir, String fileName) async {
-    final sep = Platform.pathSeparator;
+    final sep = YxPlatform.pathSeparator;
     final dir = Directory('$root$sep${relativeDir.replaceAll('/', sep)}');
     final dest = File('${dir.path}$sep$fileName');
     if (dest.existsSync() && dest.lengthSync() == source.lengthSync()) {
