@@ -19,6 +19,7 @@ import 'data/archive_source.dart';
 import 'data/jamendo_source.dart';
 import 'data/music_source.dart';
 import 'data/source_http.dart';
+import 'data/source_http_factory.dart';
 import 'data/throttled_http.dart';
 
 /// Jamendo clientId 的注入点。优先级：
@@ -40,10 +41,10 @@ final jamendoClientIdProvider = Provider<String>((ref) {
 /// 它只影响 UA 字符串，不值得为此把 providers 层改成 async。
 const kYxAppVersion = '0.1.0';
 
-/// 曲源共用的 dart:io 出口（一个连接池）。
-final _ioHttpProvider = Provider<IoSourceHttpClient>((ref) {
-  final io = IoSourceHttpClient();
-  ref.onDispose(io.close);
+/// 曲源共用的 HTTP 出口（原生是一个连接池；经开关文件拿，design.md §23.4）。
+final _ioHttpProvider = Provider<SourceHttpClient>((ref) {
+  final io = createSourceHttpClient();
+  ref.onDispose(() => closeSourceHttpClient(io));
   return io;
 });
 

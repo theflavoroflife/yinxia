@@ -10,7 +10,7 @@ import 'dart:io';
 import 'package:yinxia/app_version.dart';
 import 'package:yinxia/core/ffi/core_client.dart';
 import 'package:yinxia/core/models/lyrics.dart';
-import 'package:yinxia/features/discover/data/source_http.dart';
+import 'package:yinxia/features/discover/data/source_http_io.dart';
 import 'package:yinxia/features/discover/data/throttled_http.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/lyrics/lrclib_source.dart';

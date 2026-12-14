@@ -20,7 +20,7 @@ import 'core/core_client.dart';
 import 'core/ffi/core_client.dart';
 import 'core/ffi/core_methods.dart';
 import 'core/models/download.dart';
-import 'features/discover/data/source_http.dart';
+import 'features/discover/data/source_http_factory.dart';
 import 'features/discover/data/throttled_http.dart';
 import 'features/discover/providers.dart' show lyricsHttpProvider;
 import 'features/downloads/data/download_repository.dart';
@@ -148,7 +148,7 @@ Future<void> main() async {
   // 限速闸，共用一个连接池。App 活多久它活多久，不用关。超时比曲源短
   // （默认 15 秒）：歌词就几 KB，某家接口在当前网络下连不通（比如人在国外、
   // QQ 音乐不通）时，拖满 15 秒才换下一家太久了。
-  final lyricsIo = IoSourceHttpClient(timeout: const Duration(seconds: 8));
+  final lyricsIo = createSourceHttpClient(timeout: const Duration(seconds: 8));
   runApp(ProviderScope(
     overrides: [
       for (final id in AppConfig.knownLyricsProviders)

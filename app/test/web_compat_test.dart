@@ -40,7 +40,6 @@ const _baselines = <String, Set<String>>{
     'lib/core/ffi/library_loader.dart',
     'lib/core/net/proxy.dart',
     'lib/features/backup/backup_repository.dart',
-    'lib/features/discover/data/source_http.dart',
     'lib/features/downloads/album_export.dart',
     'lib/features/downloads/album_groups.dart',
     'lib/features/downloads/library_track_download.dart',
