@@ -82,6 +82,9 @@ Name: "autostart"; Description: "开机自动启动{#AppName}（最小化到托�
 [Files]
 ; Release 目录是自包含的（exe + 核心 dll + flutter_windows.dll + data\ + 插件 dll），
 ; pdb 只给调试用，不进安装包。
+; 网页端的文件（design.md §23.5）也在这个目录下的 web\ 里：CI 和本机的
+; build-windows.ps1 都在打包前把 flutter build web 的产物放进来，这一条规则
+; 带着它一起装到 {app}\web（App 在 yinxia.exe 旁边找 web\index.html）。
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; \
   Flags: ignoreversion recursesubdirs createallsubdirs
 

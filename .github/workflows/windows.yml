@@ -87,9 +87,10 @@ jobs:
           flutter test
 
       # 网页端的界面（design.md §23.5）：能不能编成 WASM 的真检查——用例里的
-      # web_compat_test 只是它的静态版（只看 import，快、一次列出全部）。产物这一步
-      # 还不进安装包（§23.8 第 7 步再接）。--no-web-resources-cdn：渲染器随产物一起
-      # 出，不从 Google 的 CDN 取（没有外网的局域网里也要打得开）。
+      # web_compat_test 只是它的静态版（只看 import，快、一次列出全部）。产物在
+      # flutter build windows 之后放进 Release 包的 web\ 里，跟着安装包和 zip 一起
+      # 走（下面「网页端文件放进 Release 包」那一步）。--no-web-resources-cdn：渲染器
+      # 随产物一起出，不从 Google 的 CDN 取（没有外网的局域网里也要打得开）。
       - name: flutter build web --wasm
         working-directory: app
         run: flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
@@ -129,6 +130,17 @@ jobs:
       - name: flutter build windows --release
         working-directory: app
         run: flutter build windows --release ${{ env.defines }}
+
+      # 网页端文件放进 Release 包（design.md §23.5）：安装包和 zip 都是从这个目录
+      # 打的（yinxia.iss 的 BundleDir），网页文件放进它下面的 web\ 就跟着 exe 一起
+      # 走——音匣在 yinxia.exe 旁边找 web\index.html。
+      - name: 网页端文件放进 Release 包
+        shell: pwsh
+        run: |
+          $release = 'app\build\windows\x64\runner\Release'
+          Copy-Item -Recurse -Force app\build\web (Join-Path $release 'web')
+          if (-not (Test-Path (Join-Path $release 'web\index.html'))) { throw '网页文件没进 Release 包' }
+          if (-not (Test-Path (Join-Path $release 'web\main.dart.wasm'))) { throw '网页文件的 main.dart.wasm 没进 Release 包' }
 
       - name: 上传 Release 包
         uses: actions/upload-artifact@v6
@@ -177,6 +189,8 @@ jobs:
           # 核心 dll 必须和 exe 并排——library_loader 的发布形态就是按这个
           # 绝对路径找的，少一层目录都会在启动时变成「找不到核心库」。
           if (-not (Test-Path (Join-Path $target 'libyinxia_core.dll'))) { throw '核心 dll 没进安装目录' }
+          # 网页端的文件要和 exe 并排（design.md §23.5）：少了它，设置页打开「网页访问」时只看得到「没有找到网页文件」。
+          if (-not (Test-Path (Join-Path $target 'web\index.html'))) { throw '网页文件没进安装目录' }
           $mflac = Join-Path $target 'mflac-tools'
           & (Join-Path $mflac 'um.exe') --version
           if ($LASTEXITCODE -ne 0) { throw '安装包内的 um.exe 无法运行' }

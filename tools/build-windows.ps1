@@ -1,7 +1,8 @@
 # 本机 Windows Release 构建。中间产物和可运行文件都放在 G:\YinXia\PC 下。
-# 用法：pwsh -File tools/build-windows.ps1 [-FlutterSdk <目录>] [-NoPub]
+# 用法：pwsh -File tools/build-windows.ps1 [-FlutterSdk <目录>] [-NoPub] [-SkipWeb]
+#   -SkipWeb：不编网页端（省一分钟）；这时交付目录里的 web\ 保持上一次的样子。
 [CmdletBinding()]
-param([string]$FlutterSdk, [switch]$NoPub)
+param([string]$FlutterSdk, [switch]$NoPub, [switch]$SkipWeb)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -79,6 +80,15 @@ try {
     & $flutter @flutterArgs @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'Windows Release 构建失败。' }
 
+    # 网页端的文件（design.md §23.5）：放在 yinxia.exe 旁边的 web\ 里，App 里的
+    # 「网页访问」从这个目录发。--wasm 出两份产物（WASM，外加给 Chrome / Edge
+    # 之外的浏览器用的 dart2js 版本），不需要另装 Emscripten。--no-web-resources-cdn：
+    # 渲染器随产物一起出，没有外网的局域网里也打得开。
+    if (!$SkipWeb) {
+        & $flutter @flutterArgs build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
+        if ($LASTEXITCODE -ne 0) { throw '网页端构建失败。' }
+    }
+
     $arch = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
         'X64' { 'x64' }
         'Arm64' { 'arm64' }
@@ -108,6 +118,18 @@ try {
         }
     }
     Write-Output "Windows 便携版已更新：$appExe"
+    if (!$SkipWeb) {
+        # 只往里加、不删旧的（和上面一样用 /E）：网页产物换成新版之后，多出来的
+        # 旧文件没人引用，占一点地方而已。
+        $webSource = Join-Path $compileRoot 'web'
+        if (!(Test-Path -LiteralPath (Join-Path $webSource 'index.html') -PathType Leaf)) {
+            throw "网页端产物里没有 index.html：$webSource"
+        }
+        $webTarget = Join-Path $portable 'web'
+        robocopy $webSource $webTarget /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP
+        if ($LASTEXITCODE -ge 8) { throw "更新网页端文件失败，robocopy 退出码 $LASTEXITCODE。" }
+        Write-Output "网页端文件已更新：$webTarget"
+    }
     $global:LASTEXITCODE = 0
 } finally {
     try {

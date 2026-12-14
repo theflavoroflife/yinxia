@@ -9,8 +9,13 @@
 //    16–64 是经典 32 位 DIB 条目（老 API 只认这个），256 是 PNG 条目
 //    （Vista 起的约定，体积小一个量级）。
 //  · android/app/src/main/res/mipmap-*/ic_launcher.png —— 五档密度。
+//  · web/icons/Icon-192.png、Icon-512.png —— 网页端加到桌面 / 书签用的图标
+//    （design.md §23.5），和 Windows 同一个红色渐变圆角方块。
+//  · web/icons/Icon-maskable-192.png、Icon-maskable-512.png —— maskable 版：
+//    满铺的直角方块（系统自己裁圆角），竖条缩到中间安全区里。
+//  · web/favicon.png —— 浏览器标签页上的图标，32px。
 //
-// 造型：Windows 用红色渐变圆角方块，Android 保留绿色渐变。两端都用
+// 造型：Windows 和网页用红色渐变圆角方块，Android 保留绿色渐变。各端都用
 // 白色均衡器竖条，和侧边栏 leading 的 Icons.graphic_eq 一个意思。≤24px
 // 只画 3 根粗条——5 根在 16px 上每根不到 1.5px，糊成一片。
 // 抗锯齿靠每像素 8×8 超采样，形状都是解析式（圆角矩形），不需要光栅库。
@@ -41,6 +46,15 @@ void main() {
     _write('$root/android/app/src/main/res/mipmap-${e.key}/ic_launcher.png',
         _encodePng(_render(e.value, _androidBackground)));
   }
+
+  for (final size in [192, 512]) {
+    _write('$root/web/icons/Icon-$size.png',
+        _encodePng(_render(size, _windowsBackground)));
+    _write('$root/web/icons/Icon-maskable-$size.png',
+        _encodePng(_render(size, _windowsBackground, maskable: true)));
+  }
+  _write('$root/web/favicon.png',
+      _encodePng(_render(32, _windowsBackground)));
 }
 
 void _write(String path, List<int> bytes) {
@@ -69,18 +83,27 @@ class _RRect {
   }
 }
 
-_Image _render(int size, ({List<int> top, List<int> bottom}) background) {
+/// [maskable]：网页端 maskable 图标（PWA 规范）——背景满铺成直角方块，由系统
+/// 按自己的形状裁；可见的安全区是中间直径 80% 的圆，竖条整体缩到 0.78 倍
+/// 才不会被裁掉边。
+_Image _render(int size, ({List<int> top, List<int> bottom}) background,
+    {bool maskable = false}) {
   // 背景：小尺寸满铺（16px 上留边就只剩 14px 了），大尺寸留一点边，和
   // 系统图标的视觉重量对齐。
-  final inset = size <= 32 ? 0.0 : 0.04;
-  final bg = _RRect(inset, inset, 1 - inset, 1 - inset, 0.22);
+  final inset = maskable || size <= 32 ? 0.0 : 0.04;
+  final bg = _RRect(inset, inset, 1 - inset, 1 - inset, maskable ? 0 : 0.22);
 
   // 均衡器竖条：以中线为轴上下对称，高度是背景边长的比例。
-  final heights = size <= 24
-      ? const [0.40, 0.66, 0.50]
-      : const [0.32, 0.58, 0.44, 0.68, 0.38];
-  final barWidth = size <= 24 ? 0.16 : 0.085;
-  final gap = size <= 24 ? 0.10 : 0.06;
+  final scale = maskable ? 0.78 : 1.0;
+  final heights = [
+    for (final h
+        in size <= 24
+            ? const [0.40, 0.66, 0.50]
+            : const [0.32, 0.58, 0.44, 0.68, 0.38])
+      h * scale,
+  ];
+  final barWidth = (size <= 24 ? 0.16 : 0.085) * scale;
+  final gap = (size <= 24 ? 0.10 : 0.06) * scale;
   final total = heights.length * barWidth + (heights.length - 1) * gap;
   final bars = <_RRect>[];
   for (var i = 0; i < heights.length; i++) {

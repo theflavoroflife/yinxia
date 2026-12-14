@@ -23,6 +23,8 @@ CMake 的 Release 和降级构建、Flutter/Android 产物、Dart/Gradle/Windows
 
 本机 Windows 便携版用 `pwsh -File tools/build-windows.ps1` 构建。编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。脚本用独立的 Flutter 配置指定构建路径，构建成功后关闭该交付目录中正在运行的实例，再复制并核对完整的 Release 运行文件。受限会话已准备好 Flutter SDK 缓存与项目依赖时，可以传 `-FlutterSdk <SDK 目录> -NoPub`。
 
+网页端的文件（design.md §23.5）也由这个脚本编：`flutter build web --wasm` 的产物复制到 `G:\YinXia\PC\web`（和 `yinxia.exe` 并排，App 里的「网页访问」从这里发）。不编网页端传 `-SkipWeb`。
+
 Windows x64 首次配置时，CMake 获取并校验 Unlock Music CLI 和 QMPC MMKV CLI 的官方压缩包，随便携版和安装包分发。离线构建可将 `YINXIA_MFLAC_ARCHIVE_DIR` 指向存放两个原始 ZIP 的目录，仍使用 `app/windows/mflac_tools.cmake` 中固定的版本和 SHA-256。
 
 Windows x64 打包需要构建机安装 `uv`。`prepare-qqmusic-downloader.ps1` 准备下载器的固定源码、私有 Python 和 Node.js，在构建目录缓存依赖并完成自检。便携版脚本和 Windows CI 都调用它。直接调试 Flutter Windows 工程时，可将脚本返回的路径设为 `YINXIA_QQMUSIC_BUNDLE_DIR`。运行打包后的下载器不需要系统安装 Python、Node.js 或 `uv`。

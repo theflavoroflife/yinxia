@@ -1,42 +1,27 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
+  <!-- $FLUTTER_BASE_HREF 由 flutter build web 换成 --base-href 的值（缺省 "/"）。
+       音匣自己提供服务时网页都在根路径下（web_static.dart），不用改。 -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="音匣网页端">
 
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
+  <!-- 这里不写 viewport 那一行：引擎启动时自己补一条（width=device-width、
+       initial-scale=1、maximum-scale=5），页面里已有的 viewport-fit=cover 它会
+       沿用。没开 viewport-fit=cover：开了之后界面铺到刘海、屏幕圆角底下，要靠
+       SafeArea 自己让位；没有真机验过之前先让浏览器把内容让出来
+       （design.md §13.1）。要开就把下面这一行的注释去掉。 -->
   <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="音匣">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <!-- iOS 加到桌面时自己裁圆角、透明的地方补黑色，所以用满铺的那一张。 -->
+  <link rel="apple-touch-icon" href="icons/Icon-maskable-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
@@ -45,14 +30,15 @@
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <!-- 加载期间先显示这一行：启动脚本（flutter_bootstrap.js）在界面起来之后把它
+       删掉，加载失败时把原因写在里面。字体和颜色都是浏览器自己的，不走 Flutter。 -->
+  <div id="yx-loading"
+       style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+              text-align:center;color:#666;font:16px system-ui,sans-serif;pointer-events:none">
+    正在加载音匣…
+  </div>
+  <!-- 启动脚本自己写了一份（web/flutter_bootstrap.js），flutter build web 把引擎的
+       加载器和构建配置填进去。 -->
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
