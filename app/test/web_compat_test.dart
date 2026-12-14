@@ -410,6 +410,7 @@ void main() {
       // 修网页兼容性的时候想看整份名单：
       //   YINXIA_WEB_COMPAT_ALL=1 flutter test test/web_compat_test.dart
       if (Platform.environment['YINXIA_WEB_COMPAT_ALL'] == '1') {
+        // 一个都不挡路时也跑：那一行「走得到多少个、挡路 0 个」本身就是进度。
         test('（列出全部）', () {
           final paths = scan.violations.keys.toList()..sort();
           print('从 $entry 出发走得到的文件 ${scan.reached} 个，其中 ${paths.length} 个'
@@ -417,7 +418,7 @@ void main() {
           for (final path in paths) {
             describe(path);
           }
-        }, skip: scan.violations.isEmpty);
+        });
       }
 
       test('网页上走得到的文件里，挡路的文件不许比基线多', () {
