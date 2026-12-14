@@ -32,6 +32,8 @@ class LyricWord {
         timeMs: asInt(json['timeMs']),
         text: asString(json['text']),
       );
+
+  Map<String, dynamic> toJson() => {'timeMs': timeMs, 'text': text};
 }
 
 class LyricLine {
@@ -66,6 +68,15 @@ class LyricLine {
         kind: LyricKind.parse(json['kind']),
         words: asList(json['words'], LyricWord.fromJson),
       );
+
+  /// 和 [fromJson] 读的是同一组键（电脑上的网页服务原样交给浏览器，
+  /// design.md §23.2 的 `/api/lyrics/{id}`）。
+  Map<String, dynamic> toJson() => {
+        'timeMs': timeMs,
+        'text': text,
+        'kind': kind.name,
+        if (words.isNotEmpty) 'words': [for (final w in words) w.toJson()],
+      };
 }
 
 class Lyrics {
@@ -116,6 +127,16 @@ class Lyrics {
         provider: asStringOrNull(json['provider']),
         providerName: asStringOrNull(json['providerName']),
       );
+
+  /// 交给网页服务的形状（design.md §23.2 的 `/api/lyrics/{id}`）：和 [fromJson]
+  /// 读的是同一组键；`manual` / `candidateKey` 只在电脑上「换一条」时有用，不带。
+  Map<String, dynamic> toJson() => {
+        'source': source,
+        'synced': synced,
+        'lines': [for (final line in lines) line.toJson()],
+        'provider': provider,
+        'providerName': providerName,
+      };
 
   Lyrics withProvider({
     required String id,

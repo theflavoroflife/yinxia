@@ -51,12 +51,19 @@ class WebClient {
 /// `web-clients.json` 的读写。所有方法串行（内部有一把队列锁），可以放心在
 /// HTTP 处理函数里并发调。
 class WebClientStore {
-  WebClientStore({required this.filePath, DateTime Function()? now})
-      : _now = now ?? DateTime.now;
+  WebClientStore({
+    required this.filePath,
+    DateTime Function()? now,
+    void Function()? onChanged,
+  })  : _now = now ?? DateTime.now,
+        _onChanged = onChanged;
 
   /// 文件位置（`<数据目录>/web-clients.json`）。
   final String filePath;
   final DateTime Function() _now;
+
+  /// 名单变了（配对成功一个、解除一个）之后调一声，设置卡拿它刷新列表。
+  final void Function()? _onChanged;
 
   final List<WebClient> _clients = <WebClient>[];
   Future<void> _lock = Future.value();
@@ -92,6 +99,7 @@ class WebClientStore {
         );
         _clients.add(client);
         await _save();
+        _onChanged?.call();
         return client;
       });
 
@@ -120,6 +128,7 @@ class WebClientStore {
   Future<void> revoke(String token) => _serialized(() async {
         _clients.removeWhere((c) => c.token == token);
         await _save();
+        _onChanged?.call();
       });
 
   DateTime _lastSavedAt = DateTime.fromMillisecondsSinceEpoch(0);

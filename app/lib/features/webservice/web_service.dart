@@ -55,6 +55,7 @@ class WebService {
     LyricsLookup? lyrics,
     void Function(String method)? onWrite,
     DateTime Function()? now,
+    void Function()? onClientsChanged,
   })  : _core = core,
         _static = WebStatic(webRoot),
         _audio = audio,
@@ -62,8 +63,10 @@ class WebService {
         _onWrite = onWrite,
         _now = now ?? DateTime.now,
         _pairing = PairingCodes(),
-        clients =
-            WebClientStore(filePath: '$dataDir/web-clients.json', now: now);
+        clients = WebClientStore(
+            filePath: '$dataDir/web-clients.json',
+            now: now,
+            onChanged: onClientsChanged);
 
   final CoreClient _core;
   final WebStatic _static;

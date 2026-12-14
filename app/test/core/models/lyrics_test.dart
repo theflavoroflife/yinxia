@@ -179,4 +179,39 @@ void main() {
     expect(tagged.provider, 'lrclib');
     expect(tagged.providerName, 'LRCLIB');
   });
+
+  group('Lyrics.toJson', () {
+    test('round-trips through fromJson, word timings included', () {
+      const lyrics = Lyrics(source: 'edit', synced: true, lines: [
+        LyricLine(timeMs: 1500, text: 'hello world', words: [
+          LyricWord(timeMs: 1500, text: 'hello '),
+          LyricWord(timeMs: 2000, text: 'world'),
+        ]),
+        LyricLine(timeMs: 1500, text: '你好世界', kind: LyricKind.translation),
+        LyricLine(timeMs: null, text: ''),
+      ]);
+      final json = lyrics.toJson();
+      expect(json['source'], 'edit');
+      expect(json['synced'], isTrue);
+      final back = Lyrics.fromJson(json);
+      expect(back.source, 'edit');
+      expect(back.synced, isTrue);
+      expect(back.lines, hasLength(3));
+      expect(back.lines[0].words.map((w) => w.text), ['hello ', 'world']);
+      expect(back.lines[0].words[1].timeMs, 2000);
+      expect(back.lines[1].kind, LyricKind.translation);
+      expect(back.lines[2].timeMs, isNull);
+      expect(back.lines[2].hasWords, isFalse);
+    });
+
+    test('no lyrics is {source: null, synced: false, lines: []}', () {
+      expect(Lyrics.none.toJson(), {
+        'source': null,
+        'synced': false,
+        'lines': [],
+        'provider': null,
+        'providerName': null,
+      });
+    });
+  });
 }

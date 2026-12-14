@@ -72,6 +72,8 @@ void main() {
     expect(config.proxySettings, const ProxySettings()); // 缺省跟随系统
     expect(config.mergeDuplicateTracks, isTrue);
     expect(config.cacheAutoOnPlay, isTrue);
+    expect(config.webEnabled, isFalse); // 网页访问缺省关（design.md §23.3）
+    expect(config.webPort, 8730);
     expect(
       config.cacheMaxBytes,
       Platform.isAndroid || Platform.isIOS
@@ -368,6 +370,34 @@ void main() {
       'proxy': {'mode': 'none', 'url': ''},
       'keep': 1
     });
+  });
+
+  test('网页访问（design.md §23.3）：开关缺省关、端口缺省 8730，落盘读得回来，坏值回默认', () async {
+    final config = await loadAppConfig(dir.path);
+    config.webEnabled = true;
+    config.webPort = 9000;
+    await config.save();
+    final saved = jsonDecode(File(configPath()).readAsStringSync())
+        as Map<String, dynamic>;
+    expect(saved['web'], {'enabled': true, 'port': 9000});
+    final reloaded = await loadAppConfig(dir.path);
+    expect(reloaded.webEnabled, isTrue);
+    expect(reloaded.webPort, 9000);
+
+    // 坏值：端口不在 1024–65535 里按缺省算；开关不是 bool 按关算。同组里别的键留着。
+    final bad = await loadRaw(
+        '{"version":1,"web":{"enabled":"yes","port":80,"keep":1}}');
+    expect(bad.webEnabled, isFalse);
+    expect(bad.webPort, 8730);
+    bad.webPort = 70000;
+    expect(bad.webPort, 65535);
+    bad.webPort = 1;
+    expect(bad.webPort, 1024);
+    bad.webEnabled = true;
+    await bad.save();
+    final kept = jsonDecode(File(configPath()).readAsStringSync())
+        as Map<String, dynamic>;
+    expect(kept['web'], {'enabled': true, 'port': 1024, 'keep': 1});
   });
 
   group('歌词（在线歌词，design.md §6.2）', () {

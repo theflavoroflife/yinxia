@@ -762,6 +762,29 @@ class AppConfig {
   set desktopCustomTitleBar(bool value) =>
       _group('desktop')['customTitleBar'] = value;
 
+  // —— 网页访问（design.md §23.5、§8.2 web）：电脑上开一个局域网里的网页服务，
+  // 手机 / 平板的浏览器配对之后能在上面浏览和播放。只有 Windows 消费，别的平台
+  // 透传。 ——
+
+  /// 网页服务的缺省端口（`yinxiad` 用 8720，两个互不相干）。
+  static const kDefaultWebPort = 8730;
+
+  /// 网页服务开不开。缺省关——要在设置页「网页访问」卡里亲手打开（§23.3）。
+  bool get webEnabled {
+    final v = _group('web')['enabled'];
+    return v is bool ? v : false;
+  }
+
+  set webEnabled(bool value) => _group('web')['enabled'] = value;
+
+  /// 网页服务监听的端口。存了超出 1024–65535 的值按缺省算。
+  int get webPort {
+    final v = _group('web')['port'];
+    return v is int && v >= 1024 && v <= 65535 ? v : kDefaultWebPort;
+  }
+
+  set webPort(int value) => _group('web')['port'] = value.clamp(1024, 65535);
+
   // —— 网络代理（FR-7.7，design.md §19.2 #23；§8.2 network.proxy）：Google 登录 /
   // Google Drive 在国内要代理。只管 Google Drive、百度网盘、WebDAV 这几条连接，
   // 不管在线歌词、在线曲源和 yinxiad 同步。每个账号还有自己的「走代理」开关
