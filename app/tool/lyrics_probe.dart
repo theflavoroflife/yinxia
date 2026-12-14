@@ -34,7 +34,7 @@ Future<void> main(List<String> args) async {
   );
 
   final dir = Directory.systemTemp.createTempSync('yinxia_lyrics_probe_');
-  final core = await CoreClient.init(dataDir: dir.path);
+  final core = await FfiCoreClient.init(dataDir: dir.path);
   final repo = LibraryRepository(core);
   final io = IoSourceHttpClient();
   Future<Lyrics> parse(OnlineLyrics raw) => repo

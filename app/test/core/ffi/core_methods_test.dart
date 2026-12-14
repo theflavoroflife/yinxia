@@ -4,7 +4,7 @@
 // 光看代码不会发现 Dart 这边还停在旧名字上——直到某个按钮点下去才报
 // method_not_found。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/ffi/core_methods.dart';
 
 import '../../core_test_util.dart';

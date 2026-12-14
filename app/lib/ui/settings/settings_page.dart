@@ -15,7 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_version.dart';
 import '../../../config/providers.dart';
 import '../../config/app_config.dart' show AppThemeMode;
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/models/library.dart';
 import '../../features/backup/backup_repository.dart';
 import '../../features/backup/providers.dart';

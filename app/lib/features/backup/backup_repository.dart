@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../core/atomic_file.dart' show renameOverSync;
-import '../../core/ffi/core_client.dart';
+import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 
 /// 一次导入的账（核心 backup.import 的返回）。

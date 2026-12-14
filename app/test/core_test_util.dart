@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/ffi/core_client.dart';
 import 'package:yinxia/core/ffi/library_loader.dart';
 
@@ -39,7 +40,7 @@ class CoreFixture {
   /// 链没人跑）。普通 test() 没这个问题，默认路径照旧。
   static Future<CoreFixture> open({bool registerTeardown = true}) async {
     final dir = Directory.systemTemp.createTempSync('yinxia_dart_test_');
-    final core = await CoreClient.init(dataDir: dir.path);
+    final core = await FfiCoreClient.init(dataDir: dir.path);
     final fixture = CoreFixture._(dir, core);
     if (registerTeardown) {
       addTearDown(() async {

@@ -11,7 +11,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../../core/ffi/core_client.dart';
+import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/account.dart';
 import '../../core/net/proxy.dart';

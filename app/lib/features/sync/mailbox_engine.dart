@@ -29,7 +29,7 @@ import 'package:flutter/foundation.dart'
 
 import '../../app_version.dart';
 import '../../config/app_config.dart';
-import '../../core/ffi/core_client.dart';
+import '../../core/core_client.dart';
 import '../../core/models/sync.dart';
 import '../sources/storage_provider.dart';
 import 'data/mailbox_key_store.dart';

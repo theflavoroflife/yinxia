@@ -5,7 +5,7 @@
 // 这边是网盘投递箱的文件级调用。两边共用核心同一套 change_log 和合并逻辑，
 // 但 Dart 侧各走各的引擎（§19.15）。二进制（.yxs）过 FFI 一律 base64，这里
 // 原样透传，解 / 编在 mailbox_engine.dart 读写文件的时候做。
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/json.dart' show asList;
 import '../../../core/models/now_playing.dart';

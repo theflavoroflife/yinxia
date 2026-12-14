@@ -19,7 +19,7 @@ import '../features/sources/fake_storage_provider.dart';
 
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/config/app_config.dart';
-import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/models/download.dart' show DownloadSettings;
 import 'package:yinxia/features/backup/backup_repository.dart';
 import 'package:yinxia/features/backup/providers.dart';

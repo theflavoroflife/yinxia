@@ -2,7 +2,7 @@
 //
 // 这两组落在 play_history / play_state 两张**不参与同步**的本机表上
 // （理由见 core/src/db/repo_history.h），所以这里没有 rev，也没有冲突处理。
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/json.dart';
 import '../../../core/models/playlist.dart';

@@ -6,7 +6,7 @@
 // 启动）时只能靠 list 把当前状态问出来。
 import 'dart:async';
 
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/transcode.dart';
 

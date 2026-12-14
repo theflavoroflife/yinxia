@@ -1,6 +1,9 @@
-// design.md §15：业务代码访问核心的唯一入口。
+// design.md §15：业务代码访问核心的入口在**桌面 / 手机上**的那一份实现。
 //
-// 这一层只做四件事，别的都不做：
+// 接口本身（CoreClient、CoreEvent、CoreException、CoreErrorCodes）在
+// core/core_client.dart，不碰平台；这里是经 dart:ffi 调 libyinxia_core 的
+// FfiCoreClient（design.md §23.4），网页上另有 WebCoreClient。这一层只做四件事，
+// 别的都不做：
 //   1. 加载共享库、yx_init / yx_shutdown 的生命周期；
 //   2. 把 yx_call 的 `{ok,data}` / `{ok,error}` 信封拆开，错误变成 CoreException；
 //   3. 把 C 回调来的事件变成一条 broadcast Stream；
@@ -12,64 +15,14 @@ import 'dart:ffi' as ffi;
 
 import 'package:ffi/ffi.dart';
 
+import '../core_client.dart';
 import 'bindings.dart';
 import 'core_envelope.dart';
 import 'library_loader.dart';
 
-/// 核心返回的统一错误，对应 design.md §4.4 的错误码表。
-class CoreException implements Exception {
-  CoreException(this.code, this.message);
-
-  /// §4.4 的错误码。故意用 String 而不是 enum：核心以后加新码时，
-  /// 旧版 Dart 代码应该原样透传，而不是在 enum 解析处崩掉。
-  /// 判等用 [CoreErrorCodes] 里的常量。
-  final String code;
-  final String message;
-
-  @override
-  String toString() => 'CoreException($code): $message';
-}
-
-/// design.md §4.4 的错误码。UI 只需要区分 [noSpace] / [network] / [unsupported]
-/// 三类给用户看的提示，其余一律上报日志。
-abstract final class CoreErrorCodes {
-  static const invalidArg = 'invalid_arg';
-  static const notFound = 'not_found';
-  static const ioError = 'io_error';
-  static const dbError = 'db_error';
-  static const busy = 'busy';
-  static const cancelled = 'cancelled';
-  static const unsupported = 'unsupported';
-  static const network = 'network';
-  static const noSpace = 'no_space';
-  static const internal = 'internal';
-
-  /// §4.4 的表里没有，是 dispatch.cpp 对"方法名不认识"用的码。
-  /// 正常情况下见不到它——见到了就是 Dart 和核心的版本对不上。
-  static const methodNotFound = 'method_not_found';
-
-  /// design.md §19.10.6：投递箱文件解不开（密钥不对 / 字节被改过 / 作者或文件名
-  /// 对不上）。调用方跳过这个文件，**不**推进该作者的游标。
-  static const tampered = 'tampered';
-}
-
-/// 单条核心事件（见 design.md §4.3）。
-class CoreEvent {
-  CoreEvent(this.type, this.payload);
-
-  /// `scan.progress` / `scan.done` / ...，常量见 CoreEvents。
-  final String type;
-
-  /// 事件的完整 JSON，**含** `type` 字段本身（核心是把 type 塞进 payload 发的）。
-  final Map<String, dynamic> payload;
-
-  @override
-  String toString() => 'CoreEvent($type, $payload)';
-}
-
-/// 所有业务代码访问核心的唯一入口。
-class CoreClient {
-  CoreClient._(this._ctx, this._bindings, this._callable, this._events);
+/// 经 dart:ffi 调核心共享库的 [CoreClient]（design.md §23.4）。
+class FfiCoreClient implements CoreClient {
+  FfiCoreClient._(this._ctx, this._bindings, this._callable, this._events);
 
   final ffi.Pointer<YxCtx> _ctx;
   final YinxiaCoreBindings _bindings;
@@ -80,6 +33,7 @@ class CoreClient {
   /// 核心推来的事件流（§4.3）。broadcast：多个 Repository 各自订阅自己关心的
   /// type。订阅之前发生的事件收不到——这是 broadcast 的语义，也是我们要的：
   /// 没人在听的进度事件没有补发的意义。
+  @override
   Stream<CoreEvent> get events => _events.stream;
 
   /// 打开核心。
@@ -90,14 +44,15 @@ class CoreClient {
   /// [logDir] 核心日志目录（§8.1 的 `<dataDir>/logs`）。**留空 = 核心完全不写
   /// 日志**——核心默认不往宿主进程的磁盘上写东西，要日志就得明说。
   /// [logLevel] `trace`/`debug`/`info`/`warn`/`error`/`off`，默认 `info`。
-  static Future<CoreClient> init({
+  static Future<FfiCoreClient> init({
     required String dataDir,
     String? dbPath,
     String? libraryPath,
     String? logDir,
     String? logLevel,
   }) async {
-    final bindings = YinxiaCoreBindings(openCoreLibrary(overridePath: libraryPath));
+    final bindings =
+        YinxiaCoreBindings(openCoreLibrary(overridePath: libraryPath));
 
     // ABI 对不上就别往下走了：yx_call 的信封格式、方法表、事件形状全都可能
     // 变过，硬跑下去只会在某个具体方法上给出莫名其妙的错误。
@@ -117,7 +72,8 @@ class CoreClient {
     // 把调用 post 回本 isolate 的事件循环，所以下面这个闭包跑起来的时候，
     // 核心那边的调用栈已经返回了——event_json 因此是**转移所有权**的，用完
     // 必须还（契约写在 yx/ffi.h 的 yx_event_fn 上）。
-    void onEvent(ffi.Pointer<ffi.Char> jsonPtr, ffi.Pointer<ffi.Void> userData) {
+    void onEvent(
+        ffi.Pointer<ffi.Char> jsonPtr, ffi.Pointer<ffi.Void> userData) {
       try {
         if (jsonPtr == ffi.nullptr) return;
         final raw = jsonPtr.cast<Utf8>().toDartString();
@@ -164,7 +120,7 @@ class CoreClient {
         // 但它没走 extractErrorCode，所以这里不去猜码，统一记成 internal。
         throw CoreException(CoreErrorCodes.internal, message);
       }
-      return CoreClient._(ctx, bindings, callable, events);
+      return FfiCoreClient._(ctx, bindings, callable, events);
     } finally {
       calloc.free(pathsPtr);
       calloc.free(errPtr);
@@ -174,6 +130,7 @@ class CoreClient {
   /// 调一个 §4.2 的方法。方法名用 CoreMethods 里的常量，别写字面量。
   ///
   /// 返回信封里的 `data` 对象；核心报错时抛 [CoreException]。
+  @override
   Future<Map<String, dynamic>> call(
     String method, [
     Map<String, dynamic> args = const {},
@@ -185,7 +142,8 @@ class CoreClient {
       final methodPtr = method.toNativeUtf8();
       final argsPtr = jsonEncode(args).toNativeUtf8();
       try {
-        final resultPtr = _bindings.yxCall(_ctx, methodPtr.cast(), argsPtr.cast());
+        final resultPtr =
+            _bindings.yxCall(_ctx, methodPtr.cast(), argsPtr.cast());
         if (resultPtr == ffi.nullptr) {
           // 只有 dupCString 的 malloc 失败才会走到这里。
           throw CoreException(CoreErrorCodes.internal, 'yx_call returned null');
@@ -208,6 +166,7 @@ class CoreClient {
   ///
   /// 不先取消的话 yx_shutdown 里的 join 会一直等到整次扫描跑完——用户点了
   /// 退出，窗口却卡着不动几十秒。
+  @override
   Future<void> dispose({
     Duration scanDrainTimeout = const Duration(seconds: 5),
   }) async {

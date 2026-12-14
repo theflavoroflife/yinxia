@@ -9,7 +9,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/models/transcode.dart';
 import 'package:yinxia/features/transcode/data/transcode_repository.dart';
 

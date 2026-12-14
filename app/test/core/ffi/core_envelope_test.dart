@@ -1,7 +1,7 @@
 // design.md §4.4 的信封拆解。纯字符串处理，不加载核心库，所以这组用例在
 // 任何机器上都能跑（不需要先 cmake --build）。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/ffi/core_envelope.dart';
 
 void main() {

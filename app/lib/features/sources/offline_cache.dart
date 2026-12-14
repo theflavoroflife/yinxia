@@ -3,7 +3,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
-import '../../core/ffi/core_client.dart';
+import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/track.dart';
 import '../library/data/library_repository.dart';

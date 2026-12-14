@@ -2,7 +2,7 @@
 import 'dart:io';
 import 'dart:math';
 
-import '../../core/ffi/core_client.dart';
+import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/library.dart';
 import 'storage_provider.dart';

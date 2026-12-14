@@ -21,7 +21,7 @@ Future<void> main(List<String> args) async {
   if (page.items.isEmpty) return;
 
   final dir = Directory.systemTemp.createTempSync('yinxia_l2_probe_');
-  final core = await CoreClient.init(dataDir: dir.path);
+  final core = await FfiCoreClient.init(dataDir: dir.path);
   final downloads = DownloadRepository(core);
   final library = LibraryRepository(core);
   await downloads.configure(const DownloadSettings(dir: null));

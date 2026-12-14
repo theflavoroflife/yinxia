@@ -5,7 +5,7 @@
 // 开数据库。core_client.dart 里只剩"调 native + 把结果交给这里"。
 import 'dart:convert';
 
-import 'core_client.dart' show CoreErrorCodes, CoreException;
+import '../core_client.dart' show CoreErrorCodes, CoreException;
 
 /// 把 yx_call 返回的 JSON 拆成 `data`，失败时抛 [CoreException]。
 Map<String, dynamic> unwrapEnvelope(String raw) {

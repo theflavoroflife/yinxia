@@ -1,6 +1,6 @@
 // sync.* 的 Repository（design.md §6.7）：L1 同步里「本机库」那一半。HTTP 在
 // sync_server.dart，两者由 sync_engine.dart 串起来。
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/sync.dart';
 

@@ -10,7 +10,7 @@
 // core/tests/test_download_manager.cpp 用假 HTTP 测的），而是失败这条路上
 // Dart 侧的状态流转对不对。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/models/download.dart';
 import 'package:yinxia/features/downloads/data/download_repository.dart';
 

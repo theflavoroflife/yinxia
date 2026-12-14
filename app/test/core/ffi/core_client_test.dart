@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/core/ffi/bindings.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/ffi/core_client.dart';
 import 'package:yinxia/core/ffi/core_methods.dart';
 import 'package:yinxia/core/ffi/library_loader.dart';
@@ -34,7 +35,7 @@ void main() {
     test('init without a dataDir fails instead of returning a dead client', () async {
       // yx_init 里连不上库就整体失败——一个开不了库的 ctx 没有任何方法能用。
       await expectLater(
-        CoreClient.init(dataDir: ''),
+        FfiCoreClient.init(dataDir: ''),
         throwsA(isA<CoreException>()),
       );
     });
@@ -87,7 +88,7 @@ void main() {
 
     test('calling after dispose throws instead of touching a freed ctx', () async {
       final dir = Directory.systemTemp.createTempSync('yinxia_dispose_');
-      final core = await CoreClient.init(dataDir: dir.path);
+      final core = await FfiCoreClient.init(dataDir: dir.path);
       await core.dispose();
       await expectLater(core.call(CoreMethods.appInfo), throwsA(isA<StateError>()));
       // 重复 dispose 不该二次 yx_shutdown（那是 double free）。

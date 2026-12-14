@@ -1,7 +1,7 @@
 // playlist.* / favorite.* 的 Repository（§4.2 M4）。结构同 LibraryRepository。
 // 这些 FFI 不发事件，所以同步的触发（design.md §19.2 #12「本机资料变了」）靠
 // [onLocalChange]：每个写方法改完调一下，providers.dart 接到 SyncTrigger.bump。
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';

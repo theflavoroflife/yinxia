@@ -1,6 +1,6 @@
 // design.md §15 的套路：一个 *Repository 包一组 FFI 方法 + 订阅相关事件，
 // 业务代码不碰 CoreClient.call，也就不碰裸字符串方法名和裸 Map。
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/library.dart';
 import '../../../core/models/lyrics.dart';

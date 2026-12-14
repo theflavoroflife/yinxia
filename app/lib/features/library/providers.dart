@@ -9,7 +9,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/models/json.dart';
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';

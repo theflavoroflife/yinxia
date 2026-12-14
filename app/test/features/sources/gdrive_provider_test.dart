@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yinxia/core/ffi/core_client.dart';
+import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/ffi/core_methods.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/sources/account_repository.dart';

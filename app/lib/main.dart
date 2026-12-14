@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 import 'config/app_config.dart';
 import 'config/ios_rebase.dart';
 import 'config/providers.dart';
+import 'core/core_client.dart';
 import 'core/ffi/core_client.dart';
 import 'core/ffi/core_methods.dart';
 import 'core/models/download.dart';
@@ -58,7 +59,7 @@ Future<void> main() async {
     // 未捕获错误都得先有地方落盘（<dataDir>\crash，§8.1）。用户可见的
     // 出口是设置页的「导出日志」。
     CrashLog('$dataDir${Platform.pathSeparator}crash').install();
-    final client = await CoreClient.init(
+    final client = await FfiCoreClient.init(
       dataDir: dataDir,
       logDir: '$dataDir${Platform.pathSeparator}logs',
     );

@@ -5,7 +5,7 @@
 // 现在在跑什么"，它是重开 App 之后恢复整个下载页的唯一来源。
 import 'dart:async';
 
-import '../../../core/ffi/core_client.dart';
+import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/download.dart';
 
