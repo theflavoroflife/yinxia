@@ -15,7 +15,9 @@ import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
 import '../../../config/providers.dart' show appConfigProvider;
 import 'data/library_repository.dart';
-import 'folder_watcher.dart';
+
+// 监视文件夹按平台各一份（design.md §23.4）：这里只转出，用它的地方不用改。
+export 'folder_watch.dart' show folderWatcherProvider;
 
 /// 由 main 启动时 override 注入；测试里 override 成真核心（临时目录）
 /// 或者一个会抛错的替身（「核心没起来」的用例）。直接读它等于拿到
@@ -346,13 +348,3 @@ final trackQueryProvider =
     return controller;
   },
 );
-
-/// 监视文件夹（design.md §13.1）：config 关着 = null。设置页改开关后 invalidate，
-/// 旧的 dispose 时停表，新的起来时重新对 roots。
-final folderWatcherProvider = Provider<FolderWatcher?>((ref) {
-  if (!ref.watch(appConfigProvider).watchFoldersEffective) return null;
-  final watcher = FolderWatcher(ref.watch(libraryRepositoryProvider));
-  ref.onDispose(watcher.stop);
-  unawaited(watcher.start());
-  return watcher;
-});
