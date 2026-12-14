@@ -23,7 +23,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import '../core/atomic_file.dart' show renameOverSync;
-import '../core/net/proxy.dart';
+import '../core/net/proxy_settings.dart';
 import '../core/paths.dart' show rebaseAbsolutePath;
 import '../platform/yx_platform.dart';
 import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;

@@ -11,43 +11,17 @@
 // 只支持 HTTP 代理（https 请求也走它，靠 CONNECT 隧道，TLS 仍然是端到端的）：
 // Dart 的 HttpClient 认识的代理指令只有 `PROXY [用户名:密码@]主机:端口` 和
 // `DIRECT`，没有 SOCKS。系统代理的原文由 platform/system_proxy.dart 从 Windows
-// 注册表里读出来交到这里；这里不碰 IO，任何平台的用例都能跑。
+// 注册表里读出来交到这里。
+//
+// 判定的逻辑不碰 IO，任何平台的用例都能跑；用到 dart:io 的只有一处——
+// `ProxyRules.findProxy` 退回环境变量的那一步。`ProxyMode` / `ProxySettings`
+// 在 proxy_settings.dart（纯文件，design.md §23.4），这里转出去。
 import 'dart:io';
 
 import '../../platform/yx_platform.dart';
+import 'proxy_settings.dart';
 
-/// `network.proxy.mode` 的线上值。名字就是线上值。
-enum ProxyMode {
-  /// 跟随系统：Windows 读「设置 → 网络和 Internet → 代理」；系统代理没开时退回
-  /// `http_proxy` / `https_proxy` 环境变量（非 Windows 平台只有这一条）。
-  system,
-
-  /// 手动填写一个 HTTP 代理地址（`network.proxy.url`）。
-  manual,
-
-  /// 不使用代理。
-  none,
-}
-
-class ProxySettings {
-  const ProxySettings({this.mode = ProxyMode.system, this.url = ''});
-
-  final ProxyMode mode;
-
-  /// 手动模式的代理地址，原样存（`主机:端口`，可以带 `http://` 和用户名密码）。
-  final String url;
-
-  @override
-  bool operator ==(Object other) =>
-      other is ProxySettings && other.mode == mode && other.url == url;
-
-  @override
-  int get hashCode => Object.hash(mode, url);
-
-  /// 不带地址：地址里可能有密码，不能跟着日志 / 调试输出到处跑。
-  @override
-  String toString() => 'ProxySettings(${mode.name})';
-}
+export 'proxy_settings.dart';
 
 /// 一个 HTTP 代理：主机、端口，可选的用户名密码。
 class ProxyAddress {
