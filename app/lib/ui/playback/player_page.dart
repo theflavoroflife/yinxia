@@ -27,7 +27,7 @@ import '../common/track_cells.dart' show FavoriteButton;
 import '../shell/window_frame.dart';
 import '../theme/theme.dart';
 import 'floating_lyrics_actions.dart';
-import 'lyrics_editor_page.dart' show showLyricsEditor;
+import 'lyrics_native.dart' show lyricsEditorSupported, showLyricsEditor;
 import 'lyrics_view.dart';
 import 'player_bar.dart';
 import 'vinyl_deck.dart';
@@ -239,8 +239,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         actions: [
           controlsInCaption(Row(mainAxisSize: MainAxisSize.min, children: [
             // 改歌词（design.md §6.2「改歌词」）：库里没有在播的曲目（在线
-            // 试听、没在播）时没有可改的对象。
-            if (track != null)
+            // 试听、没在播）时没有可改的对象；网页上没有改歌词（§23.4）。
+            if (track != null && lyricsEditorSupported)
               IconButton(
                 tooltip: '编辑歌词',
                 icon: const Icon(Icons.edit_outlined),

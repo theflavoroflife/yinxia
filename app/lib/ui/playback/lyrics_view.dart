@@ -16,8 +16,10 @@
 // 行用 Column + GlobalKey 而不是 ListView.builder：要把「第 i 行」滚到
 // 正中得拿到它的 RenderObject，懒构建的列表里离得远的行根本不存在；
 // 一首歌的歌词也就几十上百行，全建出来没有负担。
+//
+// 在线歌词、改歌词、保存到歌曲旁边只有原生才有（design.md §23.4）：经开关
+// 文件 lyrics_native.dart 拿，这个文件自己在网页上也编得过。
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -25,16 +27,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/lyrics.dart';
-import '../../features/library/data/library_repository.dart'
-    show absoluteTrackPath;
 import '../../features/library/providers.dart';
 import '../../features/lyrics/lyric_match.dart' show LyricsQuery;
-import '../../features/lyrics/lyrics_sidecar.dart';
-import '../../features/lyrics/providers.dart';
 import '../../playback/lyrics_timing.dart';
 import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
-import 'lyrics_editor_page.dart' show showLyricsEditor;
+import 'lyrics_native.dart';
 import 'lyrics_pick_dialog.dart';
 
 const _sidecarHint = '把同名的 .lrc 文件放在歌曲旁边即可显示';
@@ -130,7 +128,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 // 手机上往歌曲旁边放文件不现实：那里提「添加歌词」。
                 hints: [
                   if (online) '网上也没找到',
-                  canSaveLyricsBeside ? _sidecarHint : '也可以自己写一份',
+                  // 网页上没有改歌词（§23.4）：那两句提示也就不提。
+                  if (lyricsEditorSupported)
+                    canSaveLyricsBeside ? _sidecarHint : '也可以自己写一份',
                 ],
                 // 自动匹配没认哪一条，不等于没搜到：让用户自己从候选里挑。
                 // 都没有就自己写：打开编辑器（§6.2「改歌词」）。
@@ -147,10 +147,11 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                         child: const Text('选择歌词'),
                       ),
                     ],
-                    TextButton(
-                      onPressed: () => showLyricsEditor(context, ref, id),
-                      child: const Text('添加歌词'),
-                    ),
+                    if (lyricsEditorSupported)
+                      TextButton(
+                        onPressed: () => showLyricsEditor(context, ref, id),
+                        child: const Text('添加歌词'),
+                      ),
                   ],
                 ),
               );
@@ -241,7 +242,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   }
 
   /// 把在线歌词写回同名 .lrc（features/lyrics/lyrics_sidecar.dart）。已经有
-  /// 一份的话先问一声——那是用户的东西。
+  /// 一份的话先问一声——那是用户的东西。碰文件的那一段在 lyrics_native 里。
   Future<void> _save(Lyrics lyrics) async {
     final id = widget.trackId;
     if (id == null || _busy) return;
@@ -251,16 +252,15 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       final track = await repo.getTrack(id);
       final roots = await repo.roots();
       if (roots.any((root) => root.id == track.rootId && root.isRemote)) return;
-      final target = sidecarPathFor(absoluteTrackPath(track, roots));
-      var overwrite = false;
-      if (await File(target).exists()) {
-        if (!mounted) return;
-        overwrite = await _confirmOverwrite(target) ?? false;
-        if (!overwrite) return;
-      }
-      await saveLyricsBesideTrack(
-          track: track, roots: roots, lyrics: lyrics, overwrite: overwrite);
-      if (!mounted) return;
+      final saved = await saveLyricsBeside(
+        track: track,
+        roots: roots,
+        lyrics: lyrics,
+        // 页面已经关了就不弹「覆盖？」：当作不替换。
+        confirmOverwrite: (target) async =>
+            mounted ? _confirmOverwrite(target) : null,
+      );
+      if (!saved || !mounted) return;
       _toast('已保存到歌曲旁边');
       // 现在它是本地歌词了：重读一遍，之后离线也能看。
       ref.invalidate(lyricsProvider(id));
