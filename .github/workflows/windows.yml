@@ -95,6 +95,29 @@ jobs:
         working-directory: app
         run: flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
 
+      # 在真的浏览器里走一遍（design.md §23.8 第 8 步）：上面编出来的网页端 + 这份
+      # 代码里的网页服务 + Debug 核心库，无头 Chrome（测试机自带；没有就用 Edge）。
+      # 桌面宽度和手机宽度两个场景，不出声、没有窗口。找不到浏览器就报错，别让
+      # 用例按「没设环境变量」悄悄跳过去。
+      - name: 网页端冒烟（无头浏览器）
+        working-directory: app
+        shell: pwsh
+        env:
+          YINXIA_CORE_LIB: ${{ github.workspace }}\build\core\libyinxia_core.dll
+        run: |
+          $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+          $candidates = @(
+            "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+          )
+          $browser = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $browser) { throw '测试机上没有找到 Chrome / Edge' }
+          $env:YINXIA_WEB_SMOKE_CHROME = $browser
+          "无头浏览器：$browser"
+          flutter test test/features/webservice/web_browser_smoke_test.dart
+
       # 构建期密钥（百度网盘 AppKey 等，design.md §19.2 #25）：配了 secrets 才
       # 生成 app/dart_defines.local.json；没配的构建里「连接百度网盘」禁用。
       - name: 构建期密钥
