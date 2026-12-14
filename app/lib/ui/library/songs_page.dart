@@ -22,7 +22,7 @@ import '../../../features/library/data/library_repository.dart';
 import '../../../features/library/providers.dart';
 import '../../../playback/player_providers.dart';
 import '../../platform/yx_platform.dart';
-import '../common/actions.dart';
+import '../common/add_music_folder.dart';
 import '../common/search_focus.dart';
 import '../common/track_cells.dart';
 import '../common/track_selection.dart';
@@ -316,14 +316,16 @@ class _AddFirstFolderView extends ConsumerWidget {
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
           const SizedBox(height: 24),
-          FilledButton.icon(
-            // 加目录 + 开扫 + 错误 SnackBar：这里、设置页、壳的 Ctrl+O
-            // （§7.5）共用一套（ui/common/actions.dart）。状态不用手动刷：
-            // scan.done → library.changed → 各 provider 自动失效。
-            onPressed: () => addMusicFolder(context, ref),
-            icon: const Icon(Icons.create_new_folder_outlined),
-            label: Text(addMusicFolderLabel),
-          ),
+          // 网页上不能添加音乐文件夹（design.md §23.4）：不出这个按钮。
+          if (musicFolderAddingSupported)
+            FilledButton.icon(
+              // 加目录 + 开扫 + 错误 SnackBar：这里、设置页、壳的 Ctrl+O
+              // （§7.5）共用一套（ui/common/actions.dart）。状态不用手动刷：
+              // scan.done → library.changed → 各 provider 自动失效。
+              onPressed: () => addMusicFolder(context, ref),
+              icon: const Icon(Icons.create_new_folder_outlined),
+              label: Text(addMusicFolderLabel),
+            ),
         ],
       ),
     );

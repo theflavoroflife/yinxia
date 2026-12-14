@@ -17,7 +17,9 @@
 // 网页（design.md §23.4，2026-12-14）：同一套壳编成 WASM。发现 / 文件夹 /
 // 下载 / 设置四页只有原生上有，列在 shell/pages.dart 的 kHiddenSections 里，
 // 侧栏、底部 Tab、「我的」的入口都据它不出——网页的底部 Tab 只剩「音乐库」
-// 「我的」，顶栏没有设置按钮（第 6 步给网页补小设置页时再放开）。
+// 「我的」，顶栏没有设置按钮（第 6 步给网页补小设置页时再放开）。壳自己只剩
+// 纯 Dart 的部分：退进程、崩溃提示经 shell/shell_native.dart，「添加音乐
+// 文件夹」经 common/add_music_folder.dart，都是开关文件。
 //
 // 播放栏（§7.1 / M3）挂在 Scaffold 的 bottomNavigationBar 位置（窄屏常驻
 // MiniPlayer，压在底部 Tab 上）；宽屏在内容列末端。点播放栏的封面/标题进
@@ -26,7 +28,6 @@
 // 播放栏的 SnackBar 提示（「无法播放 X，已跳到下一首」）在这层订阅
 // service.notices：壳是唯一常驻的 widget，提示不会跟着分区切换丢。
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
@@ -47,7 +48,6 @@ import '../features/relay/relay_controller.dart'
     show RelayController, RelayNotice;
 import '../features/relay/relay_controller_provider.dart'
     show relayControllerProvider;
-import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/sync_scheduler_provider.dart'
     show syncSchedulerProvider;
@@ -58,7 +58,7 @@ import '../playback/floating_lyrics.dart' show floatingLyricsControllerProvider;
 import '../platform/media_controls.dart';
 import '../platform/tray_controller.dart';
 import '../playback/player_providers.dart';
-import 'common/actions.dart';
+import 'common/add_music_folder.dart';
 import 'common/search_focus.dart';
 import 'common/track_selection.dart' show trackSelectionProvider;
 import 'common/views.dart' show ScanProgressStrip;
@@ -73,6 +73,7 @@ import 'playlist/playlists_page.dart';
 import 'playlist/recent_page.dart';
 import 'shell/pages.dart';
 import 'shell/section.dart';
+import 'shell/shell_native.dart';
 import 'shell/sidebar.dart';
 import 'shell/top_bar.dart';
 import 'shell/window_frame.dart';
@@ -245,62 +246,15 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
     // §7.4「提示导出日志」的启动检测：上次会话留了崩溃记录 → 引导导出。
     // listenManual 而不是 read(.future)：appInfoProvider 是 autoDispose，
-    // 没人监听的话算完就拆，future 可能等不到结果。
+    // 没人监听的话算完就拆，future 可能等不到结果。有没有崩溃记录、怎么弹
+    // 在 shell_native.dart（只有原生那一支有；核心没起来时 app.info 失败，
+    // 静默跳过——设置页的日志卡还在）。
     ref.listenManual<AsyncValue<Map<String, dynamic>>>(
       appInfoProvider,
       (previous, next) {
-        // 核心没起来（app.info 失败）时静默跳过——设置页的日志卡还在。
-        next.maybeWhen(data: _onAppInfo, orElse: () {});
+        next.maybeWhen(
+            data: (info) => maybeShowCrashPrompt(context, info), orElse: () {});
       },
-    );
-  }
-
-  /// appInfo 回话了：有没提示过的崩溃记录就弹。dataDir 从核心来（main
-  /// 传给它的就是真目录，§8.1），不自己再猜一遍。
-  void _onAppInfo(Map<String, dynamic> info) {
-    final dataDir = info['dataDir']?.toString() ?? '';
-    if (dataDir.isEmpty) return;
-    final names = previousCrashes('$dataDir${YxPlatform.pathSeparator}crash');
-    if (names.isEmpty) return;
-    // appInfo 是异步到的（晚于首帧也常见）：弹窗别跟 build 抢帧。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _showCrashPrompt(dataDir, names);
-    });
-  }
-
-  /// 「上次似乎异常退出了」引导（§7.4）。两个按钮都先记账再干活：看过
-  /// 这个提示就算处理过了（选目录时取消也一样）——文件本身还在
-  /// crash\ 里，设置页想导随时还能导。
-  void _showCrashPrompt(String dataDir, List<String> names) {
-    final crashDir = '$dataDir${YxPlatform.pathSeparator}crash';
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('上次似乎异常退出了'),
-        content: Text(
-          '留有 ${names.length} 份崩溃记录。遇到问题的话，导出发回来能帮着排障；'
-          '不需要就忽略。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              acknowledgeCrashes(crashDir, names);
-              Navigator.pop(dialogContext);
-            },
-            child: const Text('知道了'),
-          ),
-          FilledButton.tonal(
-            onPressed: () async {
-              acknowledgeCrashes(crashDir, names);
-              Navigator.pop(dialogContext);
-              // 弹窗先关再导：SnackBar 在弹窗底下看着糟；context 用壳的
-              // （dialog 的 context 关了就 unmounted）。
-              await exportDiagnostics(context, dataDir);
-            },
-            child: const Text('导出日志…'),
-          ),
-        ],
-      ),
     );
   }
 
@@ -755,10 +709,13 @@ class _AppShellState extends ConsumerState<AppShell> {
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyF, control: true):
                 _focusSearch,
-            const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
-                addMusicFolder(context, ref),
-            const SingleActivator(LogicalKeyboardKey.keyQ, control: true):
-                _quit,
+            // 加音乐目录、退进程只有原生上有（网页上没有这两样，design.md §23.4）。
+            if (musicFolderAddingSupported)
+              const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+                  () => addMusicFolder(context, ref),
+            if (kAppCanQuit)
+              const SingleActivator(LogicalKeyboardKey.keyQ, control: true):
+                  _quit,
           },
           child: Focus(autofocus: true, child: child),
         ),
@@ -831,7 +788,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     await _shutdown();
     await _tray.dispose();
     await _media.dispose();
-    exit(0);
+    exitProcess();
   }
 
   /// 退出前的收尾（Ctrl+Q / 关窗共用）：播放器先落盘、关后端，再关核心

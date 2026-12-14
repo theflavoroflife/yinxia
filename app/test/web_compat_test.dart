@@ -59,8 +59,6 @@ const _baselines = <String, Set<String>>{
     'lib/features/sources/webdav_provider.dart',
     'lib/main.dart',
     'lib/platform/system_proxy.dart',
-    'lib/ui/app_shell.dart',
-    'lib/ui/common/actions.dart',
   },
   'lib/web_main.dart': {},
 };
