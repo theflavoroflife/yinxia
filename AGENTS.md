@@ -7,7 +7,7 @@
 | 文档 | 管什么 |
 |---|---|
 | `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策表（D1 起，编号不复用） |
-| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验），§21 是跨设备播放接力，§22 是核心编进浏览器的 WASM 编译试验和网页端的路线 |
+| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验），§21 是跨设备播放接力，§22 是核心编进浏览器的 WASM 编译试验和网页端的路线，§23 是网页端（界面编成 WASM、网页服务放在电脑上；动手中） |
 | `docs/transcode.md` | `yinxia-convert` CLI 与 NDJSON 契约 |
 
 文档与代码冲突时：先确认哪个是对的，然后**两边一起改**。每做完一个功能都要在 design.md 对应章节补「落地注」（做了什么、放哪个文件、刻意没做什么），写到换个模型照着就能接着写的程度；需要拍板但没人拍的，写一个默认值进 §13.1，不要留白。
@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；1006 条，另 2 条原生 mpv 回归缺省跳过）
+# Dart（在 app/ 下；1014 条，另 2 条原生 mpv 回归缺省跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -83,6 +83,7 @@ dart format <改过的文件> && flutter analyze && flutter test
   - **鼠标悬停过的那一行会被列表一直留着**（InkWell 带着悬停高亮时 `AutomaticKeepAlive` 生效），滚远了它还挂在列表上、却没有位置——算出来是 NaN。拿行的位置前先看 `mounted` / `attached` / `hasSize`、坐标是不是有限的（样板在 `track_selection.dart` 的 `_laidOut`；design.md §15.7 陷阱 13）。
   - `ref.read(...)` 的结果别写成懒求值的 `late final x = ref.read(...)`：第一次用到它要是在 `dispose` 里，会报「Cannot use "ref" after the widget was disposed」——在 `initState` 里赋值（design.md §15.7 陷阱 14）。
 - `dart format` 只跑改过的文件：跑整个 `lib/` 会把一堆没碰过的文件也重排。
+- **网页端在动手中（design.md §23），别让界面离「能在浏览器里编」更远**：`app/test/web_compat_test.dart` 从入口出发数出「无条件 import 了网页上没有的库（`dart:io`、`dart:ffi`、`package:ffi`、`media_kit`）」的文件，基线只许变短——新写的代码要是让它变长，用例会红。做法：碰文件 / 系统 / 子进程的代码放进名字带 `_io` 的文件，共用的文件经「开关文件」拿它（`export 'x_stub.dart' if (dart.library.io) 'x_io.dart';`）；判断「是不是网页」用 `dart.library.js_interop`（**不要**用 `dart.library.html` / `dart.library.js`，编成 WASM 时它们是假的）；`Platform.` 只写在 `platform/yx_platform.dart`（做出来之前先别在共用的文件里新加）；新加第三方依赖先确认它在网页上编得了，并归进那份用例里的两张表。
 - `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` / `nowplaying.*` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。
 - 小文件落盘用「临时文件 + rename」时，改名那一步走 `core/atomic_file.dart` 的 `renameOverSync` / `renameOver`：Windows 上刚写出来的文件常被杀毒 / 索引占着，直接 `renameSync` 会偶发「拒绝访问」（design.md §8.2 落地注「改名被占用时重试」）。
