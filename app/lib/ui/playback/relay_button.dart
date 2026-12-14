@@ -9,7 +9,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../features/relay/providers.dart';
+import '../../features/relay/relay_controller_provider.dart';
 import '../../features/relay/relay_controller.dart';
 import '../../features/relay/relay_rules.dart';
 import '../../playback/player_providers.dart' show queueTrackProvider;

@@ -17,7 +17,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../config/providers.dart';
 import '../../core/models/track.dart';
 import '../../platform/desktop_host.dart' show desktopHostProvider;
-import '../../features/relay/providers.dart' show relayControllerProvider;
+import '../../features/relay/relay_controller_provider.dart'
+    show relayControllerProvider;
 import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider;
 import '../../playback/player_providers.dart';

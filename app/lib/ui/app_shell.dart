@@ -38,13 +38,15 @@ import '../features/library/providers.dart'
         libraryStatsProvider,
         trackQueryProvider;
 import '../features/playlist/providers.dart' show playlistsProvider;
-import '../features/relay/providers.dart' show relayControllerProvider;
 import '../features/relay/relay_controller.dart'
     show RelayController, RelayNotice;
+import '../features/relay/relay_controller_provider.dart'
+    show relayControllerProvider;
 import '../features/settings/diagnostics.dart';
 import '../features/settings/providers.dart' show appInfoProvider;
-import '../features/sync/providers.dart'
-    show syncSchedulerProvider, syncTriggerProvider;
+import '../features/sync/sync_scheduler_provider.dart'
+    show syncSchedulerProvider;
+import '../features/sync/sync_trigger_provider.dart' show syncTriggerProvider;
 import '../platform/desktop_host.dart';
 import '../platform/yx_platform.dart';
 import '../playback/floating_lyrics.dart' show floatingLyricsControllerProvider;

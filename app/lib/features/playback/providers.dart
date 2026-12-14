@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/track.dart';
 import '../library/providers.dart'
     show coreClientProvider, libraryRepositoryProvider;
-import '../sync/providers.dart' show syncTriggerProvider;
+import '../sync/sync_trigger_provider.dart';
 import 'data/playback_repository.dart';
 
 final playbackRepositoryProvider = Provider<PlaybackRepository>(
