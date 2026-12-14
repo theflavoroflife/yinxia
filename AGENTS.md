@@ -7,7 +7,7 @@
 | 文档 | 管什么 |
 |---|---|
 | `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策表（D1 起，编号不复用） |
-| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验），§21 是跨设备播放接力 |
+| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验），§21 是跨设备播放接力，§22 是核心编进浏览器的 WASM 编译试验和网页端的路线 |
 | `docs/transcode.md` | `yinxia-convert` CLI 与 NDJSON 契约 |
 
 文档与代码冲突时：先确认哪个是对的，然后**两边一起改**。每做完一个功能都要在 design.md 对应章节补「落地注」（做了什么、放哪个文件、刻意没做什么），写到换个模型照着就能接着写的程度；需要拍板但没人拍的，写一个默认值进 §13.1，不要留白。
@@ -22,7 +22,7 @@ server/    yinxiad（NAS / 局域网同步中枢：health / 配对 / sync pull·
 docs/      三份文档
 legacy/    convert_to_mp3.py：yinxia-convert 的参考实现（只作对照，不再维护）
 tools/     build-windows.ps1 / build-android.ps1（本机打包）、build-ios-core.sh（把核心交叉编成 iOS 静态库，只能在 macOS 上跑，平时由 CI 跑）等开发期工具
-.github/workflows/  windows.yml（ctest + flutter test + 安装包冒烟）、android.yml（三 ABI APK）、server.yml（Ubuntu 编 yinxiad + 跑它的用例，含 TLS 握手——开发机 MinGW 没带 OpenSSL，编的是无 TLS 的降级版）、ios.yml（macOS 机器上交叉编译核心、跑核心单测、出未签名 IPA、模拟器冒烟；design.md §20.3）
+.github/workflows/  windows.yml（ctest + flutter test + 安装包冒烟）、android.yml（三 ABI APK）、server.yml（Ubuntu 编 yinxiad + 跑它的用例，含 TLS 握手——开发机 MinGW 没带 OpenSSL，编的是无 TLS 的降级版）、ios.yml（macOS 机器上交叉编译核心、跑核心单测、出未签名 IPA、模拟器冒烟；design.md §20.3）、wasm.yml（Emscripten 把核心编成 WASM、在 node 里跑 `core/wasm/smoke.cpp`；只在 `core/**` 变了时跑，design.md §22）
 ```
 
 **iOS 在这台机器上编不了**（没有 Mac、没有 Xcode）：改了 `app/ios/`、`tools/build-ios-core.sh` 或核心里和平台有关的代码之后，只能推上去让 `ios.yml` 验，一轮十几到二十分钟。做法和进度在 design.md §20。

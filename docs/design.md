@@ -920,7 +920,7 @@ abstract class MusicSource {
 - 资源：DS712+（Atom D2700）转码默认关闭；同步与浏览默认 `-j 1`。
 - 兼容：基于较老 glibc 的构建容器（Debian 10）编译，或 musl 全静态；启动时自检 `GLIBC_*` 缺失并给出明确错误。
 - 数据卷：`/music` 只读、`/data` 可写；升级换镜像 tag，数据不动。
-- **网页端（2026-12-14：范围已定，做法待定）**：requirements D15——网页端只做「浏览 + 播放」，下载、转码不在网页上做。最早讨论技术栈时（2026-11-24）考虑过 WASM：界面是 Flutter Web（编出来就是 WASM），核心要么也编进浏览器，要么放在一台开着的机器上由浏览器通过网络调用；本节的服务模式是后一种放在 NAS 上的形态。候选的三种做法（电脑上开着的音匣当服务器 / NAS 上的 `yinxiad` 当服务器 / 核心也编进浏览器）和各自的取舍记在 handoff.md「剩余工作」第 2 节的「网页端」一条里；用户挑定之后在这里写正式设计。
+- **网页端（2026-12-14：范围已定，做法已定）**：requirements D15——网页端只做「浏览 + 播放」，下载、转码不在网页上做。最早讨论技术栈时（2026-11-24）考虑过 WASM：界面是 Flutter Web（编出来就是 WASM），核心要么也编进浏览器，要么放在一台开着的机器上由浏览器通过网络调用；本节的服务模式是后一种放在 NAS 上的形态。**2026-12-14 定下的路线不走这一节的服务模式，也不扩展 `yinxiad`**：先做「电脑上开着的音匣当服务器」（网页服务用 App 的 Dart 代码写），再把同一个服务做成无界面的 Linux 程序；核心不编进浏览器——编是编得起来（§22 的试验，CI 的 `wasm.yml` 盯着），但浏览器里的核心读不到电脑上的曲库。理由见 §22.5，默认值见 §13.1；网页服务和界面改法的正式设计写在 §23（动手时写）。
 
 ### 6.9 备份 / 恢复（FR-6.5，✅ 2026-12-01）
 
@@ -2561,6 +2561,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 
 > **§21 跨设备播放接力**（2026-12-11 代码做完，FR-8.8；真机上没验）。只在网盘投递箱模式下有：每台设备「此刻在播什么」随设备卡片 `device.yxs` 走，不进变更流。§21.2 是 `now_playing` 表（迁移 009）和它为什么不走 `change_log`，§21.3 是卡片里的记录格式与 `nowplaying.*` 五个方法，§21.4 是 Dart 和界面，§21.5 是刻意没做的，§21.6 是真机上没验的。动 `features/relay/`、这张表或设备卡片之前先读 §21.2。
 
+> **§22 核心编进浏览器的 WASM 编译试验**（2026-12-14）。结论：核心不改源码就能用 Emscripten 编成 WASM、在 node 里跑通（CI 的 `wasm.yml` 盯着），但必须 `-pthread` + `-fexceptions`，而且界面线程不能阻塞等它。网页端**不走**「核心进浏览器」这条路：浏览器里的核心读不到电脑上的曲库；路线是「电脑上开着的音匣当服务器 → 同一个网页服务做成 Linux 程序」（§13.1）。动 `core/CMakeLists.txt`、加第三方依赖，或者要碰 WASM 时先读 §22.3。
+
 > 2026-12-02 新增、换模型后容易漏掉的三处，接手前过一遍：**§7.1 落地注末尾**（自绘
 > 标题栏——尤其是「Flutter 视图要让路」「上面盖着别的页面时，整条顶栏让出来」两条，
 > 改顶栏或加整页路由前必读）、**§7.8**（桌面悬浮歌词）、**§15.8**（Windows 上改窗口
@@ -2615,6 +2617,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §21.4 | 别的设备「正在播放」算多久；多老的记录还能接力；对方那一首已经放完了从哪里播；对方的倍速带不带过来 | 上报时在播、而且记录不超过**「同步间隔 + 10 分钟」**（夹在 10–70 分钟；缺省 5 分钟同步一次 → 15 分钟）才算「此刻在播」，否则显示「N 分钟前播放到 mm:ss」——设备被系统杀掉、来不及报「停了」时靠这个时间窗自己降级。**7 天内**上报过、而且本机库里有那一首的设备才列出来（正在播放的排前面）。接力从对方此刻的位置接着放（按倍速外推）；**离结尾不到 2 秒就从队列里的下一首开头播**，没有下一首就这一首从头。**倍速不带过来**（只用来外推进度）（2026-12-11） |
 | design.md §21.4 | 什么时候提示「别的设备正在播放」；退出时要不要为接力多推一轮同步 | **只在本机没在播的时候提**（本机自己在听就不去打扰），同一段播放只提一次（对方停下来之后再播算新的一段）；提示上带「接力」按钮，本机库里没有那一首的设备不提。**退出时**（只有桌面有关窗收尾，手机 / 平板上 App 被系统结束前没有这一步）：退出前本机在播、或者还有写下来但没随同步发出去的播放状态，才多推一轮，**最多等 5 秒**，等不到也照常退出；顺序是「先把『本机没在播了』写进本机那一行 → 关播放器 → 推一轮」，反过来的话网速慢时退出要多听好几秒歌（2026-12-11） |
 | design.md §21.5 | 「播放记录不上传」从开切回关、而本机正暂停着的时候，要不要立刻补写一次本机的播放状态 | **不补**（2026-12-11）：等播放器的下一次通知再写（正在播放的话下一个进度通知就会写）。补写会把这一行的时刻刷成「现在」，于是每次切完开关后的退出都要多推一轮同步。代价：暂停着切回来之后，发出去的是开关打开之前留下的那一行，别的设备可能把这一台显示成「正在播放」，最长一个时间窗（缺省 15 分钟）。用户碰到再说（2026-12-11） |
+| design.md §22.5 / requirements D15 | 网页端用三种做法里的哪一种，先做哪一步 | **电脑上开着的音匣当服务器**（Windows 版内置一个网页服务：配对、把界面要的数据交给浏览器、按需传送音频和封面；同一套 Flutter 界面编成 WASM 在浏览器里跑），**再把同一个网页服务做成无界面的 Linux 程序**，放到用户的 Linux 服务器上；**核心不编进浏览器**（编是编得起来，但浏览器里的核心读不到电脑上的曲库，NAS / 网盘也是靠电脑那边的挂载和凭据读的，§22.5）；**网页服务不扩展 `yinxiad`**，用 App 已有的 Dart 代码写。用户 2026-12-14 同意按这个顺序往下做、并要求不影响现有功能，没有逐条确认过。Linux 那一档还没动手，默认做法：服务用 `dart compile exe` 编成可执行文件，核心在 Linux 上另编 `libyinxia_core.so`、同样经 `dart:ffi` 加载；那台服务器能不能读到 NAS 上的音乐取决于它和 NAS 的位置关系，动手之前先问用户（2026-12-14） |
+| design.md §22.3 | 以后真要把核心编进浏览器时怎么编、放在哪 | 只走 **`-pthread` + `-fexceptions`**（编译和链接都要带）；核心跑在 **Web Worker** 上，界面线程对它的调用一律异步（主线程阻塞等它就会死锁）；页面带 COOP / COEP 响应头；要留住的数据接 IDBFS / OPFS；curl 不编。这些只在 node 里验过；动手之前先核实这个 Emscripten 版本把异常降成哪一种、浏览器支持到哪一步（2026-12-14） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
 
@@ -5225,3 +5229,97 @@ CREATE TABLE now_playing (
 - **Dart**：`test/features/relay/relay_rules_test.dart`（7 条：时间窗、队列、谁能接力、起点、放到结尾、文案、`fromJson`）、`relay_publisher_test.dart`（8 条：换曲 / 播放暂停立刻写 + 定时写、暂停时拖进度、下一首和试听在线曲、启动时恢复会话、退出收尾的两种状态、开关开着不写、写失败不抛）、`relay_controller_test.dart`（9 条：列出设备 + 提示只提一次、每轮同步之后重读、本机在播不提示、接力、按同步时钟算、放到结尾、本机没有那一首、退出前推不推、开关）、`test/ui/relay_button_test.dart`（3 条：按钮出没出现、面板和点一台设备、三档播放栏放得下）；`test/features/sync/mailbox_repository_test.dart` 多一条（五个方法对着真核心）、`mailbox_engine_test.dart` 多一条（卡片带记录 / 开关开着不带 / 读到对端卡片落进行）。
 - **数字**（2026-12-11，本机）：`flutter analyze` 零 issue；Dart **1006 条通过**（另 2 条原生 mpv 回归缺省跳过）；核心 `ctest` **666 条全过**。
 - **没验的**：§21.6 的全部。
+
+---
+
+## 22. 核心编进浏览器：WASM 编译试验（2026-12-14）
+
+用户 2026-12-14 问「当时选这个架构的时候，说好适合转成网页的，现在不知道哪里出错了」，并把网页端的范围定成「浏览 + 播放」（requirements D15）。这一节记的是**试验的结论**，不是网页端的正式设计：核心能不能编进浏览器、跑起来要什么条件、在浏览器里做不了什么，以及由此定下的网页端路线（§22.5、§13.1）。网页服务本身（电脑当服务器的那一半）和界面怎么改成网页上也能编，另起 §23，动手时写。
+
+结论先说：
+
+- **核心一直都能编进 WASM，源码一行不用改。** 出错的不是核心，是两件事——① 从 2026-11-24 选型之后没有人按 WASM 编过它，也没有任何检查盯着，所以没有人知道它行不行（这一节之后由 CI 盯着，§22.6）；② 界面这一半从来没有按「网页也要能编」约束过，`flutter build web --wasm` 现在编不过（§22.5）。
+- **但「核心编进浏览器」不是网页端该走的路。** 浏览器里的核心读不到电脑上的曲库；NAS / 网盘上的音乐是靠电脑那边的挂载和凭据才读得到的。总得有一个程序替浏览器读文件，核心放在那个程序里就够了，浏览器里只放界面（§22.5）。
+
+### 22.1 怎么编的
+
+- **工具链**：Emscripten（emsdk）7.0.5。开发机装在 `D:\yx-wasm\emsdk`（2.7 GB，不在仓库里；C 盘紧张，AGENTS.md 硬约束 5）。它自带配套的 node（24.19.0）；系统里的 node 24.12.0 跑冒烟程序结果一样。emsdk 的安装工具本身是用 Python 写的，这里只通过 `emsdk` 的包装脚本调用。
+- **仓库里的落点**（核心源码没动，只加了构建文件）：
+  - 根 `CMakeLists.txt`：开关 `YINXIA_BUILD_WASM_SMOKE`（缺省 OFF），ON 时进 `core/wasm/`。
+  - `core/CMakeLists.txt` 开头：`if(EMSCRIPTEN) add_compile_options(-pthread -fexceptions)`——核心在 Emscripten 下必须带线程和异常编（§22.3 规矩一、三）。写在目录这一层，之后建的 target（含 TagLib、tests/）都带上；别的平台上 `EMSCRIPTEN` 没有定义，等于没有这几行（改完之后普通的 MinGW 构建重新配置、`ninja: no work to do`，`ctest` 666 条全过）。
+  - `core/wasm/CMakeLists.txt`：把 `yinxia_core_static` 和 `smoke.cpp` 链成 Emscripten 可执行文件 `yx_wasm_smoke`；不是 Emscripten 工具链时直接报错。这个目标是根 CMakeLists 里 `add_subdirectory` 进来的，**不在 `core/` 的目录作用域里**，上面那句 `add_compile_options` 管不到它：`-pthread -fexceptions` 它编译时要自己带一份，链接那一次也要再给——少了 `-pthread`，链接器直接报 `-sPROXY_TO_PTHREAD requires -pthread to work!`（第一次按 CI 的方式从头编就是红在这里）。
+  - `core/wasm/smoke.cpp`：冒烟程序（§22.2）。
+- **命令**（开发机，在仓库根目录；`build-wasm/` 被 `.gitignore` 里锚在根上的 `/build-*/` 盖住）：
+
+```bash
+source /d/yx-wasm/emsdk/emsdk_env.sh
+cmake -S . -B build-wasm -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=D:/yx-wasm/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF -DYINXIA_BUILD_SERVER=OFF \
+  -DYINXIA_WITH_CURL=OFF -DYINXIA_BUILD_WASM_SMOKE=ON
+cmake --build build-wasm --target yx_wasm_smoke
+node build-wasm/core/wasm/yx_wasm_smoke.js
+```
+
+  - curl 关掉（`YINXIA_WITH_CURL=OFF`）：核心走 `YINXIA_NO_CURL` 的降级分支，下载和在线曲源在 WASM 里不可用；vendored 的 curl 没有在 Emscripten 下试过（§22.4）。
+  - 链接参数（`core/wasm/CMakeLists.txt`）：`-pthread -fexceptions -s EXIT_RUNTIME=1 -s STACK_SIZE=1048576 -s PTHREAD_POOL_SIZE=8 -s ALLOW_MEMORY_GROWTH=1 -s PROXY_TO_PTHREAD=1`，每一条的理由写在那个文件的注释里，来由见 §22.3。
+  - 数字（开发机）：配置约 107 秒（Emscripten 的工具链文件要探测很多编译器特性），全量编译 344 步、0 个错误；唯一的警告是 `scan/remote_scan.cpp` 里 5 处 `u8path` 的弃用提示（和 WASM 无关）。
+- 试验过程中另外建的两个构建（不带线程的、带线程但不带异常的）和复现死锁用的小程序都在开发机的 `D:\yx-wasm\smoke\`，不入库；结论都记在 §22.3。
+
+### 22.2 冒烟程序跑了什么
+
+`smoke.cpp` 经 C ABI（`core/include/yx/ffi.h`，和 App 的 `dart:ffi` 走的是同一组函数）走一遍最小的一条日常路径。曲目不靠 `--preload-file`：用 `core/tests/audio_fixture.h` 的 `writeWav` 现写两个 1 秒的 8 kHz 单声道 WAV 进 Emscripten 的内存文件系统（MEMFS），一个叫 `Track One.wav`，一个叫 `中文 歌名.wav`（顺带验 UTF-8 文件名）。
+
+1. `yx_abi_version` 和头文件里的 `YX_ABI_VERSION` 一致；`yx_init` 建库（数据目录 `/yx-data`）。
+2. `library.addRoot` + `library.scan.start`，按状态轮询到扫描结束；检查状态是 `done`、扫进来 2 首。
+3. `library.tracks.query`：共 2 首；中文标题原样入库；TagLib 在 WASM 里读到了时长 / 采样率 / 声道（1000 ms、8000 Hz、1 声道）。
+4. `favorite.set / list`（1 首）；全文搜索（SQLite 的 FTS5）命中 1 首；`playlist.create / addItems / items`（1 首）；`library.stats` 是 2 首、总大小 32088 字节（两个 WAV 的字节数）。
+5. **错误路径**：参数 JSON 坏了、方法名不存在、参数类型不对，三次调用都必须拿到 `{"ok":false,…}` 的信封，而不是让实例死掉；`yx_init` 收到坏的 JSON 时返回空并给出原因。
+6. `yx_shutdown` 之后检查收到过 `library.changed`、`scan.progress`、`scan.done` 三种事件各至少一次。
+
+结果（开发机，系统的 node 24.12.0 和 emsdk 自带的 24.19.0 各跑一次）：**33 项检查全过**，退出码 0；扫两个文件 58–180 毫秒，整个程序半秒跑完。产物大小（Release，开发机）：`yx_wasm_smoke.wasm` 约 4.3 MB（4,305,143 字节，gzip 后 1,518,734），`yx_wasm_smoke.js` 118,679 字节。
+
+### 22.3 三条硬规矩（以后真要把核心编进浏览器时照着做）
+
+**规矩一：必须 `-pthread`。** 不带线程的构建编得过，但 `yx_init` 直接 abort：`CoreContext::openDatabase()`（`ffi/context.cpp`）会建 `DownloadManager`，它的构造函数里就起工作线程（`download_manager.cpp` 的 `startWorkers()`）；没有线程时 `std::thread` 抛 `system_error`（「thread constructor failed」），缺省构建里又没有异常处理，于是整个实例 abort。核心里起线程的地方还有扫描（`scanner.cpp`）、标签解析池（`parse_pool.cpp`）和转码（`transcode/job_manager.cpp`、`transcode/process.cpp`）。多线程的 WASM 在浏览器里要求页面带 **COOP / COEP 两个响应头**（跨源隔离），否则线程起不来——这一条**只在 node 里验过，真浏览器里没试**。
+
+**规矩二：界面线程（主线程）不能阻塞等核心。** Emscripten 的 pthread 跑在 Web Worker 上，worker 线程上的文件读写要由主线程的事件循环代为完成，worker 停在那里等结果。主线程要是正阻塞着等这个 worker（join、忙等），就没有人替它做文件 IO，两边互相等——死锁。最早那版冒烟程序就是这样卡住的：`main()` 占着主线程等扫描结束，扫描线程卡在写库的 COMMIT 里。试验里另外用一个单独的小程序确认过原因不在核心：worker 线程拿着一把锁做文件 IO、主线程等这把锁（模仿 `yx_call` 里等 `dbMutex`）就永远卡住；同一个 worker 只做计算、不碰文件时，主线程等它不会卡。冒烟程序的做法是 `PROXY_TO_PTHREAD`：把 `main()` 挪到一条 pthread 上，把主线程的事件循环空出来。**放到浏览器里就是：核心跑在 Web Worker 上，界面线程对它的每一次调用都是异步的（`postMessage` 往、`onmessage` 回），任何时候都不许同步等。**
+
+**规矩三：必须 `-fexceptions`，编译和链接都要。** Emscripten 缺省不给 C++ 异常生成处理代码，`throw` 直接 abort。核心的 `yx_call`（`ffi/ffi_api.cpp`）靠 `catch (const std::exception&)` 把「参数 JSON 坏了」「方法不存在」「类型不对」「IO 失败」变成 `{"ok":false,"error":{…}}` 的信封，Dart 侧的 `CoreClient.call` 再把它变成 `CoreException`。不带异常的那次试验里，第一个坏调用就让整个实例 `Aborted(undefined)`；加上 `-fexceptions` 之后三种坏调用都正常返回信封（§22.2 第 5 条盯着）。代价是 wasm 大约 0.94 MB：同一份源码，不带异常 3,369,225 字节（gzip 1,311,299），带异常 4,295,803 字节（gzip 1,515,851），gzip 之后多约 0.2 MB。**没核实的**：这个版本的 Emscripten 把 `-fexceptions` 降成哪一种（在 JS 里模拟，还是 WebAssembly 的异常处理提案），以及各浏览器对后一种支持到哪一步——动手时先查，再决定要不要换成 `-fjs-exceptions`（没试过），或者让核心的错误路径不靠异常（改动大，不划算）。
+
+另有一条链接器的提示：`-pthread` 加 `ALLOW_MEMORY_GROWTH` 时它建议改用 `-sGROWABLE_ARRAYBUFFERS=2`（内存增长之后，非 wasm 的代码会慢）。没试——冒烟程序的数据量太小，看不出差别。
+
+### 22.4 在浏览器里做不了 / 没做的
+
+- **起不了子进程**：转码（`yinxia-convert`）、内置下载器的 Node、`ffmpeg` 在浏览器里都不存在。D15 已经把下载、转码排除在网页端之外，这一条不挡路。
+- **没有网络**：curl 没编进去（`YINXIA_WITH_CURL=OFF`）。核心里用 libcurl 的只有下载和在线曲源那一部分，走 `YINXIA_NO_CURL` 的降级分支；把 vendored 的 curl 编进 Emscripten 没有试过。
+- **文件系统是内存里的**：MEMFS 刷新页面就没了。冒烟程序的数据目录和曲目都是现写进内存的；要留住数据得接 IDBFS / OPFS（Emscripten 支持，没做）。曲库和音乐文件从哪来是更根本的问题（§22.5）。
+- **事件从 worker 线程里发出来**：`on_event` 是在发它的那条线程上直接调进来的（扫描线程，或者调 `yx_call` 的那一条），浏览器里要经 `postMessage` 送到界面线程。
+- **大曲库没试过**：只扫过 2 个文件。几千首的库在 WASM 里扫描多慢、内存够不够（`ALLOW_MEMORY_GROWTH` 能不能长上去），都没有数。
+- **真浏览器里一次都没跑过**：COOP / COEP、各浏览器对多线程 WASM 和异常的支持、Safari，全都没验。这一节里所有「跑起来了」都是**在 node 里**跑起来的。
+
+### 22.5 这对网页端意味着什么
+
+**「哪里出错了」**（用户 2026-12-14 的问题）。2026-11-24 选型时说的是「界面用 Flutter Web、核心可以编成 WASM」，这句话本身没有错——核心确实能编（这一节）。错在两处：
+
+1. **没有检查。** 那次讨论之后没有人按 WASM 编过核心，也没有任何东西盯着它；文档里 WASM 只留在 handoff.md 的「候选做法」里，§6.8 的服务模式写进去的是另一种形态。偏没偏、偏了多少，没有人知道。现在有了（§22.6）。
+2. **界面这一半从来没有按网页约束过。** `flutter build web --wasm` 现在编不过：编译器先撞在 `dart:ffi` 上（`lib/core/ffi/` 的三个文件和 `lib/platform/system_proxy.dart`），它还没走到的地方还有 56 个文件 import 了 `dart:io`（文件、`HttpClient`、`Platform`、`Process`、`ServerSocket`），以及 `lib/main.dart` 和 `lib/playback/audio_backend.dart` import 的 `media_kit`（它不支持网页）。这不是哪一步改坏的——界面从一开始就只按 Windows / Android / iOS 写，每个新功能都在往上加。补回来的做法写在 §23（动手时写）；在那之前先加一道「只减不增」的用例，防止继续偏。
+
+**但核心不该编进浏览器。** 技术上编得过、跑得起来，可网页端要的是「看电脑上那份曲库，放电脑上——和它挂着的 NAS / 网盘上——的歌」。浏览器读不到电脑上的文件；NAS 上的音乐是电脑用挂载好的目录 / WebDAV 读到的，Google Drive 和百度网盘是电脑用存在系统凭证存储里的令牌读到的——浏览器哪一样都没有，也不该把那些凭据放进网页。所以**必须有一个程序替浏览器读文件，这个程序就是服务器；核心放在它里面就够了**，浏览器里只放界面。核心编进浏览器之后得到的只是一份「浏览器自己的、空的、刷新就没的曲库」，和用户要的不是一回事。
+
+**所以网页端的路线是**（§13.1 的默认值；用户 2026-12-14 同意按这个顺序往下做，但没有逐条确认过）：
+
+1. **先做「电脑上开着的音匣当服务器」**：Windows 版里内置一个网页服务（配对、把界面要的数据交给浏览器、按需传送音频和封面），同一套 Flutter 界面编成 WASM 在浏览器里跑。浏览器看到的就是电脑上那份曲库，用户也不用维护 NAS。代价是电脑得开着。
+2. **再把同一个网页服务做成无界面的 Linux 程序**，放到用户的 Linux 服务器上（用户 2026-12-14 提到有）。它能不能读到 NAS 上的音乐，取决于那台服务器和 NAS 在不在同一个网络里、音乐怎么挂上去——**动手之前先问用户**。
+3. **核心编进浏览器（纯 WASM、不要服务器）不做**，理由如上。§22.1–§22.3 留着：哪天要做「不连服务器、只在浏览器里放本地文件夹」的版本时，从那里开始。
+
+**网页服务不扩展 `yinxiad`。** `yinxiad` 是核心的 C++ 二进制（§6.8、§17.5），只会把调用转给核心；而曲源、歌词、同步这些逻辑在 Dart 侧（`app/lib/features/`），网页端的「浏览」要用其中不碰本地文件的那一部分（歌词、远程曲目的信息）。用 App 已有的 Dart 代码写网页服务才复用得上：桌面版里它只是多开一个监听端口，用的就是进程里那个核心。Linux 那一档的默认做法（没动手）：服务用 `dart compile exe` 编成可执行文件，核心在 Linux 上另编成 `libyinxia_core.so`、同样经 `dart:ffi` 加载（CI 的 `server.yml` 已经在 Ubuntu 上编核心）；Dart 代码里依赖 Flutter 插件的部分（凭证存储、目录位置）要能换成不靠插件的实现。正式设计写在 §23。
+
+### 22.6 CI 检查（`.github/workflows/wasm.yml`）
+
+- 名字「WASM（核心）」。只在推送到 `main`（或 PR）**改动了** `core/**`、根 `CMakeLists.txt` 或这个 workflow 文件时跑，也可以手动触发（`workflow_dispatch`）。同一分支连推几次只跑最后一次。
+- 步骤：装 Emscripten 7.0.5（按版本号缓存 emsdk，首轮要下 600 多 MB 的 LLVM）→ 按 §22.1 的命令配置、只编 `yx_wasm_smoke` → 用 emsdk 自带的 node 跑冒烟程序，退出码不是 0 就红。
+- 它证明的是「核心还能编进浏览器、最小的一条路还能走通、错误的调用不会让实例死掉」。它**不**证明：真浏览器里能跑（COOP / COEP、线程、异常）、大曲库、界面能编成 WASM。界面那一半能编了之后在这里加一步 `flutter build web --wasm`。
+- 加了新的第三方依赖、改了 `core/CMakeLists.txt`，或者在 `yx_init` 的路径上加了新的系统调用之后，看一眼这一条的结果。开发机上重跑用 §22.1 的命令。
+- 升级 Emscripten 时两处一起换：workflow 里的 `EMSCRIPTEN_VERSION` 和 §22.1。
