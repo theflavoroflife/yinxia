@@ -307,10 +307,13 @@ class _AddFirstFolderView extends ConsumerWidget {
           Text('曲库还是空的', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           Text(
-            // iOS 是从「文件」App 选文件夹、复制进来（design.md §20.5）。
+            // iOS 是从「文件」App 选文件夹、复制进来（design.md §20.5）；网页上
+            // 没有添加文件夹这回事（design.md §23.4），歌在电脑上加。
             YxPlatform.isIOS
                 ? '从「文件」App 选一个装音乐的文件夹，音匣会把里面的歌复制进来；扫描之后这里就有内容了。'
-                : '把装音乐的文件夹加进来，扫描之后这里就有内容了。',
+                : musicFolderAddingSupported
+                    ? '把装音乐的文件夹加进来，扫描之后这里就有内容了。'
+                    : '电脑上的音匣里还没有歌曲。在电脑上的音匣里把装音乐的文件夹加进来，扫描之后这里就有内容了。',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),

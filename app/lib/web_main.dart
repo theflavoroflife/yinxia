@@ -28,6 +28,7 @@ import 'core/web/web_core_client.dart';
 import 'core/web/web_session.dart';
 import 'features/library/providers.dart' show coreClientProvider;
 import 'ui/app.dart';
+import 'ui/settings/web_settings_page.dart' show unpairProvider;
 import 'ui/theme/theme.dart';
 import 'ui/web/startup_pages.dart';
 
@@ -76,7 +77,7 @@ void reloadPage() {
   window.location.reload();
 }
 
-/// 配对过之后的主界面：和桌面入口同一份 YinxiaApp，只是三样东西换成网页的。
+/// 配对过之后的主界面：和桌面入口同一份 YinxiaApp，只是几样东西换成网页的。
 Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
   return ProviderScope(
     overrides: [
@@ -88,6 +89,12 @@ Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
       appConfigProvider.overrideWithValue(config),
       // 主题模式从浏览器里存的配置起步（和桌面入口一样），之后由设置页改。
       themeModeProvider.overrideWith((_) => config.theme),
+      // 设置页的「解除配对」：让电脑上的音匣作废这台浏览器的会话，再重新进一次
+      // 页面（回到配对页）。
+      unpairProvider.overrideWithValue(() async {
+        await unpairBrowser(transport, base);
+        reloadPage();
+      }),
     ],
     child: const YinxiaApp(),
   );

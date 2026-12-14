@@ -2,8 +2,9 @@
 // ——顶上一行圆底图标入口，下面直接列歌单，整页一起滚动。
 //   · 入口四个：我喜欢的 / 最近播放 / 下载 / 设置，点了进二级页。路由由壳推
 //     （[onOpenSection]）：内容页自己是壳的内嵌分区，没有 Scaffold。四项和
-//     重排前的落地列表一一对应，没有增减。网页上只有前两个（下载、设置两页
-//     不进网页，design.md §23.4；按 shell/pages.dart 的 kHiddenSections 不出）。
+//     重排前的落地列表一一对应，没有增减。网页上没有「下载」（下载页不进网页；
+//     设置页网页上是一份小的——design.md §23.4），按 shell/pages.dart 的
+//     kHiddenSections 不出。
 //   · 歌单：「创建的歌单 (N)」标题行，右边的「+」新建；下面每行是封面 + 名字 +
 //     首数（PlaylistTile，和「播放列表」页是同一个），点进详情。
 // 手机上的歌单列表只在这一页：底部 Tab 是 发现 / 音乐库 / 我的（2026-12-10 用户
@@ -92,7 +93,7 @@ class _EntryRow extends StatelessWidget {
           children: [
             entry(Icons.favorite, colors.primary, YxSection.favorites),
             entry(Icons.history, YxEntryTints.recent, YxSection.recent),
-            // 下载、设置两页只有原生上有（网页上没有，design.md §23.4）。
+            // 这个平台上没有的分区不出（网页上没有下载页，design.md §23.4）。
             if (!kHiddenSections.contains(YxSection.downloads))
               entry(Icons.download, YxEntryTints.download, YxSection.downloads),
             if (!kHiddenSections.contains(YxSection.settings))

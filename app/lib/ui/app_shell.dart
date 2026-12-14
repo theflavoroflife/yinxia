@@ -15,9 +15,9 @@
 // 扫描进度（§7.4，ScanProgressStrip）宽屏在侧边栏底部，窄屏在内容区最上面。
 //
 // 网页（design.md §23.4，2026-12-14）：同一套壳编成 WASM。发现 / 文件夹 /
-// 下载 / 设置四页只有原生上有，列在 shell/pages.dart 的 kHiddenSections 里，
-// 侧栏、底部 Tab、「我的」的入口都据它不出——网页的底部 Tab 只剩「音乐库」
-// 「我的」，顶栏没有设置按钮（第 6 步给网页补小设置页时再放开）。壳自己只剩
+// 下载三页只有原生上有，列在 shell/pages.dart 的 kHiddenSections 里，侧栏、
+// 底部 Tab、「我的」的入口都据它不出——网页的底部 Tab 只剩「音乐库」「我的」；
+// 设置页网页上有一份小的（外观、解除配对、关于），入口照常出。壳自己只剩
 // 纯 Dart 的部分：退进程、崩溃提示经 shell/shell_native.dart，「添加音乐
 // 文件夹」经 common/add_music_folder.dart，都是开关文件。
 //
@@ -368,7 +368,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   YxTopBar(
                     searchController: _search,
                     onSearchChanged: _onSearchChanged,
-                    // 网页上没有设置页（design.md §23.4）：不给回调，顶栏就不出按钮。
+                    // 这个平台上没有设置页时不给回调，顶栏就不出按钮。
                     onSettings: kHiddenSections.contains(YxSection.settings)
                         ? null
                         : () => _select(YxSection.settings),

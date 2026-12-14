@@ -1,4 +1,4 @@
-// 原生那一支：四页都是原来那些，一个分区都不藏。
+// 原生那一支：四页都是原生那些，一个分区都不藏。
 export '../discover/discover_page.dart' show DiscoverPage;
 export '../downloads/downloads_page.dart' show DownloadsPage;
 export '../library/folders_page.dart' show FoldersPage;
