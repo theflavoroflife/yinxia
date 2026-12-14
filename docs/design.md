@@ -1289,7 +1289,7 @@ abstract class MusicSource {
 >   之后补的）：播放页、专辑 / 歌单详情是整页盖在壳上面的路由，它们自己的顶栏
 >   （返回按钮、标题、右上角的按钮）正好落在「拖动窗口」的那一条里；壳的顶栏
 >   登记过自己的可点区域，这些页面却不知道有这回事，点它们的按钮会被当成拖窗口。
->   现在 `main.dart` 的 `MaterialApp` 挂了 `RouteDepthObserver`（数根导航器上压了
+>   现在 `ui/app.dart` 的 `MaterialApp`（2026-12-14 之前在 `main.dart`）挂了 `RouteDepthObserver`（数根导航器上压了
 >   几层路由，写进 `routeDepthProvider`），`builder` 里的 `CaptionStripGuard` 在
 >   多于一层的期间把整条顶栏登记成可点区域（两个类都在 `ui/shell/window_frame.dart`；
 >   区域登记处挪成了全 App 共用的 `captionRegionsProvider`）。代价：在盖着的页面上
@@ -1715,8 +1715,8 @@ abstract class MusicSource {
 >     时才写，所以老配置里的 `dark` 是选过的，升级后不替人改；配置里没有这个键的
 >     （从没点过）升级后变成浅色。两处的回退值要保持一致，`test/config/app_config_test.dart`
 >     和 `test/widget_test.dart` 各盯一处。
->   · **手机上的状态栏跟着主题走**（随上一条一起做的，`main.dart` 的
->     `_statusBarStyle`）：壳的顶部没有 AppBar，没人告诉系统状态栏图标该是深还是浅；
+>   · **手机上的状态栏跟着主题走**（随上一条一起做的，`ui/app.dart` 的
+>     `_statusBarStyle`——2026-12-14 从 `main.dart` 挪过去的）：壳的顶部没有 AppBar，没人告诉系统状态栏图标该是深还是浅；
 >     缺省变成浅色之后，系统缺省的白色时钟 / 电量就看不见了。做法是在
 >     `MaterialApp.builder` 里、`CaptionStripGuard` 里面给整个 App 包一层
 >     `AnnotatedRegion<SystemUiOverlayStyle>`：底色取主题的窗口底色，图标明暗跟主题
@@ -5431,7 +5431,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 所以有两条规矩：**判断「是不是网页」用 `dart.library.js_interop`**——两种网页编译都为真、原生都为假；**不要用 `dart.library.html` 或 `dart.library.js`**，编成 WASM 时它们是假的，条件 import 会选错那一边。
 
-**现状**（`app/test/web_compat_test.dart` 从 `lib/main.dart` 出发数出来的，§23.9）：159 个文件全都走得到，其中 **59 个文件无条件 import 了网页上没有的库**——`dart:io` 55 个（文件、`HttpClient`、`Platform`、`Process`、`ServerSocket`）、`dart:ffi` 4 个、`package:ffi` 2 个、`media_kit` 2 个（有的一份数）。其中真正「整份都是桌面上才有的东西」的占多数（下载、转码、曲源、同步、设置页……），它们只要不再被网页走得到就没事；要动手改的是「本身是纯逻辑、却顺手 import 了这些」的那一圈。
+**现状**（`app/test/web_compat_test.dart` 从 `lib/main.dart` 出发数出来的，§23.9）：第 3 步做完之后（2026-12-14）走得到 **170** 个文件，其中 **48 个文件无条件 import 了网页上没有的库**。第 3 步之前是 160 个 / 59 个（`dart:io` 55 个（文件、`HttpClient`、`Platform`、`Process`、`ServerSocket`）、`dart:ffi` 4 个、`package:ffi` 2 个、`media_kit` 2 个，有的一份数）。其中真正「整份都是桌面上才有的东西」的占多数（下载、转码、曲源、同步、设置页……），它们只要不再被网页走得到就没事；要动手改的是「本身是纯逻辑、却顺手 import 了这些」的那一圈。
 
 **三种手法**，按代价从小到大：
 
@@ -5449,18 +5449,18 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 | 现在的东西 | 改成 | 网页那一支 |
 |---|---|---|
 | `core/ffi/core_client.dart` 里的 `CoreClient` 类（**已开**，2026-12-14，`f0038df`） | 抽成纯接口 `core/core_client.dart`（`CoreClient`、`CoreEvent`、`CoreException`、`CoreErrorCodes`；成员只有 `events` / `call` / `dispose`，签名不变）。FFI 那份改名 `FfiCoreClient`，留在原处；`main.dart` 和 `test/core_test_util.dart` 改用新名字。`core_envelope.dart` 变成纯文件。各个 `*_repository.dart` 只是把 import 换成纯接口那一个 | `core/web/web_core_client.dart` 的 `WebCoreClient`（§23.2；已写，`WebTransport` 的网页实现到第 6 步） |
-| `config/app_config.dart`（读 `dart:io`、写文件、里面三处 `Platform`） | 拆成纯模型（字段、读写的 JSON、默认值）+ `config/app_config_file.dart`（读、存，改名落盘）。平台判断换成下面那行的 `YxPlatform` | 一份放在内存里的配置，「保存」= 写进浏览器的 localStorage（主题、音量、播放模式留在浏览器里） |
-| `core/net/proxy.dart` 里的 `ProxyMode` / `ProxySettings` | 类型挪到纯文件 `proxy_settings.dart`；读系统代理、建连接的留在 `proxy.dart` | 不需要（网页没有出 App 的连接） |
-| 代码里的 `Platform.isWindows` / `isAndroid` / `isIOS` | `platform/yx_platform.dart` 开关：`YxPlatform.isWindows` 等 | 全部为假 |
-| `playback/audio_backend.dart`（抽象类和 `media_kit` 的实现写在同一个文件里） | 抽象类和 `kEqBandCount` / `kEqGainLimit` 留在原处；`MediaKitAudioBackend` 挪到 `playback/media_kit_backend.dart`；`player_providers.dart` 经开关文件 `playback/audio_backend_factory.dart` 拿后端 | `playback/html_audio_backend.dart`（下面） |
+| `config/app_config.dart`（读 `dart:io`、写文件、里面三处 `Platform`）（**已开**，2026-12-14，`6bb35b4`） | 现在是纯模型：`AppConfig.fromJson(json, {persist})` 收一份「把整份 JSON 写出去」的回调，`save()` 调它（不给回调时是空操作，`forTesting()` 就是这种）。读、写 `<数据目录>/config.json` 的在 `config/app_config_file.dart`（`loadAppConfig(dataDir)`，顶替原来的 `AppConfig.load`），经开关文件 `config/app_config_store.dart` 拿——`dart.library.io` 时指到它，否则指到只抛 `UnsupportedError` 的 stub。平台判断换成下面那行的 `YxPlatform` | 一份放在内存里的配置，「保存」= 写进浏览器的 localStorage（主题、音量、播放模式留在浏览器里）：`AppConfig.fromJson(从 localStorage 读出来的, persist: 写回 localStorage)`；开关文件加上 `if (dart.library.js_interop)` 那一支（第 6 步） |
+| `core/net/proxy.dart` 里的 `ProxyMode` / `ProxySettings`（**已开**，`50151d5`） | 类型挪到纯文件 `core/net/proxy_settings.dart`；读系统代理、建连接的留在 `proxy.dart`（它把 `proxy_settings.dart` 转出去，原来 import 它的文件不用改） | 不需要（网页没有出 App 的连接） |
+| 代码里的 `Platform.isWindows` / `isAndroid` / `isIOS`（**已开**，`fb088e3`） | `platform/yx_platform.dart` 开关：`YxPlatform.isWindows` 等。`lib/` 里的 `Platform.` 全部换掉了——现在只有 `platform/yx_platform_io.dart` 写 `Platform.`（`test/platform/yx_platform_test.dart` 扫着整个 `lib/`） | `platform/yx_platform_stub.dart`：布尔全是假，`pathSeparator` 是 `/`，`environment` 是空的，`resolvedExecutable` 抛 |
+| `playback/audio_backend.dart`（抽象类和 `media_kit` 的实现写在同一个文件里）（**已开**，`031bbb4`） | 抽象类和 `kEqBandCount` / `kEqGainLimit` 留在原处（纯文件）；`MediaKitAudioBackend` 原样挪到 `playback/media_kit_backend.dart`；`player_providers.dart` 经开关文件 `playback/audio_backend_factory.dart` 的 `createAudioBackend()` 拿后端（现在只有 stub 和 io 两支） | `playback/html_audio_backend.dart`（下面）；开关文件加上 `if (dart.library.js_interop)` 那一支（第 6 步） |
 | `Image.file(File(path))`（`track_cover.dart`、`playlist_cover.dart`、`albums_page.dart`、`album_detail_page.dart`、`player_page.dart`） | 共用一个小部件 `CoverImage(path)`（`ui/common/cover_image.dart` 开关） | `Image.network`——`path` 在网页上就是 `/api/cover?…` 的地址（§23.2） |
-| `features/lyrics/providers.dart`（在线歌词：缓存目录、HTTP）和 `player_providers.dart` 里找歌词的那条链（`lyricsProvider`） | 把 `lyricsProvider` 从 `player_providers.dart` 挪到开关文件 `playback/lyrics_provider.dart`（原生的那份整段搬过去；`player_providers.dart` 再把它转出去，import 它的页面不用改）。`SourceHttpClient` 接口从 `discover/data/source_http.dart` 里拆成纯文件，原生实现改名 `IoSourceHttpClient` | `GET /api/lyrics/{id}`（服务端跑同一条链：改过的歌词 → 核心 → 远程曲目旁边的 `.lrc` → 在线搜索，顺序和现在一样） |
+| `features/lyrics/providers.dart`（在线歌词：缓存目录、HTTP）和 `player_providers.dart` 里找歌词的那条链（`lyricsProvider`） | 把 `lyricsProvider` 从 `player_providers.dart` 挪到开关文件 `playback/lyrics_provider.dart`（原生的那份整段搬过去；`player_providers.dart` 再把它转出去，import 它的页面不用改）。`SourceHttpClient` 接口**已经**拆出来了（`eae456b`）：接口留在 `discover/data/source_http.dart`（纯文件），原生的实现在 `source_http_io.dart`、叫 `IoSourceHttpClient`，建它、关它走开关文件 `source_http_factory.dart` 的 `createSourceHttpClient` / `closeSourceHttpClient` | `GET /api/lyrics/{id}`（服务端跑同一条链：改过的歌词 → 核心 → 远程曲目旁边的 `.lrc` → 在线搜索，顺序和现在一样）；`createSourceHttpClient` 的网页那一支到第 6 步 |
 | `features/sources/providers.dart` 里的 `trackResolverProvider`、`cachedTrackIdsProvider`、`offlineCacheProvider`、`offlineCacheStatsProvider` | 「已缓存」的名单挪到开关文件 `features/sources/cached_ids.dart`；缓存动作（`track_cells.dart` 的 `_cacheTracks`）挪到开关文件 `ui/common/track_cache_actions.dart`；歌单详情的「随身携带」按钮挪到 `ui/playlist/carry_button.dart` | 播放地址 = `<网页的来源>/api/audio/{id}`；「已缓存」永远为空；缓存和随身携带在网页上不出现 |
 | `ui/app_shell.dart` 里桌面上才有的那些 import（托盘、系统媒体控制、悬浮歌词、接力、同步调度、崩溃日志、下载 / 发现 / 设置 / 文件夹这几个页面、`actions.dart`） | 页面清单抽到开关文件 `ui/shell/sections.dart`；其余的抽到 `ui/shell/shell_native.dart`（几个小函数：装托盘、接媒体控制、启动同步调度、崩溃目录、退出前收尾）。壳本身（侧栏、顶栏、内容区、窄屏的 Tab 和二级导航）是共用的 | 页面清单里没有发现 / 下载 / 文件夹 / 设置；那几个小函数都是空的 |
 | `ui/common/actions.dart`（添加音乐目录、导出日志） | 并进上一行，不再单独存在 | 网页上没有这些入口 |
 | `features/library/providers.dart` 里的 `folderWatcherProvider`（`Directory.watch`） | 挪到开关文件 `features/library/folder_watch.dart` | 空（不监视文件夹） |
 | `features/settings/diagnostics.dart` 里的 `CrashLog` | 并进 `shell_native.dart` | 不装（没有文件可写） |
-| `main.dart` 里的 `YinxiaApp`（`MaterialApp` 和它外面那两层） | 挪到 `ui/app.dart` | 网页入口用同一个 `YinxiaApp`，没配对时 `home` 换成配对页 |
+| `main.dart` 里的 `YinxiaApp`（`MaterialApp` 和它外面那两层）（**已开**，`eabc7fc`） | 挪到 `ui/app.dart`（原样搬的，只 import 纯文件）；`main.dart` 只剩桌面 / 手机 / iOS 的启动代码 | 网页入口用同一个 `YinxiaApp`，没配对时 `home` 换成配对页 |
 | `player_page.dart`、`lyrics_view.dart` 里桌面上才有的动作（编辑歌词、悬浮歌词、导出已下载的曲目、打开歌词文件所在的目录） | 抽到开关文件 `ui/playback/playback_native_actions.dart` | 这些按钮不显示 |
 
 **网页上有什么、没有什么。** 有的就是 App 的壳减掉几项：侧栏的最近播放、我喜欢的、歌曲（含搜索）、专辑、艺术家、歌单，播放栏，播放页（封面、歌词、进度、队列、播放模式、音量）；窄屏时底部是「音乐库」「我的」两个 Tab（手机上多一个「发现」，网页上没有）。**没有的**：发现、下载、音乐目录（文件夹）页、设置页（只留一个主题切换和「解除配对」）、托盘、系统媒体控制、悬浮歌词、编辑标签、转换格式、编辑歌词、缓存到本机、随身携带、接力、MFLAC 导入、备份。
@@ -5480,7 +5480,7 @@ Future<void> main() async {
   runApp(ProviderScope(
     overrides: [
       coreClientProvider.overrideWithValue(WebCoreClient(base)),
-      appConfigProvider.overrideWithValue(AppConfig.fromBrowserStorage()),
+      appConfigProvider.overrideWithValue(loadBrowserAppConfig()), // AppConfig.fromJson + persist 写 localStorage（第 6 步）
       // 其余：主题模式、播放地址的解析、歌词——都是 §23.4 表里「网页那一支」
     ],
     child: session.ok ? const YinxiaApp() : const PairingPage(),
@@ -5490,7 +5490,7 @@ Future<void> main() async {
 
 连不上（`/api/session` 没有回应）显示「连不上电脑上的音匣」；401 显示配对页（输入 6 位配对码 → `POST /api/pair` → 成功后换一份 `ProviderScope` 重新进来）。桌面入口 `main.dart` 里那一大段启动代码（核心、下载配置、扫描、同步）网页上都不要。
 
-**新写代码时守三条**（不然棘轮用例会红）：碰文件、系统、子进程的代码放在名字带 `_io` / `_native` 的文件里，共用的文件经开关文件拿它；`Platform.` 只出现在 `YxPlatform` 和 `_io` 文件里；加第三方依赖之前先确认它在网页上能用，并把它归进 `web_compat_test.dart` 的那两张表。
+**新写代码时守三条**（不然棘轮用例会红）：碰文件、系统、子进程的代码放在名字带 `_io` / `_native` 的文件里，共用的文件经开关文件拿它（`lib/` 里只有开关文件可以直接 import `_io` 那一支；`tool/` 和用例不在 `main.dart` 的来路上，可以直接 import）；`Platform.` 只出现在 `platform/yx_platform_io.dart` 里（`test/platform/yx_platform_test.dart` 扫着整个 `lib/`），别处写 `YxPlatform.`；加第三方依赖之前先确认它在网页上能用，并把它归进 `web_compat_test.dart` 的那两张表。
 
 ### 23.5 Windows 版怎么带上它
 
@@ -5524,7 +5524,7 @@ Future<void> main() async {
 
 1. ~~棘轮用例 + 这一节的设计~~（2026-12-14，§23.9）。
 2. ~~**把 `CoreClient` 抽成接口**（`FfiCoreClient` / `WebCoreClient`），写出 `features/webservice/` 的骨架~~（2026-12-14，`f0038df`、`4b7274f`、`69e6f3c`，§23.9）：白名单、配对码、会话名单、`/api/call`、`/api/events`、`/api/audio`、`/api/cover`、`/api/lyrics` 都有了，用例用真核心加回环地址上的临时端口，从 `HttpClient` 那一头打。桌面上只是换了个类名；**服务还没有接到 App 里**（没有设置卡、`web.enabled` 也没读），那是第 7 步。
-3. **纯文件的搬家**：`AppConfig`、`ProxySettings`、`YxPlatform`、`AudioBackend`、`YinxiaApp`、`SourceHttpClient`——行为不变，棘轮用例的基线开始变短。
+3. ~~**纯文件的搬家**：`AppConfig`、`ProxySettings`、`YxPlatform`、`AudioBackend`、`YinxiaApp`、`SourceHttpClient`——行为不变，棘轮用例的基线开始变短。~~（2026-12-14，`fb088e3`、`50151d5`、`031bbb4`、`eae456b`、`6bb35b4`、`eabc7fc`，§23.9：基线 59 → 48。）
 4. **网页入口** `lib/web_main.dart`（先只是一个写着「网页端」的空壳），登记进棘轮用例（基线是空的）；`app/web/` 进仓库（`.gitignore` 里 `app/web/` 那一行删掉）；CI `windows.yml` 加 `flutter build web --wasm` 一步。
 5. **开剩下的口子**（§23.4 表里壳、封面、歌词、曲源状态、页面动作那几行），直到从 `web_main.dart` 出发一个挡路的文件都没有。
 6. **把网页那一支填满**：配对页、`WebCoreClient` 接线、`<audio>` 后端、封面和音频的地址、浏览器里的配置、网页文件从自己的电脑取。
@@ -5579,4 +5579,25 @@ Future<void> main() async {
 - 重连：事件流断了（传输层的流结束或抛错）等 `reconnectDelay`（缺省 2 秒）再连；**第二次起每次连上补发一条 `library.changed`（`scope` 留空 = 全部）和一条 `scan.done`（`synthetic: true`）**。一条事件坏了（不是 JSON）跳过，不掐流。`dispose` 之后不再重连。
 - 用例里的坑：`IoWebTransport.request` 把响应体按 UTF-8 解码，取不了图片这类二进制（要取就用普通的 `HttpClient`）；用 `IoWebTransport.connected`（每连上一次事件流发一个 null）等「服务端已经订上核心的事件」再去做想被看见的事。
 
-- 这一轮的数字：Dart `flutter test` 1057 条通过（另 2 条跳过；比上一轮多 43 条）；`flutter analyze` 零 issue；棘轮用例的基线没变（159 / 59——webservice 的文件从 `lib/main.dart` 走不到，`web_core_client.dart` 是纯 Dart）；核心没改，`ctest` 没重跑。
+- 这一轮的数字：Dart `flutter test` 1057 条通过（另 2 条跳过；比上一轮多 43 条）；`flutter analyze` 零 issue；棘轮用例的基线没变（挡路的仍是 59 个；走得到的文件 159 → 160，多出来的是新的纯接口 `core/core_client.dart`——webservice 的文件从 `lib/main.dart` 走不到，`web_core_client.dart` 是纯 Dart）；核心没改，`ctest` 没重跑。
+
+**纯文件的搬家**（2026-12-14，§23.8 第 3 步；`fb088e3`、`50151d5`、`031bbb4`、`eae456b`、`6bb35b4`、`eabc7fc`）
+
+六个提交，每个只搬一类东西，**桌面 / Android / iOS 的行为不变**（全量 `flutter test` 通过；两条原生 mpv 回归在搬完播放后端之后单独跑过，都过）。做完之后从 `lib/main.dart` 出发走得到 170 个文件，其中 48 个还挡路（第 3 步之前 160 / 59）。
+
+| 提交 | 搬了什么 |
+|---|---|
+| `fb088e3` `YxPlatform` | `platform/yx_platform.dart` 是开关文件：`dart.library.io` 成立时指到 `yx_platform_io.dart`（每个成员都转给 `dart:io` 的 `Platform`），否则指到 `yx_platform_stub.dart`（假值）。`lib/` 下 32 个文件的 `Platform.` 换成 `YxPlatform.`，包括只有 io 那一档才走的文件（为的是「只有 `yx_platform_io.dart` 写 `Platform.`」能用一条用例盯住整个 `lib/`）。8 个文件因此不再挡路 |
+| `50151d5` 代理的两个类型 | `ProxyMode` / `ProxySettings` 挪到纯文件 `core/net/proxy_settings.dart`；`proxy.dart` 把它转出去，原来 import `proxy.dart` 的文件不用改。`proxy.dart` 自己还挡路（读系统代理、`HttpClient`），到第 5 步随曲源那一圈处理 |
+| `031bbb4` `AudioBackend` | 抽象类和 `kEqBandCount` / `kEqGainLimit` 留在 `playback/audio_backend.dart`（现在是纯文件）；`MediaKitAudioBackend` 原样搬到 `playback/media_kit_backend.dart`；开关 `playback/audio_backend_factory.dart`（`createAudioBackend()`） |
+| `eae456b` `SourceHttpClient` | 接口留在 `discover/data/source_http.dart`（现在是纯文件）；原生的实现搬到 `source_http_io.dart`、改名 `IoSourceHttpClient`（多了 `close()`）；开关 `source_http_factory.dart`（`createSourceHttpClient({timeout})` / `closeSourceHttpClient`）。`main.dart` 里在线歌词用的那一个连接池、`discover/providers.dart` 里的 `_ioHttpProvider` 都改走开关文件 |
+| `6bb35b4` `AppConfig` | 纯模型 + `config/app_config_file.dart` + 开关 `config/app_config_store.dart`（§23.4 表里那一行） |
+| `eabc7fc` `YinxiaApp` | 挪到 `ui/app.dart`；`main.dart` 只剩启动代码 |
+
+- **开关文件的写法**（以后新开的口子照这个来）：`export 'x_stub.dart' if (dart.library.io) 'x_io.dart';`。要三支时写成 `export 'x_stub.dart' if (dart.library.js_interop) 'x_web.dart' if (dart.library.io) 'x_io.dart';`——条件按顺序判，`js_interop` 在网页上为真、`io` 只在原生为真。import 开关文件的代码一行不用改，也**不要**绕过开关文件直接 import `_io` 那一支：棘轮用例顺着 import 走，走得到的纯文件直接 import 到 `_io` 文件就挡路。
+- **stub 现在只会抛**：`createAudioBackend()`、`createSourceHttpClient()`、`loadAppConfig()` 在网页那一档都抛 `UnsupportedError`，文案里写着「design.md §23.8 第 6 步」——第 6 步填网页那一支时换掉。`YxPlatform` 的 stub 不抛，给的是假值（布尔全假、`pathSeparator` 是 `/`、`environment` 是空的、`resolvedExecutable` 抛）。
+- `closeSourceHttpClient` 单独成一个函数：`SourceHttpClient` 接口上没有 `close`（十几份用例里的假实现只写了 `get`），所以关连接池这件事放在开关文件的另一个函数里，对着不是 `IoSourceHttpClient` 的对象是空操作。顺带查清一件事：dart:io 的 `HttpClient` 关掉之后再 `getUrl`，抛的是 `StateError: Client is closed`，不是 `IOException`——用例里别指望它是后者。
+- `AppConfig` 的变化：`AppConfig.load(dataDir)` 没有了，换成 `loadAppConfig(dataDir)`（在 `app_config_file.dart`）；`AppConfig.fromJson(json, {persist})` 多了一个可选的 `persist` 回调，`save()` 把整份 JSON 交给它；不给回调（`forTesting()`）时 `save()` 照旧是空操作。网页那一档从 localStorage 读出来交给 `fromJson`，`persist` 写成写回 localStorage（第 6 步）。
+- 刻意没做：表里其余几行（壳、封面、歌词那条链、曲源状态、页面动作）留到第 5 步。`YxPlatform` 那一步让 `features/lyrics/providers.dart`、`features/sources/providers.dart` 自己不再挡路，但它们还是经 `lyrics_cache.dart`、`offline_cache.dart` 这些文件走得到 `dart:io`——表里那两行并没有做完。
+- 用例：新增 `test/platform/yx_platform_test.dart`（3 条，其中一条扫 `lib/`）、`test/features/discover/source_http_factory_test.dart`（2 条，对着回环地址上的临时 `HttpServer`）、`app_config_test.dart` 里「纯模型」一组 2 条；`widget_test.dart` 改成 import `ui/app.dart`。
+- 这一轮的数字：Dart `flutter test` 1064 条通过（另 2 条跳过；比上一轮多 7 条）；`flutter analyze` 零 issue；棘轮基线 59 → 48；核心没改，`ctest` 没重跑。

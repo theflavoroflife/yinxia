@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；1057 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 里对着真服务跑的 20 条要有核心库，没有时跳过）
+# Dart（在 app/ 下；1064 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 里对着真服务跑的 20 条要有核心库，没有时跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 ```
@@ -86,6 +86,7 @@ dart format <改过的文件> && flutter analyze && flutter test
 - **网页端在动手中（design.md §23），别让界面离「能在浏览器里编」更远**：`app/test/web_compat_test.dart` 从入口出发数出「无条件 import 了网页上没有的库（`dart:io`、`dart:ffi`、`package:ffi`、`media_kit`）」的文件，基线只许变短——新写的代码要是让它变长，用例会红。做法：碰文件 / 系统 / 子进程的代码放进名字带 `_io` 的文件，共用的文件经「开关文件」拿它（`export 'x_stub.dart' if (dart.library.io) 'x_io.dart';`）；判断「是不是网页」用 `dart.library.js_interop`（**不要**用 `dart.library.html` / `dart.library.js`，编成 WASM 时它们是假的）；`Platform.` 只写在 `platform/yx_platform.dart`（做出来之前先别在共用的文件里新加）；新加第三方依赖先确认它在网页上编得了，并归进那份用例里的两张表。
 - `favorite.*` / `playlist.*` / `history.*` / `download.pause|resume|cancel|remove` / `nowplaying.*` 这些 FFI **不发事件**，UI 改完要自己 `ref.invalidate(...)`。
 - `Track.path` 是相对所属 root 的路径，碰文件系统要用 `absoluteTrackPath` 拼回绝对路径。
+- **网页兼容的棘轮**（design.md §23.4 末尾的三条守则、§23.9）：`app/test/web_compat_test.dart` 盯着从 `lib/main.dart` 走得到的文件，其中无条件 import `dart:io` / `dart:ffi` / `media_kit` 的只许变少、不许变多，**不要往它的基线里加**。新写碰文件 / 系统 / 子进程的代码放进名字带 `_io` 的文件，共用的代码经开关文件拿它（`export 'x_stub.dart' if (dart.library.io) 'x_io.dart';`，样板 `platform/yx_platform.dart`）；`Platform.` 只写在 `platform/yx_platform_io.dart`，别处写 `YxPlatform.`；配置用 `loadAppConfig(dataDir)`（`config/app_config_store.dart`），`AppConfig.load` 已经没有了。
 - 小文件落盘用「临时文件 + rename」时，改名那一步走 `core/atomic_file.dart` 的 `renameOverSync` / `renameOver`：Windows 上刚写出来的文件常被杀毒 / 索引占着，直接 `renameSync` 会偶发「拒绝访问」（design.md §8.2 落地注「改名被占用时重试」）。
 - **界面风格参照网易云音乐桌面端**（用户 2026-12-02 定的，设计语言在 design.md §7.3 的落地注）。改样式只动 `app/lib/ui/theme/theme.dart`（令牌 `YxPalette`），页面里用 `YxColors.of(context).xxx`，别写死色值；「一列歌」一律用 `ui/common/track_table.dart` 的行和表头；壳在 `ui/shell/`。只取网易云的色值和尺寸，不搬它的图标 / 图片 / 字体。
 - **用共用曲目行（`TrackRow`）的页面要把列表包在 `SelectableTrackList` 里**（`ui/common/track_selection.dart`）：多选（Ctrl / Shift 点选）、↑ / ↓ / Enter / Esc、右键菜单对整份选中生效都靠它。选中状态全局只有一份（`trackSelectionProvider`），**按曲目 id 记、归做出它的那张表**——同一首歌在列表里出现两次时两行都会亮（已知限制）；别的页面不要自己另存一份「选中的行」。点列表的空白处取消选中是 `SelectableTrackList` 做的，换页清掉是壳做的（`app_shell.dart` 的 `_select` 一类）。
