@@ -2115,6 +2115,7 @@ Android:
   "lyrics": { "online": true, "qq": { "enabled": true }, "lrclib": { "enabled": true }, "floating": false },
   "sync": { "enabled": false, "server": "", "cursor": 0 },
   "desktop": { "closeToTray": true, "trayHintShown": false, "customTitleBar": true },
+  "web": { "enabled": false, "port": 8730 },
   "lastSession": { "trackId": "", "positionMs": 0, "queueIds": [], "queueIndex": -1 }
 }
 ```
@@ -2147,6 +2148,9 @@ Android:
 > 卡写前者，`TrayController` 读前者、第一次藏窗口时写后者）；
 > `desktop.customTitleBar`（自绘标题栏，缺省开，非 bool 回开；设置页「桌面」卡
 > 写，壳启动时读，§7.1 落地注）；
+> `web.enabled` / `web.port`（网页访问，§23.5：开关缺省**关**、非 bool 回关；端口
+> 缺省 **8730**，存着的不是整数或不在 1024–65535 里读回缺省，写入时夹进范围。
+> 设置页「网页访问」卡写两者，壳启动时读前者，`WebAccessController` 读后者）；
 > `theme`（`dark` / `light` / `system`，**没存过 = `light`**（2026-12-10 起，之前回退
 > `dark`），不认识的值也回 `light`；只有用户在顶栏主题菜单 / 设置页「外观」里选过
 > 才会写进配置，`main` 启动时拿它 override `themeModeProvider`——§7.3 落地注
@@ -2624,7 +2628,8 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §23.3 | 网页访问缺省开不开、用哪个端口、怎么配对、配过的浏览器怎么作废 | **缺省不开**（config `web.enabled`），端口缺省 **8730**（`yinxiad` 是 8720，互不相干）。配对码**只从电脑上设置页的「网页访问」卡里出**：6 位数字、5 分钟内有效、同一时间只有一个、猜错 10 次作废。配过的浏览器记在 `<数据目录>/web-clients.json`，设置卡上逐个「解除」。会话靠 `HttpOnly; SameSite=Strict` 的 cookie，改东西的请求还要同源（带了 `Origin` 头才查，`/api/pair` 也查；curl 这类不带 `Origin` 的不拦——2026-12-14 写服务时定的默认值，§23.3）。`/api/call`、`/api/pair` 的请求体上限 1 MB（413）。**没有 HTTPS**——只在家庭局域网里用，不要把端口映射到公网（设置卡上写这一句）。浏览器和电脑可以同时出声，不做「只让一处播」（2026-12-14） |
 | design.md §23.2 | 在网页上操作时，能碰到电脑上的哪些数据 | **只放行「浏览 + 播放」要用的**：曲目、专辑、艺术家、歌单、收藏、播放历史、播放进度、歌词、封面、扫描状态——读和写都给（在网页上收藏、建歌单，改的就是电脑上那一份；播放记录和进度也记在电脑上）。**其余一律不给**：曲源账号和凭据、音乐目录的增删、扫描、改标签、离线缓存、下载、转码、同步（含同步密钥）、备份、接力记录。新加的核心方法没人归类时用例会红，缺省不给（2026-12-14） |
 | design.md §23.4 / §23.7 | 网页端第一版做到哪一步：有哪些界面；浏览器放不了的格式怎么办；主题这类个人设置存在哪 | **只有浏览 + 播放**：壳去掉发现、下载、文件夹这几项，设置页只留主题、解除配对、关于三块，有播放页和歌词；窄屏底部是「音乐库」「我的」两个 Tab。不做：编辑标签、转换格式、编辑歌词、缓存到本机、随身携带、接力、备份、无缝 / 均衡器 / 交叉淡化（网页的播放后端不支持，设置项也不显示）。浏览器没有解码器的格式（APE、WavPack、DSD、WMA）**明确提示「浏览器放不了，在电脑上能放」，不做实时转码**。主题、音量、播放模式存在浏览器里；渲染器从音匣自己这台电脑取，不连 CDN（2026-12-14） |
-| design.md §23.4「渲染器」/ §23.5「网页文件」 | Flutter 网页产物缺省带的两样东西要不要留：service worker（把产物整个缓存进浏览器，约 42 MB）；`wasmAllowList`（缺省只有 Chrome / Edge 走 WASM，Firefox / Safari 走 JS 那一份） | **service worker 去掉**：网页文件只从自己这台电脑上发、每次重新校验（`WebStatic` 给 `Cache-Control: no-cache` + `ETag`），留着它只会多出「换了新版本要刷两次」的麻烦——做法是自己写一份 `app/web/flutter_bootstrap.js`（照构建出来的那份，去掉 `serviceWorkerSettings`），第 7 步做。**`wasmAllowList` 不改**：Firefox / Safari 走 JS 那一份一样能用，只是慢一点；有人嫌慢再配（2026-12-14） |
+| design.md §23.4「渲染器」/ §23.5「网页文件」 | Flutter 网页产物缺省带的两样东西要不要留：service worker（把产物整个缓存进浏览器，约 42 MB）；`wasmAllowList`（缺省只有 Chrome / Edge 走 WASM，Firefox / Safari 走 JS 那一份） | **service worker 去掉**：网页文件只从自己这台电脑上发、每次重新校验（`WebStatic` 给 `Cache-Control: no-cache` + `ETag`），留着它只会多出「换了新版本要刷两次」的麻烦——做法是自己写一份 `app/web/flutter_bootstrap.js`（照构建出来的那份，去掉 `serviceWorkerSettings`）；第 7 步做了（`4bf8502`，§23.9「Windows 版接上网页服务」）。**`wasmAllowList` 不改**：Firefox / Safari 走 JS 那一份一样能用，只是慢一点；有人嫌慢再配（2026-12-14） |
+| design.md §23.4「渲染器」/ §23.5 | 网页的 `index.html` 要不要开 `viewport-fit=cover`（开了界面铺到刘海、屏幕圆角底下，靠 `SafeArea` 让位） | **不开**：没有真机验过之前让浏览器把内容让出刘海和圆角（`index.html` 里那一行注释着，引擎启动时自己补一条不带 `viewport-fit` 的 viewport）。哪天在带刘海的手机上加到桌面、顶上多出一条白边或者内容被遮住了，再把它打开并在那台真机上看一眼（2026-12-14） |
 | design.md §23.4「网页入口怎么起来」/ §23.9 | 网页上配好了、解除了配对、电脑那边把会话作废之后怎么回到该去的那一页；连不上电脑等多久；配对时没填设备名叫什么 | **整页重新进来**（`window.location.reload()`），不在原地换一份 `ProviderScope`——缓存着的 provider 全得清掉重来，整页重来最省事、不留半截状态。启动时问「配对过没有」最多等 **10 秒**（浏览器的 `fetch` 自己不超时，电脑关着时页面会白很久），超时算连不上。设备名留空按「浏览器」记。浏览器里的配置（localStorage）读不出来或写不进去时退回内存里的一份，不报错（2026-12-14） |
 
 这些默认值可以被用户在任何时候否决；一旦否决，先改 `requirements.md` 对应条目，再回来改这里。
@@ -5339,7 +5344,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 范围是 requirements D15（浏览 + 播放），路线是 §22.5 和 §13.1 定的那一条：**浏览器里只放界面，核心留在电脑上**。这一节是正式设计：网页服务的接口（§23.2）、配对与安全（§23.3）、界面怎么改成在浏览器里编得过（§23.4）、怎么装进 Windows 版（§23.5）、Linux 那一档（§23.6）、没验的和刻意不做的（§23.7）、动手的顺序（§23.8）；做到哪一步记在 §23.9 和 handoff.md。
 
-**2026-12-14 的状态**：设计写定，加了一道「只减不增」的用例（§23.9）；`CoreClient` 抽成了接口、网页服务的骨架和 `WebCoreClient` 带着用例（第 2 步）；**第 6 步做完——网页那一支填满了**：传输层（`fetch` + `EventSource`）、配对页、`<audio>` 播放后端、浏览器里的配置、封面和音频的地址、小设置页、歌词（§23.9「把网页那一支填满」）。**网页服务还没有接进 App**：没有设置卡、`web.enabled` 也没读、网页文件不在安装包里——那是第 7 步；在那之前网页还打不开（本机只验到「编得过」）。用户的要求是**不影响现有功能**——每一步做完，桌面 / Android / iOS 的行为都不变，`flutter test` 和 `ctest` 照旧全绿。
+**2026-12-14 的状态**：设计写定，加了一道「只减不增」的用例（§23.9）；`CoreClient` 抽成了接口、网页服务的骨架和 `WebCoreClient` 带着用例（第 2 步）；**第 6 步做完——网页那一支填满了**：传输层（`fetch` + `EventSource`）、配对页、`<audio>` 播放后端、浏览器里的配置、封面和音频的地址、小设置页、歌词（§23.9「把网页那一支填满」）。**第 7 步做完——网页服务接进了 Windows 版**：设置卡「网页访问」、启动 / 退出时的开和关、网页文件进安装包（§23.9「Windows 版接上网页服务」）。配置里 `web.enabled` 缺省是关的，现有的用户升级之后行为不变。用户的要求是**不影响现有功能**——每一步做完，桌面 / Android / iOS 的行为都不变，`flutter test` 和 `ctest` 照旧全绿。
 
 ### 23.1 三块东西
 
@@ -5516,11 +5521,11 @@ Future<void> main() async {
 
 ### 23.5 Windows 版怎么带上它
 
-- **配置**：`web.enabled`、`web.port` 两个键（实现时补进 §8.2 的表）。
-- **设置卡**「网页访问」（`ui/settings/web_access_card.dart`，放在「音乐目录」卡后面）：开关；端口；「配对新设备」——点一下出一个 6 位配对码和倒计时（5 分钟）；「已配对的浏览器」列表（名字、最近使用时间、「解除」）；端口被占用、安装包里没有网页文件这类错误写在这张卡上，不影响 App 的其余部分；底部一行「只在家庭局域网里使用，不要把这个端口开放到互联网」。第一次监听局域网地址时 Windows 防火墙会问一次（没核实，见 §23.3）。
-- **什么时候开**：`web.enabled` 为真时，App 启动、核心起来之后就监听；退出路径（`app_shell.dart` 的 `_shutdown`，关播放器之后、`exit(0)` 之前）关掉。设置卡上改开关、改端口时现开现关。网页服务那一层不 import Flutter；它要的「歌词怎么找、音频在哪」两个回调、曲源账号，和「写操作之后戳同步触发器」的 `onWrite`（第 6 步加的，接成 `() => ref.read(syncTriggerProvider).bump()`）由 App 这边接好。
-- **网页文件**：`flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 的产物放在安装目录的 `web/` 下（和 `yinxia.exe` 并排），服务从这个目录发。`tools/build-windows.ps1` 多这一步，安装包（`app/installer/`）把它带上；本机的交付目录是 `G:\YinXia\PC\web`。
-- **CI**：`windows.yml` 在 `flutter test` 之后有一步 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`（2026-12-14 加的）——这才是「界面还编不编得过」的真检查（棘轮用例只是它的静态版，快、而且一次列出全部）。
+- **配置**：`web.enabled`（缺省关）、`web.port`（缺省 8730）两个键（§8.2）。
+- **设置卡**「网页访问」（`ui/settings/web_access_card.dart`，设置页里排在「桌面」卡的后面，只在 Windows 上摆出来）：开关；端口；「配对新设备」——点一下出一个 6 位配对码和倒计时（5 分钟）；「已配对的浏览器」列表（名字、配对时间、「解除」）；端口被占用、安装包里没有网页文件这类错误写在这张卡上，不影响 App 的其余部分；底部一行「只在家庭局域网里使用，不要把这个端口开放到互联网」。第一次监听局域网地址时 Windows 防火墙会问一次（没核实，见 §23.3）。
+- **什么时候开**：`web.enabled` 为真时，App 启动、壳建起来之后就监听（配置里是关的时什么都不做）；退出路径（`app_shell.dart` 的 `_shutdown`，关播放器之后、`exit(0)` 之前）关掉。设置卡上改开关、改端口时现开现关。网页服务那一层不 import Flutter；它要的「歌词怎么找、音频在哪」两个回调和「写操作之后戳同步触发器」的 `onWrite`（`() => ref.read(syncTriggerProvider).bump()`）由 App 这边接好。
+- **网页文件**：`flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 的产物放在安装目录的 `web/` 下（和 `yinxia.exe` 并排），服务从这个目录发（缺省位置是「程序旁边的 `web\`」）。`tools/build-windows.ps1` 多这一步（交付目录是 `G:\YinXia\PC\web`，`-SkipWeb` 跳过）；CI 在 `flutter build windows` 之后把产物放进 Release 包的 `web\`，安装包（`yinxia.iss` 的规则本来就把 `BundleDir` 下的一切装进安装目录）和 zip 跟着带上。这条命令不需要另装 Emscripten。
+- **CI**：`windows.yml` 在 `flutter test` 之后有一步 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`（2026-12-14 加的）——这才是「界面还编不编得过」的真检查（棘轮用例只是它的静态版，快、而且一次列出全部）。安装包冒烟多查一项 `web\index.html`。
 
 ### 23.6 Linux 服务器那一档（没动手）
 
@@ -5536,7 +5541,7 @@ Future<void> main() async {
 
 ### 23.7 没验的 / 刻意不做的
 
-**没验的**（这台机器上查不了，动手时核实）：网页上的任何东西都还没在真浏览器里跑过（第 6 步只证明编得过：`flutter build web --wasm` 和 CI 的那一步）；`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求、`play()` 被拒绝时的表现、音量曲线听感；§23.4「渲染器」里没核实的那几条（含**中文字体在没有外网的局域网里会不会变成方块**）；`dart compile exe` 编 Linux 那一档（§23.6）；Windows 防火墙的提示（§23.3）。已经核实的（第 6 步）：`package:web` 1.1.2 在 dart2wasm 下编得过（`fetch`、`EventSource`、`localStorage`、`HTMLAudioElement`、`location.reload` 都用上了），`package:http` 用不着。已知局限：浏览器对同一个地址同时只开 6 条连接（HTTP/1.1），事件流和音频各长期占一条，封面多的时候图片会排队（封面带了缓存头，第二次看是秒出）；每一次 `call` 是一次往返（§23.2）；iPhone / iPad 上网页不管音量（§23.4）。
+**没验的**（这台机器上查不了，动手时核实）：网页只在无界面的 Chrome 里打开过一次（第 7 步打包时：自己写的启动脚本起来了引擎、画出「连不上电脑上的音匣」那一页——那一次网页文件是摆在一个临时的静态服务器上的，不是音匣自己发的），配对、列曲目、播放、歌词都还没有在浏览器里对着真的服务走过（第 8 步）；`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求、`play()` 被拒绝时的表现、音量曲线听感；§23.4「渲染器」里没核实的那几条（含**中文字体在没有外网的局域网里会不会变成方块**）；`dart compile exe` 编 Linux 那一档（§23.6）；Windows 防火墙的提示（§23.3）；安装包里 `web\` 这一条只在 CI 上验（本机的 `build-windows.ps1` 没有重跑，用户正开着音匣）；给不支持 WasmGC 的浏览器的那份 `main.dart.js` 没有在任何浏览器里跑过（无头 Chrome 走的是 WASM）。已经核实的（第 6 步）：`package:web` 1.1.2 在 dart2wasm 下编得过（`fetch`、`EventSource`、`localStorage`、`HTMLAudioElement`、`location.reload` 都用上了），`package:http` 用不着。已知局限：浏览器对同一个地址同时只开 6 条连接（HTTP/1.1），事件流和音频各长期占一条，封面多的时候图片会排队（封面带了缓存头，第二次看是秒出）；每一次 `call` 是一次往返（§23.2）；iPhone / iPad 上网页不管音量（§23.4）。
 
 **刻意不做的（第一版）**：下载、转码（D15）；核心编进浏览器（§22.5）；给浏览器解不了的格式做实时转码；网页上的设置页的其余部分（只留外观、解除配对、关于）、接力、缓存到本机、随身携带、编辑歌词、编辑标签、备份、「换一条」在线歌词；HTTPS 和公网访问；几个标签页之间「谁在播」的协调（各自各放）；锁屏 / 系统媒体控制里显示封面（浏览器的 Media Session 接口）；合并 `call` 请求；Linux 那一档（§23.6，排在最后）。
 
@@ -5550,7 +5555,7 @@ Future<void> main() async {
 4. ~~**网页入口** `lib/web_main.dart`（先只是一个写着「网页端」的空壳），登记进棘轮用例（基线是空的）；`app/web/` 进仓库（`.gitignore` 里 `app/web/` 那一行删掉）；CI `windows.yml` 加 `flutter build web --wasm` 一步。~~（2026-12-14，`127f79c`，§23.9。）
 5. ~~**开剩下的口子**（§23.4 表里壳、封面、歌词、曲源状态、页面动作那几行），直到从 `web_main.dart` 出发一个挡路的文件都没有。~~（2026-12-14，`4bea552` 封面、`97f0b70` + `d16b83b` 歌词、`00fb5ff` 监视文件夹、`af48709` 同步 / 接力、`e52256a` 播放地址 / 已缓存 / 缓存动作 / 随身携带、`e6e654d` 改标签 / 转换格式、`16cc10d` 壳的四页、`1456355` 退进程 / 崩溃提示 / 添加音乐目录、`29fdf3b` 播放页的下载按钮、`ab14636` 网页入口接上主界面，§23.9：从网页入口出发 105 个文件、0 个挡路。）
 6. ~~**把网页那一支填满**：配对页、`WebCoreClient` 接线、`<audio>` 后端、封面和音频的地址、浏览器里的配置、网页文件从自己的电脑取。~~（2026-12-14，`4da8ef5` 传输层 + 配对协议、`16708cd` 浏览器里的配置、`8ce126d` `<audio>` 后端、`7625d52` 封面 + 音频地址、`37d3200` 网页入口的配对这一层、`7bb4009` 网页上的设置页、`f7ae060` 歌词 + `onWrite`，§23.9。「网页文件从自己的电脑取」是构建参数 `--no-web-resources-cdn`，第 4 步起就在用；把它们装进安装包是第 7 步。）
-7. **Windows 版**：设置卡、服务的开和关、发网页文件、打包脚本和安装包（§23.5）。`WebService` 这一组文件都 import 了 `dart:io`，要经条件 import 的口子接进 App（§23.4）——被 `main.dart` 直接 import 到，它就进了棘轮用例的名单。
+7. ~~**Windows 版**：设置卡、服务的开和关、发网页文件、打包脚本和安装包（§23.5）。`WebService` 这一组文件都 import 了 `dart:io`，要经条件 import 的口子接进 App（§23.4）——被 `main.dart` 直接 import 到，它就进了棘轮用例的名单。~~（2026-12-14，`f4a3a2d` 配置键 + 控制器、`96298c4` 接进 App + 设置卡、`4bf8502` 打包，§23.9「Windows 版接上网页服务」。）
 8. **验收**：用无界面的 Chrome 打开一次冒烟（能打开、能配对、能列出曲目、能取到音频的头几个字节）；真的操作（配对、点歌、拖进度、歌词、手机浏览器）交给用户，列进 handoff.md 的「待人工验收」。
 9. **Linux 无界面版**（§23.6）——先问用户。
 
@@ -5628,8 +5633,8 @@ Future<void> main() async {
 
 - `lib/web_main.dart`：一页写着「网页端」的占位（`MaterialApp` + 深浅两套主题，只 import `material_ui` 和 `ui/theme/theme.dart`），**不 import `YinxiaApp`**——那要到第 5 步把壳这一路的口子开完才接得进来。网页入口真正的启动代码（`/api/session`、配对页、`WebCoreClient`、浏览器里的配置）是第 6 步的（`37d3200` 接上了）。
 - 棘轮用例 `_baselines` 里多了 `'lib/web_main.dart': {}`：从它出发走得到的文件里，挡路的一个都不许有。往网页入口里接代码时它只会红、不会要人往基线里加——红的那个文件按 §23.4 的办法开口子。
-- `app/web/`（`flutter create . --platforms web` 留下的脚手架）进仓库，`.gitignore` 里 `app/web/` 那一行删了。改过的只有标题、描述、`manifest.json` 的名字（「音匣」）、颜色（浅色主题的底色 `#F7F9FC`）和方向（不限）；图标还是 Flutter 的缺省图标，`index.html` 里 `viewport-fit=cover` 那一行还注释着——两样都等第 7 步打包时一起定。
-- CI `windows.yml` 在 `flutter test` 之后多一步 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`（产物不进安装包，第 7 步再接）。
+- `app/web/`（`flutter create . --platforms web` 留下的脚手架）进仓库，`.gitignore` 里 `app/web/` 那一行删了。改过的只有标题、描述、`manifest.json` 的名字（「音匣」）、颜色（浅色主题的底色 `#F7F9FC`）和方向（不限）；图标还是 Flutter 的缺省图标，`index.html` 里 `viewport-fit=cover` 那一行还注释着——两样都在第 7 步打包时定了（见下面「Windows 版接上网页服务」）。
+- CI `windows.yml` 在 `flutter test` 之后多一步 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`（这一步时产物还不进安装包，第 7 步接上了）。
 - 本机第一次 `flutter build web --wasm`：75 秒，产物 42 MB（`canvaskit/` 占大头，随产物走），没有往 `C:\flutter\bin\cache` 里再下东西（渲染器本来就在 `flutter_web_sdk` 里）。产物长什么样、`flutter_bootstrap.js` 怎么按浏览器挑 WASM / JS 见 §23.4「渲染器」。
 - **第 7 步要定的两件事（默认值）**：①Flutter 的 service worker 缺省会注册（把产物整个缓存进浏览器，42 MB）——默认**去掉**：网页服务只在自己的电脑上发文件、每次都重新校验（`WebStatic` 对静态文件给 `Cache-Control: no-cache` + `ETag`），用不着它，还省掉「换了新版本要刷两次」的麻烦；做法是自己写一份 `app/web/flutter_bootstrap.js`（照构建出来的那份，去掉 `serviceWorkerSettings`）。②`wasmAllowList` 默认不改（Firefox / Safari 走 JS 那一份）。
 - 用例：`web_compat_test.dart` 多了网页入口这一组（4 条，和桌面入口那组一一对应；带 `YINXIA_WEB_COMPAT_ALL=1` 跑时每个入口再多一条「列出全部」——第 5 步起一个都不挡路时它也照跑，那一行「走得到多少个、挡路 0 个」本身就是进度）。
@@ -5688,4 +5693,29 @@ Future<void> main() async {
 - 用例（多 24 条）：`test/core/web/web_session_test.dart` 6 条（5 条对着想回什么就回什么的传输层验分支，1 条用 dart:io 的传输层对着真服务 + 真核心走一遍：没配对 → 输错一次 → 配对 → 认得出配对过 → 解除）、`test/config/app_config_text_store_test.dart` 4 条、`test/playback/html_media_errors_test.dart` 3 条、`test/ui/web/startup_pages_test.dart` 4 条、`test/ui/settings/web_settings_page_test.dart` 5 条；`web_core_client_test.dart` 和 `web_service_test.dart` 各多 1 条（歌词协议 / `onWrite`）。
 - 本机 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`：49–87 秒；`main.dart.wasm` 2.7 MB、`main.dart.js` 3.2 MB、`main.dart.mjs` 34 KB。
 - 这一轮的数字：Dart `flutter test` 1094 条通过（另 2 条原生 mpv 回归缺省跳过；比第 5 步多 24 条）；`flutter analyze` 零 issue；棘轮从网页入口出发 118 个文件、0 个挡路；核心没改，`ctest` 没重跑。
-- **没验的**：真浏览器一次都没打开过。这一步证明的是：分析器零 issue、从网页入口出发没有挡路的文件、能编出 WASM、协议逻辑在 VM 上有用例。要到了浏览器里才看得到的：`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求、`fetch` 带 HttpOnly cookie、`play()` 被拒绝时走哪条路、音量曲线听着对不对、**中文字体**（§23.4「渲染器」：没网的内网里可能全是方块）。都是第 8 步的；在那之前页面还打不开——服务还没接进 App（第 7 步）。
+- **没验的**：真浏览器一次都没打开过。这一步证明的是：分析器零 issue、从网页入口出发没有挡路的文件、能编出 WASM、协议逻辑在 VM 上有用例。要到了浏览器里才看得到的：`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求、`fetch` 带 HttpOnly cookie、`play()` 被拒绝时走哪条路、音量曲线听着对不对、**中文字体**（§23.4「渲染器」：没网的内网里可能全是方块）。都是第 8 步的（第 7 步已经把服务接进了 App，见下一节；本机用无头 Chrome 打开过一次，只看了启动脚本）。
+
+**Windows 版接上网页服务**（2026-12-14，§23.8 第 7 步；`f4a3a2d`、`96298c4`、`4bf8502`）
+
+三个提交：配置键和控制器、接进 App（壳的两个钩子 + 设置卡）、打包。**配置里 `web.enabled` 缺省是关的，启动钩子在关着时直接返回**——现有的用户升级之后，桌面 / Android / iOS 的行为一点不变（Android / iOS 上开关文件给的是空实现，连控制器都不会建）。
+
+| 提交 | 做了什么 |
+|---|---|
+| `f4a3a2d` 配置键 + 控制器 | `AppConfig` 的 `web.enabled` / `web.port`（§8.2）；`features/webservice/web_access_controller.dart`（`WebAccessController`）；`WebService` / `WebClientStore` 多一个 `onClientsChanged`；`Lyrics.toJson()` |
+| `96298c4` 接进 App | 开关 `features/webservice/web_access.dart`（`webAccessControllerProvider`、`startWebAccessOnLaunch`、`stopWebAccessOnQuit`、`webAccessSupported`）和 `ui/settings/web_access_card.dart`（设置卡）；`app_shell.dart` 调两个钩子；`settings_page.dart` 摆进这张卡 |
+| `4bf8502` 打包 | `app/web/flutter_bootstrap.js`、`app/web/index.html`、网页图标和 favicon、`tool/gen_icon.dart` 多出这几张；`tools/build-windows.ps1` 多一步；CI `windows.yml` 把网页产物放进 Release 包，安装包冒烟多查一项 |
+
+- **控制器不 import Riverpod**（`web_access_controller.dart` 只依赖 `dart:io`、`ChangeNotifier` 和纯 Dart 的模型）：它要的「核心在哪（`CoreClient Function()`，开服务的时候才去拿）、数据目录（`Future<String?> Function()`）、歌词、音频、写操作之后戳谁」都是回调，由 `web_access_io.dart` 用 Riverpod 的 `container` 接上。这样它能对着真的 `WebService` 在回环地址上测，也不会把 `coreClientProvider` 拖进设置页的用例里（那批用例没有注入核心，provider 一被读到就抛）。
+- **接 autoDispose 的 provider 的办法**（`web_access_io.dart` 的 `_appInfo` / `_lyricsOf`）：数据目录在 `appInfoProvider`（autoDispose）里、歌词在 `lyricsProvider(id)`（autoDispose）里；服务端是「没人盯着」的时候来要的，`ref.read(x).valueOrNull` 读到的是「还没有」。所以先用 `container.listen(x, (_, __) {})` 按住它，`await container.read(x.future)` 拿到值，`whenComplete` 里把监听关掉（§15.7 陷阱 16）。
+- **壳的两个钩子**：`startWebAccessOnLaunch(ref)` 在 `AppShell.initState` 里、建完 `AppLifecycleListener` 之后调；配置里没开就直接返回，开了是 `unawaited(controller.start())`（出错只 `debugPrint`，不挡着启动——原因会写在设置卡上）。`stopWebAccessOnQuit(ref)` 在 `_shutdown` 里、同步触发器收完之后、核心释放之前 `await`，夹在 `try` 里。
+- **设置卡**：`SwitchListTile`「网页访问」；开着时下面是状态行（正在启动 / 出错的原因 +「换一个端口，或者把开关关掉再打开。」/「已启动（端口 N）。在手机浏览器里打开：」+ 所有局域网 IPv4 地址，`SelectableText`，一条一个）、端口输入框（只收数字，按回车才生效，`ValueKey(port)` 让夹过范围的值回显）、「配对新设备」（「出配对码」→ 6 位数字按「xxx xxx」显示，每秒重画的倒计时，「换一个」；到期自动回到按钮）、已配对的浏览器（名字、配对时间、「解除」）、底部一行「只在家庭局域网里使用…」。服务没在跑时「出配对码」是灰的。
+- **端口被占有两种说法**：别的程序占着时系统报 10048（Windows）/ 98（Linux），卡片上写「端口 N 已被别的程序占用，换一个端口再试」；同一个进程里自己占着时 Dart 在 `bind` 之前就拦下（`osError` 是空的），写「端口 N 没法监听（…）」。用例里两种都算「被占」。
+- **配对码的有效期归控制器算**：`pairingCode` 按注入的 `now` 判断过没过期（用例里能拨钟）；`WebService` 自己的那一份只管服务端认不认。停服务、再出一个，旧的都作废。
+- **启动脚本**（`app/web/flutter_bootstrap.js`）：`{{flutter_js}}` + `{{flutter_build_config}}` 两个占位符由 `flutter build web` 换成引擎的加载器和构建配置，之后 `_flutter.loader.load({ onEntrypointLoaded })`——不传 `serviceWorkerSettings`（§13.1 的默认值）；`runApp()` 回来之后把 `index.html` 里的 `#yx-loading`（「正在加载音匣…」）删掉，启动失败（抛出来的、或者加载器拒绝的）把原因写在这一行里。产物里的 `flutter_service_worker.js` 还在（Flutter 自己出的、内容是「把旧的 service worker 注销掉」，没人去注册它）。
+- **`flutter build web --wasm` 出两份产物**：`main.dart.wasm` + `main.dart.mjs`，和一份给不支持 WasmGC 的浏览器用的 `main.dart.js`（dart2js）。加载器按浏览器挑：Chrome / Edge 走 WASM，Firefox / Safari 走 JS（`wasmAllowList` 没改，§13.1）。**这条命令不需要 Emscripten**（Flutter 3.50.1 上试过，PATH 里没有 `emcc` 照样编得过）——§22 里装的那套 emsdk 只给「核心编进浏览器」的试验用。
+- **图标**：`dart run tool/gen_icon.dart` 现在多出 `web/icons/Icon-192.png`、`Icon-512.png`（圆角版，和 Windows 图标同一个造型）、`Icon-maskable-192.png`、`Icon-maskable-512.png`（满铺的直角方块，竖条缩到 0.78 倍留在中间的安全区里）和 `web/favicon.png`（32px）。exe 和 Android 的图标字节没变。`index.html` 里加到桌面的图标（`apple-touch-icon`）换成 maskable 那一张——iOS 自己裁圆角、透明的地方补黑。
+- **`viewport-fit=cover` 没开**（§13.1 的默认值）：`index.html` 里那一行还注释着。引擎启动时自己写一条 viewport（`width=device-width, initial-scale=1.0, maximum-scale=5.0`），页面里已有的 `viewport-fit` 它会沿用。
+- **打包**：CI 在 `flutter build windows --release` 之后把 `app\build\web` 复制进 `Release\web`，Release 包（artifact）、安装包（`yinxia.iss` 的 `BundleDir\*` 规则本来就带子目录）和 zip 都从这一个目录出；安装包冒烟多查 `web\index.html`。本机 `build-windows.ps1` 同理（`-SkipWeb` 跳过），交付目录是 `G:\YinXia\PC\web`，只往里加不删旧的（和 exe 那一份一样用 `/E`）。
+- 用例（多 19 条）：`test/config/app_config_test.dart` 多 1 条、`test/core/models/lyrics_test.dart` 多 2 条（`toJson`）、`test/features/webservice/web_access_controller_test.dart` 9 条（不需要核心库：开 / 关、没有网页文件、数据目录没准备好、端口被占、开关和端口落盘、换端口重开、配对码过期、名单变化的通知、局域网地址）、`test/features/webservice/web_access_io_test.dart` 1 条（要核心库：数据目录和歌词经 provider 接出来）、`test/ui/settings/web_access_card_test.dart` 5 条（卡片对着真的控制器画、壳的两个钩子）。
+- 这一轮的数字：Dart `flutter test` 1113 条通过（另 2 条原生 mpv 回归缺省跳过；比第 6 步多 19 条）；`flutter analyze` 零 issue；棘轮从网页入口出发 120 个文件、0 个挡路，`lib/main.dart` 160 个 / 22 个（基线没动：`web_access.dart`、`web_access_card.dart` 两个开关文件在网页那一档指向空实现，不算挡路；`_io` 那两支只有原生才走得到）；核心没改，`ctest` 没重跑。本机 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`：52–56 秒，`app/build/web` 约 45 MB。
+- **验过的**：无界面的 Chrome（`--headless=new`，桌面和 390×844 两种窗口）打开过一次——网页文件摆在临时的静态服务器上（不是音匣自己发的），`/api/health` 回 404 时页面画出「连不上电脑上的音匣」那一页（中文正常显示；这台机器有外网，**没网时的字体还没验**），启动脚本把「正在加载音匣…」删掉了。**没验的**：对着真的服务走一遍（配对、列曲目、播放——第 8 步）；设置卡在真窗口里的样子（交给用户，handoff.md「待人工验收」）；Windows 防火墙的提示；`build-windows.ps1` 的网页那一步（只做了语法检查，用户正开着音匣，脚本会去关它）；CI 上安装包里的 `web\`（提交后看 `windows.yml`）。

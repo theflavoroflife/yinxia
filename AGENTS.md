@@ -33,7 +33,7 @@ tools/     build-windows.ps1 / build-android.ps1（本机打包）、build-ios-c
 
 本机的构建目录和缓存集中在 `G:\YinXia\EvolMusic-build`。`pwsh -File tools/organize-build.ps1` 负责整理目录，仓库里的 `build` 等路径是目录联接，原有构建和测试命令继续使用下方的项目相对路径。本机目录布局见 [tools/README.md](tools/README.md)。
 
-本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
+本机的交付目录按平台分开。Windows 用 `pwsh -File tools/build-windows.ps1`，编译中间产物放在 `G:\YinXia\PC\.flutter-build`，运行入口是 `G:\YinXia\PC\yinxia.exe`，网页端的文件在它旁边的 `web\`（设置里打开「网页访问」后发给浏览器用的；design.md §23）。更新时可关闭该交付目录中正在运行的音匣实例，再替换文件。Android 用 `pwsh -File tools/build-android.ps1`，按架构生成的 APK 放到 `G:\YinXia\Android`。
 
 ```bash
 # C++ 核心 + yinxiad：Debug + 单测（666 条，含 server/tests 的 12 条）
@@ -45,16 +45,17 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；1094 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 和 test/core/web/ 里对着真服务跑的 22 条要有核心库，没有时跳过）
+# Dart（在 app/ 下；1113 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 和 test/core/web/ 里对着真服务跑的用例要有核心库，没有的机器上整组跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 
 # 网页端的界面（入口 lib/web_main.dart，design.md §23）：能不能编成 WASM 的真检查，CI windows.yml 也跑这一步。
-# 产物在 app/build/web；棘轮用例（test/web_compat_test.dart）是它的静态版，快得多。
+# 不需要 Emscripten。产物在 app/build/web（main.dart.wasm 给 Chrome / Edge，main.dart.js 给 Safari / 火狐）；
+# 打进安装包的那一份由 CI 复制到 Release 包的 web\。棘轮用例（test/web_compat_test.dart）是它的静态版，快得多。
 flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
 # 棘轮用例红的时候看整份名单（每个入口一行「走得到多少个、挡路多少个」+ 每个挡路文件的来路）：
 #   YINXIA_WEB_COMPAT_ALL=1 flutter test test/web_compat_test.dart
-# 现在的数字：桌面入口 152 个走得到 / 22 个挡路（都在 main.dart 自己的启动代码里）；网页入口 105 个 / 0 个。
+# 现在的数字：桌面入口 160 个走得到 / 22 个挡路（都在 main.dart 自己的启动代码里）；网页入口 120 个 / 0 个。
 ```
 
 - 不设 `YINXIA_CORE_LIB` 会有约 6 条转码/壳用例红——环境问题，不是回归。**`PATH` 里没有 `/c/mingw64/bin` 也会让转码用例红**（假 ffmpeg 是 MinGW 编的，缺 libstdc++ 跑不起来，表现为 `succeeded == 0`）。
@@ -100,6 +101,7 @@ flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
 - 要看界面长什么样又不能动用户的桌面：临时 `testWidgets` 里挂系统字体、把根 `RepaintBoundary` 存成 PNG 再看图，办法和坑在 handoff.md「用户偏好」末尾。
 - **手机窄屏的二级页推在内容区自己的 Navigator 上**（`app_shell.dart`：内容区是一层嵌套的 `Navigator`（`_mobileNavKey`），二级页只盖住内容区，迷你播放栏留在底下）。窄屏的页面里 `Navigator.of(context).push` 拿到的是这一层；壳自己推「我的」的入口走 `_pushSection`。要盖住整窗的（播放页）得从播放栏的 context 打开或显式要根 Navigator。推 / 退时 `_MobileNavObserver` 增减 `routeDepthProvider`（自绘标题栏那一条据此让路）和底栏让不让位的计数。
 - material 已拆包：`import 'package:material_ui/material_ui.dart'`。
+- **网页端的两条线别接串**（design.md §23.4、§23.9）：`features/webservice/`（电脑上的网页服务，import 了 `dart:io`）只能经开关文件 `features/webservice/web_access.dart` 和 `ui/settings/web_access_card.dart`（按 `dart.library.io` 分）被 App 用到；`main.dart`、`web_main.dart` 和界面上的代码不要直接 import `features/webservice/` 里的东西，否则「只减不增」那条用例（`test/web_compat_test.dart`）会红。网页脚手架在 `app/web/`：启动脚本是自己写的 `flutter_bootstrap.js`（不注册 service worker），图标由 `dart run tool/gen_icon.dart` 一并生成；改了这两样之后本机编一次网页端看产物。
 - **网页端（design.md §23）的两条**：`package:web` 在 Dart VM 上编不过，而 `flutter test` 跑在 VM 上——要在用例里验的逻辑放进不碰浏览器的纯文件，import `package:web` 的只有四个只在网页上才编的文件（`lib/web_main.dart`、`core/web/browser_transport.dart`、`config/app_config_web.dart`、`playback/html_audio_backend.dart`）。`lib/` 里新写的代码要用 `dart:io` 这类网页上没有的库时，放进名字带 `_io` 的文件、共用的代码经开关文件拿它（`export 'x_web.dart' if (dart.library.io) 'x_io.dart';`），不然 `test/web_compat_test.dart`（只减不增的棘轮）会红。
 - **`Slider` 外面必须套 `IsolatedSemantics`**（`ui/common/isolated_semantics.dart`）：两个滑块落进同一个语义节点会让 Windows 引擎把无障碍树建坏，之后改窗口大小就闪退。原因和排查办法见 design.md §15.8。
 - **设置页里放 `ExpansionTile` 要隔开页存储**：设置页的 `ListView` 带 `PageStorageKey('settings-overview')`，`Expansible` 会把「展没展开」按 key 链写进页存储，不隔开的话展开一次之后卡里每个输入框都把这个 bool 当滚动位置读、直接崩（`type 'bool' is not a subtype of type 'double?'`）。做法：折叠块自己的 `PageStorageKey` + 内容包一层独立的 `PageStorage`（`sync_settings_card.dart` 的 `_advancedSection` 是样板，原因见 design.md §19.14 落地注）。
