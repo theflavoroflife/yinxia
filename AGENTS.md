@@ -7,7 +7,7 @@
 | 文档 | 管什么 |
 |---|---|
 | `docs/requirements.md` | 需求与优先级（FR-x.y / P0·P1·P2）、已确认决策表（D1 起，编号不复用） |
-| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验），§21 是跨设备播放接力，§22 是核心编进浏览器的 WASM 编译试验和网页端的路线，§23 是网页端（界面编成 WASM、网页服务放在电脑上；动手中） |
+| `docs/design.md` | 权威设计 + 每个功能的「落地注」。§13 是接手速查，§14/§15 是核心/Dart 逐文件进度，§12.1 是代码评审记录，§18 是 Android，§20 是 iOS（2026-12-08 开工，开发机编不了，只在 CI 上编和验），§21 是跨设备播放接力，§22 是核心编进浏览器的 WASM 编译试验和网页端的路线，§23 是网页端（界面编成 WASM、网页服务放在电脑上；第 1–8 步做完，无头浏览器里走通了配对和播放，剩用户在真手机上验收和第 9 步 Linux 无界面版） |
 | `docs/transcode.md` | `yinxia-convert` CLI 与 NDJSON 契约 |
 
 文档与代码冲突时：先确认哪个是对的，然后**两边一起改**。每做完一个功能都要在 design.md 对应章节补「落地注」（做了什么、放哪个文件、刻意没做什么），写到换个模型照着就能接着写的程度；需要拍板但没人拍的，写一个默认值进 §13.1，不要留白。
@@ -45,7 +45,7 @@ PATH="/c/mingw64/bin:$PATH" ctest --test-dir build
 # 打进安装包的 Release dll
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF
 
-# Dart（在 app/ 下；1113 条，另 2 条原生 mpv 回归缺省跳过；其中 test/features/webservice/ 和 test/core/web/ 里对着真服务跑的用例要有核心库，没有的机器上整组跳过）
+# Dart（在 app/ 下；1113 条，另 4 条缺省跳过——2 条原生 mpv 回归、2 条网页端的无头浏览器冒烟；其中 test/features/webservice/ 和 test/core/web/ 里对着真服务跑的用例要有核心库，没有的机器上整组跳过）
 export PUB_CACHE='D:\Android\pub-cache' YINXIA_CORE_LIB='G:\EvolMusic\build\core\libyinxia_core.dll' PATH="/c/mingw64/bin:$PATH"
 dart format <改过的文件> && flutter analyze && flutter test
 
@@ -56,10 +56,19 @@ flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
 # 棘轮用例红的时候看整份名单（每个入口一行「走得到多少个、挡路多少个」+ 每个挡路文件的来路）：
 #   YINXIA_WEB_COMPAT_ALL=1 flutter test test/web_compat_test.dart
 # 现在的数字：桌面入口 160 个走得到 / 22 个挡路（都在 main.dart 自己的启动代码里）；网页入口 120 个 / 0 个。
+
+# 网页端在真的浏览器里走一遍（design.md §23.8 第 8 步）：先编好上面那一步，再指一个浏览器，单跑这个文件。
+# 用自己的无头 Chrome / Edge（不出声、桌面上没有窗口）对着真的网页服务 + 真核心走配对 → 曲库 → 播放，
+# 桌面宽度和手机宽度两个场景，各十几秒。不设环境变量时这两条缺省跳过；CI 的 Windows 作业每次都跑。
+YINXIA_WEB_SMOKE_CHROME='C:/Program Files/Google/Chrome/Application/chrome.exe' \
+  flutter test test/features/webservice/web_browser_smoke_test.dart
+#   YINXIA_WEB_SMOKE_SHOTS=<目录>          每一步存一张截图（给人看的）
+#   YINXIA_WEB_SMOKE_BLOCK_FONTS=1         让浏览器取不到 Google 的中文字体，看没有外网时的样子（中文是方框，用例照样要过）
 ```
 
 - 不设 `YINXIA_CORE_LIB` 会有约 6 条转码/壳用例红——环境问题，不是回归。**`PATH` 里没有 `/c/mingw64/bin` 也会让转码用例红**（假 ffmpeg 是 MinGW 编的，缺 libstdc++ 跑不起来，表现为 `succeeded == 0`）。
 - 2 条原生 mpv 用例（`test/playback/audio_backend_test.dart`、`equalizer_test.dart`）缺省跳过；改了 `lib/playback/audio_backend.dart` 里碰 mpv 属性的代码之后，设 `YINXIA_MPV_TEST_LIB='G:/YinXia/PC/libmpv-2.dll'` 单独跑这两个文件。它们都不出声、不开窗口（量增益的那条用 `ao=pcm` 把要送到声卡的声音写成文件，design.md §6.3 落地注「均衡器」）。**随包的 libmpv 里 FFmpeg 只有 `overlay` 和 `equalizer` 两个滤镜，滤镜配不起来时 mpv 不报错、只在日志里记一条 `Disabling filter lavfi` 就照常不加滤镜地出声。**
+- 2 条网页端的无头浏览器用例（`test/features/webservice/web_browser_smoke_test.dart`）缺省跳过；改了 `lib/web_main.dart`、`core/web/`、`playback/html_audio_backend.dart`、`ui/web/`、`features/webservice/` 或 `app/web/` 之后，先 `flutter build web --wasm`，再设 `YINXIA_WEB_SMOKE_CHROME` 单独跑这个文件（上面代码块末尾有命令）。它自己起一个无头 Chrome / Edge（独立的临时配置目录，不碰用户的浏览器），不出声、桌面上没有窗口。CI 的 Windows 作业每次都跑。
 - 重编核心 dll 前先 `taskkill //F //IM flutter_tester.exe`，否则 dll 被占用。
 - Android 构建环境变量（工具全在 D 盘）：`MSYS_NO_PATHCONV=1 PUB_CACHE='D:\Android\pub-cache' GRADLE_USER_HOME='D:\Android\gradle-home' ANDROID_USER_HOME='D:\Android\.android' ANDROID_HOME='D:\Android\Sdk' JAVA_HOME='D:\Program Files\Android\Android Studio\jbr'`。Kotlin 改动本地编一次 APK 要几分钟，可以交给 CI（android.yml）验证。只验 Kotlin 能不能编：在 `app/android` 下用 pwsh 跑 `./gradlew.bat :app:compileDebugKotlin`（首次要下依赖，之后约 10 秒；Git Bash 里 `sh gradlew` 会找不到 wrapper 主类，要走 `gradlew.bat`）。
 
