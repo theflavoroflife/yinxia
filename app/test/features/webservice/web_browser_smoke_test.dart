@@ -19,7 +19,7 @@
 // 先打开 semantics 才有（引擎在 body 里放了一个占位元素，点它一下就开，读屏软件
 // 就是这样进来的）。不出声（--mute-audio，而且是无头窗口，桌面上什么都看不到）。
 //
-// 三件在浏览器里才看得出的事：
+// 四件在浏览器里才看得出的事：
 //   - 网页播放后端的 <audio> 不挂在 DOM 里（HtmlAudioBackend 直接 new 出来用），
 //     `document.querySelector('audio')` 找不到它。「在播」只能从界面上看：播放栏
 //     的进度往前走（桌面是 mm:ss 的时间，手机迷你栏是进度条的百分比）、标题是
@@ -30,6 +30,11 @@
 //     （用例只要求界面照常走得通）。
 //   - 页面打开后要等到 load 事件再去页面里求值，不然求值会落在上一份页面
 //     （about:blank）上：那儿什么都没有，「等某样东西出现」会一直等下去。
+//   - 在输入框里打字，引擎有两种做法，按「先要输入焦点」还是「先开无障碍树」定：
+//     前一种在文字编辑宿主（flt-text-editing-host）里放一个 <input>，后一种直接用
+//     无障碍节点里的 <input>。两种顺序在测试机上都出现过（机器慢的时候无障碍树
+//     先开），所以找输入框一律找无障碍节点里的那一个——它在两种做法里都有
+//     （见 _Browser.clickEditingField）。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -67,9 +72,15 @@ void main() {
       skip: enabled ? null : _kSkipReason,
       timeout: const Timeout(Duration(minutes: 4)));
 
-  test('无头 Chrome（手机宽度）：配对 → 进曲库 → 点一下一首歌 → 浏览器取到音频并在播', () async {
+  test('无头 Chrome（手机宽度，先开无障碍树）：配对 → 进曲库 → 点一下一首歌 → 浏览器取到音频并在播', () async {
     final rig = await _Rig.open(
-        chrome: chrome!, shotsDir: shots, blockFonts: blockFonts, phone: true);
+        chrome: chrome!,
+        shotsDir: shots,
+        blockFonts: blockFonts,
+        phone: true,
+        // 这个场景固定走「无障碍树先开」那一种打字的做法（文件头第四条）：不固定
+        // 的话走哪一种看机器快慢，两种做法就都没人盯着。
+        semanticsFirst: true);
     // 手机上没有鼠标：手指点一下一首歌就是播放。
     await rig.pairAndPlay('Smoke One',
         play: (browser) => browser.tapText('Smoke One'));
@@ -113,6 +124,7 @@ class _Rig {
     String? shotsDir,
     bool blockFonts = false,
     bool phone = false,
+    bool semanticsFirst = false,
   }) async {
     final fixture = await CoreFixture.open();
     final music = fixture.sub('music');
@@ -136,7 +148,10 @@ class _Rig {
     addTearDown(service.stop);
 
     final browser = await _Browser.launch(chrome,
-        shotsDir: shotsDir, blockFonts: blockFonts, phone: phone);
+        shotsDir: shotsDir,
+        blockFonts: blockFonts,
+        phone: phone,
+        semanticsFirst: semanticsFirst);
     addTearDown(browser.close);
     return _Rig._('http://127.0.0.1:$port', service, browser,
         phone ? 'phone' : 'desktop');
@@ -174,7 +189,7 @@ class _Rig {
       await browser.waitTitleOnBar(title);
       await browser.shot('$shotsPrefix-05-playing');
     } on Object {
-      // 没走通：把请求和无障碍树留下来，好对着看是卡在哪一步。
+      // 没走通：把请求、无障碍树和输入框留下来，好对着看是卡在哪一步。
       stdout.writeln('---- api requests ----');
       requests.where((r) => r.contains('/api/')).forEach(stdout.writeln);
       stdout.writeln('---- api responses ----');
@@ -186,6 +201,7 @@ class _Rig {
           '${await browser.eval('JSON.stringify({href: location.href, state: document.readyState, '
               'title: document.title, html: document.body ? document.body.innerHTML.substring(0, 400) : null})')}');
       await browser.dumpSemantics('failure');
+      await browser.dumpInputs();
       await browser.shot('$shotsPrefix-99-failure');
       rethrow;
     }
@@ -242,8 +258,13 @@ class _Browser {
   /// [phone]：手机的样子——390×844 的窗口，按手机处理（触摸可用）。
   /// [blockFonts]：让 Chrome 解析不了 fonts.gstatic.com，相当于电脑没连外网
   /// （局域网照常）。
+  /// [semanticsFirst]：每份页面一建出来就打开无障碍树（见文件头第四条），相当于
+  /// 开着读屏软件进来。
   static Future<_Browser> launch(String chrome,
-      {String? shotsDir, bool blockFonts = false, bool phone = false}) async {
+      {String? shotsDir,
+      bool blockFonts = false,
+      bool phone = false,
+      bool semanticsFirst = false}) async {
     final profile = Directory.systemTemp.createTempSync('yx_web_smoke_');
     final process = await Process.start(chrome, [
       '--headless=new',
@@ -307,6 +328,19 @@ class _Browser {
       });
       await browser.send('Emulation.setTouchEmulationEnabled',
           {'enabled': true, 'maxTouchPoints': 5});
+    }
+    if (semanticsFirst) {
+      // 引擎把占位元素放进 body 要一点时间，所以是轮询着点，不等 load 事件。
+      await browser.send('Page.addScriptToEvaluateOnNewDocument', {
+        'source': r'''
+          (function () {
+            var timer = setInterval(function () {
+              var p = document.querySelector('flt-semantics-placeholder');
+              if (p) { clearInterval(timer); p.click(); }
+            }, 2);
+          })();
+        ''',
+      });
     }
     return browser;
   }
@@ -466,6 +500,32 @@ class _Browser {
     }
   }
 
+  /// 把页面上所有输入框各打一行（在哪、多大、提示文字、焦点在谁身上）。输入框
+  /// 出问题的时候对着看。
+  Future<void> dumpInputs() async {
+    final lines = await eval(r'''
+      (function () {
+        var out = [];
+        var all = document.querySelectorAll('input, textarea');
+        for (var i = 0; i < all.length; i++) {
+          var e = all[i], r = e.getBoundingClientRect();
+          out.push(e.tagName + '.' + e.className +
+                    ' placeholder=' + e.placeholder +
+                    ' aria-label=' + (e.getAttribute('aria-label') || '') +
+                    ' rect=' + [r.left, r.top, r.width, r.height].map(Math.round).join(',') +
+                    ' parent=' + (e.parentElement ? e.parentElement.tagName : ''));
+        }
+        var a = document.activeElement;
+        out.push('焦点在：' + (a ? a.tagName + '.' + a.className : '没有'));
+        return out;
+      })()
+    ''');
+    stdout.writeln('---- 输入框（出问题时）----');
+    for (final line in (lines as List).cast<String>()) {
+      stdout.writeln(line);
+    }
+  }
+
   Future<List<Map<String, Object?>>> _semantics() async {
     // 原样交给浏览器的脚本（原始字符串：里面正则的 \s 不能让 Dart 吃掉）。
     final raw = await eval(r'''
@@ -541,28 +601,35 @@ class _Browser {
     });
   }
 
-  /// 点进 Flutter 的某个输入框（[placeholder] 是它的提示文字）。Flutter 网页上
-  /// 每个有光标的输入框在 DOM 里对应一个透明的 <input>（引擎的文字编辑宿主），
-  /// 真的点进去它才有焦点，之后打字才进得去。
-  Future<void> clickEditingField(String placeholder) async {
+  /// 点进页面上某个输入框（[label] 是它在无障碍树里的名字），之后打字才进得去。
+  ///
+  /// 找的是无障碍节点里的那个 <input>：无障碍树一开，引擎就给界面上每个输入框在
+  /// 它的节点里放一个透明的 <input>。**不找文字编辑宿主
+  /// （flt-text-editing-host）里的那一个**：它只在「界面先要了输入焦点、之后才开
+  /// 无障碍树」时才有。顺序反过来的话（机器慢的时候开无障碍树的点击会赶在界面
+  /// 要焦点之前——2026-12-14 CI 上就撞上过），引擎直接拿无障碍节点里的 <input>
+  /// 打字，宿主里没有带提示文字的输入框，等它就是白等。
+  Future<void> clickEditingField(String label) async {
+    final selector =
+        'flt-semantics input[data-semantics-role="text-field"][aria-label=${jsonEncode(label)}]';
     await pollUntil(() async {
-      final focused = await eval('''
+      final ready = await eval('''
         (function () {
-          var inputs = document.querySelectorAll('flt-text-editing-host input.flt-text-editing');
-          for (var i = 0; i < inputs.length; i++) {
-            if (inputs[i].placeholder === ${jsonEncode(placeholder)} &&
-                inputs[i].getBoundingClientRect().width > 0) {
-              return true;
-            }
-          }
-          return null;
+          var e = document.querySelector(${jsonEncode(selector)});
+          if (!e) return null;
+          return e.getBoundingClientRect().width > 0 ? true : null;
         })()
       ''');
-      return focused == true ? true : null;
-    }, what: '输入框「$placeholder」');
-    await clickSelector(
-        'flt-text-editing-host input.flt-text-editing[placeholder=${jsonEncode(placeholder)}]');
-    // Flutter 把焦点交给编辑宿主要一到两帧。
+      return ready == true ? true : null;
+    }, what: '输入框「$label」');
+    // 这一份页面走的是哪一种做法，记一行：两个场景各固定走一种（见文件头第四条），
+    // 日志里对得上才算两种都验过。
+    final hostInput = await eval(
+        'document.querySelector("flt-text-editing-host input.flt-text-editing") !== null');
+    stdout.writeln(
+        '打字走的做法：${hostInput == true ? '文字编辑宿主里有输入框（界面先要的焦点）' : '只有无障碍节点里的输入框（无障碍树先开）'}');
+    await clickSelector(selector);
+    // Flutter 把焦点交给输入框要到下一帧。
     await Future<void>.delayed(const Duration(milliseconds: 300));
   }
 
