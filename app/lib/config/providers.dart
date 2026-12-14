@@ -8,7 +8,7 @@ import 'app_config.dart';
 
 final appConfigProvider = Provider<AppConfig>((ref) {
   throw StateError('appConfigProvider 没有 override：main 应该在启动时 '
-      'AppConfig.load(dataDir) 完成后注入。');
+      'loadAppConfig(dataDir) 完成后注入。');
 });
 
 /// 主题模式（§8.2 theme）。StateProvider 而不是让 MaterialApp 直接读 AppConfig：

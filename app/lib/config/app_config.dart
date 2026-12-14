@@ -9,20 +9,19 @@
 //   · sync：P1 接上（server / token / deviceName / lastSyncAt，§6.7）；游标在核心。
 // download.wifiOnly 在 M8 接上（Android，§18.9）；quotaBytes 是移动端
 // 限额的位（P2），只透传不消费。§8.2 其余三条规矩都遵守：
-//  · 写入「临时文件 + rename」，断电不留半截 JSON；
+//  · 写入「临时文件 + rename」，断电不留半截 JSON（落盘在 app_config_file.dart）；
 //  · 未知字段保留（前向兼容）：整份 map 原样在手，typed getter/setter
 //    只动自己那几个键；
 //  · 缺失字段用默认值补齐。
 //
-// 读文件失败（坏 JSON / 读不了）不抛：给默认值继续跑——配置坏了不该
-// 挡 App 启动，第一次 save 会把它修回来。
+// 这个文件是纯模型，不碰 IO——网页上也要编它（design.md §23.4）。读文件、写
+// 文件在 app_config_file.dart（经开关文件 app_config_store.dart 拿）；读坏了
+// 不抛、给默认值继续跑是在那一边处理的：配置坏了不该挡 App 启动，第一次
+// save 会把它修回来。
 library;
 
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
-import '../core/atomic_file.dart' show renameOverSync;
 import '../core/net/proxy_settings.dart';
 import '../core/paths.dart' show rebaseAbsolutePath;
 import '../platform/yx_platform.dart';
@@ -30,35 +29,24 @@ import '../playback/audio_backend.dart' show kEqBandCount, kEqGainLimit;
 import '../playback/player_service.dart' show kMaxCrossfadeSeconds;
 import '../playback/playback_queue.dart';
 
+/// 每次改动之后要落盘时调，拿到的是要写出去的整份 JSON。
+typedef AppConfigPersist = void Function(Map<String, dynamic> json);
+
 class AppConfig {
-  AppConfig._(this._path, this._json);
+  AppConfig._(this._json, this._persist);
 
-  /// 测试用：不挂文件的空配置（fake_player.dart 用）。save() 是空操作。
-  AppConfig.forTesting()
-      : _path = '',
-        _json = {'version': 1};
+  /// 测试用：不落盘的空配置（fake_player.dart 用）。save() 是空操作。
+  AppConfig.forTesting() : this._({'version': 1}, null);
 
-  final String _path;
   final Map<String, dynamic> _json;
+  final AppConfigPersist? _persist;
 
-  /// 从 `config.json` 读入。[dataDir] 是 §8.1 的数据目录。文件不存在/
-  /// 损坏都给默认值——首次启动和配置损坏是同一条路径。
-  static Future<AppConfig> load(String dataDir) async {
-    final path = '$dataDir${YxPlatform.pathSeparator}config.json';
-    var json = <String, dynamic>{};
-    final file = File(path);
-    if (file.existsSync()) {
-      try {
-        final decoded = jsonDecode(file.readAsStringSync());
-        if (decoded is Map<String, dynamic>) json = decoded;
-      } on FormatException {
-        // 坏 JSON：给默认值，第一次 save 修复。
-      } on FileSystemException {
-        // 读不了（被占用 / 权限）或不是合法 UTF-8（readAsStringSync 抛的
-        // 也是这个）：同上，给默认值。
-      }
-    }
-    final config = AppConfig._(path, json);
+  /// 已经读出来的整份 JSON 交进来（文件 / 浏览器存储的读写在 app_config_file.dart
+  /// 和网页那一支里），之后归这份配置管；缺的键按默认值补齐。[persist] 每次改动
+  /// 之后调，null = 只放在内存里。
+  factory AppConfig.fromJson(Map<String, dynamic> json,
+      {AppConfigPersist? persist}) {
+    final config = AppConfig._(json, persist);
     config.version; // 触发一次缺省补齐（version 是所有字段的门面）。
     return config;
   }
@@ -798,18 +786,14 @@ class AppConfig {
     _group('network')['proxy'] = {'mode': value.mode.name, 'url': value.url};
   }
 
-  /// 落盘：临时文件 + rename（§8.2）。同一目录下 rename 是原子的，
-  /// 断电只可能丢这一次写，不可能留半截。测试实例（没有文件）是空操作。
+  /// 落盘：交给 [AppConfigPersist]（临时文件 + rename 在 app_config_file.dart，
+  /// §8.2）。只放在内存里的实例（测试、没有给 persist）是空操作。
   ///
-  /// IO 用同步接口（load 同款）：真异步 IO 在 testWidgets 的 FakeAsync 里
-  /// 永远悬着（§15.7 陷阱 4），widget 用例就没法断言「点了保存 → 盘上
-  /// 真的有」；文件就几 KB，同步写不构成卡顿。
+  /// 返回 Future 只是沿用调用方的写法；原生那一支的 IO 是同步的：真异步 IO 在
+  /// testWidgets 的 FakeAsync 里永远悬着（§15.7 陷阱 4），widget 用例就没法断言
+  /// 「点了保存 → 盘上真的有」；文件就几 KB，同步写不构成卡顿。
   Future<void> save() async {
-    if (_path.isEmpty) return;
-    final tmp = File('$_path.tmp');
-    tmp.writeAsStringSync(const JsonEncoder().convert(_json));
-    // 被别的程序占着（杀毒软件在扫刚写出来的文件）时等一下再改名。
-    renameOverSync(tmp, File(_path));
+    _persist?.call(_json);
   }
 }
 

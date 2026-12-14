@@ -14,6 +14,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'config/app_config.dart';
+import 'config/app_config_store.dart';
 import 'config/ios_rebase.dart';
 import 'config/providers.dart';
 import 'core/core_client.dart';
@@ -65,7 +66,7 @@ Future<void> main() async {
       logDir: '$dataDir${YxPlatform.pathSeparator}logs',
     );
     try {
-      appConfig = await AppConfig.load(dataDir);
+      appConfig = await loadAppConfig(dataDir);
     } on Object {
       // load 自己吞了坏文件；走到这里是更底层的意外。没有配置壳跑不起来
       // （appConfigProvider 必须注入），核心关掉再报错，别留个孤儿线程。

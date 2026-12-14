@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/app_config_file.dart';
 import 'package:yinxia/config/ios_rebase.dart';
 
 void main() {
@@ -56,7 +57,7 @@ void main() {
   }
 
   test('第一次启动（没记过容器）：只记下这次的容器，什么都不搬', () async {
-    final config = await AppConfig.load(dataDir);
+    final config = await loadAppConfig(dataDir);
     expect(config.iosContainerHome, '');
 
     final (moved, calls) = await launch(config);
@@ -64,11 +65,11 @@ void main() {
     expect(calls, isEmpty);
     expect(config.iosContainerHome, newHome);
     // 落盘了，下次启动读得回来。
-    expect((await AppConfig.load(dataDir)).iosContainerHome, newHome);
+    expect((await loadAppConfig(dataDir)).iosContainerHome, newHome);
   });
 
   test('容器没变：不搬，也不再写盘', () async {
-    final config = await AppConfig.load(dataDir);
+    final config = await loadAppConfig(dataDir);
     config.iosContainerHome = newHome;
     await config.save();
     final file = File('$dataDir/config.json');
@@ -81,7 +82,7 @@ void main() {
   });
 
   test('容器变了：核心、账本、配置三处一起搬，再记下新容器', () async {
-    final config = await AppConfig.load(dataDir);
+    final config = await loadAppConfig(dataDir);
     config.iosContainerHome = oldHome;
     config.downloadDir = '$oldHome/Documents/Music/Yinxia';
     config.offlineCacheDir = '$oldHome/Documents/Cache';
@@ -95,13 +96,13 @@ void main() {
     expect(config.downloadDir, '$newHome/Documents/Music/Yinxia');
     expect(config.offlineCacheDir, '$newHome/Documents/Cache');
     // 不在旧容器下的目录不动。
-    final again = await AppConfig.load(dataDir);
+    final again = await loadAppConfig(dataDir);
     expect(again.downloadDir, '$newHome/Documents/Music/Yinxia');
     expect(again.iosContainerHome, newHome);
   });
 
   test('配置里只有旧容器之外的目录：核心和账本照搬，配置原样', () async {
-    final config = await AppConfig.load(dataDir);
+    final config = await loadAppConfig(dataDir);
     config.iosContainerHome = oldHome;
     config.downloadDir = '/private/var/mobile/Media/Yinxia';
     await config.save();
@@ -113,7 +114,7 @@ void main() {
   });
 
   test('核心那一步失败：不记新容器，下次启动整件事再来一遍', () async {
-    final config = await AppConfig.load(dataDir);
+    final config = await loadAppConfig(dataDir);
     config.iosContainerHome = oldHome;
 
     await expectLater(
@@ -129,7 +130,7 @@ void main() {
   });
 
   test('账本那一步失败：同样不记，下次再来', () async {
-    final config = await AppConfig.load(dataDir);
+    final config = await loadAppConfig(dataDir);
     config.iosContainerHome = oldHome;
 
     await expectLater(
@@ -141,7 +142,7 @@ void main() {
   });
 
   test('目录布局不是 iOS 的样子：什么都不做', () async {
-    final config = await AppConfig.load(dataDir);
+    final config = await loadAppConfig(dataDir);
     config.iosContainerHome = oldHome;
 
     final (moved, calls) =

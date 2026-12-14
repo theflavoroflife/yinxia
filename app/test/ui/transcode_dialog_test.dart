@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/app_config_file.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/providers.dart';
 import 'package:yinxia/features/transcode/providers.dart';
@@ -123,7 +123,7 @@ void main() {
           // 句柄偶尔没松开，systemTemp 自己会清。
         }
       });
-      final config = await AppConfig.load(dir.path);
+      final config = await loadAppConfig(dir.path);
       config.transcodeFormat = 'mp3';
       config.transcodeQuality = '256k';
       await config.save();
@@ -176,7 +176,7 @@ void main() {
       // 语义：质量只属于有损档）。
       expect(config.transcodeFormat, 'flac');
       expect(config.transcodeQuality, '256k');
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.transcodeFormat, 'flac');
       expect(reloaded.transcodeQuality, '256k');
 
@@ -193,7 +193,7 @@ void main() {
           // 句柄偶尔没松开，systemTemp 自己会清。
         }
       });
-      final config = await AppConfig.load(dir.path);
+      final config = await loadAppConfig(dir.path);
       final player = FakePlayer();
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -263,7 +263,7 @@ void main() {
       expect(outputs.single, endsWith('.flac'));
       // Walkman 是一次性用途：不改平时格式的记忆。
       expect(config.transcodeFormat, 'flac');
-      expect((await AppConfig.load(dir.path)).transcodeWalkmanDir, device.path);
+      expect((await loadAppConfig(dir.path)).transcodeWalkmanDir, device.path);
 
       await f.finishInBody();
     });

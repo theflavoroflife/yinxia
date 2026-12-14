@@ -33,7 +33,6 @@ import 'package:flutter_test/flutter_test.dart';
 /// 文件里（做法见 design.md §23）。
 const _baselines = <String, Set<String>>{
   'lib/main.dart': {
-    'lib/config/app_config.dart',
     'lib/core/atomic_file.dart',
     'lib/core/ffi/bindings.dart',
     'lib/core/ffi/core_client.dart',

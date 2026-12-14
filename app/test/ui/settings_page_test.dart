@@ -19,6 +19,7 @@ import '../features/sources/fake_storage_provider.dart';
 
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/app_config_file.dart';
 import 'package:yinxia/core/core_client.dart';
 import 'package:yinxia/core/models/download.dart' show DownloadSettings;
 import 'package:yinxia/features/backup/backup_repository.dart';
@@ -57,7 +58,7 @@ void main() {
 
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('yinxia_settings_test_');
-    config = await AppConfig.load(dir.path);
+    config = await loadAppConfig(dir.path);
   });
 
   tearDown(() {
@@ -161,7 +162,7 @@ void main() {
     expect(
         find.textContaining('重启后使用 ${OfflineCache.legacyDirectory(dir.path)}'),
         findsOneWidget);
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.offlineCacheDir, isEmpty);
     expect(reloaded.downloadDir, config.downloadDir);
   }, skip: !Platform.isWindows);
@@ -189,7 +190,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('下载目录和离线缓存目录不能相同，请选择其他文件夹。'), findsOneWidget);
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.downloadDir, downloadFirst ? shared : '');
       expect(reloaded.offlineCacheDir, downloadFirst ? '' : shared);
     }, skip: !Platform.isWindows);
@@ -207,7 +208,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '恢复默认'));
     await tester.pumpAndSettle();
     expect(find.text('下载目录和离线缓存目录不能相同，请选择其他文件夹。'), findsOneWidget);
-    expect((await AppConfig.load(dir.path)).offlineCacheDir, parent);
+    expect((await loadAppConfig(dir.path)).offlineCacheDir, parent);
   }, skip: !Platform.isWindows);
 
   group('音乐目录（FR-3.1 下载目录自动入库）', () {
@@ -300,7 +301,7 @@ void main() {
 
     expect(config.jamendoClientId, 'abc-123');
     // 落盘也真的发生了：重新 load 读得回来。
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.jamendoClientId, 'abc-123');
     expect(find.text('已保存。发现页可以用曲源了。'), findsOneWidget);
   });
@@ -321,7 +322,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.sourceOrder, ['archive', 'jamendo']);
     expect(reloaded.sourceEnabled('archive'), isFalse);
     expect(reloaded.sourceEnabled('jamendo'), isTrue);
@@ -338,7 +339,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(config.downloadQualityTier, 'compact');
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.downloadQualityTier, 'compact');
   });
 
@@ -352,7 +353,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(config.transcodeFfmpeg, r'C:\tools\ffmpeg.exe');
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.transcodeFfmpeg, r'C:\tools\ffmpeg.exe');
   });
 
@@ -367,7 +368,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(config.scanOnStart, isFalse);
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.scanOnStart, isFalse);
   });
 
@@ -386,7 +387,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(config.closeToTray, isFalse);
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.closeToTray, isFalse);
   });
 
@@ -443,7 +444,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(fakeServer.pairedWith, ('123456', '音匣'));
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.syncServer, 'http://nas:8720');
       expect(reloaded.syncToken, 'tok-fake');
       expect(reloaded.syncMode, SyncMode.yinxiad, reason: '配对上了就按 yinxiad 走');
@@ -468,7 +469,7 @@ void main() {
       File('${dir.path}${Platform.pathSeparator}config.json')
           .writeAsStringSync('{"version":1,"sync":{"server":"http://nas:8720",'
               '"token":"tok-old","deviceName":"书房"}}');
-      config = await AppConfig.load(dir.path);
+      config = await loadAppConfig(dir.path);
       _FakeEngine.calls = 0;
       await pumpPage(tester, overrides: [
         syncEngineProvider.overrideWithValue(_FakeEngine(config))
@@ -506,7 +507,7 @@ void main() {
       await tester.tap(segment('关闭'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      final off = await AppConfig.load(dir.path);
+      final off = await loadAppConfig(dir.path);
       expect(off.syncMode, SyncMode.off);
       expect(off.syncToken, 'tok-old', reason: '配对不受影响');
       expect(
@@ -527,7 +528,7 @@ void main() {
       await tester.tap(find.text('改用这台服务器同步'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect((await AppConfig.load(dir.path)).syncMode, SyncMode.yinxiad);
+      expect((await loadAppConfig(dir.path)).syncMode, SyncMode.yinxiad);
       expect(find.text('改用这台服务器同步'), findsNothing);
       expect(advancedSubtitle(), findsOneWidget);
       expect(tester.widget<Text>(advancedSubtitle()).data,
@@ -561,7 +562,7 @@ void main() {
       await tester.tap(find.text('网盘同步'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect((await AppConfig.load(dir.path)).syncMode, SyncMode.mailbox);
+      expect((await loadAppConfig(dir.path)).syncMode, SyncMode.mailbox);
       expect(find.text('启用同步'), findsOneWidget);
       // 自建的 yinxiad 服务器不在选择里：收在「高级」里（§19.16 阶段 6）。
       expect(find.text('自建服务器'), findsNothing);
@@ -819,7 +820,7 @@ void main() {
       expect(cleanup.runs, 0);
       expect(find.text('没有找到可以清理的旧同步数据'), findsOneWidget);
       expect(config.syncLeftoverCleaned, isTrue);
-      expect((await AppConfig.load(dir.path)).syncLeftoverCleaned, isTrue);
+      expect((await loadAppConfig(dir.path)).syncLeftoverCleaned, isTrue);
       expect(find.text('清理本机留下的同步数据'), findsNothing);
       ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
           .read(syncSchedulerProvider)
@@ -844,7 +845,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.syncToken, isEmpty);
       expect(reloaded.syncMode, SyncMode.off, reason: '解除配对后模式跟着回关闭');
       expect(find.widgetWithText(FilledButton, '配对'), findsOneWidget);
@@ -872,14 +873,14 @@ void main() {
       await tester.tap(autoSwitch);
       await tester.pump();
       await tester.pump(const Duration(minutes: 30));
-      expect((await AppConfig.load(dir.path)).syncAutoSync, isFalse);
+      expect((await loadAppConfig(dir.path)).syncAutoSync, isFalse);
       expect(_FakeEngine.calls, 1);
 
       // 打开：立刻又一轮。
       await tester.tap(autoSwitch);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect((await AppConfig.load(dir.path)).syncAutoSync, isTrue);
+      expect((await loadAppConfig(dir.path)).syncAutoSync, isTrue);
       expect(_FakeEngine.calls, 2);
 
       // 改间隔：写进 config，调度器重起（再跑一轮）。
@@ -890,7 +891,7 @@ void main() {
       await tester.pump();
       // 菜单收起有出场动画，让它播完再数。
       await tester.pump(const Duration(seconds: 1));
-      expect((await AppConfig.load(dir.path)).syncAutoSyncMinutes, 30);
+      expect((await loadAppConfig(dir.path)).syncAutoSyncMinutes, 30);
       expect(_FakeEngine.calls, 3);
       expect(find.text('每 30 分钟'), findsOneWidget);
       // 调度器的周期计时器挂在 provider 上，比 widget 树活得久：测试收尾前
@@ -917,7 +918,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(player.backend.lastGapless, isFalse);
-      expect((await AppConfig.load(dir.path)).playbackGapless, isFalse);
+      expect((await loadAppConfig(dir.path)).playbackGapless, isFalse);
 
       // 开均衡器：后端收到 7 个 0（还没拧），预设条出现。
       await tester.tap(switches.last);
@@ -931,7 +932,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(player.backend.lastEq, [6.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.eqEnabled, isTrue);
       expect(reloaded.eqGains, [6.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
 
@@ -940,7 +941,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(player.backend.lastEq, isNull);
-      expect((await AppConfig.load(dir.path)).eqEnabled, isFalse);
+      expect((await loadAppConfig(dir.path)).eqEnabled, isFalse);
     });
 
     testWidgets('交叉淡化滑块：缺省关；拖动时打到播放器，松手写回 config.json', (tester) async {
@@ -963,14 +964,14 @@ void main() {
       expect(seconds, inInclusiveRange(1, kMaxCrossfadeSeconds));
       expect(find.text('$seconds 秒'), findsOneWidget);
       expect(find.text('关'), findsNothing);
-      expect((await AppConfig.load(dir.path)).playbackCrossfade, seconds);
+      expect((await loadAppConfig(dir.path)).playbackCrossfade, seconds);
 
       // 拖回最左边就是关。
       await tester.drag(slider, const Offset(-2000, 0));
       await tester.pump();
       expect(player.service.crossfadeSeconds, 0);
       expect(find.text('关'), findsOneWidget);
-      expect((await AppConfig.load(dir.path)).playbackCrossfade, 0);
+      expect((await loadAppConfig(dir.path)).playbackCrossfade, 0);
     });
   });
 
@@ -1106,12 +1107,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(watcher.stopped, isTrue); // 关掉：旧表停了
-      expect((await AppConfig.load(dir.path)).watchFolders, isFalse);
+      expect((await loadAppConfig(dir.path)).watchFolders, isFalse);
 
       await tester.tap(find.text('监视音乐文件夹'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect((await AppConfig.load(dir.path)).watchFolders, isTrue);
+      expect((await loadAppConfig(dir.path)).watchFolders, isTrue);
     });
   });
 
@@ -1130,7 +1131,7 @@ void main() {
       expect(find.text('QQ 音乐'), findsNothing);
       expect(find.text('LRCLIB'), findsNothing);
 
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.lyricsOnline, isFalse);
     });
 
@@ -1159,14 +1160,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(config.lyricsFloatingLocked, isTrue);
       expect(host.lastArgs('floatingLyricsOptions')!['locked'], isTrue);
-      expect((await AppConfig.load(dir.path)).lyricsFloatingLocked, isTrue);
+      expect((await loadAppConfig(dir.path)).lyricsFloatingLocked, isTrue);
 
       await tester.tap(find.widgetWithText(SwitchListTile, '桌面悬浮歌词'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(config.lyricsFloating, isFalse);
       expect(host.count('floatingLyricsHide'), 1);
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.lyricsFloating, isFalse);
     });
 
@@ -1177,7 +1178,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(config.lyricsProviderEnabled('lrclib'), isFalse);
       expect(config.lyricsProviderEnabled('qq'), isTrue);
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.enabledLyricsProviders, ['qq']);
     });
   });

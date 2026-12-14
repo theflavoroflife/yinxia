@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/app_config_file.dart';
 import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/core/models/lyrics.dart';
 import 'package:yinxia/playback/floating_lyrics.dart';
@@ -329,7 +330,7 @@ void main() {
   test('配置：缺省关、双行、中号字、没拖过；写进去读得回来', () async {
     final dir = Directory.systemTemp.createTempSync('yx_floating_');
     addTearDown(() => deleteTempDir(dir));
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     expect(config.lyricsFloating, isFalse);
     expect(config.lyricsFloatingLocked, isFalse);
     expect(config.lyricsFloatingDualLine, isTrue);
@@ -345,7 +346,7 @@ void main() {
       ..lyricsFloatingX = 88
       ..lyricsFloatingY = 440;
     await config.save();
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.lyricsFloating, isTrue);
     expect(reloaded.lyricsFloatingLocked, isTrue);
     expect(reloaded.lyricsFloatingDualLine, isFalse);

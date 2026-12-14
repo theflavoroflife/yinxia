@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/app_config_file.dart';
 import 'package:yinxia/core/net/proxy.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_service.dart' show kMaxCrossfadeSeconds;
@@ -30,11 +31,11 @@ void main() {
   /// 写一份原始 JSON 再 load。
   Future<AppConfig> loadRaw(String json) async {
     File(configPath()).writeAsStringSync(json);
-    return await AppConfig.load(dir.path);
+    return await loadAppConfig(dir.path);
   }
 
   test('没有文件：全部字段给默认值', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
 
     expect(config.version, 1);
     expect(config.volume, 0.65);
@@ -95,17 +96,17 @@ void main() {
   });
 
   test('离线缓存目录和下载目录分别保存，恢复默认不改下载目录', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     config.downloadDir = '${dir.path}/下载';
     config.offlineCacheDir = '${dir.path}/离线音乐';
     await config.save();
 
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.offlineCacheDir, config.offlineCacheDir);
     expect(reloaded.downloadDir, config.downloadDir);
     reloaded.offlineCacheDir = '';
     await reloaded.save();
-    final reset = await AppConfig.load(dir.path);
+    final reset = await loadAppConfig(dir.path);
     expect(reset.offlineCacheDir, isEmpty);
     expect(reset.downloadDir, config.downloadDir);
   });
@@ -118,7 +119,7 @@ void main() {
     // 第一次 save 把文件修回来。
     config.volume = 0.5;
     await config.save();
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.volume, 0.5);
   });
 
@@ -146,14 +147,14 @@ void main() {
     expect(mailbox.syncLeftoverCleaned, isFalse);
     mailbox.syncLeftoverCleaned = true;
     await mailbox.save();
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.syncMode, SyncMode.off);
     expect(reloaded.syncShareHistory, isFalse);
     expect(reloaded.syncLeftoverCleaned, isTrue);
   });
 
   test('写盘后重新读入，各字段都读得回来', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     config.volume = 0.8;
     config.playMode = PlayMode.shuffle;
     config.playbackRate = 1.25;
@@ -185,7 +186,7 @@ void main() {
     config.jamendoClientId = 'abc123';
     await config.save();
 
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.volume, 0.8);
     expect(reloaded.playMode, PlayMode.shuffle);
     expect(reloaded.playbackRate, 1.25);
@@ -272,7 +273,7 @@ void main() {
   });
 
   test('交叉淡化秒数夹在 0..12：负数、超长、手改的坏值都不会把播放器带偏', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     config.playbackCrossfade = 30;
     expect(config.playbackCrossfade, kMaxCrossfadeSeconds);
     config.playbackCrossfade = -3;
@@ -286,7 +287,7 @@ void main() {
   });
 
   test('并发度夹在 1–6（核心的槽位范围）', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     config.downloadConcurrency = 9;
     expect(config.downloadConcurrency, 6);
     config.downloadConcurrency = 0;
@@ -294,11 +295,11 @@ void main() {
   });
 
   test('仅 Wi-Fi 下载：缺省开，写盘读得回来，坏值回默认', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     expect(config.downloadWifiOnly, isTrue);
     config.downloadWifiOnly = false;
     await config.save();
-    expect((await AppConfig.load(dir.path)).downloadWifiOnly, isFalse);
+    expect((await loadAppConfig(dir.path)).downloadWifiOnly, isFalse);
 
     final bad = await loadRaw(jsonEncode({
       'version': 1,
@@ -309,7 +310,7 @@ void main() {
   });
 
   test('曲源开关与优先级（FR-2.7）：缺省全开、缺省顺序，坏值宽容', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     expect(config.sourceEnabled('archive'), isTrue);
     expect(config.sourceOrder, ['jamendo', 'archive']);
 
@@ -317,7 +318,7 @@ void main() {
     config.setSourceEnabled('archive', false);
     config.sourceOrder = ['archive', 'jamendo'];
     await config.save();
-    final back = await AppConfig.load(dir.path);
+    final back = await loadAppConfig(dir.path);
     expect(back.sourceEnabled('archive'), isFalse);
     expect(back.sourceOrder, ['archive', 'jamendo']);
     expect(back.jamendoClientId, 'k'); // 同组兄弟键不受影响
@@ -342,7 +343,7 @@ void main() {
   });
 
   test('网络代理（design.md §19.2 #23）：缺省跟随系统，落盘读回，不认识的值回跟随系统', () async {
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     config.proxySettings =
         const ProxySettings(mode: ProxyMode.manual, url: '127.0.0.1:7890');
     await config.save();
@@ -351,7 +352,7 @@ void main() {
     expect(saved['network'], {
       'proxy': {'mode': 'manual', 'url': '127.0.0.1:7890'}
     });
-    final reloaded = await AppConfig.load(dir.path);
+    final reloaded = await loadAppConfig(dir.path);
     expect(reloaded.proxySettings,
         const ProxySettings(mode: ProxyMode.manual, url: '127.0.0.1:7890'));
 
@@ -371,7 +372,7 @@ void main() {
 
   group('歌词（在线歌词，design.md §6.2）', () {
     test('缺省：开着，两家都启用，顺序 QQ 音乐 → LRCLIB', () async {
-      final config = await AppConfig.load(dir.path);
+      final config = await loadAppConfig(dir.path);
       expect(config.lyricsOnline, isTrue);
       expect(config.lyricsProviderEnabled('qq'), isTrue);
       expect(config.lyricsProviderEnabled('lrclib'), isTrue);
@@ -380,12 +381,12 @@ void main() {
     });
 
     test('开关落盘、读得回来', () async {
-      final config = await AppConfig.load(dir.path);
+      final config = await loadAppConfig(dir.path);
       config.lyricsOnline = false;
       config.setLyricsProviderEnabled('lrclib', false);
       await config.save();
 
-      final reloaded = await AppConfig.load(dir.path);
+      final reloaded = await loadAppConfig(dir.path);
       expect(reloaded.lyricsOnline, isFalse);
       expect(reloaded.enabledLyricsProviders, ['qq']);
       expect(reloaded.lyricsProviderEnabled('lrclib'), isFalse);
@@ -401,6 +402,36 @@ void main() {
       expect(config.lyricsOnline, isTrue);
       expect(config.lyricsProviderEnabled('qq'), isTrue);
       expect(config.enabledLyricsProviders, ['qq']);
+    });
+  });
+
+  group('纯模型（design.md §23.4）', () {
+    test('fromJson：缺的键补默认值；save 把整份 JSON 交给 persist', () async {
+      final saved = <Map<String, dynamic>>[];
+      final config =
+          AppConfig.fromJson({'version': 1, 'volume': 0.3}, persist: saved.add);
+
+      expect(config.volume, 0.3);
+      expect(config.theme, AppThemeMode.light); // 没给的键按默认值补
+
+      config.volume = 0.9;
+      await config.save();
+
+      expect(saved, hasLength(1));
+      expect(saved.single['volume'], 0.9);
+      expect(saved.single['version'], 1);
+    });
+
+    test('不给 persist（测试实例）：save 是空操作，改动只在内存里', () async {
+      final config = AppConfig.fromJson({'volume': 0.3});
+      config.volume = 0.4;
+      await config.save();
+      expect(config.volume, 0.4);
+
+      final testing = AppConfig.forTesting();
+      testing.volume = 0.2;
+      await testing.save();
+      expect(testing.volume, 0.2);
     });
   });
 }

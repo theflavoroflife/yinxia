@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/app_config_file.dart';
 import 'package:yinxia/config/providers.dart' show appConfigProvider;
 import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/ui/playback/player_bar.dart' show openPlayerPage;
@@ -217,22 +217,22 @@ void main() {
   test('config：desktop.customTitleBar 缺省开，开关都落盘读得回来', () async {
     final dir = Directory.systemTemp.createTempSync('yx_titlebar_');
     addTearDown(() => deleteTempDir(dir));
-    expect((await AppConfig.load(dir.path)).desktopCustomTitleBar, isTrue);
+    expect((await loadAppConfig(dir.path)).desktopCustomTitleBar, isTrue);
 
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
     config.desktopCustomTitleBar = false;
     await config.save();
-    expect((await AppConfig.load(dir.path)).desktopCustomTitleBar, isFalse);
+    expect((await loadAppConfig(dir.path)).desktopCustomTitleBar, isFalse);
 
     config.desktopCustomTitleBar = true;
     await config.save();
-    expect((await AppConfig.load(dir.path)).desktopCustomTitleBar, isTrue);
+    expect((await loadAppConfig(dir.path)).desktopCustomTitleBar, isTrue);
   });
 
   test('windowFrameProvider 的初值取设置：开着的话窗口按钮从第一帧就在', () async {
     final dir = Directory.systemTemp.createTempSync('yx_titlebar_');
     addTearDown(() => deleteTempDir(dir));
-    final config = await AppConfig.load(dir.path);
+    final config = await loadAppConfig(dir.path);
 
     final container = ProviderContainer(
       overrides: [appConfigProvider.overrideWithValue(config)],
