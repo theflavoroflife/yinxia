@@ -1,6 +1,6 @@
-// main.dart 的 widget 用例：只测「核心没起来」分支（不加载真 DLL——
-// 那条链路 core_client_test.dart 已端到端测过）。正常分支（AppShell 各页）
-// 的用例在 test/ui/ 下，对着真核心 + 临时目录跑。
+// App 根（ui/app.dart 的 YinxiaApp）的 widget 用例：只测「核心没起来」分支
+// （不加载真 DLL——那条链路 core_client_test.dart 已端到端测过）。正常分支
+// （AppShell 各页）的用例在 test/ui/ 下，对着真核心 + 临时目录跑。
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:yinxia/config/app_config.dart' show AppThemeMode;
 import 'package:yinxia/config/providers.dart' show themeModeProvider;
-import 'package:yinxia/main.dart';
+import 'package:yinxia/ui/app.dart';
 import 'package:yinxia/ui/theme/theme.dart' show YxColors, YxPalette;
 
 void main() {
@@ -81,7 +81,7 @@ void main() {
   });
 }
 
-/// App 根上那一层兜底的状态栏样式（main.dart 的 `_statusBarStyle`）。页面
+/// App 根上那一层兜底的状态栏样式（ui/app.dart 的 `_statusBarStyle`）。页面
 /// 里的 AppBar 也会带一层同类型的，最外面那个才是根上的。
 SystemUiOverlayStyle statusBarStyle(WidgetTester tester) => tester
     .widget<AnnotatedRegion<SystemUiOverlayStyle>>(

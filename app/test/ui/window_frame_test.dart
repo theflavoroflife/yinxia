@@ -260,7 +260,7 @@ void main() {
         ],
         child: Consumer(
           builder: (context, ref, _) => MaterialApp(
-            // 和 main.dart 的 YinxiaApp 一个接法。
+            // 和 ui/app.dart 的 YinxiaApp 一个接法。
             navigatorObservers: [RouteDepthObserver(ref)],
             builder: (context, child) => CaptionStripGuard(child: child!),
             home: Builder(
