@@ -13,11 +13,10 @@ import '../../features/library/data/library_repository.dart'
 import '../../features/library/providers.dart';
 import '../../features/playlist/providers.dart';
 import '../../features/sources/cached_ids.dart' show cachedTrackIdsProvider;
-import '../library/tag_edit_dialog.dart';
 import '../playlist/add_to_playlist_dialog.dart';
 import '../theme/theme.dart';
-import '../transcode/transcode_dialog.dart';
 import 'track_cache_actions.dart';
+import 'track_file_actions.dart';
 
 /// 这首曲子的来源：来源名、在不在远程音乐源上、有没有缓存到本机。宽布局
 /// 标题下的小字（[trackSourceCaption]）、窄屏曲目行的来源标签（track_table.dart）
@@ -175,7 +174,9 @@ List<PopupMenuEntry<String>> batchTrackMenuItems({
         const PopupMenuItem(value: 'cache', child: Text('缓存到本机')),
       if (trackCacheSupported && canUncache)
         const PopupMenuItem(value: 'uncache', child: Text('移除离线缓存')),
-      if (canEditTags) const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
+      // 改标签、转换格式只在原生上有（网页上都不做，design.md §23.4）。
+      if (tagEditSupported && canEditTags)
+        const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
       if (transcodeAvailable && canEditTags)
         const PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
       if (extra.isNotEmpty) ...[const PopupMenuDivider(), ...extra],

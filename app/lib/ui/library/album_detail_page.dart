@@ -17,12 +17,11 @@ import '../../../features/library/data/library_repository.dart'
 import '../../../features/library/providers.dart';
 import '../../../playback/player_providers.dart';
 import '../common/cover_image.dart';
+import '../common/track_file_actions.dart';
 import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
-import '../transcode/transcode_dialog.dart';
-import 'tag_edit_dialog.dart';
 
 class AlbumDetailPage extends ConsumerWidget {
   const AlbumDetailPage({super.key, required this.album});
@@ -66,7 +65,8 @@ class AlbumDetailPage extends ConsumerWidget {
         title: narrow ? null : Text(album.album.isEmpty ? '未知专辑' : album.album),
         actions: [
           // FR-1.9：整张专辑的专辑级字段一起改（各首原本不同的值会保留）。
-          if (!remoteAlbum)
+          // 改标签、转换格式只在原生上有（网页上都不做，design.md §23.4）。
+          if (tagEditSupported && !remoteAlbum)
             IconButton(
               icon: const Icon(Icons.edit_outlined),
               tooltip: '编辑专辑信息…',
