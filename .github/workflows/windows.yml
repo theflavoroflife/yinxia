@@ -86,6 +86,14 @@ jobs:
           $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
           flutter test
 
+      # 网页端的界面（design.md §23.5）：能不能编成 WASM 的真检查——用例里的
+      # web_compat_test 只是它的静态版（只看 import，快、一次列出全部）。产物这一步
+      # 还不进安装包（§23.8 第 7 步再接）。--no-web-resources-cdn：渲染器随产物一起
+      # 出，不从 Google 的 CDN 取（没有外网的局域网里也要打得开）。
+      - name: flutter build web --wasm
+        working-directory: app
+        run: flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn
+
       # 构建期密钥（百度网盘 AppKey 等，design.md §19.2 #25）：配了 secrets 才
       # 生成 app/dart_defines.local.json；没配的构建里「连接百度网盘」禁用。
       - name: 构建期密钥

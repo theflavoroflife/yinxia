@@ -25,8 +25,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// - `lib/main.dart`：桌面 / 手机 / iOS 的入口。网页端的界面和它共用大部分代码，所以从它
 ///   出发走得到的文件也要能在网页上编；它自己的那一段启动代码（`dart:ffi`、`dart:io`）
 ///   不必，一直留在基线里。
-/// - `lib/web_main.dart`（design.md §23）：网页端的入口，**建出来之后在这里登记，基线留空**
-///   ——从它出发走得到的文件里，挡路的一个都不许有。
+/// - `lib/web_main.dart`（design.md §23）：网页端的入口，2026-12-14 登记，**基线是空的**
+///   ——从它出发走得到的文件里，挡路的一个都不许有。往网页入口里接代码（第 5、6 步）时
+///   它只会红、不会要你往基线里加：把挡路的那个文件按 design.md §23.4 开口子。
 ///
 /// 改到哪个文件、让它不再无条件 import 网页上没有的库之后，这个用例会红，提示把哪一行删掉。
 /// **不要往里加**：新写的代码要是挡了路，把它改成条件 import 或者挪到只在 io 那一档才走的
@@ -82,6 +83,7 @@ const _baselines = <String, Set<String>>{
     'lib/ui/transcode/mflac_import_dialog.dart',
     'lib/ui/transcode/transcode_dialog.dart',
   },
+  'lib/web_main.dart': {},
 };
 
 /// 编成 WASM 时浏览器里有的 `dart:` 库。不在这里面的都算网页上没有。
