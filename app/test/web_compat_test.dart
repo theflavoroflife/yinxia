@@ -44,7 +44,6 @@ const _baselines = <String, Set<String>>{
     'lib/features/downloads/library_track_download.dart',
     'lib/features/downloads/providers.dart',
     'lib/features/downloads/saved_downloads.dart',
-    'lib/features/lyrics/lyrics_cache.dart',
     'lib/features/settings/diagnostics.dart',
     'lib/features/sources/account_repository.dart',
     'lib/features/sources/baidu_auth.dart',

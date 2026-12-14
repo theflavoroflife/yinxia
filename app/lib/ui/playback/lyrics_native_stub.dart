@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/library.dart';
 import '../../core/models/lyrics.dart';
 import '../../core/models/track.dart';
-import '../../features/lyrics/lyrics_service.dart';
+import '../../features/lyrics/lyric_match.dart' show LyricsQuery;
+import '../../features/lyrics/online_lyrics.dart' show LyricsCandidateHit;
 
 /// 网页上没有在线歌词搜索（§23.4）：开关关着，歌词区不出「网上也没找到」
 /// 「重新搜索」「选择歌词」。
@@ -33,3 +34,21 @@ Future<bool> saveLyricsBeside({
   required Future<bool?> Function(String target) confirmOverwrite,
 }) async =>
     throw UnsupportedError('网页上不能把歌词保存到歌曲旁边（design.md §23.4）');
+
+/// [OnlineLyricsService] 的网页替身：共用代码（lyrics_view.dart 的「重新搜索」
+/// 「换一条」）按这个类型调 lookup / forget / candidates / choose，所以方法
+/// 签名照原生那一份（features/lyrics/lyrics_service.dart）写；不用那一个的
+/// 原因是它为了磁盘缓存一路 import 到 dart:io。开关关着，这里的方法不会被
+/// 调到，都给空结果。
+class OnlineLyricsService {
+  Future<Lyrics?> lookup(LyricsQuery query, {bool refresh = false}) async =>
+      null;
+
+  Future<void> forget(LyricsQuery query) async {}
+
+  Future<List<LyricsCandidateHit>> candidates(LyricsQuery query) async =>
+      const [];
+
+  Future<Lyrics?> choose(LyricsQuery query, LyricsCandidateHit hit) async =>
+      null;
+}
