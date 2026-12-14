@@ -29,6 +29,7 @@ class _Harness {
   static Future<_Harness> start({
     String? Function(String trackId)? extraAudio,
     LyricsLookup? lyrics,
+    void Function(String method)? onWrite,
   }) async {
     final fixture = await CoreFixture.open();
     final music = fixture.sub('music');
@@ -57,6 +58,7 @@ class _Harness {
           extraAudio?.call(trackId) ??
           (trackId == withCover.id ? '$music/Ann/One/01.wav' : null),
       lyrics: lyrics,
+      onWrite: onWrite,
     );
     final port = await service.start(host: '127.0.0.1', port: 0);
     final harness = _Harness(fixture, service, port)..trackId = withCover.id;
@@ -407,6 +409,32 @@ void main() {
       final wrongVerb = await h.send('GET', '/api/call', cookie: paired.cookie);
       expect(wrongVerb.statusCode, HttpStatus.methodNotAllowed);
       await wrongVerb.drain<void>();
+    });
+
+    test('/api/call：写方法成了才调 onWrite；读方法、白名单外的、核心报错的不调', () async {
+      final writes = <String>[];
+      final h = await _Harness.start(onWrite: writes.add);
+      final paired = await h.pair();
+      Future<void> call(String method, Map<String, dynamic> args) async {
+        final response = await h.send('POST', '/api/call',
+            body: {'method': method, 'args': args}, cookie: paired.cookie);
+        await response.drain<void>();
+      }
+
+      await call(CoreMethods.appInfo, {});
+      await call(CoreMethods.libraryTracksQuery, {});
+      expect(writes, isEmpty, reason: '读方法不调');
+
+      await call(CoreMethods.libraryAddRoot, {'path': 'D:/'});
+      expect(writes, isEmpty, reason: '白名单外的不调');
+
+      await call(CoreMethods.playlistRename, {'id': 'no-such', 'name': 'x'});
+      expect(writes, isEmpty, reason: '核心报错的不调');
+
+      await call(
+          CoreMethods.favoriteSet, {'trackId': h.trackId, 'value': true});
+      await call(CoreMethods.playlistCreate, {'name': '网页上建的'});
+      expect(writes, [CoreMethods.favoriteSet, CoreMethods.playlistCreate]);
     });
 
     test('请求体超过 1 MB 回 413（对面收得到 413，不是连接被重置）', () async {

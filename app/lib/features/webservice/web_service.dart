@@ -53,11 +53,13 @@ class WebService {
     required String webRoot,
     AudioLookup? audio,
     LyricsLookup? lyrics,
+    void Function(String method)? onWrite,
     DateTime Function()? now,
   })  : _core = core,
         _static = WebStatic(webRoot),
         _audio = audio,
         _lyrics = lyrics,
+        _onWrite = onWrite,
         _now = now ?? DateTime.now,
         _pairing = PairingCodes(),
         clients =
@@ -68,6 +70,12 @@ class WebService {
   final AudioLookup? _audio;
   final LyricsLookup? _lyrics;
   final String appVersion;
+
+  /// 浏览器改了电脑上的资料（`/api/call` 里放行的写方法成了，§23.2「放行
+  /// （写）」）之后调一声，参数是那个方法名。App 侧拿它去戳同步触发器——在网页
+  /// 上收藏、建歌单，和电脑上改的一样要安排一轮同步（§19.2 #12）。歌词、封面
+  /// 和读方法不调。
+  final void Function(String method)? _onWrite;
   final DateTime Function() _now;
   final PairingCodes _pairing;
 
@@ -308,7 +316,8 @@ class WebService {
           message: '请求体要是 {"method":"…","args":{…}}');
       return await response.close();
     }
-    if (WebMethodPolicy.accessOf(method) == WebMethodAccess.denied) {
+    final access = WebMethodPolicy.accessOf(method);
+    if (access == WebMethodAccess.denied) {
       sendEnvelopeError(response, HttpStatus.forbidden,
           code: CoreErrorCodes.methodNotAllowed, message: '网页上不能调 $method');
       return await response.close();
@@ -328,6 +337,9 @@ class WebService {
       }));
       return await response.close();
     }
+    // 写成了：告诉 App 侧（它去安排一轮同步）。回应用之前调，浏览器看到「好了」
+    // 的时候同步已经排上了。
+    if (access == WebMethodAccess.write) _onWrite?.call(method);
     final coverBase = _coverBase(request);
     _sendJson(response, <String, dynamic>{
       'ok': true,

@@ -62,6 +62,35 @@ void main() {
       await client.dispose();
     });
 
+    test('lyrics 是 GET /api/lyrics/{id}：200 解析，404 是没有歌词，401 抛会话没了', () async {
+      final transport = _FakeTransport()
+        ..responses.addAll(const [
+          WebHttpResponse(
+              200,
+              '{"source":"sidecar","synced":true,'
+              '"lines":[{"timeMs":0,"text":"你好"}]}'),
+          WebHttpResponse(404,
+              '{"ok":false,"error":{"code":"not_found","message":"没有这首歌"}}'),
+          WebHttpResponse(401, '{"ok":false,"error":{"code":"unauthorized"}}'),
+        ]);
+      final client = WebCoreClient(
+          base: Uri.parse('http://192.168.1.5:8730/'), transport: transport);
+
+      final lyrics = await client.lyrics('a/b');
+      final request = transport.requests.first;
+      expect(request.method, 'GET');
+      expect(
+          request.uri.toString(), 'http://192.168.1.5:8730/api/lyrics/a%2Fb');
+      expect(lyrics?.source, 'sidecar');
+      expect(lyrics?.synced, isTrue);
+      expect(lyrics?.lines.single.text, '你好');
+
+      expect(await client.lyrics('nope'), isNull, reason: '404 = 没有歌词');
+      await expectLater(
+          client.lyrics('nope'), throwsA(isA<WebSessionException>()));
+      await client.dispose();
+    });
+
     test('服务拒绝的（403 + 信封）抛同一种 CoreException；401 抛 WebSessionException',
         () async {
       final transport = _FakeTransport()
@@ -208,6 +237,12 @@ void main() {
       // 要的是 160 像素那一档：核心重新编码过，只看是不是一张图。
       expect(image.headers.contentType?.mimeType, startsWith('image/'));
       expect(await image.fold<int>(0, (n, c) => n + c.length), greaterThan(0));
+
+      // 歌词：服务端没有给回调时问核心；这首 WAV 没有歌词，回的是空的那一份。
+      // 没有的曲目 404 → null。
+      final lyrics = await client.lyrics(trackId);
+      expect(lyrics?.isEmpty, isTrue);
+      expect(await client.lyrics('no-such-track'), isNull);
 
       // 事件：SSE 那条流送来核心的事件。等传输层报「连上了」（响应头到了 =
       // 服务端已经订上核心的事件）再开扫描，不然可能赶在订阅前面。

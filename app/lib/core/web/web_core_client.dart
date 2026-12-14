@@ -12,11 +12,13 @@
 //   events  = GET /api/events。每次（重）连上之后补发一条 library.changed 和一条
 //             scan.done：断线期间漏掉的事件靠这一下让各个列表重查一遍、扫描
 //             进度重读一次，服务端不用缓存历史（§23.2「事件怎么到网页」）。
+//   lyrics  = GET /api/lyrics/{id}（不在 CoreClient 接口上：桌面那一边直接问核心）。
 import 'dart:async';
 import 'dart:convert';
 
 import '../core_client.dart';
 import '../ffi/core_envelope.dart' show unwrapEnvelope;
+import '../models/lyrics.dart';
 import '../ffi/core_methods.dart' show CoreEvents;
 
 /// 传输层交回来的一个 HTTP 响应。
@@ -131,6 +133,32 @@ class WebCoreClient implements CoreClient {
           CoreErrorCodes.network, '网页服务回了 HTTP ${response.status}');
     }
     return unwrapEnvelope(response.body);
+  }
+
+  /// 一首歌的歌词（`GET /api/lyrics/{id}`，§23.2）：服务端按和桌面一样的顺序找
+  /// ——电脑上改过的、核心给的（内嵌 / 同名 .lrc）、在线搜索——所以网页上看到的
+  /// 和电脑上是同一份。没有歌词回 null（404）；会话没了、别的失败和 [call] 一样抛。
+  Future<Lyrics?> lyrics(String trackId) async {
+    final response = await _transport.request(
+      'GET',
+      _uri('api/lyrics/${Uri.encodeComponent(trackId)}'),
+      headers: <String, String>{
+        if (bearerToken != null) 'authorization': 'Bearer $bearerToken',
+      },
+    );
+    if (response.status == 404) return null;
+    if (response.status == 401) throw const WebSessionException();
+    if (response.status != 200) {
+      final error = _envelopeError(response.body);
+      if (error != null) throw CoreException(error.$1, error.$2);
+      throw CoreException(
+          CoreErrorCodes.network, '网页服务回了 HTTP ${response.status}');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw CoreException(CoreErrorCodes.network, '网页服务回的歌词不是 JSON 对象');
+    }
+    return Lyrics.fromJson(decoded);
   }
 
   static (String, String)? _envelopeError(String body) {
