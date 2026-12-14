@@ -286,7 +286,7 @@ void yx_string_free(char* s);
 
 Dart 侧统一映射为 `CoreException(code, message)`；UI 只处理 `no_space` / `network` / `unsupported` 三类可见提示，其余上报日志。
 
-`code` 在 Dart 侧是 `String` 而不是 enum：核心加一个新码的时候，老版本 UI 必须还能把它原样显示和上报，而不是在解码阶段就抛。常量集中在 `CoreErrorCodes`（`app/lib/core/ffi/core_client.dart`）。
+`code` 在 Dart 侧是 `String` 而不是 enum：核心加一个新码的时候，老版本 UI 必须还能把它原样显示和上报，而不是在解码阶段就抛。常量集中在 `CoreErrorCodes`（`app/lib/core/core_client.dart`，2026-12-14 从 `core/ffi/core_client.dart` 挪出来的纯接口文件）。
 
 ### 4.5 线程与 isolate 模型
 
@@ -2621,7 +2621,7 @@ M1–M7 的代码是换模型前写的，这一轮整体过了一遍。下面只
 | design.md §21.5 | 「播放记录不上传」从开切回关、而本机正暂停着的时候，要不要立刻补写一次本机的播放状态 | **不补**（2026-12-11）：等播放器的下一次通知再写（正在播放的话下一个进度通知就会写）。补写会把这一行的时刻刷成「现在」，于是每次切完开关后的退出都要多推一轮同步。代价：暂停着切回来之后，发出去的是开关打开之前留下的那一行，别的设备可能把这一台显示成「正在播放」，最长一个时间窗（缺省 15 分钟）。用户碰到再说（2026-12-11） |
 | design.md §22.5 / requirements D15 | 网页端用三种做法里的哪一种，先做哪一步 | **电脑上开着的音匣当服务器**（Windows 版内置一个网页服务：配对、把界面要的数据交给浏览器、按需传送音频和封面；同一套 Flutter 界面编成 WASM 在浏览器里跑），**再把同一个网页服务做成无界面的 Linux 程序**，放到用户的 Linux 服务器上；**核心不编进浏览器**（编是编得起来，但浏览器里的核心读不到电脑上的曲库，NAS / 网盘也是靠电脑那边的挂载和凭据读的，§22.5）；**网页服务不扩展 `yinxiad`**，用 App 已有的 Dart 代码写。用户 2026-12-14 同意按这个顺序往下做、并要求不影响现有功能，没有逐条确认过。Linux 那一档还没动手，默认做法：服务用 `dart compile exe` 编成可执行文件，核心在 Linux 上另编 `libyinxia_core.so`、同样经 `dart:ffi` 加载；那台服务器能不能读到 NAS 上的音乐取决于它和 NAS 的位置关系，动手之前先问用户（2026-12-14） |
 | design.md §22.3 | 以后真要把核心编进浏览器时怎么编、放在哪 | 只走 **`-pthread` + `-fexceptions`**（编译和链接都要带）；核心跑在 **Web Worker** 上，界面线程对它的调用一律异步（主线程阻塞等它就会死锁）；页面带 COOP / COEP 响应头；要留住的数据接 IDBFS / OPFS；curl 不编。这些只在 node 里验过；动手之前先核实这个 Emscripten 版本把异常降成哪一种、浏览器支持到哪一步（2026-12-14） |
-| design.md §23.3 | 网页访问缺省开不开、用哪个端口、怎么配对、配过的浏览器怎么作废 | **缺省不开**（config `web.enabled`），端口缺省 **8730**（`yinxiad` 是 8720，互不相干）。配对码**只从电脑上设置页的「网页访问」卡里出**：6 位数字、5 分钟内有效、同一时间只有一个、猜错 10 次作废。配过的浏览器记在 `<数据目录>/web-clients.json`，设置卡上逐个「解除」。会话靠 `HttpOnly; SameSite=Strict` 的 cookie，改东西的请求还要同源。**没有 HTTPS**——只在家庭局域网里用，不要把端口映射到公网（设置卡上写这一句）。浏览器和电脑可以同时出声，不做「只让一处播」（2026-12-14） |
+| design.md §23.3 | 网页访问缺省开不开、用哪个端口、怎么配对、配过的浏览器怎么作废 | **缺省不开**（config `web.enabled`），端口缺省 **8730**（`yinxiad` 是 8720，互不相干）。配对码**只从电脑上设置页的「网页访问」卡里出**：6 位数字、5 分钟内有效、同一时间只有一个、猜错 10 次作废。配过的浏览器记在 `<数据目录>/web-clients.json`，设置卡上逐个「解除」。会话靠 `HttpOnly; SameSite=Strict` 的 cookie，改东西的请求还要同源（带了 `Origin` 头才查，`/api/pair` 也查；curl 这类不带 `Origin` 的不拦——2026-12-14 写服务时定的默认值，§23.3）。`/api/call`、`/api/pair` 的请求体上限 1 MB（413）。**没有 HTTPS**——只在家庭局域网里用，不要把端口映射到公网（设置卡上写这一句）。浏览器和电脑可以同时出声，不做「只让一处播」（2026-12-14） |
 | design.md §23.2 | 在网页上操作时，能碰到电脑上的哪些数据 | **只放行「浏览 + 播放」要用的**：曲目、专辑、艺术家、歌单、收藏、播放历史、播放进度、歌词、封面、扫描状态——读和写都给（在网页上收藏、建歌单，改的就是电脑上那一份；播放记录和进度也记在电脑上）。**其余一律不给**：曲源账号和凭据、音乐目录的增删、扫描、改标签、离线缓存、下载、转码、同步（含同步密钥）、备份、接力记录。新加的核心方法没人归类时用例会红，缺省不给（2026-12-14） |
 | design.md §23.4 / §23.7 | 网页端第一版做到哪一步：有哪些界面；浏览器放不了的格式怎么办；主题这类个人设置存在哪 | **只有浏览 + 播放**：壳去掉发现、下载、文件夹、设置这几项（设置只留主题切换和「解除配对」），有播放页和歌词；窄屏底部是「音乐库」「我的」两个 Tab。不做：编辑标签、转换格式、编辑歌词、缓存到本机、随身携带、接力、备份、无缝 / 均衡器 / 交叉淡化（网页的播放后端不支持，设置项也不显示）。浏览器没有解码器的格式（APE、WavPack、DSD、WMA）**明确提示「浏览器放不了，在电脑上能放」，不做实时转码**。主题、音量、播放模式存在浏览器里；渲染器从音匣自己这台电脑取，不连 CDN（2026-12-14） |
 
@@ -5337,7 +5337,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 范围是 requirements D15（浏览 + 播放），路线是 §22.5 和 §13.1 定的那一条：**浏览器里只放界面，核心留在电脑上**。这一节是正式设计：网页服务的接口（§23.2）、配对与安全（§23.3）、界面怎么改成在浏览器里编得过（§23.4）、怎么装进 Windows 版（§23.5）、Linux 那一档（§23.6）、没验的和刻意不做的（§23.7）、动手的顺序（§23.8）；做到哪一步记在 §23.9 和 handoff.md。
 
-**2026-12-14 的状态**：设计写定，加了一道「只减不增」的用例（§23.9）；网页服务、网页入口、设置卡都还没写。用户的要求是**不影响现有功能**——下面每一步做完，桌面 / Android / iOS 的行为都不变，`flutter test` 和 `ctest` 照旧全绿。
+**2026-12-14 的状态**：设计写定，加了一道「只减不增」的用例（§23.9）；`CoreClient` 抽成了接口、网页服务的骨架和 `WebCoreClient` 写完并带了用例（§23.8 第 2 步），**还没有接进 App**；网页入口、设置卡都还没写。用户的要求是**不影响现有功能**——下面每一步做完，桌面 / Android / iOS 的行为都不变，`flutter test` 和 `ctest` 照旧全绿。
 
 ### 23.1 三块东西
 
@@ -5367,7 +5367,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 |---|---|---|
 | `GET /`、`GET /<文件>` | 网页文件（`flutter build web` 的产物） | 没配对也照发——没配对时网页自己显示配对页 |
 | `GET /api/health` | 活着没有 | 公开。`{"status":"ok","name":"音匣","version":"…"}`，不带任何曲库信息 |
-| `POST /api/pair` | 用配对码换会话 | 公开。请求体 `{"code":"123456","name":"Chrome · Windows"}`；对了发会话 cookie、回 `{"ok":true}`，错了 403。**配对码只能从电脑上的设置卡里出**（进程内调用，没有任何 HTTP 接口能要配对码），所以拿不到电脑的人配不了 |
+| `POST /api/pair` | 用配对码换会话 | 公开。请求体 `{"code":"123456","name":"Chrome · Windows"}`；对了发会话 cookie、回 `{"ok":true,"name":"…"}`（服务端记下的名字，没给名字时是「浏览器」），错了 403。**配对码只能从电脑上的设置卡里出**（进程内调用，没有任何 HTTP 接口能要配对码），所以拿不到电脑的人配不了 |
 | `GET /api/session` | 会话还有没有 | `{"ok":true,"name":…}`；没有或已解除 401 |
 | `POST /api/unpair` | 解除这一台浏览器 | 清 cookie，把这条令牌从名单里删掉 |
 | `POST /api/call` | 调一个核心方法 | 请求体 `{"method":"library.tracks.query","args":{…}}`，回核心的信封原样（`{"ok":true,"data":…}` 或 `{"ok":false,"error":{…}}`）。方法不在白名单里：403 + 信封 `method_not_allowed` |
@@ -5390,15 +5390,15 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 **音频怎么取**（`features/webservice/web_audio.dart`）：
 
-1. 按曲目 id 找出文件在哪，顺序和桌面的 `TrackResolver`（§19.8.2）一样：离线缓存里有就用缓存；否则看它所属的音乐目录——本机目录就是磁盘上的文件，远程音乐源（NAS / 网盘）走 §19.8.1 的本机媒体代理（Range 和鉴权它已经处理了）。这一步要用到曲源账号和缓存，所以由 App 侧用一个回调交给服务（`Future<ResolvedAudio?> Function(String trackId)`，给出去的要么是本地路径、要么是回环地址），服务自己不认识 Riverpod。
+1. 按曲目 id 找出文件在哪，顺序和桌面的 `TrackResolver`（§19.8.2）一样：离线缓存里有就用缓存；否则看它所属的音乐目录——本机目录就是磁盘上的文件，远程音乐源（NAS / 网盘）走 §19.8.1 的本机媒体代理（Range 和鉴权它已经处理了）。这一步要用到曲源账号和缓存，所以由 App 侧用一个回调交给服务（`WebService` 的 `audio` 参数，`Future<String?> Function(String trackId)`，回本地路径或回环地址，`null` = 没有），服务自己不认识 Riverpod。歌词同理（`lyrics` 参数），回调说没有再问核心的 `lyrics.get`。
 2. 请求带了 `Range` 就只发那一段（206），范围越界回 416，没带就发整个文件（200）。远程那一路把上游的状态码、`Content-Range`、`Content-Type`、`Content-Length` 原样转过去。
 3. `Content-Type` 按扩展名给：`mp3` → `audio/mpeg`、`flac` → `audio/flac`、`m4a` / `mp4` → `audio/mp4`、`ogg` → `audio/ogg`、`opus` → `audio/opus`、`wav` → `audio/wav`、`aac` → `audio/aac`，别的给 `application/octet-stream`。
 4. 找不到曲目 404、文件已经不在了 410、上游（NAS / 网盘）读不到 502；这几种的响应体都是信封 `{"ok":false,"error":{…}}`。
 5. 不转码。浏览器解不了的格式见 §23.4。
 
-**事件怎么到网页**：`GET /api/events` 是一条不结束的响应，每来一个核心事件写一行。浏览器那端用 `EventSource`（它自己会断线重连）；**重连之后 `WebCoreClient` 补发一条 `library.changed` 和一条 `scan.done`**，让各个列表重查一遍、扫描进度重读一次——断线期间漏掉的事件靠这一下追平，服务端不用缓存历史。
+**事件怎么到网页**：`GET /api/events` 是一条不结束的响应，每来一个核心事件写一行（`data: {"type":"…","payload":{…}}`，一个空行结尾）；连上先发一行注释 `: connected`（浏览器那边的 `onopen` 来得早，用例也靠它知道服务端已经订上了），之后每 30 秒一行 `: keepalive`。浏览器那端用 `EventSource`（它自己会断线重连）；**重连之后 `WebCoreClient` 补发一条 `library.changed` 和一条 `scan.done`**，让各个列表重查一遍、扫描进度重读一次——断线期间漏掉的事件靠这一下追平，服务端不用缓存历史。服务端怎么察觉浏览器断开、怎么收摊见 §23.9 落地注「事件流」那一则。
 
-**`WebCoreClient`**（`lib/core/web/web_core_client.dart`，实现 §23.4 里的 `CoreClient` 接口）：`call` 就是 `POST /api/call`；HTTP 状态不是 2xx 而响应体是信封的，按信封里的 `error` 抛 `CoreException`（和桌面同一种异常，页面里的错误处理不用分平台）；401 表示会话没了，界面回到配对页。`events` 就是 SSE 那条流。要加两个依赖：`package:http`（发请求）和 `package:web`（`EventSource` 和 `<audio>` 元素）。**每一次 `call` 都是一次 HTTP 往返**：桌面上「每行查一次」的地方（比如播放队列按 id 取曲目）在网页上就是一串小请求，局域网里可以接受，先不合并（§23.7）。
+**`WebCoreClient`**（`lib/core/web/web_core_client.dart`，实现 §23.4 里的 `CoreClient` 接口）：`call` 就是 `POST /api/call`；HTTP 状态不是 2xx 而响应体是信封的，按信封里的 `error` 抛 `CoreException`（和桌面同一种异常，页面里的错误处理不用分平台）；不是 2xx 又没有信封（502、服务没开）记成 `network`；401 抛 `WebSessionException`，界面回到配对页。`events` 就是 SSE 那条流。**它自己不碰平台**：发请求、开事件流都经一个 `WebTransport` 接口，网页上用 `package:web` 实现一份（`fetch` + `EventSource`，§23.8 第 6 步），原生端的用例里用 dart:io 实现一份（`test/features/webservice/io_web_transport.dart`）；所以这个文件是纯 Dart，不进棘轮用例的基线。`package:http` 到第 6 步确认真用得上再加。**每一次 `call` 都是一次 HTTP 往返**：桌面上「每行查一次」的地方（比如播放队列按 id 取曲目）在网页上就是一串小请求，局域网里可以接受，先不合并（§23.7）。
 
 ### 23.3 配对与安全
 
@@ -5407,12 +5407,13 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 - **缺省不开**。设置页「网页访问」卡里有开关；配置里是 `web.enabled`（缺省 `false`）和 `web.port`（缺省 **8730**；`yinxiad` 用的是 8720，两个互不相干）。开着时监听所有网卡（`0.0.0.0`），卡片上列出可以用的地址（`http://<局域网 ip>:8730`）。
 - **配对码**：6 位数字，**5 分钟内有效，同一时间只有一个**，猜错 10 次就作废；同一个地址连错 5 次之后一分钟内不再受理（429）。做法和 `yinxiad` 的配对一致（§17.5），只是码从设置卡上出、不从终端出。
 - **会话**：配对成功发 cookie `yx_session=<令牌>`（`HttpOnly; SameSite=Strict; Path=/`；局域网里是 http，所以**不加 `Secure`**）。令牌是 32 字节的随机数（写成十六进制），连同浏览器自报的名字、配对时间、最近一次使用时间记在 `<数据目录>/web-clients.json`（临时文件 + 改名落盘，§8.2）；设置卡上列出来，每一条可以「解除」。`/api/*` 也认 `Authorization: Bearer <令牌>`，方便用 curl 排查。
-- **改东西的请求必须同源**：`POST` 类接口检查 `Origin` 头，和服务自己的地址对不上就 403（防别的网页借着用户的 cookie 发请求；`SameSite=Strict` 是第二道）。
+- **改东西的请求必须同源**：`/api/*` 里 GET / HEAD 之外的请求（`/api/pair` 也算）带了 `Origin` 头就要和服务自己的地址（`http://<Host 头>`）一致，对不上 403（防别的网页借着用户的 cookie 发请求；`SameSite=Strict` 是第二道）。**不带 `Origin` 的不拦**：浏览器发跨站的 POST 一定带 `Origin`，不带的只有 curl 这类工具，它们不会被别的网页借用。
+- **请求体上限**：`/api/call`、`/api/pair` 的请求体超过 1 MB 回 413（信封 `too_large`）。网页上最大的请求是歌单里一串曲目 id，用不到这么多。
 - **响应头**：`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`；网页文件那一路另加 `Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: require-corp`（§23.4「渲染器」）。静态文件按扩展名给 `Content-Type`，不提供目录列表，路径里的 `..` 不认。
 - **没有 HTTPS**。它只打算在家庭局域网里用；**不要把这个端口映射到公网**（设置卡上写这一句）。想在外面用，走用户自己的 VPN。
 - 浏览器和电脑**可以同时出声**，不做「只让一处播」。
 
-没核实、动手时看：第一次监听局域网地址时 Windows 防火墙会不会弹窗（安装包有没有给 `yinxia.exe` 加放行规则——现在只有回环上的本机媒体代理）；`HttpServer` 绑 `0.0.0.0` 时 IPv6 的地址（`http://[::1]:8730`）能不能连上。
+没核实、动手时看：第一次监听局域网地址时 Windows 防火墙会不会弹窗（安装包有没有给 `yinxia.exe` 加放行规则——现在只有回环上的本机媒体代理）。IPv6 那条已经有答案（2026-12-14）：服务缺省只绑 IPv4（`anyIPv4`），`http://[::1]:8730` 连不上，设置卡上列的地址都是 IPv4 的。
 
 ### 23.4 界面怎么改成在浏览器里编得过
 
@@ -5447,7 +5448,7 @@ node build-wasm/core/wasm/yx_wasm_smoke.js
 
 | 现在的东西 | 改成 | 网页那一支 |
 |---|---|---|
-| `core/ffi/core_client.dart` 里的 `CoreClient` 类 | 抽成纯接口 `core/core_client.dart`（`CoreClient`、`CoreEvent`、`CoreException`、`CoreErrorCodes`；成员只有 `events` / `call` / `dispose`，签名不变）。FFI 那份改名 `FfiCoreClient`，留在原处；`main.dart` 和 `test/core_test_util.dart` 改用新名字。`core_envelope.dart` 变成纯文件。各个 `*_repository.dart` 只是把 import 换成纯接口那一个 | `core/web/web_core_client.dart` 的 `WebCoreClient`（§23.2） |
+| `core/ffi/core_client.dart` 里的 `CoreClient` 类（**已开**，2026-12-14，`f0038df`） | 抽成纯接口 `core/core_client.dart`（`CoreClient`、`CoreEvent`、`CoreException`、`CoreErrorCodes`；成员只有 `events` / `call` / `dispose`，签名不变）。FFI 那份改名 `FfiCoreClient`，留在原处；`main.dart` 和 `test/core_test_util.dart` 改用新名字。`core_envelope.dart` 变成纯文件。各个 `*_repository.dart` 只是把 import 换成纯接口那一个 | `core/web/web_core_client.dart` 的 `WebCoreClient`（§23.2；已写，`WebTransport` 的网页实现到第 6 步） |
 | `config/app_config.dart`（读 `dart:io`、写文件、里面三处 `Platform`） | 拆成纯模型（字段、读写的 JSON、默认值）+ `config/app_config_file.dart`（读、存，改名落盘）。平台判断换成下面那行的 `YxPlatform` | 一份放在内存里的配置，「保存」= 写进浏览器的 localStorage（主题、音量、播放模式留在浏览器里） |
 | `core/net/proxy.dart` 里的 `ProxyMode` / `ProxySettings` | 类型挪到纯文件 `proxy_settings.dart`；读系统代理、建连接的留在 `proxy.dart` | 不需要（网页没有出 App 的连接） |
 | 代码里的 `Platform.isWindows` / `isAndroid` / `isIOS` | `platform/yx_platform.dart` 开关：`YxPlatform.isWindows` 等 | 全部为假 |
@@ -5522,12 +5523,12 @@ Future<void> main() async {
 每一步一个提交，做完桌面 / Android / iOS 的行为都不变，`flutter analyze`、`flutter test`、`ctest` 全绿：
 
 1. ~~棘轮用例 + 这一节的设计~~（2026-12-14，§23.9）。
-2. **把 `CoreClient` 抽成接口**（`FfiCoreClient` / `WebCoreClient`），写出 `features/webservice/` 的骨架：白名单、配对码、会话名单、`/api/call`、`/api/events`、`/api/audio`、`/api/cover`、`/api/lyrics`。用例用真核心（`test/core_test_util.dart`）加回环地址上的临时端口，从 `HttpClient` 那一头打。这一步桌面上只是换了个类名。
+2. ~~**把 `CoreClient` 抽成接口**（`FfiCoreClient` / `WebCoreClient`），写出 `features/webservice/` 的骨架~~（2026-12-14，`f0038df`、`4b7274f`、`69e6f3c`，§23.9）：白名单、配对码、会话名单、`/api/call`、`/api/events`、`/api/audio`、`/api/cover`、`/api/lyrics` 都有了，用例用真核心加回环地址上的临时端口，从 `HttpClient` 那一头打。桌面上只是换了个类名；**服务还没有接到 App 里**（没有设置卡、`web.enabled` 也没读），那是第 7 步。
 3. **纯文件的搬家**：`AppConfig`、`ProxySettings`、`YxPlatform`、`AudioBackend`、`YinxiaApp`、`SourceHttpClient`——行为不变，棘轮用例的基线开始变短。
 4. **网页入口** `lib/web_main.dart`（先只是一个写着「网页端」的空壳），登记进棘轮用例（基线是空的）；`app/web/` 进仓库（`.gitignore` 里 `app/web/` 那一行删掉）；CI `windows.yml` 加 `flutter build web --wasm` 一步。
 5. **开剩下的口子**（§23.4 表里壳、封面、歌词、曲源状态、页面动作那几行），直到从 `web_main.dart` 出发一个挡路的文件都没有。
 6. **把网页那一支填满**：配对页、`WebCoreClient` 接线、`<audio>` 后端、封面和音频的地址、浏览器里的配置、网页文件从自己的电脑取。
-7. **Windows 版**：设置卡、服务的开和关、发网页文件、打包脚本和安装包（§23.5）。
+7. **Windows 版**：设置卡、服务的开和关、发网页文件、打包脚本和安装包（§23.5）。`WebService` 这一组文件都 import 了 `dart:io`，要经条件 import 的口子接进 App（§23.4）——被 `main.dart` 直接 import 到，它就进了棘轮用例的名单。
 8. **验收**：用无界面的 Chrome 打开一次冒烟（能打开、能配对、能列出曲目、能取到音频的头几个字节）；真的操作（配对、点歌、拖进度、歌词、手机浏览器）交给用户，列进 handoff.md 的「待人工验收」。
 9. **Linux 无界面版**（§23.6）——先问用户。
 
@@ -5542,3 +5543,40 @@ Future<void> main() async {
 - 第三方包的归类写死在用例里：`crypto`、`file_selector`、`flutter`、`flutter_riverpod`、`material_ui`、`path_provider`、`xml` 编得过（其中 `path_provider` 没有网页实现，在网页上调用会抛 `MissingPluginException`，网页那一档的代码不要去调它）；`ffi`、`media_kit` 和它的三个 `*_libs_*` 编不过。新加依赖时先归类。
 - 同一天为了让 `flutter build web` 认得这个工程，跑了 `flutter create . --platforms web`：`app/web/`（脚手架，缺省的 `index.html` 等）先不进仓库（`.gitignore` 里本来就有 `app/web/`），`app/.metadata` 和 `app/analysis_options.yaml` 的改动已经提交。`pubspec.lock` 被它顺手升级过，已经还原。
 - 重跑的数字：Dart `flutter test` 1014 条通过（另 2 条原生 mpv 回归缺省跳过；新增 8 条）；`flutter analyze` 零 issue；核心没改，`ctest` 没重跑。
+
+**`CoreClient` 接口**（2026-12-14，§23.8 第 2 步的前一半，`f0038df`）
+
+- `lib/core/core_client.dart` 现在是纯接口：`abstract class CoreClient`（`events`、`call(method, [args])`、`dispose({scanDrainTimeout})`）加上 `CoreException` / `CoreErrorCodes` / `CoreEvent`，不再 import `dart:ffi`。原来那个类留在 `lib/core/ffi/core_client.dart`，改名 `FfiCoreClient implements CoreClient`，`static init(...)` 和串行队列都还在它那里；`core_envelope.dart` 的 `unwrapEnvelope` 只依赖接口文件。
+- 桌面上只改了类型名：`library/providers.dart` 里 `coreClientProvider` 的类型是 `CoreClient`，仓库层（`LibraryRepository(core)` 等）本来就只用到接口上的三样东西，一行没改。`app/lib/core/` 下除了 `ffi/` 的三个文件，其余都不再碰 `dart:ffi`。
+- 刻意没做：没有给接口加别的方法（比如批量调用）；`FfiCoreClient` 的构造和初始化方式没变。
+
+**网页服务的骨架**（2026-12-14，§23.8 第 2 步的后一半）
+
+`app/lib/features/webservice/`，八个文件，**纯 Dart + `dart:io`，不 import Flutter 和 Riverpod**；需要 App 侧东西的两处（按曲目找音频、找歌词）都是构造参数里的回调（`audio`、`lyrics`）。
+
+| 文件 | 管什么 |
+|---|---|
+| `web_method_policy.dart` | 白名单：`WebMethodPolicy.table` 把每个核心方法归成 `read` / `write` / `denied`，表外一律 `denied` |
+| `web_sanitizers.dart` | `sanitizeCoreResult`：`app.info` 只留 `name` / `version`，`library.roots` 去掉 `path`，`cover.get` 的 `path` 换成 `/api/cover?…` 的完整地址 |
+| `pairing_code.dart` | `PairingCodes`：出码、验码、过期、连错计数（码 10 次、地址 5 次 / 分钟）。随机数和时间可以注入，所以是纯逻辑 |
+| `web_clients.dart` | `WebClientStore`：`<数据目录>/web-clients.json` 的读写（临时文件 + `renameOver`，§8.2）；`touch` 一分钟内不重复落盘；`newSessionToken()` 出 64 位十六进制的令牌 |
+| `web_envelope.dart` | 信封的写法（`sendEnvelopeError` / `sendEnvelopeData`）和服务自己的错误码 `WebErrorCodes` |
+| `web_audio.dart` | `parseRange`（只认单区间）、`serveAudio`：本地文件直接读，`http://127.0.0.1/…` 转给本机媒体代理；404 / 410 / 502 的响应体是信封 |
+| `web_static.dart` | `WebStatic`：网页文件。按扩展名给 `Content-Type`（`.wasm` 是 `application/wasm`），`ETag` + `If-None-Match` → 304，`Cache-Control: no-cache`，COOP / COEP 两个头，`..` 和目录不认，没有扩展名的路径回落到 `index.html`（网页上有自己的路由时用），不是 GET / HEAD 回 405 |
+| `web_service.dart` | `WebService`：路由、配对、会话、`/api/call`、事件流、封面、歌词、请求体上限 |
+
+- `WebService` 怎么用（第 7 步把它接进 `YinxiaApp` 时照这个来）：`WebService(core:, dataDir:, appVersion:, webRoot:, audio:, lyrics:)` → `await start(host: '0.0.0.0', port: 8730)`（回实际端口；`127.0.0.1` 只绑回环，用例用 `port: 0` 让系统挑）→ `issuePairingCode()` 出配对码（`pairingCodeExpiresAt` 是它的有效期）、`clients` 列配过对的浏览器、`revokeClient(token)` 解除 → `stop()`（之后还能再 `start`）。`openEventStreams` 是开着的事件流条数。同一个 `WebService` 不能 `start` 两遍（抛 `StateError`）。
+- 接口上表里没写、代码里定了的：方法不对回 405（带 `Allow`）；不认识的 `/api/*` 回 404 + 信封；核心报错是 HTTP 200 + 核心的信封（和 `yx_call` 一样）；服务自己的错误码在 `WebErrorCodes`（`bad_request`、`unauthorized`、`forbidden`、`pairing_rejected`、`too_many_requests`、`too_large`、`gone`、`bad_gateway`、`internal`），找不到曲目和方法不放行两个沿用核心的 `not_found`、`method_not_allowed`；`/api/call` 成功时 `data` 先过 `sanitizeCoreResult`；`/api/lyrics/{id}` 先问 `lyrics` 回调，回调回 `null` 再问核心的 `lyrics.get`（没有歌词的曲目回 `{source: null, synced: false, lines: []}`，不是错误）。
+- **事件流怎么察觉浏览器断开**（踩过的坑，以后写 dart:io 的流式响应都用这个办法）：`dart:io` 的 `HttpServer` 在一条响应进行期间**察觉不到对端断开**——读的那一边被暂停着，往一个对端已经关掉的套接字上写也一直「成功」，`response.done` 不触发。照寻常的写法（`response.write` + 定时写一行探活）每关一次页面就漏一条核心事件的订阅。所以 `/api/events` 用 `response.detachSocket(writeHeaders: true)` 把套接字接过来自己管：响应头还是 dart:io 写（`Transfer-Encoding: chunked`），帧由自己套分块的壳写进去；**读的那一边留着一个监听**，对端一关（关页面、断网）就是 `onDone` / `onError`，据此退订核心事件、销毁套接字。拔网线那种对端一声不响的情况读的那一边不会知道，所以还是每 30 秒写一行 `: keepalive`，写不出去（`onError`）就收摊。这些套接字 `HttpServer` 不再管，`stop()` 时自己逐个销毁。用例「浏览器断开事件流之后服务端退订」盯着这一条。
+- **请求体超过 1 MB**：回 413 之前把剩下的请求体读完（最多再读 16 MB，`kMaxDrainBytes`）。不读完就关连接，对面看到的常常是「连接被重置」而不是 413（浏览器和 dart:io 的 `HttpClient` 都是这样）。
+- 刻意没做：网页上的 `WebTransport`（`package:web`，第 6 步）；接进 `YinxiaApp`、读 `web.enabled`、设置卡（第 7 步；接的时候走条件 import 的口子，理由见 §23.8）；HTTPS；事件流的历史缓存（重连时由 `WebCoreClient` 补发两条，§23.2）；几个标签页之间「谁在播」的协调（§23.7）。
+- **没验的**：真浏览器一次都没连过（只从 `HttpClient` 那一头打过）；`EventSource` 对分块传输 + 第一行注释的反应、`<audio>` 对 `/api/audio` 的 Range 请求都要到第 8 步才看得到。IPv6：`start()` 的缺省地址是 `anyIPv4`，`http://[::1]:8730` **连不上**（§23.3 那条「没核实」的答案；要 IPv6 时给 `start(host: '::')`，没试过）。
+- 用例：`app/test/features/webservice/`，六个文件 43 条，都从 `HttpClient` 那一头打绑在 `127.0.0.1` 临时端口上的真服务，服务背后是真核心（`test/core_test_util.dart` 的 `CoreFixture`；没有核心库时这两组跳过，其余 23 条照跑）：白名单 5（其中一条盯着「`CoreMethods` 里的每个方法都归了类」）、动手脚 4、配对码 6、会话名单 4、服务 19、`WebCoreClient` 5（4 条对着假传输层验协议，1 条对着真服务走一遍仓库层）。`io_web_transport.dart` 是用例里的 `WebTransport`（dart:io 实现，手动带 cookie、手动解 SSE）。
+
+**`WebCoreClient`**（2026-12-14，`lib/core/web/web_core_client.dart`，纯 Dart）
+
+- 实现 `CoreClient`：`call` = `POST /api/call`，`events` = SSE 那条流经 `WebTransport` 交上来。`WebTransport` 只有两个方法（`request`、`events`），网页上那一份到第 6 步再写。地址只用 `base` 的协议、主机、端口，路径一律从根开始（用户在地址栏里多敲了路径或参数也不碍事）。
+- 重连：事件流断了（传输层的流结束或抛错）等 `reconnectDelay`（缺省 2 秒）再连；**第二次起每次连上补发一条 `library.changed`（`scope` 留空 = 全部）和一条 `scan.done`（`synthetic: true`）**。一条事件坏了（不是 JSON）跳过，不掐流。`dispose` 之后不再重连。
+- 用例里的坑：`IoWebTransport.request` 把响应体按 UTF-8 解码，取不了图片这类二进制（要取就用普通的 `HttpClient`）；用 `IoWebTransport.connected`（每连上一次事件流发一个 null）等「服务端已经订上核心的事件」再去做想被看见的事。
+
+- 这一轮的数字：Dart `flutter test` 1057 条通过（另 2 条跳过；比上一轮多 43 条）；`flutter analyze` 零 issue；棘轮用例的基线没变（159 / 59——webservice 的文件从 `lib/main.dart` 走不到，`web_core_client.dart` 是纯 Dart）；核心没改，`ctest` 没重跑。
