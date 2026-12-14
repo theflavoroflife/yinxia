@@ -20,16 +20,17 @@ import '../config/providers.dart';
 import '../core/models/track.dart';
 import '../features/library/providers.dart';
 import '../features/playback/providers.dart';
-import '../features/sources/providers.dart';
 import 'audio_backend_factory.dart';
 import 'player_service.dart';
+import 'track_path_resolver.dart';
 
 export 'lyrics_provider.dart' show lyricsProvider;
 
 final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   // 后端经开关文件拿（design.md §23.4）：原生是 media_kit，main 里
   // MediaKit.ensureInitialized() 已经跑过（否则 Player 构造就炸）。
-  final resolver = ref.watch(trackResolverProvider);
+  // 播放地址也经开关文件拿：原生是 TrackResolver，网页是 /api/audio/{id}。
+  final resolvePath = ref.watch(trackPathResolverProvider);
   final playback = ref.watch(playbackRepositoryProvider);
   final config = ref.watch(appConfigProvider);
   final service = PlayerService(
@@ -47,7 +48,7 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
           queueIds: session.queueIds, queueIndex: session.queueIndex);
       await config.save();
     },
-    resolvePath: resolver.resolve,
+    resolvePath: resolvePath,
   );
   // 接上 config 里保存的音量滑块位置、倍速和播放模式。
   unawaited(service.setVolume(config.volume));

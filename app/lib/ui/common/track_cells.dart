@@ -12,15 +12,12 @@ import '../../features/library/data/library_repository.dart'
     show absoluteTrackPath;
 import '../../features/library/providers.dart';
 import '../../features/playlist/providers.dart';
-import '../../features/sources/providers.dart'
-    show
-        cachedTrackIdsProvider,
-        offlineCacheProvider,
-        offlineCacheStatsProvider;
+import '../../features/sources/cached_ids.dart' show cachedTrackIdsProvider;
 import '../library/tag_edit_dialog.dart';
 import '../playlist/add_to_playlist_dialog.dart';
 import '../theme/theme.dart';
 import '../transcode/transcode_dialog.dart';
+import 'track_cache_actions.dart';
 
 /// 这首曲子的来源：来源名、在不在远程音乐源上、有没有缓存到本机。宽布局
 /// 标题下的小字（[trackSourceCaption]）、窄屏曲目行的来源标签（track_table.dart）
@@ -173,8 +170,10 @@ List<PopupMenuEntry<String>> batchTrackMenuItems({
       if (favorite)
         PopupMenuItem(value: 'favorite', child: Text(favored ? '取消收藏' : '收藏')),
       const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
-      if (canCache) const PopupMenuItem(value: 'cache', child: Text('缓存到本机')),
-      if (canUncache)
+      // 缓存那一对只在原生上有（网页上不做缓存，design.md §23.4）。
+      if (trackCacheSupported && canCache)
+        const PopupMenuItem(value: 'cache', child: Text('缓存到本机')),
+      if (trackCacheSupported && canUncache)
         const PopupMenuItem(value: 'uncache', child: Text('移除离线缓存')),
       if (canEditTags) const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
       if (transcodeAvailable && canEditTags)
@@ -201,7 +200,7 @@ Future<void> runTrackMenuAction(
     await showAddToPlaylistDialog(
         context, ref, [for (final track in tracks) track.id]);
   } else if (action == 'cache' || action == 'uncache') {
-    await _cacheTracks(context, ref, tracks, remove: action == 'uncache');
+    await cacheTracks(context, ref, tracks, remove: action == 'uncache');
   } else if (action == 'tags') {
     // FR-1.9：多首时是专辑级的那几个字段（专辑 / 艺术家 / 年份 / 风格），
     // 只改填的和现在不一样的项；文件和曲库一起改，改完核心发 library.changed。
@@ -225,55 +224,6 @@ List<Track> _localTracks(WidgetRef ref, List<Track> tracks) => [
       for (final track in tracks)
         if (!trackLocation(ref, track, watch: false).remote) track,
     ];
-
-/// 缓存到本机（[remove] 为 false 时只缓存还没缓存的）/ 移除离线缓存（只移除
-/// 已经缓存的）。缓存任务一首一首下；有失败的汇总成一条提示。
-Future<void> _cacheTracks(
-  BuildContext context,
-  WidgetRef ref,
-  List<Track> tracks, {
-  required bool remove,
-}) async {
-  final targets = <Track>[];
-  for (final track in tracks) {
-    final (:remote, :cached) = trackLocation(ref, track, watch: false);
-    if (remote && cached == remove) targets.add(track);
-  }
-  if (targets.isEmpty) return;
-  try {
-    final cache = await ref.read(offlineCacheProvider.future);
-    var failed = 0;
-    Object? firstError;
-    for (final track in targets) {
-      try {
-        if (remove) {
-          await cache.remove(track.id);
-        } else {
-          // 返回 false 是「没缓存」（比如来源暂时不可用时的跳过），不算失败。
-          await cache.download(track.id);
-        }
-      } on Object catch (error) {
-        failed++;
-        firstError ??= error;
-      }
-    }
-    ref.invalidate(cachedTrackIdsProvider);
-    ref.invalidate(offlineCacheStatsProvider);
-    if (failed > 0 && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(
-            targets.length == 1 ? '缓存操作失败：$firstError' : '$failed 首缓存操作失败'),
-      ));
-    }
-  } on Object catch (error) {
-    // 拿不到缓存服务本身。
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('缓存操作失败：$error')),
-      );
-    }
-  }
-}
 
 /// 行尾 ⋯。项见 [trackMenuItems]。
 class TrackRowMenu extends ConsumerWidget {

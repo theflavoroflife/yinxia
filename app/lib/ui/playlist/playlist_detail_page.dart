@@ -21,16 +21,13 @@ import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
 import '../../../features/playlist/providers.dart';
 import '../../../features/library/providers.dart' show libraryRootsProvider;
-import '../../../features/sources/providers.dart'
-    show cachedTrackIdsProvider, offlineCacheProvider;
-import '../../../features/sync/l2_sync.dart';
-import '../../../features/sync/providers.dart';
 import '../../../playback/player_providers.dart';
 import '../common/playlist_cover.dart';
 import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import 'carry_button.dart';
 import 'playlists_page.dart' show setPlaylistLocalOnlyFromUi;
 
 class PlaylistDetailPage extends ConsumerWidget {
@@ -51,7 +48,6 @@ class PlaylistDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final trackRows = ref.watch(playlistTrackRowsProvider(playlist.id));
-    final l2 = ref.watch(l2SyncProvider);
     final roots = ref.watch(libraryRootsProvider).valueOrNull ?? const [];
     final hasRemote = trackRows.valueOrNull?.any((row) =>
             row.track != null &&
@@ -69,11 +65,11 @@ class PlaylistDetailPage extends ConsumerWidget {
           ? null
           : Text(playlist.name),
       actions: [
-        if (hasRemote || l2 != null)
-          _CarryButton(
-              playlistId: playlist.id,
-              l2: l2,
-              rows: trackRows.valueOrNull ?? const []),
+        // 「随身携带」自己看有没有远程曲目、有没有开同步，用不上时是白块。
+        CarryButton(
+            playlistId: playlist.id,
+            rows: trackRows.valueOrNull ?? const [],
+            remote: hasRemote),
         // 「仅本机」开关（§19.14）：同步关着时不显示。
         if (syncOn)
           PopupMenuButton<String>(
@@ -385,89 +381,6 @@ class _EmptyPlaylistView extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// 「随身携带」开关（L2 文件同步）。自己做状态：AppConfig 是可变对象、
-/// appConfigProvider 是值 provider，改了它这个图标不会自己翻。
-class _CarryButton extends ConsumerStatefulWidget {
-  const _CarryButton({required this.playlistId, required this.rows, this.l2});
-
-  final String playlistId;
-  final List<PlaylistTrackRow> rows;
-  final L2Sync? l2;
-
-  @override
-  ConsumerState<_CarryButton> createState() => _CarryButtonState();
-}
-
-class _CarryButtonState extends ConsumerState<_CarryButton> {
-  late bool _carried = ref
-      .read(appConfigProvider)
-      .syncCarryPlaylists
-      .contains(widget.playlistId);
-
-  Future<void> _toggle() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final container = ProviderScope.containerOf(context, listen: false);
-    final config = ref.read(appConfigProvider);
-    final l2 = widget.l2;
-    final roots = ref.read(libraryRootsProvider).valueOrNull ?? const [];
-    final remoteIds = widget.rows
-        .map((row) => row.track)
-        .whereType<Track>()
-        .where((track) =>
-            roots.any((root) => root.id == track.rootId && root.isRemote))
-        .map((track) => track.id)
-        .toList();
-    final on = config.toggleCarryPlaylist(widget.playlistId);
-    await config.save();
-    if (mounted) setState(() => _carried = on);
-    // 桌面上可以在下载期间换歌单，缓存任务继续由应用的容器管理。
-    var skipped = 0;
-    if (remoteIds.isNotEmpty && on) {
-      final cache = await container.read(offlineCacheProvider.future);
-      final results = await Future.wait(remoteIds.map((id) async {
-        try {
-          return await cache.download(id, pinned: true);
-        } on Object {
-          return false;
-        }
-      }));
-      skipped = results.where((stored) => !stored).length;
-    } else if (remoteIds.isNotEmpty) {
-      final cache = await container.read(offlineCacheProvider.future);
-      await cache.pin(remoteIds, false);
-    }
-    if (remoteIds.isNotEmpty) container.invalidate(cachedTrackIdsProvider);
-    if (l2 != null) {
-      final report = await l2.plan();
-      if (messenger.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(report.summary())));
-      }
-    } else if (messenger.mounted) {
-      messenger.showSnackBar(
-          SnackBar(content: Text(on ? '已开始缓存歌单中的远程歌曲' : '已取消钉住，缓存将按空间规则清理')));
-      if (skipped > 0) {
-        messenger.showSnackBar(
-            SnackBar(content: Text('$skipped 首未能缓存，检查网络和“仅 Wi-Fi 下载”设置')));
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(_carried
-          ? Icons.download_for_offline
-          : Icons.download_for_offline_outlined),
-      tooltip: _carried
-          ? '取消随身携带'
-          : widget.l2 != null
-              ? '随身携带（从同步服务器拉到本机）'
-              : '随身携带（缓存歌单中的远程歌曲）',
-      onPressed: _toggle,
     );
   }
 }
