@@ -38,7 +38,9 @@ class YxTopBar extends ConsumerWidget {
 
   final TextEditingController searchController;
   final ValueChanged<String> onSearchChanged;
-  final VoidCallback onSettings;
+
+  /// 点设置按钮。为 null 时不出这个按钮（网页上没有设置页，design.md §23.4）。
+  final VoidCallback? onSettings;
 
   /// 自绘标题栏用：顶栏上哪些地方要留给自己点（见 window_frame.dart）。
   final CaptionRegions captionRegions;
@@ -68,11 +70,12 @@ class YxTopBar extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const _ThemeMenu(),
-                  IconButton(
-                    tooltip: '设置',
-                    icon: const Icon(Icons.settings_outlined),
-                    onPressed: onSettings,
-                  ),
+                  if (onSettings != null)
+                    IconButton(
+                      tooltip: '设置',
+                      icon: const Icon(Icons.settings_outlined),
+                      onPressed: onSettings,
+                    ),
                 ],
               ),
             ),

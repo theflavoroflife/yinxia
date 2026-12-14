@@ -14,6 +14,11 @@
 // 同一批，2026-12-10 用户同意并掉（§13.1）；「播放列表」总览页只剩桌面侧栏在用。
 // 扫描进度（§7.4，ScanProgressStrip）宽屏在侧边栏底部，窄屏在内容区最上面。
 //
+// 网页（design.md §23.4，2026-12-14）：同一套壳编成 WASM。发现 / 文件夹 /
+// 下载 / 设置四页只有原生上有，列在 shell/pages.dart 的 kHiddenSections 里，
+// 侧栏、底部 Tab、「我的」的入口都据它不出——网页的底部 Tab 只剩「音乐库」
+// 「我的」，顶栏没有设置按钮（第 6 步给网页补小设置页时再放开）。
+//
 // 播放栏（§7.1 / M3）挂在 Scaffold 的 bottomNavigationBar 位置（窄屏常驻
 // MiniPlayer，压在底部 Tab 上）；宽屏在内容列末端。点播放栏的封面/标题进
 // 全屏播放页（PlayerPage）。
@@ -57,11 +62,8 @@ import 'common/actions.dart';
 import 'common/search_focus.dart';
 import 'common/track_selection.dart' show trackSelectionProvider;
 import 'common/views.dart' show ScanProgressStrip;
-import 'discover/discover_page.dart';
-import 'downloads/downloads_page.dart';
 import 'library/albums_page.dart';
 import 'library/artists_page.dart';
-import 'library/folders_page.dart';
 import 'library/songs_page.dart';
 import 'playback/player_bar.dart';
 import 'playlist/favorites_page.dart';
@@ -69,7 +71,7 @@ import 'playlist/mine_page.dart';
 import 'playlist/playlist_detail_page.dart';
 import 'playlist/playlists_page.dart';
 import 'playlist/recent_page.dart';
-import 'settings/settings_page.dart';
+import 'shell/pages.dart';
 import 'shell/section.dart';
 import 'shell/sidebar.dart';
 import 'shell/top_bar.dart';
@@ -412,7 +414,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                   YxTopBar(
                     searchController: _search,
                     onSearchChanged: _onSearchChanged,
-                    onSettings: () => _select(YxSection.settings),
+                    // 网页上没有设置页（design.md §23.4）：不给回调，顶栏就不出按钮。
+                    onSettings: kHiddenSections.contains(YxSection.settings)
+                        ? null
+                        : () => _select(YxSection.settings),
                     captionRegions: _caption,
                   ),
                   Expanded(child: _desktopPage()),
@@ -548,12 +553,14 @@ class _AppShellState extends ConsumerState<AppShell> {
                     ?.copyWith(color: colors.textSecondary),
               ),
               const Spacer(),
+              // 网页上没有「文件夹」标签（design.md §23.4）。
               for (final s in kLocalTabs)
-                _LocalTab(
-                  label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
-                  selected: _librarySub == s,
-                  onTap: () => _selectLibrarySub(s),
-                ),
+                if (!kHiddenSections.contains(s))
+                  _LocalTab(
+                    label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
+                    selected: _librarySub == s,
+                    onTap: () => _selectLibrarySub(s),
+                  ),
             ],
           ),
         ),
@@ -859,25 +866,36 @@ class _AppShellState extends ConsumerState<AppShell> {
         }
       }();
 
+  /// 窄屏底部 Tab 实际列出的那几个（§7.1：发现 / 音乐库 / 我的；网页上没有
+  /// 「发现」，design.md §23.4）。顺序即枚举顺序，[NavigationBar] 的下标按它算。
+  static final _mobileTabs = [
+    if (!kHiddenSections.contains(YxSection.discover)) _MobileTab.discover,
+    _MobileTab.library,
+    _MobileTab.mine,
+  ];
+
   /// 窄屏底部 Tab（§7.1：发现 / 音乐库 / 我的）。没有单独的「播放列表」
   /// Tab：歌单列表在「我的」里（§13.1）。
   Widget _mobileNavBar() {
     return NavigationBar(
-      selectedIndex: _mobileTab.index,
+      selectedIndex: _mobileTabs.indexOf(_mobileTab),
       onDestinationSelected: _selectMobileTab,
-      destinations: const [
-        NavigationDestination(
-            icon: Icon(Icons.travel_explore_outlined),
-            selectedIcon: Icon(Icons.travel_explore),
-            label: '发现'),
-        NavigationDestination(
-            icon: Icon(Icons.library_music_outlined),
-            selectedIcon: Icon(Icons.library_music),
-            label: '音乐库'),
-        NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: '我的'),
+      destinations: [
+        for (final tab in _mobileTabs)
+          switch (tab) {
+            _MobileTab.discover => const NavigationDestination(
+                icon: Icon(Icons.travel_explore_outlined),
+                selectedIcon: Icon(Icons.travel_explore),
+                label: '发现'),
+            _MobileTab.library => const NavigationDestination(
+                icon: Icon(Icons.library_music_outlined),
+                selectedIcon: Icon(Icons.library_music),
+                label: '音乐库'),
+            _MobileTab.mine => const NavigationDestination(
+                icon: Icon(Icons.person_outline),
+                selectedIcon: Icon(Icons.person),
+                label: '我的'),
+          },
       ],
     );
   }
@@ -886,7 +904,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 底栏已经让位，这里只是兜底：真要换 Tab 就不该带着别的 Tab 的二级页）。
   void _selectMobileTab(int index) {
     _mobileNavKey.currentState?.popUntil((route) => route.isFirst);
-    setState(() => _mobileTab = _MobileTab.values[index]);
+    setState(() => _mobileTab = _mobileTabs[index]);
   }
 }
 

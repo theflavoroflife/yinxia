@@ -9,6 +9,9 @@
 //
 // 歌单直接进侧栏是这一版新加的：网易云的歌单就在左边点，不用先开「播放
 // 列表」页再点进去。
+//
+// 网页上没有发现、下载、设置三项（design.md §23.4）：按 pages.dart 的
+// kHiddenSections 不出。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +20,7 @@ import '../../features/playlist/providers.dart';
 import '../common/views.dart';
 import '../playlist/playlists_page.dart';
 import '../theme/theme.dart';
+import 'pages.dart';
 import 'section.dart';
 
 class YxSidebar extends ConsumerWidget {
@@ -79,13 +83,14 @@ class YxSidebar extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
               children: [
-                _NavItem(
-                  icon: Icons.travel_explore_outlined,
-                  selectedIcon: Icons.travel_explore,
-                  label: kSectionTitles[YxSection.discover]!,
-                  selected: section == YxSection.discover,
-                  onTap: () => onSelect(YxSection.discover),
-                ),
+                if (!kHiddenSections.contains(YxSection.discover))
+                  _NavItem(
+                    icon: Icons.travel_explore_outlined,
+                    selectedIcon: Icons.travel_explore,
+                    label: kSectionTitles[YxSection.discover]!,
+                    selected: section == YxSection.discover,
+                    onTap: () => onSelect(YxSection.discover),
+                  ),
                 _NavItem(
                   icon: Icons.library_music_outlined,
                   selectedIcon: Icons.library_music,
@@ -107,13 +112,14 @@ class YxSidebar extends ConsumerWidget {
                   selected: section == YxSection.recent,
                   onTap: () => onSelect(YxSection.recent),
                 ),
-                _NavItem(
-                  icon: Icons.download_outlined,
-                  selectedIcon: Icons.download,
-                  label: kSectionTitles[YxSection.downloads]!,
-                  selected: section == YxSection.downloads,
-                  onTap: () => onSelect(YxSection.downloads),
-                ),
+                if (!kHiddenSections.contains(YxSection.downloads))
+                  _NavItem(
+                    icon: Icons.download_outlined,
+                    selectedIcon: Icons.download,
+                    label: kSectionTitles[YxSection.downloads]!,
+                    selected: section == YxSection.downloads,
+                    onTap: () => onSelect(YxSection.downloads),
+                  ),
                 _GroupTitle(
                   '歌单',
                   trailing: IconButton(
@@ -148,16 +154,17 @@ class YxSidebar extends ConsumerWidget {
           ),
           // 扫描进度（§7.4）挂在侧边栏底部，不阻塞浏览。
           const ScanProgressStrip(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-            child: _NavItem(
-              icon: Icons.settings_outlined,
-              selectedIcon: Icons.settings,
-              label: kSectionTitles[YxSection.settings]!,
-              selected: section == YxSection.settings,
-              onTap: () => onSelect(YxSection.settings),
+          if (!kHiddenSections.contains(YxSection.settings))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              child: _NavItem(
+                icon: Icons.settings_outlined,
+                selectedIcon: Icons.settings,
+                label: kSectionTitles[YxSection.settings]!,
+                selected: section == YxSection.settings,
+                onTap: () => onSelect(YxSection.settings),
+              ),
             ),
-          ),
         ],
       ),
     );
