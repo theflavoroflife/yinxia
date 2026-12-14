@@ -31,6 +31,7 @@ import '../../../features/sources/providers.dart'
         offlineCacheProvider,
         offlineCacheStatsProvider;
 import '../../../features/settings/providers.dart';
+import '../../../features/webservice/web_access.dart' show webAccessSupported;
 import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
 import '../../../platform/desktop_host.dart';
 import '../../platform/yx_platform.dart';
@@ -45,6 +46,7 @@ import 'playback_settings_card.dart';
 import '../common/isolated_semantics.dart';
 import 'sync_settings_card.dart';
 import 'sources_page.dart';
+import 'web_access_card.dart' show WebAccessCard;
 
 /// 下载与缓存设置共用系统目录选择器，设置页用例可替换为固定路径。
 final settingsDirectoryPickerProvider =
@@ -208,6 +210,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         if (!YxPlatform.isAndroid && !YxPlatform.isIOS) ...[
           const _SectionTitle('桌面'),
           const _DesktopCard(),
+          const SizedBox(height: 24),
+        ],
+        // 网页访问（design.md §23.5）：电脑上开一个局域网里的网页服务，手机浏览器
+        // 配对之后能在上面浏览和播放。只有 Windows 有。
+        if (webAccessSupported) ...[
+          const _SectionTitle('网页访问'),
+          const WebAccessCard(),
           const SizedBox(height: 24),
         ],
         // 多端同步（§6.7 / §19.14）：网盘投递箱或局域网里的 yinxiad。

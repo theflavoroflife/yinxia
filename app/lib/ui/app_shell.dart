@@ -52,6 +52,8 @@ import '../features/settings/providers.dart' show appInfoProvider;
 import '../features/sync/sync_scheduler_provider.dart'
     show syncSchedulerProvider;
 import '../features/sync/sync_trigger_provider.dart' show syncTriggerProvider;
+import '../features/webservice/web_access.dart'
+    show startWebAccessOnLaunch, stopWebAccessOnQuit;
 import '../platform/desktop_host.dart';
 import '../platform/yx_platform.dart';
 import '../playback/floating_lyrics.dart' show floatingLyricsControllerProvider;
@@ -169,6 +171,9 @@ class _AppShellState extends ConsumerState<AppShell> {
       // 的时候最想看到别的设备刚改的东西。
       onResume: () => ref.read(syncTriggerProvider).kick(),
     );
+    // 网页访问（design.md §23.5）：配置里开着就在核心起来之后监听，退出时在
+    // _shutdown 里收掉。关着（缺省）时这一句什么都不做。
+    startWebAccessOnLaunch(ref);
     // 播放栏的提示（§6.3 解码失败等）→ SnackBar。壳常驻，订阅不丢。
     _noticesSub = ref.read(playerServiceProvider).notices.listen((message) {
       // 事件可能在 shell 拆到一半时才到（dispose 竞态），mounted 先判。
@@ -815,6 +820,13 @@ class _AppShellState extends ConsumerState<AppShell> {
           await relay?.syncOnQuit();
         } on Object catch (e) {
           debugPrint('退出：接力的最后一轮同步没跑完：$e');
+        }
+        // 网页服务要在核心之前收掉：它拿的是这个核心，浏览器还连着的时候核心
+        // 先没了，那头的请求会撞上「核心已经关了」。没开过网页访问时不做事。
+        try {
+          await stopWebAccessOnQuit(ref);
+        } on Object catch (e) {
+          debugPrint('退出：网页服务没收住：$e');
         }
         try {
           await ref.read(coreClientProvider).dispose();
