@@ -1,0 +1,17 @@
+// 播放地址的网页那一支（design.md §23.4、§23.2）：就是网页服务的 `/api/audio/{id}`。
+//
+// 地址按「页面是从哪台电脑的哪个端口打开的」拼——网页和接口由同一个服务发，所以
+// 取 Uri.base 的协议 / 主机 / 端口就够了（apiUri）。不在这里查曲目在不在库里：
+// 不在了服务回 404 / 410，`<audio>` 那边收到的是「放不了」，走 HtmlAudioBackend
+// 的 errors（界面提示 + 下一首）。
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/web/web_core_client.dart' show apiUri;
+
+final trackPathResolverProvider =
+    Provider<Future<String?> Function(String trackId)>((ref) {
+  return (trackId) async => apiUri(
+        Uri.base,
+        'api/audio/${Uri.encodeComponent(trackId)}',
+      ).toString();
+});
