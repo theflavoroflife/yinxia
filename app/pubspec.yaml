@@ -63,6 +63,11 @@ dependencies:
   # 各平台都有实现；Android 上走 SAF 也是这个包（M2 先只做桌面）。
   file_selector: ^1.0.3
 
+  # 网页端（design.md §23）：浏览器里的 fetch、EventSource、<audio>、localStorage
+  # 都经它（core/web/browser_transport.dart 等）。只在这些网页上才编的文件里用；
+  # 版本取 pubspec.lock 里原来作为传递依赖解析到的那一个，不变动别的包。
+  web: ^1.1.2
+
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.2

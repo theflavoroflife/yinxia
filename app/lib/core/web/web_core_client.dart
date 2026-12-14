@@ -58,6 +58,16 @@ abstract class WebTransport {
   Stream<WebStreamEvent> events(Uri uri);
 }
 
+/// 网页服务上一个接口的地址：只取 [base] 的协议 / 主机 / 端口，路径一律挂在
+/// 根下（网页服务和网页文件由同一个 HttpServer 发，§23.5）。`path` 是去掉开头
+/// 斜杠的那一段，比如 `api/call`。
+Uri apiUri(Uri base, String path) => Uri(
+      scheme: base.scheme,
+      host: base.host,
+      port: base.port,
+      path: '/$path',
+    );
+
 /// 会话没了（服务回了 401）：浏览器还没配对，或者配对被解除了。界面回到配对页。
 class WebSessionException implements Exception {
   const WebSessionException();
@@ -95,12 +105,7 @@ class WebCoreClient implements CoreClient {
       StreamController<CoreEvent>.broadcast(
           onListen: _connect, onCancel: _disconnect);
 
-  Uri _uri(String path) => Uri(
-        scheme: _base.scheme,
-        host: _base.host,
-        port: _base.port,
-        path: '/$path',
-      );
+  Uri _uri(String path) => apiUri(_base, path);
 
   @override
   Future<Map<String, dynamic>> call(

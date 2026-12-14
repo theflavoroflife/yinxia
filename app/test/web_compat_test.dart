@@ -12,7 +12,7 @@
 // 它比真的 `flutter build web` 快得多（只是读一遍源码），也不像编译器那样撞上第一个错误就
 // 停下：这里一次列出全部，还带着「从入口是怎么走到它的」。它只认 import 这一层：
 // 用了 `Platform.isWindows` 这种「某个库里有、网页上没有的东西」要等编译器来报。真的能不能
-// 编，最后还得跑一次 `flutter build web --wasm`（这一步等它能编过了再加进 CI）。
+// 编，最后还得跑一次 `flutter build web --wasm`（CI windows.yml 每一轮都跑）。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -98,6 +98,10 @@ const _webOkPackages = <String>{
   'flutter_riverpod',
   'material_ui',
   'path_provider',
+  // 网页端自己用的（design.md §23）：fetch / EventSource / <audio> / localStorage。
+  // 2026-12-14 用 dart2wasm 编过（dart compile wasm；网页入口接上之后
+  // flutter build web --wasm 每一轮都会编到它）。
+  'web',
   'xml',
 };
 
