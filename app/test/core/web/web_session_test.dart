@@ -88,6 +88,11 @@ void main() {
       expect(request.uri.toString(), 'http://192.168.1.5:8730/api/pair');
       expect(request.headers['content-type'], 'application/json');
       expect(jsonDecode(request.body!), {'code': '123456', 'name': '书房的平板'});
+
+      // 名字留空（或者只有空格）按「浏览器」算。
+      await pairWithCode(transport, _base, '123456', name: '  ');
+      expect(jsonDecode(transport.requests.last.body!),
+          {'code': '123456', 'name': '浏览器'});
     });
 
     test('配对码不对、错得太多、别的失败按信封里的码分', () async {

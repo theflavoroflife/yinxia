@@ -54,19 +54,21 @@ Future<WebStart> checkSession(WebTransport transport, Uri base) async {
 }
 
 /// 拿配对码换一个会话。[code] 原样交给服务去判（空格由服务去掉）；
-/// [name] 是这台浏览器在电脑那边的「已配对的浏览器」名单里的名字。
+/// [name] 是这台浏览器在电脑那边的「已配对的浏览器」名单里的名字，空串按
+/// 「浏览器」算。
 Future<PairOutcome> pairWithCode(
   WebTransport transport,
   Uri base,
   String code, {
   String name = '浏览器',
 }) async {
+  final label = name.trim().isEmpty ? '浏览器' : name.trim();
   try {
     final response = await transport.request(
       'POST',
       apiUri(base, 'api/pair'),
       headers: const <String, String>{'content-type': 'application/json'},
-      body: jsonEncode(<String, String>{'code': code, 'name': name}),
+      body: jsonEncode(<String, String>{'code': code, 'name': label}),
     );
     if (response.status == 200) return PairOutcome.ok;
     // 服务拒绝的两种都带着信封（web_envelope.dart）；按信封里的 code 分，不按
