@@ -6,7 +6,6 @@
 // 的页头换成共用的 TrackListHeader（封面 + 名字在一行里），AppBar 只留返回
 // 和编辑 / 转码，不再重复写专辑名。
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +16,7 @@ import '../../../features/library/data/library_repository.dart'
     show absoluteTrackPath;
 import '../../../features/library/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/cover_image.dart';
 import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
@@ -214,11 +214,10 @@ class _DetailCover extends ConsumerWidget {
         ? _CoverPlaceholder(size: size)
         : ClipRRect(
             borderRadius: const BorderRadius.all(YxRadii.cover),
-            child: Image.file(
-              File(path),
+            child: coverImage(
+              path,
               width: size,
               height: size,
-              fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => _CoverPlaceholder(size: size),
             ),
           );

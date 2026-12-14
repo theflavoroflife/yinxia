@@ -10,12 +10,11 @@
 // 取哪几张：按歌单顺序看开头 kCollageScanLimit 首，去掉没有封面的，同一张
 // 封面只取一次，最多 kCollageTiles 张。去重是为了整张歌单都来自同一张专辑时
 // 不会画出四格一样的图。
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import 'cover_image.dart';
 import 'track_cover.dart';
 
 /// 拼图最多几格。
@@ -182,9 +181,8 @@ class CoverCollage extends StatelessWidget {
           for (var i = 0; i < paths.length; i++)
             Positioned.fromRect(
               rect: rects[i],
-              child: Image.file(
-                File(paths[i]),
-                fit: BoxFit.cover,
+              child: coverImage(
+                paths[i],
                 // 缩略图文件没了（封面缓存被清）就画底色，不画红屏。
                 errorBuilder: (_, __, ___) => ColoredBox(color: fill),
               ),

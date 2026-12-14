@@ -1,6 +1,5 @@
 // design.md §7.1：从播放栏展开的唱盘和歌词页。宽屏并排并保留底部控制；
 // 窄屏共用一个视口，点唱片或歌词按钮切换。
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -21,6 +20,7 @@ import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider, setFloatingLyricsLocked;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
+import '../common/cover_image.dart';
 import '../common/export_snackbar.dart' show exportWithSnackBars;
 import '../common/isolated_semantics.dart';
 import '../common/track_cells.dart' show FavoriteButton;
@@ -516,8 +516,7 @@ class _DiscLabel extends ConsumerWidget {
     );
     return path == null
         ? fallback
-        : Image.file(File(path),
-            fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback);
+        : coverImage(path, errorBuilder: (_, __, ___) => fallback);
   }
 }
 

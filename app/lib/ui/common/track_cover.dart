@@ -5,13 +5,12 @@
 // 用 trackId 而不是 Track.coverId 当 family 参数，是因为借来的封面曲目自己
 // 身上没有 coverId；同一专辑的几十首各查一次也就是一次库查询，160 档缩略图
 // 文件是同一份。
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/library/providers.dart';
 import '../theme/theme.dart';
+import 'cover_image.dart';
 
 /// 曲目封面（160 档）的文件路径。取不到（曲目刚被移出库之类）给 null。
 final trackCoverPathProvider =
@@ -58,11 +57,10 @@ class TrackCover extends ConsumerWidget {
     }
     return ClipRRect(
       borderRadius: BorderRadius.all(radius),
-      child: Image.file(
-        File(path),
+      child: coverImage(
+        path,
         width: size,
         height: size,
-        fit: BoxFit.cover,
         // 列表里几十张一起解码，按显示大小解，别按原图。
         cacheWidth: (size * 2).round(),
         errorBuilder: (_, __, ___) => Container(

@@ -6,13 +6,12 @@
 // 封面圆角 10 直接摆在内容区底色上，下面一行专辑名（14 / 500）、一行
 // 「艺术家 · N 首」（12 次级色）；鼠标移上去封面右下角浮出一个主色的
 // 播放按钮，封面带一圈阴影。
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/library.dart';
 import '../../../features/library/providers.dart';
+import '../common/cover_image.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
 import 'album_detail_page.dart';
@@ -184,9 +183,8 @@ class _AlbumCover extends ConsumerWidget {
     if (coverId == null) return const _CoverPlaceholder();
     final path = ref.watch(albumCoverProvider(coverId!)).valueOrNull;
     if (path == null) return const _CoverPlaceholder();
-    return Image.file(
-      File(path),
-      fit: BoxFit.cover,
+    return coverImage(
+      path,
       // 网格里一屏几十张，按格子大小解码，别按原图。
       cacheWidth: 440,
       errorBuilder: (_, __, ___) => const _CoverPlaceholder(),
