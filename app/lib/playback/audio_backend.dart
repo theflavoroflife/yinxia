@@ -5,9 +5,9 @@
 // 是否按 §6.3 走」，后者不依赖真解码器，用假后端全测掉）。
 //
 // 这个文件不碰 IO，网页上也要编它（design.md §23.4）。真实现另放：
-// media_kit（libmpv）的是 playback/media_kit_backend.dart，经开关文件
-// audio_backend_factory.dart 拿到；用例里用假实现
-// （test/playback/fake_audio_backend.dart）。
+// media_kit（libmpv）的是 playback/media_kit_backend.dart，网页（`<audio>` 元素）
+// 的是 playback/html_audio_backend.dart，都经开关文件 audio_backend_factory.dart
+// 拿到；用例里用假实现（test/playback/fake_audio_backend.dart）。
 library;
 
 import 'dart:async';
