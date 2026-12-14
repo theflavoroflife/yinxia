@@ -68,7 +68,6 @@ const _baselines = <String, Set<String>>{
     'lib/features/transcode/providers.dart',
     'lib/main.dart',
     'lib/platform/system_proxy.dart',
-    'lib/playback/audio_backend.dart',
     'lib/ui/app_shell.dart',
     'lib/ui/common/actions.dart',
     'lib/ui/common/playlist_cover.dart',

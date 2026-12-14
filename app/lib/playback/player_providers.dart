@@ -24,18 +24,19 @@ import '../features/lyrics/providers.dart'
 import '../features/library/providers.dart';
 import '../features/playback/providers.dart';
 import '../features/sources/providers.dart';
-import 'audio_backend.dart';
+import 'audio_backend_factory.dart';
 import 'player_service.dart';
 
 final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
-  // main 里 MediaKit.ensureInitialized() 已经跑过（否则 Player 构造就炸）。
+  // 后端经开关文件拿（design.md §23.4）：原生是 media_kit，main 里
+  // MediaKit.ensureInitialized() 已经跑过（否则 Player 构造就炸）。
   final resolver = ref.watch(trackResolverProvider);
   final playback = ref.watch(playbackRepositoryProvider);
   final config = ref.watch(appConfigProvider);
   final service = PlayerService(
-    backend: MediaKitAudioBackend(),
+    backend: createAudioBackend(),
     // 交叉淡化（FR-5.7）的第二个后端：打开交叉淡化时才建。
-    createStandby: () => MediaKitAudioBackend(),
+    createStandby: createAudioBackend,
     recordPlay: (id) async {
       await playback.recordPlay(id);
       // history.* 不发事件（§15.6 落地注）：改完显式失效最近播放。

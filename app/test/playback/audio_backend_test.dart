@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:yinxia/playback/audio_backend.dart';
+import 'package:yinxia/playback/media_kit_backend.dart';
 
 void main() {
   final dll = Platform.environment['YINXIA_MPV_TEST_LIB'];
