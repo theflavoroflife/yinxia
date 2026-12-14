@@ -1,5 +1,18 @@
 include(FetchContent)
 
+# Emscripten（design.md §22）：核心在它下面必须带线程和异常编，这两条不是可选项。
+#   -pthread     yx_init 里就会起线程（下载队列的工作线程，ffi/context.cpp 的 openDatabase），
+#                没有线程时 std::thread 抛异常、整个实例 abort；
+#   -fexceptions Emscripten 缺省不生成 C++ 异常的 landing pad，核心里「参数不对」「io_error」
+#                这些靠 throw 交给 yx_call 的 catch 去变成错误信封的路径（ffi_api.cpp）会让
+#                整个实例 abort。
+# 写在目录这一层，这之后建的 target（含下面 add_subdirectory 进来的 TagLib、tests/、wasm/）
+# 都带上；只在 Emscripten 工具链下生效（EMSCRIPTEN 由它的工具链文件设置），别的平台不变。
+# 编译那一次和链接那一次都要带：链接那一次由用到核心的可执行目标自己加（wasm/CMakeLists.txt）。
+if(EMSCRIPTEN)
+  add_compile_options(-pthread -fexceptions)
+endif()
+
 # 依赖版本在此集中锁定（docs/design.md §13.4）。升级时只改这里，
 # 并同步更新 core/third_party/<名字>/ 下的版本说明文件
 # （`SQLITE_VERSION.txt` / `STB_VERSION.txt` / `CURL_VERSION.txt` / taglib 的 `VERSION`）。

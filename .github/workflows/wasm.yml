@@ -1,0 +1,74 @@
+name: WASM（核心）
+
+# 核心还能不能编进浏览器的检查（design.md §22）：用 Emscripten 把核心编成 WASM、链上
+# core/wasm/smoke.cpp，在 node 里跑一遍「建库 → 扫描 → 查询 → 收藏 / 歌单 → 错误调用 → 关闭」。
+# 2026-11-24 选型时说过界面用 Flutter Web、核心可以编成 WASM，但从没有人按 WASM 编过；
+# 这条检查就是防止它再悄悄偏掉。只在 core/（和顶层 CMakeLists、这个文件）变了时跑。
+# 界面那一半（flutter build web）现在还编不过，等它能编了再在这里加一步（design.md §22.5）。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/wasm.yml'
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/wasm.yml'
+  workflow_dispatch:
+
+# 同一分支连推几次只跑最后一次，省排队。
+concurrency:
+  group: wasm-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 和开发机上试验用的同一个版本（design.md §22.1）；升级时两处一起换。
+  EMSCRIPTEN_VERSION: 7.0.5
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      # emsdk 一次要下 600 多 MB 的 LLVM，按版本号缓存。.emscripten 里记的是绝对路径，
+      # 所以固定放在 $RUNNER_TEMP 下（同一台 runner 上每次都是同一个目录）。
+      - name: 缓存 Emscripten
+        id: emsdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/emsdk
+          key: emsdk-${{ env.EMSCRIPTEN_VERSION }}-${{ runner.os }}
+
+      - name: 安装 Emscripten
+        run: |
+          if [ ! -x "$RUNNER_TEMP/emsdk/emsdk" ]; then
+            git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          fi
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
+          echo "EMSDK=$RUNNER_TEMP/emsdk" >> "$GITHUB_ENV"
+
+      - name: 编核心 + 冒烟程序
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          # 和 design.md §22.1 一致：curl 不编（网页端不做下载，requirements D15；vendored 的
+          # curl 也没在 Emscripten 下试过）。-pthread / -fexceptions 不用在这里给，
+          # core/CMakeLists.txt 在 Emscripten 下自己会加。
+          cmake -S . -B build-wasm -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DYINXIA_BUILD_TESTS=OFF -DYINXIA_BUILD_CLI=OFF -DYINXIA_BUILD_SERVER=OFF \
+            -DYINXIA_WITH_CURL=OFF -DYINXIA_BUILD_WASM_SMOKE=ON
+          cmake --build build-wasm --target yx_wasm_smoke -j 4
+
+      - name: 冒烟（node 里跑）
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          # 用 emsdk 自带的 node（emsdk_env.sh 把它放到 PATH 最前面），版本和 Emscripten 配套。
+          node --version
+          node build-wasm/core/wasm/yx_wasm_smoke.js
