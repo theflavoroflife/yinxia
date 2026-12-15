@@ -5866,3 +5866,26 @@ Future<void> main() async {
    - `app/web/flutter_bootstrap.js` + `.github/workflows/pages.yml`：同一次构建的 `main.dart.wasm` / `main.dart.mjs` / `main.dart.js` 共用 `wasmHashes['main.dart.wasm']` 短哈希查询串，`index.html` 的 `flutter_bootstrap.js` 挂提交短哈希，杜绝 GitHub Pages `max-age=600` 导致的 `.mjs`/`.wasm` 槽位错配；
    - `drive_web_core_client.dart`：列设备目录、下载 `catalog.yxs` 和投递箱文件改 6 并发，优先走最新 `snap-*.yxs`；`playstate.set` 刷盘放宽到 60s 避免每 5 秒建新分段；本浏览器目录积累 ≥ 6 个旧分段时后台自动压缩成单个 `snap-*.yxs` 并清理旧文件；
    - `browser_google_auth.dart` + `web_main.dart`：在 `localStorage` 缓存不可变的 `library.json`、`appDataFolder` 目录 id 及已解密的轻量曲库快照（`exportLocalCache` / `loadLocalCache`）；命中本地快照时零等待秒进主界面，随后后台静默增量同步（未修改的 `catalog.yxs` 和已读分段直接跳过）。
+
+
+### 24.9 免登录直进主界面 + 本机浏览器本地播放 + 按需云端登录（2026-12-15 落地）
+
+GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主界面，需要播/同步云端歌再登录；不登录也能直接播本机本地音乐」：
+
+1. **启动直进主界面（`app/lib/web_main.dart`）**：
+   - 静态网页模式打开即构造可未绑定云端密钥的 `DriveWebCoreClient` 并 `runApp(_cloudApp)`，不再阻塞在 `_ConnectingPage` / `CloudSetupPage`；
+   - 若 `localStorage` 里存有上次的云端曲库快照（`savedStoreCache`），未登录也通过 `loadLocalCache(..., allowAnyLibrary: true)` 0ms 预览上次的云端曲库、歌单、收藏和每日随机；
+   - 若刚从 Worker OAuth 回调回来或本地令牌/续期票据有效，后台静默恢复会话并同步，状态经 `webCloudSessionProvider`（`features/webcloud/web_cloud_session.dart`）驱动界面更新。
+2. **本机浏览器免登录播歌**：
+   - `core/cloud/local_audio_metadata.dart`（纯 Dart，VM 可单测）：文件名拆解（音轨号 / `艺术家 - 标题` / 父目录作专辑）+ 轻量文件头解析 **ID3v2（v2.3/v2.4，含 UTF-8/UTF-16 与 APIC 封面）**、**FLAC（STREAMINFO 精确时长 + VORBIS_COMMENT + PICTURE 封面）**、**MP4/M4A（mvhd 精确时长 + ilst + covr 封面）**，并探测大内嵌封面所需头部切片大小（上限 4 MB）；
+   - `core/cloud/browser_local_files.dart`（仅 `web_main.dart` 导入）：`showDirectoryPicker` 递归选文件夹（不支持的浏览器自动退回 `<input type="file" webkitdirectory multiple>`）与多选音频文件，自动配对同目录同名 `.lrc` 歌词，为音频和封面生成 `ObjectURL`，后台 2 路并发 `<audio preload="metadata">` 异步补齐无头时长格式（MP3/OGG/WAV 等）的真实时长；
+   - `core/cloud/cloud_library_store.dart` + `drive_web_core_client.dart`：本地曲目放进 `browser-local-root`（`kind: 'browser_local'`，`syncEnabled: false`），`cover.get` 返回内嵌封面 `blob:` URL，`lyrics()` 优先返回同目录 `.lrc` 再兜底 LRCLIB；本地曲目的收藏、歌单项、历史与进度**不写入同步 `outbox`**，不污染 Google Drive 多端投递箱；退出 Google Drive（`detachCloudLibrary`）只清云端数据、保留本地曲目；清空本地曲目时统一 `URL.revokeObjectURL` 释放内存。
+3. **按需云端登录与不连跳保护**：
+   - `trackPathResolverProvider` 优先返回本地曲目的 `blob:` URL；遇到 Google Drive 曲目且未登录/令牌过期时，先走已有 Client ID + 记住密钥的一步直弹 GIS 授权，否则经 `YinxiaApp(navigatorKey: ...)` 弹出 `ui/web/cloud_sign_in_dialog.dart`；
+   - `playback/player_service.dart` 新增 `PlaybackAuthRequiredException`：用户取消登录或认证未就绪时停在 `PlayerStatus.idle` 并弹提示，**绝不进入 `_reportFailure` 自动跳下一首**（避免对整队云端歌连续弹窗）。
+4. **界面入口（仅静态云端模式可见，`webCloudActionsProvider != null`）**：
+   - 宽屏顶栏（`ui/shell/top_bar.dart`）与窄屏音乐库标题栏（`ui/app_shell.dart`）嵌入 `ui/web/web_cloud_controls.dart`：「本地音乐」菜单（打开文件夹 / 选择音频文件 / 清空）+「登录云盘 / Google Drive」状态胶囊；
+   - 歌曲页空状态（`ui/library/songs_page.dart`）提供「登录 Google Drive」「打开本地文件夹」「选择音频文件」三入口；
+   - 网页设置页（`ui/settings/web_settings_page.dart`）拆为「本机音乐（免登录）」与「Google Drive 云端曲库」两张卡；电脑网页服务模式与原生端保持原样。
+5. **刻意没做的**：
+   - 浏览器安全模型限制页面刷新后 `ObjectURL` 失效，未做 `IndexedDB` 持久化本机 `FileSystemDirectoryHandle`（刷新后本地曲目自动清空，需重新选择）。

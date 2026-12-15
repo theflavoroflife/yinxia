@@ -14,16 +14,20 @@ import 'shell/window_frame.dart' show CaptionStripGuard, RouteDepthObserver;
 import 'theme/theme.dart';
 
 class YinxiaApp extends ConsumerWidget {
-  const YinxiaApp({super.key, this.startupError});
+  const YinxiaApp({super.key, this.startupError, this.navigatorKey});
 
   /// 入口里那次 `CoreClient.init` 失败的原因。null = 一切正常。
   final Object? startupError;
+
+  /// 可选：静态网页云端模式传入，供按需播放触发登录弹窗时取当前上下文。
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // 深浅两套都给，跟 themeMode 走（§8.2 theme，设置页「外观」切换时这里重建）。
     final mode = ref.watch(themeModeProvider);
     return MaterialApp(
+      navigatorKey: navigatorKey,
       title: '音匣',
       theme: buildYxLightTheme(),
       darkTheme: buildYxDarkTheme(),

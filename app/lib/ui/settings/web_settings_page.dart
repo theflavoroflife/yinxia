@@ -13,6 +13,7 @@ import '../../app_version.dart';
 import '../../config/app_config.dart' show AppThemeMode;
 import '../../config/providers.dart';
 import '../../features/settings/providers.dart' show appInfoProvider;
+import '../../features/webcloud/web_cloud_session.dart';
 import '../shell/section.dart' show applyThemeMode;
 import '../theme/theme.dart';
 
@@ -35,18 +36,27 @@ class SettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final webCloud = ref.watch(webCloudActionsProvider);
     final content = ListView(
       key: const PageStorageKey('web-settings-overview'),
       padding: const EdgeInsets.all(24),
-      children: const [
-        _SectionTitle('外观'),
-        Card(child: _AppearanceTile()),
-        SizedBox(height: 24),
-        _SectionTitle('网页访问'),
-        _UnpairCard(),
-        SizedBox(height: 24),
-        _SectionTitle('关于'),
-        Card(child: _AboutTile()),
+      children: [
+        const _SectionTitle('外观'),
+        const Card(child: _AppearanceTile()),
+        const SizedBox(height: 24),
+        if (webCloud != null) ...[
+          const _SectionTitle('本机音乐（免登录）'),
+          _WebLocalMusicCard(actions: webCloud),
+          const SizedBox(height: 24),
+          const _SectionTitle('Google Drive 云端曲库'),
+          _WebCloudAccountCard(actions: webCloud),
+        ] else ...[
+          const _SectionTitle('网页访问'),
+          const _UnpairCard(),
+        ],
+        const SizedBox(height: 24),
+        const _SectionTitle('关于'),
+        const Card(child: _AboutTile()),
       ],
     );
     if (!showHeading) return content;
@@ -106,6 +116,239 @@ class _AppearanceTile extends ConsumerWidget {
                 applyThemeMode(ref, selection.first),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 静态网页版的本机本地音乐导入卡（免登录直接播放）。
+class _WebLocalMusicCard extends ConsumerWidget {
+  const _WebLocalMusicCard({required this.actions});
+
+  final WebCloudActions actions;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(webCloudSessionProvider);
+    final colors = YxColors.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              session.localTrackCount > 0
+                  ? '本次已导入 ${session.localTrackCount} 首本机音频'
+                  : '无需登录即可直接播放本机音乐',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '文件仅在当前浏览器本地读取和播放，不会上传到任何服务器，也不会同步到 Google Drive；刷新页面后会自动清空。',
+              style: TextStyle(color: colors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: session.importingLocal
+                      ? null
+                      : () async {
+                          final messenger = ScaffoldMessenger.maybeOf(context);
+                          final added = await actions.pickLocalFolder();
+                          if (added > 0) {
+                            messenger?.showSnackBar(
+                              SnackBar(content: Text('已导入 $added 首本地音乐')),
+                            );
+                          }
+                        },
+                  icon: session.importingLocal
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.folder_open_outlined, size: 18),
+                  label: Text(session.importingLocal ? '正在导入…' : '选择本地文件夹'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: session.importingLocal
+                      ? null
+                      : () async {
+                          final messenger = ScaffoldMessenger.maybeOf(context);
+                          final added = await actions.pickLocalFiles();
+                          if (added > 0) {
+                            messenger?.showSnackBar(
+                              SnackBar(content: Text('已导入 $added 首本地音乐')),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.audio_file_outlined, size: 18),
+                  label: const Text('选择音频文件'),
+                ),
+                if (session.localTrackCount > 0)
+                  OutlinedButton.icon(
+                    onPressed: session.importingLocal
+                        ? null
+                        : () async {
+                            final messenger =
+                                ScaffoldMessenger.maybeOf(context);
+                            await actions.clearLocalTracks();
+                            messenger?.showSnackBar(
+                              const SnackBar(content: Text('已清空本地音乐')),
+                            );
+                          },
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('清空本地曲目'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 静态网页版的 Google Drive 连接卡：支持未登录 / 连接中 / 待输口令 / 已连接四种状态。
+class _WebCloudAccountCard extends ConsumerWidget {
+  const _WebCloudAccountCard({required this.actions});
+
+  final WebCloudActions actions;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(webCloudSessionProvider);
+    final colors = YxColors.of(context);
+    final connected = session.status == WebCloudStatus.connected;
+    final connecting = session.status == WebCloudStatus.connecting;
+    final needsPass = session.status == WebCloudStatus.needsPassphrase;
+
+    final title = switch (session.status) {
+      WebCloudStatus.connected => '已直连 Google Drive 曲库（无后台服务器）',
+      WebCloudStatus.connecting => '正在恢复 Google Drive 会话…',
+      WebCloudStatus.needsPassphrase => '已登录 Google Drive，需要输入同步口令解锁',
+      WebCloudStatus.signedOut => session.hasCachedCloudTracks
+          ? '未登录（当前正在展示本机缓存的云端曲库预览）'
+          : '未登录 Google Drive',
+    };
+    final desc = connected
+        ? '音乐和同步数据都存在你自己的 Google Drive 里。退出后会清除本机浏览器记住的同步密钥与云端缓存，不影响云端文件，也不影响已导入的本地音乐。'
+        : '登录后可流式播放 Google Drive 中的歌曲，并与电脑、手机双向同步收藏和歌单。';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 4),
+            Text(desc, style: TextStyle(color: colors.textSecondary)),
+            if (session.lastError != null && session.lastError!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                session.lastError!,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: colors.danger),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                if (!connected)
+                  FilledButton.icon(
+                    onPressed: connecting
+                        ? null
+                        : () => actions.openSignInDialog(context),
+                    icon: connecting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            needsPass
+                                ? Icons.lock_open_outlined
+                                : Icons.cloud_outlined,
+                            size: 18,
+                          ),
+                    label: Text(connecting
+                        ? '正在连接…'
+                        : (needsPass ? '输入同步口令…' : '登录 Google Drive…')),
+                  )
+                else ...[
+                  FilledButton.icon(
+                    onPressed: session.syncing
+                        ? null
+                        : () async {
+                            final messenger =
+                                ScaffoldMessenger.maybeOf(context);
+                            try {
+                              await actions.syncNow(context);
+                              messenger?.showSnackBar(
+                                const SnackBar(
+                                    content: Text('已与 Google Drive 完成同步')),
+                              );
+                            } on Object catch (e) {
+                              messenger?.showSnackBar(
+                                SnackBar(content: Text('同步失败：$e')),
+                              );
+                            }
+                          },
+                    icon: session.syncing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_outlined, size: 18),
+                    label: Text(session.syncing ? '正在同步…' : '立即同步'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('退出 Google Drive？'),
+                          content: const Text(
+                            '会清除本机浏览器记住的同步密钥与云端缓存，不影响云端文件，也不会清除已导入的本地音乐。',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('取消'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('退出'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true) {
+                        await actions.signOut();
+                        messenger?.showSnackBar(
+                          const SnackBar(content: Text('已退出 Google Drive')),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.link_off_outlined, size: 18),
+                    label: const Text('退出 Google Drive…'),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

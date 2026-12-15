@@ -80,6 +80,7 @@ import 'shell/sidebar.dart';
 import 'shell/top_bar.dart';
 import 'shell/window_frame.dart';
 import 'theme/theme.dart';
+import 'web/web_cloud_controls.dart';
 
 export 'shell/section.dart' show YxSection;
 
@@ -574,28 +575,27 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  /// 「音乐库」Tab 的标题行：名字 + 曲目数（和桌面那一行同一份信息）。
+  /// 「音乐库」Tab 的标题行：名字 + 曲目数（和桌面那一行同一份信息），静态网页版
+  /// 右侧附带紧凑的本地导入与云盘登录入口。
   Widget _libraryHeading() {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
     final stats = ref.watch(libraryStatsProvider).valueOrNull;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(kSectionTitles[YxSection.songs]!,
-                style: theme.textTheme.titleLarge),
-            const SizedBox(width: 8),
-            Text(
-              stats == null ? '' : '${stats.tracks} 首',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: colors.textSecondary),
-            ),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
+      child: Row(
+        children: [
+          Text(kSectionTitles[YxSection.songs]!,
+              style: theme.textTheme.titleLarge),
+          const SizedBox(width: 8),
+          Text(
+            stats == null ? '' : '${stats.tracks} 首',
+            style: theme.textTheme.bodyMedium
+                ?.copyWith(color: colors.textSecondary),
+          ),
+          const Spacer(),
+          const WebCloudTopBarControls(compact: true),
+        ],
       ),
     );
   }

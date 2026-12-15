@@ -32,8 +32,8 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     required DriveWebApi drive,
     required CloudHttpClient http,
     required CloudCrypto crypto,
-    required Uint8List syncKey,
-    required String libraryId,
+    Uint8List? syncKey,
+    String libraryId = '',
     required String deviceId,
     String deviceName = '网页浏览器',
     Duration flushDebounce = const Duration(seconds: 5),
@@ -56,8 +56,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   final DriveWebApi _drive;
   final CloudHttpClient _http;
   final CloudCrypto _crypto;
-  final Uint8List _syncKey;
-  final String _libraryId;
+  Uint8List? _syncKey;
+  String _libraryId;
+  String? _cachedLibraryId;
   final String _deviceId;
   final String _deviceName;
   final Duration _flushDebounce;
@@ -78,16 +79,67 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   bool _compacting = false;
   bool _disposed = false;
 
-  /// 从浏览器 localStorage 恢复上次保存的本地曲库快照，让刷新或再次登录时
-  /// 无需等 Google Drive 网络请求即可立刻渲染全部曲目与歌单，随后再后台增量同步。
-  bool loadLocalCache(String rawJson) {
+  /// 是否已登录并解锁了 Google Drive 同步库。
+  bool get isCloudConnected => _syncKey != null && _libraryId.isNotEmpty;
+
+  /// 已绑定（或离线缓存预览中）的同步库 id。
+  String get activeOrCachedLibraryId =>
+      _libraryId.isNotEmpty ? _libraryId : (_cachedLibraryId ?? '');
+
+  /// 登录并解锁 Google Drive 后把同步密钥与库 id 接到当前客户端上（无需重建页面）。
+  /// 如果换了一个不同的同步库，自动清空旧云端曲目，保留已导入的本机浏览器曲目。
+  void attachCloudLibrary({
+    required String libraryId,
+    required Uint8List syncKey,
+  }) {
+    final prevLib = activeOrCachedLibraryId;
+    if (prevLib.isNotEmpty && prevLib != libraryId) {
+      store.clearCloudData();
+      _cachedCatalogs.clear();
+      _cachedChangesByKey.clear();
+      _lyricsCache.clear();
+    }
+    _libraryId = libraryId;
+    _cachedLibraryId = libraryId;
+    _syncKey = Uint8List.fromList(syncKey);
+    lastSyncError = null;
+  }
+
+  /// 退出 Google Drive：解绑密钥并清空云端数据与待上传状态，保留当前导入的本机曲目。
+  void detachCloudLibrary({bool clearCloudTracks = true}) {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _flushDeadlineMs = 0;
+    _syncKey = null;
+    _libraryId = '';
+    _cachedLibraryId = null;
+    lastSyncAtMs = 0;
+    lastSyncError = null;
+    if (clearCloudTracks) {
+      store.clearCloudData();
+      _cachedCatalogs.clear();
+      _cachedChangesByKey.clear();
+      _lyricsCache.clear();
+    }
+    _emitLibraryChanged();
+  }
+
+  /// 从浏览器 localStorage 恢复上次保存的本地曲库快照，让刷新或未登录时也能
+  /// 零等待渲染上次的云端曲目与歌单。
+  bool loadLocalCache(String rawJson, {bool allowAnyLibrary = false}) {
     if (rawJson.isEmpty) return false;
     try {
       final decoded = jsonDecode(rawJson);
       if (decoded is! Map<String, dynamic>) return false;
-      if (decoded['version'] != 1 || decoded['libraryId'] != _libraryId) {
+      if (decoded['version'] != 1) return false;
+      final cachedLibId = asString(decoded['libraryId']);
+      if (cachedLibId.isEmpty) return false;
+      if (!allowAnyLibrary &&
+          _libraryId.isNotEmpty &&
+          cachedLibId != _libraryId) {
         return false;
       }
+      _cachedLibraryId = cachedLibId;
       final catalogs = decoded['catalogs'];
       if (catalogs is List) {
         for (final item in catalogs) {
@@ -123,17 +175,19 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       final seq = asInt(decoded['localSeq']);
       if (seq > 0) store.seedLocalSeq(seq);
       store.retryPending();
-      return store.trackCount > 0;
+      return store.cloudTrackCount > 0;
     } on Object {
       return false;
     }
   }
 
-  /// 导出当前曲库与已同步状态的轻量 JSON 快照（供持久化到 localStorage）。
+  /// 导出当前云端曲库与已同步状态的轻量 JSON 快照（不含临时本地浏览器曲目）。
   String exportLocalCache() {
+    final libId = activeOrCachedLibraryId;
+    if (libId.isEmpty) return '';
     return jsonEncode({
       'version': 1,
-      'libraryId': _libraryId,
+      'libraryId': libId,
       'localSeq': store.localSeq,
       'peerCursors': store.peerCursors,
       'catalogs': [
@@ -147,6 +201,44 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       'changes': _cachedChangesByKey.values.toList(),
     });
   }
+
+  /// 免登录导入一批本机浏览器音频，立刻刷新曲库界面。
+  ({List<String> trackIds, List<String> revokedUrls}) addLocalTracks(
+    List<LocalBrowserTrackInput> items,
+  ) {
+    final res = store.addLocalTracks(items);
+    if (res.trackIds.isNotEmpty) {
+      _emitLibraryChanged();
+    }
+    return res;
+  }
+
+  /// 后台异步探测到本地音频时长后回填；批量回填时可最后调用 [notifyLibraryChanged]。
+  bool updateLocalTrackDuration(
+    String trackId,
+    int durationMs, {
+    bool emitEvent = true,
+  }) {
+    final changed = store.updateLocalTrackDuration(trackId, durationMs);
+    if (changed && emitEvent) {
+      _emitLibraryChanged();
+    }
+    return changed;
+  }
+
+  /// 清空本次导入的所有本机浏览器曲目，返回需释放的 Blob URL 列表。
+  List<String> clearLocalTracks() {
+    final urls = store.clearLocalTracks();
+    _emitLibraryChanged();
+    return urls;
+  }
+
+  /// 手动通知 UI 刷新曲库（例如一批异步时长探测结束时）。
+  void notifyLibraryChanged() => _emitLibraryChanged();
+
+  bool isLocalTrack(String trackId) => store.isLocalTrack(trackId);
+  String? localAudioUrlOf(String trackId) => store.localAudioUrlOf(trackId);
+  String? localCoverUrlOf(String trackId) => store.localCoverUrlOf(trackId);
 
   void _rememberChangeForCache(Map<String, dynamic> c) {
     final entity = asString(c['entity']);
@@ -177,7 +269,8 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
 
   /// 从 Google Drive 并行拉取所有设备的 `catalog.yxs` 和投递箱分段 / 快照。
   Future<void> syncFromDrive() async {
-    if (_disposed) return;
+    final syncKey = _syncKey;
+    if (_disposed || syncKey == null || _libraryId.isEmpty) return;
     try {
       await flushChanges();
       final devDirs = await _drive.listAppDataDir(_devicesDir);
@@ -212,7 +305,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
             final blob = await _drive.downloadFileBytes(t.file.id);
             final body = await openMetaYxs(
               _crypto,
-              key: _syncKey,
+              key: syncKey,
               libraryId: _libraryId,
               author: t.author,
               fileName: t.file.name,
@@ -326,6 +419,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     }
 
     // 统一并发下载并解密所有需要拉取的快照与分段（上限 6 并发，避免串行几十轮 RTT）。
+    final syncKey = _syncKey!;
     final decodedList = await _mapParallel(
       downloadJobs,
       (job) async {
@@ -333,7 +427,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
           final blob = await _drive.downloadFileBytes(job.file.id);
           return await openMailboxFileYxs(
             _crypto,
-            key: _syncKey,
+            key: syncKey,
             libraryId: _libraryId,
             author: job.author,
             fileName: job.file.name,
@@ -419,7 +513,10 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     required List<DriveFileEntry> oldSegs,
     required List<DriveFileEntry> oldSnaps,
   }) async {
-    if (_disposed || _compacting) return;
+    final syncKey = _syncKey;
+    if (_disposed || _compacting || syncKey == null || _libraryId.isEmpty) {
+      return;
+    }
     _compacting = true;
     try {
       // 同一个 (entity, entityId) 只保留 seq 最大的一条，极大缩小快照体积。
@@ -440,7 +537,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       final nowMs = _now().millisecondsSinceEpoch;
       final snap = await buildSnapshotYxs(
         _crypto,
-        key: _syncKey,
+        key: syncKey,
         libraryId: _libraryId,
         author: _deviceId,
         appVersion: appVersion,
@@ -496,7 +593,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     _flushTimer?.cancel();
     _flushTimer = null;
     _flushDeadlineMs = 0;
-    if (_disposed || !store.hasPendingPublish) return Future.value();
+    if (_disposed || !isCloudConnected || !store.hasPendingPublish) {
+      return Future.value();
+    }
     final running = _flushInFlight;
     if (running != null) return running;
     return _flushInFlight =
@@ -504,13 +603,15 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   }
 
   Future<void> _doFlush() async {
+    final syncKey = _syncKey;
+    if (syncKey == null || _libraryId.isEmpty) return;
     final batch = store.drainOutbox();
     if (batch.changes.isEmpty) return;
     try {
       final nowMs = _now().millisecondsSinceEpoch;
       final seg = await buildSegmentYxs(
         _crypto,
-        key: _syncKey,
+        key: syncKey,
         libraryId: _libraryId,
         author: _deviceId,
         appVersion: appVersion,
@@ -530,7 +631,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       };
       final sealedDevice = await sealMetaYxs(
         _crypto,
-        key: _syncKey,
+        key: syncKey,
         libraryId: _libraryId,
         author: _deviceId,
         fileName: MailboxLayout.deviceMeta,
@@ -556,7 +657,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   }
 
   void _scheduleFlush({Duration? delay}) {
-    if (_disposed || !store.hasPendingPublish) return;
+    if (_disposed || !isCloudConnected || !store.hasPendingPublish) return;
     final wait = delay ?? _flushDebounce;
     final targetDeadline = _now().millisecondsSinceEpoch + wait.inMilliseconds;
     // 如果已经有更早到期的定时器（例如刚改过收藏/歌单的 5s 定时器），不要被
@@ -589,8 +690,18 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     final cached = _lyricsCache[trackId];
     if (cached != null) return cached;
 
-    // 1. 先找 Google Drive 同目录同名 .lrc。
-    final loc = store.driveLocationOf(trackId);
+    // 0. 浏览器本地导入的曲目：优先使用同目录同名 .lrc。
+    final localLrc = store.localLrcOf(trackId);
+    if (localLrc != null && localLrc.trim().isNotEmpty) {
+      final parsed = parseLrc(localLrc, source: 'sidecar');
+      if (parsed.lines.isNotEmpty) {
+        _lyricsCache[trackId] = parsed;
+        return parsed;
+      }
+    }
+
+    // 1. 已连接 Google Drive 时找同目录同名 .lrc。
+    final loc = isCloudConnected ? store.driveLocationOf(trackId) : null;
     if (loc != null) {
       try {
         final raw = await _drive.readSiblingLrc(
@@ -662,7 +773,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     switch (method) {
       case CoreMethods.appInfo:
         return {
-          'name': '音匣云端（Google Drive）',
+          'name': isCloudConnected ? '音匣云端（Google Drive）' : '音匣网页端（本地 / 离线缓存）',
           'abiVersion': 'cloud-web-1',
           'version': appVersion,
           'coreVersion': 'cloud-web',
@@ -700,7 +811,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
           'unchanged': 0,
         };
       case CoreMethods.coverGet:
-        return {'path': null};
+        return {'path': store.localCoverUrlOf(asString(args['trackId']))};
       case CoreMethods.lyricsGet:
         final l = await lyrics(asString(args['trackId'])) ?? Lyrics.none;
         return l.toJson();

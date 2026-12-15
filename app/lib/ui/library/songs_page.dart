@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/models/track.dart';
 import '../../../features/library/data/library_repository.dart';
 import '../../../features/library/providers.dart';
+import '../../../features/webcloud/web_cloud_session.dart';
 import '../../../playback/player_providers.dart';
 import '../../platform/yx_platform.dart';
 import '../common/add_music_folder.dart';
@@ -379,6 +380,105 @@ class _AddFirstFolderView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final webCloud = ref.watch(webCloudActionsProvider);
+    final webSession =
+        webCloud == null ? null : ref.watch(webCloudSessionProvider);
+
+    if (webCloud != null && webSession != null) {
+      final busy = webSession.importingLocal ||
+          webSession.status == WebCloudStatus.connecting;
+      final needsPass = webSession.status == WebCloudStatus.needsPassphrase;
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.library_music_outlined,
+                    size: 72, color: theme.colorScheme.primary),
+                const SizedBox(height: 16),
+                Text('先听本机音乐，或连接 Google Drive',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleLarge),
+                const SizedBox(height: 8),
+                Text(
+                  '不需要登录也能直接打开电脑 / 手机里的音频播放（文件不会上传）；'
+                  '登录 Google Drive 后即可同步你的云端曲库、收藏和歌单。',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: YxColors.of(context).textSecondary),
+                ),
+                const SizedBox(height: 24),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => webCloud.openSignInDialog(context),
+                      icon: webSession.status == WebCloudStatus.connecting
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              needsPass
+                                  ? Icons.lock_open_outlined
+                                  : Icons.cloud_outlined,
+                              size: 18,
+                            ),
+                      label: Text(
+                        webSession.status == WebCloudStatus.connecting
+                            ? '正在连接 Google Drive…'
+                            : (needsPass ? '输入同步口令' : '登录 Google Drive'),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final messenger =
+                                  ScaffoldMessenger.maybeOf(context);
+                              final added = await webCloud.pickLocalFolder();
+                              if (added > 0) {
+                                messenger?.showSnackBar(
+                                  SnackBar(content: Text('已导入 $added 首本地音乐')),
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.folder_open_outlined, size: 18),
+                      label: const Text('打开本地文件夹'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final messenger =
+                                  ScaffoldMessenger.maybeOf(context);
+                              final added = await webCloud.pickLocalFiles();
+                              if (added > 0) {
+                                messenger?.showSnackBar(
+                                  SnackBar(content: Text('已导入 $added 首本地音乐')),
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.audio_file_outlined, size: 18),
+                      label: const Text('选择音频文件'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -389,8 +489,8 @@ class _AddFirstFolderView extends ConsumerWidget {
           Text('曲库还是空的', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           Text(
-            // iOS 是从「文件」App 选文件夹、复制进来（design.md §20.5）；网页上
-            // 没有添加文件夹这回事（design.md §23.4），歌在电脑上加。
+            // iOS 是从「文件」App 选文件夹、复制进来（design.md §20.5）；电脑网页服务
+            // 模式没有添加文件夹这回事（design.md §23.4），歌在电脑上加。
             YxPlatform.isIOS
                 ? '从「文件」App 选一个装音乐的文件夹，音匣会把里面的歌复制进来；扫描之后这里就有内容了。'
                 : musicFolderAddingSupported
@@ -401,7 +501,7 @@ class _AddFirstFolderView extends ConsumerWidget {
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
           const SizedBox(height: 24),
-          // 网页上不能添加音乐文件夹（design.md §23.4）：不出这个按钮。
+          // 电脑网页服务模式下不出这个按钮（design.md §23.4）。
           if (musicFolderAddingSupported)
             FilledButton.icon(
               // 加目录 + 开扫 + 错误 SnackBar：这里、设置页、壳的 Ctrl+O

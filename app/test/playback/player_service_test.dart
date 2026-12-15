@@ -203,6 +203,26 @@ void main() {
     expect(service.status, PlayerStatus.playing);
   });
 
+  test('解析路径抛 PlaybackAuthRequiredException：停在 idle 提示登录，不自动跳下一首', () async {
+    var resolveCalls = 0;
+    resolveOverride = (id) async {
+      resolveCalls++;
+      throw const PlaybackAuthRequiredException('请先登录 Google Drive 以播放云端曲目');
+    };
+    final notices = <String>[];
+    final sub = service.notices.listen(notices.add);
+    addTearDown(sub.cancel);
+
+    await service.playQueue(['a', 'b', 'c']);
+    await pumpEventQueue();
+
+    expect(resolveCalls, 1);
+    expect(service.currentId, 'a');
+    expect(service.status, PlayerStatus.idle);
+    expect(backend.opened, isEmpty);
+    expect(notices, ['请先登录 Google Drive 以播放云端曲目']);
+  });
+
   test('退出不等待读路径，已取消的打开不会触碰后端', () async {
     final delayedPath = Completer<String?>();
     resolveOverride = (_) => delayedPath.future;

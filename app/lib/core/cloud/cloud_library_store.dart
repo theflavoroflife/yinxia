@@ -21,6 +21,37 @@ import '../models/json.dart';
 import '../models/library.dart';
 import '../models/track.dart';
 
+/// 浏览器免登录导入的本机音频描述（由 `browser_local_files.dart` 解析并传入）。
+class LocalBrowserTrackInput {
+  const LocalBrowserTrackInput({
+    required this.relativePath,
+    required this.audioUrl,
+    required this.title,
+    this.artist = '',
+    this.album = '',
+    this.trackNo = 0,
+    this.durationMs = 0,
+    this.format = '',
+    this.size = 0,
+    this.mtime = 0,
+    this.coverUrl,
+    this.lrcText,
+  });
+
+  final String relativePath;
+  final String audioUrl;
+  final String title;
+  final String artist;
+  final String album;
+  final int trackNo;
+  final int durationMs;
+  final String format;
+  final int size;
+  final int mtime;
+  final String? coverUrl;
+  final String? lrcText;
+}
+
 class _FavRow {
   _FavRow({
     required this.trackId,
@@ -124,6 +155,8 @@ class _PlayStateRow {
 }
 
 class CloudLibraryStore {
+  static const browserLocalRootId = 'browser-local-root';
+
   CloudLibraryStore({
     required this.deviceId,
     DateTime Function()? now,
@@ -137,6 +170,9 @@ class CloudLibraryStore {
   final Map<String, Track> _tracks = {};
   final Map<String, String> _byRootPath = {}; // "$rootId\n$path" -> trackId
   final Map<String, int> _catalogTrackUpdatedAt = {};
+  final Map<String, String> _localAudioUrls = {}; // trackId -> blob: audio URL
+  final Map<String, String> _localCoverUrls = {}; // trackId -> blob: cover URL
+  final Map<String, String> _localLrcTexts = {}; // trackId -> sidecar .lrc text
 
   final Map<String, _FavRow> _favorites = {};
   final Map<String, _PlaylistRow> _playlists = {};
@@ -159,8 +195,212 @@ class CloudLibraryStore {
   int _lastPlayStateLogAt = 0;
 
   int get trackCount => _tracks.length;
+  int get localTrackCount => _localAudioUrls.length;
+  int get cloudTrackCount => _tracks.length - _localAudioUrls.length;
   int get localSeq => _localSeq;
   bool get hasPendingPublish => _outbox.isNotEmpty;
+
+  bool isLocalTrack(String trackId) => _localAudioUrls.containsKey(trackId);
+  String? localAudioUrlOf(String trackId) => _localAudioUrls[trackId];
+  String? localCoverUrlOf(String trackId) => _localCoverUrls[trackId];
+  String? localLrcOf(String trackId) => _localLrcTexts[trackId];
+
+  /// 导入一批浏览器本地音频文件（免登录直接播放，不进入云端同步投递箱）。
+  /// 返回新增或更新的曲目 id 列表，以及因重复路径替换而被淘汰的旧 Blob URL 列表。
+  ({List<String> trackIds, List<String> revokedUrls}) addLocalTracks(
+    List<LocalBrowserTrackInput> items,
+  ) {
+    if (items.isEmpty) {
+      return (trackIds: const [], revokedUrls: const []);
+    }
+    final now = _now().millisecondsSinceEpoch;
+    _roots.putIfAbsent(
+      browserLocalRootId,
+      () => LibraryRoot(
+        id: browserLocalRootId,
+        path: '本机浏览器音乐',
+        enabled: true,
+        addedAt: now,
+        trackCount: 0,
+        kind: 'browser_local',
+        displayName: '本机音乐',
+        priority: 10,
+        syncEnabled: false,
+        state: 'ready',
+      ),
+    );
+
+    final addedIds = <String>[];
+    final revoked = <String>[];
+    for (final item in items) {
+      final path = item.relativePath.replaceAll('\\', '/').trim();
+      if (path.isEmpty || item.audioUrl.isEmpty) continue;
+      final rootPathKey = '$browserLocalRootId\n$path';
+      final id = _byRootPath[rootPathKey] ?? _localTrackIdFor(path);
+      final oldAudio = _localAudioUrls[id];
+      if (oldAudio != null && oldAudio != item.audioUrl) {
+        revoked.add(oldAudio);
+      }
+      final oldCover = _localCoverUrls[id];
+      if (oldCover != null && oldCover != item.coverUrl) {
+        revoked.add(oldCover);
+      }
+      _localAudioUrls[id] = item.audioUrl;
+      if (item.coverUrl != null && item.coverUrl!.isNotEmpty) {
+        _localCoverUrls[id] = item.coverUrl!;
+      } else {
+        _localCoverUrls.remove(id);
+      }
+      if (item.lrcText != null && item.lrcText!.trim().isNotEmpty) {
+        _localLrcTexts[id] = item.lrcText!;
+      } else {
+        _localLrcTexts.remove(id);
+      }
+
+      final track = Track(
+        id: id,
+        rootId: browserLocalRootId,
+        path: path,
+        contentId: null,
+        title: item.title.isEmpty ? path : item.title,
+        artist: item.artist,
+        album: item.album,
+        albumArtist: item.artist,
+        trackNo: item.trackNo,
+        discNo: 0,
+        year: 0,
+        genre: '',
+        durationMs: item.durationMs,
+        bitrate: 0,
+        sampleRate: 0,
+        channels: 0,
+        format: item.format.isEmpty ? null : item.format,
+        size: item.size,
+        mtime: item.mtime,
+        coverId: item.coverUrl != null && item.coverUrl!.isNotEmpty ? id : null,
+        sourceId: null,
+        remoteId: null,
+        addedAt: now,
+        rev: 1,
+        updatedAt: now,
+        deletedAt: null,
+      );
+      _byRootPath[rootPathKey] = id;
+      _tracks[id] = track;
+      addedIds.add(id);
+    }
+
+    _recomputeRootCounts();
+    return (trackIds: addedIds, revokedUrls: revoked);
+  }
+
+  /// 后台异步探测到本地音频真实时长后回填。
+  bool updateLocalTrackDuration(String trackId, int durationMs) {
+    if (durationMs <= 0 || !_localAudioUrls.containsKey(trackId)) return false;
+    final t = _tracks[trackId];
+    if (t == null || t.durationMs == durationMs) return false;
+    _tracks[trackId] = Track(
+      id: t.id,
+      rootId: t.rootId,
+      path: t.path,
+      locator: t.locator,
+      contentId: t.contentId,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      albumArtist: t.albumArtist,
+      trackNo: t.trackNo,
+      discNo: t.discNo,
+      year: t.year,
+      genre: t.genre,
+      durationMs: durationMs,
+      bitrate: t.bitrate,
+      sampleRate: t.sampleRate,
+      channels: t.channels,
+      format: t.format,
+      size: t.size,
+      mtime: t.mtime,
+      coverId: t.coverId,
+      sourceId: t.sourceId,
+      remoteId: t.remoteId,
+      addedAt: t.addedAt,
+      rev: t.rev,
+      updatedAt: t.updatedAt,
+      deletedAt: t.deletedAt,
+    );
+    return true;
+  }
+
+  /// 清空本次导入的所有浏览器本地曲目，返回需释放的 Blob URL 列表。
+  List<String> clearLocalTracks() {
+    final urls = <String>[
+      ..._localAudioUrls.values,
+      ..._localCoverUrls.values,
+    ];
+    final localIds = _localAudioUrls.keys.toSet();
+    for (final id in localIds) {
+      final t = _tracks.remove(id);
+      if (t != null) {
+        _byRootPath.remove('${t.rootId}\n${t.path}');
+      }
+      _favorites.remove(id);
+      _playStates.remove(id);
+    }
+    _items.removeWhere(
+        (_, row) => row.trackId != null && localIds.contains(row.trackId));
+    _history
+        .removeWhere((h) => h.trackId != null && localIds.contains(h.trackId));
+    _localAudioUrls.clear();
+    _localCoverUrls.clear();
+    _localLrcTexts.clear();
+    _roots.remove(browserLocalRootId);
+    _recomputeRootCounts();
+    return urls;
+  }
+
+  /// 退出 Google Drive 或切换同步库时清空云端数据，保留当前导入的本机浏览器曲目。
+  void clearCloudData() {
+    final cloudIds = [
+      for (final e in _tracks.entries)
+        if (!_localAudioUrls.containsKey(e.key)) e.key,
+    ];
+    for (final id in cloudIds) {
+      final t = _tracks.remove(id);
+      if (t != null) {
+        final key = '${t.rootId}\n${t.path}';
+        _byRootPath.remove(key);
+        _catalogTrackUpdatedAt.remove(key);
+      }
+    }
+    _roots.removeWhere((id, _) => id != browserLocalRootId);
+    _favorites.removeWhere((id, _) => !_localAudioUrls.containsKey(id));
+    _playlists.clear();
+    _items.clear();
+    _history.removeWhere(
+        (h) => h.trackId == null || !_localAudioUrls.containsKey(h.trackId));
+    _historyKeys.clear();
+    _playStates.removeWhere((id, _) => !_localAudioUrls.containsKey(id));
+    _pending.clear();
+    peerCursors.clear();
+    _outbox.clear();
+    _localSeq = 0;
+    _recomputeRootCounts();
+  }
+
+  static String _localTrackIdFor(String path) {
+    // 稳定的 FNV-1a 64-bit（拆成两段 32-bit，兼容 dart2js / dart2wasm）。
+    var h1 = 0x811c9dc5;
+    var h2 = 0x01000193;
+    for (var i = 0; i < path.length; i++) {
+      final c = path.codeUnitAt(i);
+      h1 ^= c;
+      h1 = ((h1 * 0x01000193) & 0xffffffff);
+      h2 ^= (c + i);
+      h2 = ((h2 * 0x85ebca6b) & 0xffffffff);
+    }
+    return 'local:${h1.toRadixString(16).padLeft(8, '0')}'
+        '${h2.toRadixString(16).padLeft(8, '0')}';
+  }
 
   /// 启动时读回自己目录里已经发布过的最大 seq，避免刷新页面后重新从 1 开始写、
   /// 覆盖掉旧分段。
@@ -325,8 +565,9 @@ class CloudLibraryStore {
     _outbox.insertAll(0, changes);
   }
 
-  /// 找出一首歌的 Google Drive fileId。
-  String? fileIdOf(String trackId) => _tracks[trackId]?.locator;
+  /// 找出一首歌的 Google Drive fileId（本机浏览器导入曲目返回 null）。
+  String? fileIdOf(String trackId) =>
+      _localAudioUrls.containsKey(trackId) ? null : _tracks[trackId]?.locator;
 
   /// 找出一首歌的音频格式（如 `flac` / `mp3`），给音频代理补标准 MIME 类型。
   String? formatOf(String trackId) => _tracks[trackId]?.format;
@@ -337,6 +578,7 @@ class CloudLibraryStore {
   /// 找出一首歌所属根的 Drive folderId 与相对路径（找同目录 `.lrc` 用）。
   ({String rootFolderId, String relativePath})? driveLocationOf(
       String trackId) {
+    if (_localAudioUrls.containsKey(trackId)) return null;
     final t = _tracks[trackId];
     if (t == null) return null;
     final root = _roots[t.rootId];
@@ -618,6 +860,7 @@ class CloudLibraryStore {
     final hint = _trackHintOf(track);
     final existing = _favorites[trackId];
     final rev = (existing?.rev ?? 0) + 1;
+    final isLocal = _localAudioUrls.containsKey(trackId);
     if (value) {
       _favorites[trackId] = _FavRow(
         trackId: trackId,
@@ -628,18 +871,20 @@ class CloudLibraryStore {
         deviceId: deviceId,
         deletedAt: null,
       );
-      _appendOutbox(
-        entity: 'favorites',
-        entityId: trackId,
-        op: 'upsert',
-        rev: rev,
-        updatedAt: now,
-        payload: {
-          'trackRef': ref,
-          'addedAt': _favorites[trackId]!.addedAt,
-          'track': hint,
-        },
-      );
+      if (!isLocal) {
+        _appendOutbox(
+          entity: 'favorites',
+          entityId: trackId,
+          op: 'upsert',
+          rev: rev,
+          updatedAt: now,
+          payload: {
+            'trackRef': ref,
+            'addedAt': _favorites[trackId]!.addedAt,
+            'track': hint,
+          },
+        );
+      }
     } else {
       _favorites[trackId] = _FavRow(
         trackId: trackId,
@@ -650,14 +895,16 @@ class CloudLibraryStore {
         deviceId: deviceId,
         deletedAt: now,
       );
-      _appendOutbox(
-        entity: 'favorites',
-        entityId: trackId,
-        op: 'delete',
-        rev: rev,
-        updatedAt: now,
-        payload: {'trackRef': ref, 'track': hint},
-      );
+      if (!isLocal) {
+        _appendOutbox(
+          entity: 'favorites',
+          entityId: trackId,
+          op: 'delete',
+          rev: rev,
+          updatedAt: now,
+          payload: {'trackRef': ref, 'track': hint},
+        );
+      }
     }
     return {'value': value};
   }
@@ -910,7 +1157,7 @@ class CloudLibraryStore {
       );
       _items[id] = row;
       createdIds.add(id);
-      if (!p.localOnly) {
+      if (!p.localOnly && !_localAudioUrls.containsKey(tid)) {
         _appendOutbox(
           entity: 'playlist_items',
           entityId: id,
@@ -1041,19 +1288,21 @@ class CloudLibraryStore {
     );
     _history.add(row);
     _historyKeys.add('$deviceId\n$ts\n$ref');
-    _appendOutbox(
-      entity: 'history',
-      entityId: 'h-$id',
-      op: 'upsert',
-      rev: ts,
-      updatedAt: ts,
-      payload: {
-        'trackRef': ref,
-        'playedAt': ts,
-        'positionMs': positionMs,
-        'track': _trackHintOf(t),
-      },
-    );
+    if (!_localAudioUrls.containsKey(trackId)) {
+      _appendOutbox(
+        entity: 'history',
+        entityId: 'h-$id',
+        op: 'upsert',
+        rev: ts,
+        updatedAt: ts,
+        payload: {
+          'trackRef': ref,
+          'playedAt': ts,
+          'positionMs': positionMs,
+          'track': _trackHintOf(t),
+        },
+      );
+    }
     return {'id': id};
   }
 
@@ -1108,8 +1357,9 @@ class CloudLibraryStore {
       updatedAt: now,
       deviceId: deviceId,
     );
-    // 同步日志 30s 节流（§6.7 补遗）。
-    if (now - _lastPlayStateLogAt >= 30000) {
+    // 同步日志 30s 节流（§6.7 补遗）；浏览器本地临时曲目不进同步投递箱。
+    if (!_localAudioUrls.containsKey(trackId) &&
+        now - _lastPlayStateLogAt >= 30000) {
       _lastPlayStateLogAt = now;
       final ref = _trackRefOf(t);
       _appendOutbox(

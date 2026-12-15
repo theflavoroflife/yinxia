@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../config/app_config.dart';
 import '../../config/providers.dart' show themeModeProvider;
 import '../theme/theme.dart';
+import '../web/web_cloud_controls.dart';
 import 'section.dart';
 import 'window_frame.dart';
 
@@ -69,6 +70,7 @@ class YxTopBar extends ConsumerWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const WebCloudTopBarControls(),
                   const _ThemeMenu(),
                   if (onSettings != null)
                     IconButton(

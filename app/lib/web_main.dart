@@ -1,13 +1,14 @@
-// 网页端的入口（design.md §23.4「网页入口怎么起来」、§24 静态云端模式）。
+// 网页端的入口（design.md §23.4「网页入口怎么起来」、§24 静态云端模式、§24.9 免登录直进主界面与本机播放）。
 //
 // 同一份产物支持两种工作模式：
 //   1. 电脑网页服务模式（§23）：打开在电脑上的音匣（如 http://192.168.1.5:8730/），
 //      先问一句 GET /api/session：配对过 → 进主界面（WebCoreClient）；401 → 配对页；
-//      连不上 → 连不上页（底部提供切到 Google Drive 云端模式的入口）。
-//   2. 静态云端模式（§24）：托管在 github.io（或 ?mode=drive、或编译期默认云端），
-//      不需要后台服务器——浏览器用 Google Identity Services 登录 Google Drive，
-//      用原生 Web Crypto 解密 appDataFolder 里的投递箱与 catalog.yxs，经
-//      DriveWebCoreClient + drive_audio_sw.js 流式播歌并双向同步收藏和歌单。
+//      连不上 → 连不上页（底部提供切到静态云端模式的入口）。
+//   2. 静态网页模式（§24 / §24.9）：托管在 github.io（或 ?mode=drive、或编译期默认云端），
+//      不需要后台服务器——**打开即进主界面**，不再被登录页拦在门外：
+//        · 免登录直接选择本机音乐文件夹或音频文件播放（支持 ID3/FLAC/MP4 标签、内嵌封面与同目录 .lrc）；
+//        · 本地若有上次缓存的 Google Drive 曲库快照，未登录也能零等待预览曲库/歌单/每日随机；
+//        · 缓存令牌有效时后台静默续登并同步，过期或未登录时等用户点播云端歌或点「登录」再按需弹窗。
 //
 // 这个文件 import 了 package:web，只有网页编得了它；棘轮用例（test/web_compat_test.dart）
 // 盯着它，基线是空的。
@@ -26,6 +27,8 @@ import 'config/providers.dart';
 import 'core/cloud/browser_cloud_crypto.dart';
 import 'core/cloud/browser_cloud_http.dart';
 import 'core/cloud/browser_google_auth.dart';
+import 'core/cloud/browser_local_files.dart';
+import 'core/cloud/cloud_library_store.dart' show LocalBrowserTrackInput;
 import 'core/cloud/cloud_mode.dart';
 import 'core/cloud/drive_web_api.dart';
 import 'core/cloud/drive_web_core_client.dart';
@@ -35,12 +38,15 @@ import 'core/web/web_core_client.dart';
 import 'core/web/web_session.dart';
 import 'features/library/providers.dart' show coreClientProvider;
 import 'features/sync/mailbox_layout.dart';
+import 'features/webcloud/web_cloud_session.dart';
+import 'playback/player_service.dart' show PlaybackAuthRequiredException;
 import 'playback/track_path_resolver.dart' show trackPathResolverProvider;
 import 'ui/app.dart';
 import 'ui/settings/web_settings_page.dart'
     show unpairProvider, webCloudSyncNowProvider;
 import 'ui/theme/theme.dart';
-import 'ui/web/cloud_setup_page.dart';
+import 'ui/web/cloud_setup_page.dart' show CloudSignInResult;
+import 'ui/web/cloud_sign_in_dialog.dart';
 import 'ui/web/startup_pages.dart';
 
 /// 等「配对过没有」那一句最多等这么久。
@@ -102,7 +108,7 @@ Future<void> main() async {
   }
 }
 
-/// 启动静态云端模式（GitHub Pages + Google Drive，design.md §24）。
+/// 启动静态网页模式（GitHub Pages / 免登录本地播放 + Google Drive 按需直连，§24 / §24.9）。
 Future<void> _startCloudMode(
   Uri base,
   AppConfig config,
@@ -135,111 +141,117 @@ Future<void> _startCloudMode(
       allowGisPopup: !inAutoRestore,
     ),
   )..seedAppDataFolderCache(storage.readFolderCache());
-  YxsLibraryHeader? loadedHeader;
-  final isGitHubPages = base.host.toLowerCase() == 'github.io' ||
-      base.host.toLowerCase().endsWith('.github.io');
 
+  final deviceId = storage.getOrCreateDeviceId();
+  final client = DriveWebCoreClient(
+    drive: drive,
+    http: http,
+    crypto: crypto,
+    deviceId: deviceId,
+  );
+
+  // 未登录时如果本机已有上次解密保存的曲库快照，立刻离线预加载进主界面（0ms 秒进）。
+  final cachedStore = storage.savedStoreCache;
+  final hydratedCache = cachedStore != null &&
+      client.loadLocalCache(cachedStore, allowAnyLibrary: true);
   final startSw = Stopwatch()..start();
-  var abortAutoRestore = false;
-
-  void persistClientCache(DriveWebCoreClient client) {
-    storage.saveFolderCache(drive.exportAppDataFolderCache());
-    storage.savedStoreCache = client.exportLocalCache();
+  if (hydratedCache) {
+    console.log(
+        '[Yinxia Perf] instant enter from cached cloud library (${client.store.cloudTrackCount} tracks, signedIn=${auth.hasValidToken})'
+            .toJS);
   }
 
-  Future<void> enterCloudApp(
+  final navigatorKey = GlobalKey<NavigatorState>();
+  final session = WebCloudSessionController(WebCloudSessionState(
+    status: (redirect.signedIn || auth.canAutoRestore)
+        ? WebCloudStatus.connecting
+        : WebCloudStatus.signedOut,
+    hasCachedCloudTracks: client.store.cloudTrackCount > 0,
+    lastError: redirect.error,
+  ));
+
+  YxsLibraryHeader? loadedHeader;
+  Future<bool>? playbackAuthInFlight;
+  var durationProbeGen = 0;
+
+  void persistClientCache() {
+    storage.saveFolderCache(drive.exportAppDataFolderCache());
+    final raw = client.exportLocalCache();
+    if (raw.isNotEmpty) {
+      storage.savedStoreCache = raw;
+    }
+  }
+
+  Future<void> syncConnectedLibrary({bool silent = false}) async {
+    if (!client.isCloudConnected) return;
+    session.update((s) => s.copyWith(syncing: true, clearError: true));
+    try {
+      await client.syncFromDrive();
+      persistClientCache();
+      session.update((s) => s.copyWith(
+            status: WebCloudStatus.connected,
+            hasCachedCloudTracks: client.store.cloudTrackCount > 0,
+            syncing: false,
+            clearError: true,
+          ));
+      console.log(
+          '[Yinxia Perf] Drive sync done (${client.store.cloudTrackCount} cloud tracks) in ${startSw.elapsedMilliseconds}ms'
+              .toJS);
+    } on Object catch (e) {
+      session.update((s) => s.copyWith(syncing: false, lastError: '$e'));
+      if (!silent) rethrow;
+      console.warn('[Yinxia Cloud] background sync failed: $e'.toJS);
+    }
+  }
+
+  Future<void> attachAndSync(
     YxsLibraryHeader header,
     Uint8List key, {
-    bool checkAborted = false,
+    required bool backgroundIfCached,
   }) async {
-    final deviceId = storage.getOrCreateDeviceId();
-    final client = DriveWebCoreClient(
-      drive: drive,
-      http: http,
-      crypto: crypto,
-      syncKey: key,
-      libraryId: header.libraryId,
-      deviceId: deviceId,
-    );
-    // 命中本地曲库快照时零等待直接进主界面，后台静默跑增量同步；首次打开才阻塞等待同步。
-    final cached = storage.savedStoreCache;
-    final hydrated = cached != null && client.loadLocalCache(cached);
-    if (hydrated) {
-      console.log(
-          '[Yinxia Perf] instant enter from local cache (${client.store.trackCount} tracks) in ${startSw.elapsedMilliseconds}ms'
-              .toJS);
-      if (checkAborted && abortAutoRestore) return;
-      runApp(_cloudApp(
-        client: client,
-        drive: drive,
-        auth: auth,
-        storage: storage,
-        config: config,
-        onSyncComplete: () => persistClientCache(client),
-      ));
-      unawaited(client.syncFromDrive().then((_) {
-        persistClientCache(client);
-        console.log(
-            '[Yinxia Perf] background Drive sync done in ${startSw.elapsedMilliseconds}ms'
-                .toJS);
-      }).catchError((Object e) {
-        console.warn('[Yinxia Cloud] background sync failed: $e'.toJS);
-      }));
-      return;
+    final alreadyHasSameLibCache = client.store.cloudTrackCount > 0 &&
+        client.activeOrCachedLibraryId == header.libraryId;
+    client.attachCloudLibrary(libraryId: header.libraryId, syncKey: key);
+    session.update((s) => s.copyWith(
+          status: WebCloudStatus.connected,
+          hasCachedCloudTracks: client.store.cloudTrackCount > 0,
+          clearError: true,
+        ));
+    if (alreadyHasSameLibCache && backgroundIfCached) {
+      unawaited(syncConnectedLibrary(silent: true));
+    } else {
+      await syncConnectedLibrary(silent: false);
     }
-
-    await client.syncFromDrive();
-    persistClientCache(client);
-    console.log(
-        '[Yinxia Perf] cold Drive sync done (${client.store.trackCount} tracks) in ${startSw.elapsedMilliseconds}ms'
-            .toJS);
-    if (checkAborted && abortAutoRestore) return;
-    runApp(_cloudApp(
-      client: client,
-      drive: drive,
-      auth: auth,
-      storage: storage,
-      config: config,
-      onSyncComplete: () => persistClientCache(client),
-    ));
   }
 
   Future<CloudSignInResult> loadLibraryAndTryAutoUnlock({
     bool fromAutoRestore = false,
   }) async {
     // 刷新快速路径：library.json 不可变，若本地已缓存且保存的同步密钥校验通过，
-    // 直接省掉 4 轮串行 Drive 请求，立刻进入并行拉曲库。
-    if (fromAutoRestore) {
-      final cachedJson = storage.savedLibraryJson;
-      final saved = storage.readSavedSyncKey();
-      if (cachedJson != null && cachedJson.isNotEmpty && saved != null) {
-        try {
-          final header = parseLibraryJson(cachedJson);
-          if (saved.libraryId == header.libraryId &&
-              await verifyLibraryKey(crypto, header, saved.key)) {
-            loadedHeader = header;
-            if (abortAutoRestore) {
-              return const CloudSignInResult(libraryFound: true);
-            }
-            await enterCloudApp(header, saved.key, checkAborted: true);
-            if (abortAutoRestore) {
-              return const CloudSignInResult(libraryFound: true);
-            }
-            return const CloudSignInResult(
-                libraryFound: true, autoUnlocked: true);
-          }
-        } on Object {
-          // 缓存损坏或远端换库，退回向 Drive 重新读取。
-          storage.clearLibraryCache();
+    // 省掉 4 轮串行 Drive 请求直接绑定并进入并行增量同步。
+    final cachedJson = storage.savedLibraryJson;
+    final saved = storage.readSavedSyncKey();
+    if (cachedJson != null && cachedJson.isNotEmpty && saved != null) {
+      try {
+        final header = parseLibraryJson(cachedJson);
+        if (saved.libraryId == header.libraryId &&
+            await verifyLibraryKey(crypto, header, saved.key)) {
+          loadedHeader = header;
+          await attachAndSync(
+            header,
+            saved.key,
+            backgroundIfCached: true,
+          );
+          return const CloudSignInResult(
+              libraryFound: true, autoUnlocked: true);
         }
+      } on Object {
+        storage.clearLibraryCache();
       }
     }
 
     final libPath = MailboxLayout.libraryJson(MailboxLayout.googleSyncHome);
     final libText = await drive.readAppDataText(libPath);
-    if (fromAutoRestore && abortAutoRestore) {
-      return const CloudSignInResult(libraryFound: false);
-    }
     if (libText == null) {
       storage.clearLibraryCache();
       return const CloudSignInResult(libraryFound: false);
@@ -248,132 +260,324 @@ Future<void> _startCloudMode(
     loadedHeader = header;
     storage.savedLibraryJson = libText;
     storage.saveFolderCache(drive.exportAppDataFolderCache());
-    // 若浏览器记住过同一个同步库的派生密钥且校验通过，免输口令直接进入。
-    final saved = storage.readSavedSyncKey();
-    if (saved != null &&
-        saved.libraryId == header.libraryId &&
-        await verifyLibraryKey(crypto, header, saved.key)) {
-      if (fromAutoRestore && abortAutoRestore) {
-        return const CloudSignInResult(libraryFound: true);
-      }
-      await enterCloudApp(header, saved.key, checkAborted: fromAutoRestore);
-      if (fromAutoRestore && abortAutoRestore) {
-        return const CloudSignInResult(libraryFound: true);
-      }
+
+    final savedKey = storage.readSavedSyncKey();
+    if (savedKey != null &&
+        savedKey.libraryId == header.libraryId &&
+        await verifyLibraryKey(crypto, header, savedKey.key)) {
+      await attachAndSync(
+        header,
+        savedKey.key,
+        backgroundIfCached: fromAutoRestore,
+      );
       return const CloudSignInResult(libraryFound: true, autoUnlocked: true);
     }
+    session.update((s) => s.copyWith(
+          status: WebCloudStatus.needsPassphrase,
+          clearError: true,
+        ));
     return const CloudSignInResult(libraryFound: true);
   }
 
-  // 启动自动续登：
-  //   1. 刚从 Worker OAuth 回调回来；或
-  //   2. 缓存的 access_token 还在 1 小时有效期内；或
-  //   3. 配了 Cloudflare Worker 且持有续期票据 → 静默换新令牌。
-  // 命中后若本地记住了同步密钥，刷新页面直接进曲库，无需再点登录。
-  // 任何一步超时或失败都立刻回落到登录页，绝不永久停在转圈页。
-  var initialSignedIn = false;
-  var initialError = redirect.error;
-  var userCancelledAutoRestore = false;
-
-  void showSetupPage() {
-    runApp(_gateway(
-      mode: config.theme,
-      page: CloudSetupPage(
-        initialClientId: initialClientId,
-        clientIdFromBuild: kGoogleWebClientId.isNotEmpty,
-        initialWorkerUrl: initialWorkerUrl,
-        workerUrlFromBuild: kAuthWorkerUrl.isNotEmpty,
-        initialSignedIn: initialSignedIn,
-        initialError: initialError,
-        onSwitchToLocal: isGitHubPages
-            ? null
-            : () {
-                storage.savedMode = null;
-                reloadPage();
-              },
-        onSignInWithWorker: (workerUrl) async {
-          auth.workerUrl = workerUrl;
-          if (kAuthWorkerUrl.isEmpty) {
-            storage.savedWorkerUrl = workerUrl;
-          }
-          auth.startWorkerLogin();
-        },
-        onSignIn: (clientId) async {
-          auth.clientId = clientId;
-          auth.workerUrl = '';
-          if (kGoogleWebClientId.isEmpty) {
-            storage.savedClientId = clientId;
-          }
-          if (kAuthWorkerUrl.isEmpty) {
-            storage.savedWorkerUrl = null;
-          }
-          await auth.getAccessToken(forceRefresh: true, interactive: true);
-          return loadLibraryAndTryAutoUnlock();
-        },
-        onUnlock: (passphrase, rememberKey) async {
-          final header = loadedHeader;
-          if (header == null) return '同步库信息还没加载完，请重新登录 Google Drive';
-          final key = await unlockLibraryYxs(crypto, header, passphrase);
-          if (key == null) return '同步口令不对，请重试';
-          if (rememberKey) {
-            storage.saveSyncKey(libraryId: header.libraryId, key: key);
-          } else {
-            storage.clearSyncKey();
-          }
-          await enterCloudApp(header, key);
-          return null;
-        },
-      ),
-    ));
+  Future<bool> openSignInDialog(
+    BuildContext context, {
+    String? reason,
+  }) {
+    final currentClientId = auth.clientId.isNotEmpty
+        ? auth.clientId
+        : (kGoogleWebClientId.isNotEmpty
+            ? kGoogleWebClientId
+            : (storage.savedClientId ?? ''));
+    final currentWorkerUrl = auth.workerUrl.isNotEmpty
+        ? auth.workerUrl
+        : (kAuthWorkerUrl.isNotEmpty
+            ? kAuthWorkerUrl
+            : (storage.savedWorkerUrl ?? ''));
+    final needsPassOnly =
+        session.current.status == WebCloudStatus.needsPassphrase &&
+            loadedHeader != null &&
+            auth.hasValidToken;
+    return showCloudSignInDialog(
+      context,
+      initialClientId: currentClientId,
+      clientIdFromBuild: kGoogleWebClientId.isNotEmpty,
+      initialWorkerUrl: currentWorkerUrl,
+      workerUrlFromBuild: kAuthWorkerUrl.isNotEmpty,
+      initialSignedIn: needsPassOnly,
+      reason: reason,
+      initialError: session.current.lastError,
+      onSignInWithWorker: (workerUrl) async {
+        auth.workerUrl = workerUrl;
+        if (kAuthWorkerUrl.isEmpty) {
+          storage.savedWorkerUrl = workerUrl;
+        }
+        auth.startWorkerLogin();
+      },
+      onSignIn: (clientId) async {
+        auth.clientId = clientId;
+        auth.workerUrl = '';
+        if (kGoogleWebClientId.isEmpty) {
+          storage.savedClientId = clientId;
+        }
+        if (kAuthWorkerUrl.isEmpty) {
+          storage.savedWorkerUrl = null;
+        }
+        await auth.getAccessToken(forceRefresh: true, interactive: true);
+        return loadLibraryAndTryAutoUnlock();
+      },
+      onUnlock: (passphrase, rememberKey) async {
+        final header = loadedHeader;
+        if (header == null) return '同步库信息还没加载完，请重新登录 Google Drive';
+        final key = await unlockLibraryYxs(crypto, header, passphrase);
+        if (key == null) return '同步口令不对，请重试';
+        if (rememberKey) {
+          storage.saveSyncKey(libraryId: header.libraryId, key: key);
+        } else {
+          storage.clearSyncKey();
+        }
+        await attachAndSync(header, key, backgroundIfCached: false);
+        return null;
+      },
+    );
   }
 
-  if (redirect.signedIn || auth.canAutoRestore) {
-    console.log(
-        '[Yinxia Cloud] trying auto-restore (redirect=${redirect.signedIn}, hasToken=${auth.hasValidToken}, hasWorker=${auth.hasWorker})'
-            .toJS);
-    runApp(_gateway(
-      mode: config.theme,
-      page: _ConnectingPage(
-        message: '正在连接 Google Drive…',
-        onCancel: () {
-          abortAutoRestore = true;
-          userCancelledAutoRestore = true;
-          auth.clearCachedToken();
-          showSetupPage();
-        },
-      ),
-    ));
-    inAutoRestore = true;
-    try {
-      final restored = await (redirect.signedIn
-              ? Future<bool>.value(true)
-              : auth.tryRestoreSession())
-          .timeout(const Duration(seconds: 15));
-      if (!abortAutoRestore && restored) {
-        final res = await loadLibraryAndTryAutoUnlock(fromAutoRestore: true)
-            .timeout(const Duration(seconds: 35));
-        if (abortAutoRestore) return;
-        if (res.autoUnlocked) return;
-        if (res.libraryFound) {
-          initialSignedIn = true;
-        } else {
-          initialError = 'Google Drive 里还没有音匣同步库。'
-              '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。';
+  /// 点播 Google Drive 云端曲目时若未登录或 token 已过期，按需触发登录：
+  /// 已有 Client ID 且记住同步密钥时一步直弹 Google 登录窗，否则弹登录/口令对话框。
+  Future<bool> ensureCloudReadyForPlayback() {
+    if (client.isCloudConnected && auth.hasValidToken) {
+      return Future.value(true);
+    }
+    final existing = playbackAuthInFlight;
+    if (existing != null) return existing;
+    return playbackAuthInFlight = () async {
+      // 1. 若配置了 Worker 且持有续期票据，先静默尝试换新令牌。
+      if (auth.canAutoRestore) {
+        final ok = await auth.tryRestoreSession();
+        if (ok) {
+          if (client.isCloudConnected) {
+            session.update((s) => s.copyWith(
+                  status: WebCloudStatus.connected,
+                  clearError: true,
+                ));
+            return true;
+          }
+          final res = await loadLibraryAndTryAutoUnlock(fromAutoRestore: true);
+          if (res.autoUnlocked) return true;
         }
       }
-    } on Object catch (e) {
-      console.warn('[Yinxia Cloud] auto-restore failed: $e'.toJS);
-      abortAutoRestore = true;
-      auth.clearCachedToken();
-      initialError =
-          e is TimeoutException ? '自动恢复登录超时，请重新点击登录 Google Drive' : '$e';
-    } finally {
-      inAutoRestore = false;
-    }
-    if (userCancelledAutoRestore) return;
+
+      // 2. 纯前端 GIS 且本地已有 Client ID + 已记住同步密钥：直接弹一次 Google 授权窗即可续播。
+      final hasDirectGis = !auth.hasWorker && auth.clientId.isNotEmpty;
+      final savedKey = storage.readSavedSyncKey();
+      if (hasDirectGis && savedKey != null) {
+        try {
+          session.update((s) => s.copyWith(
+                status: WebCloudStatus.connecting,
+                clearError: true,
+              ));
+          await auth.getAccessToken(forceRefresh: true, interactive: true);
+          if (client.isCloudConnected) {
+            session.update((s) => s.copyWith(
+                  status: WebCloudStatus.connected,
+                  clearError: true,
+                ));
+            return true;
+          }
+          final res = await loadLibraryAndTryAutoUnlock(fromAutoRestore: true);
+          if (res.autoUnlocked) return true;
+        } on Object catch (e) {
+          session.update((s) => s.copyWith(
+                status: WebCloudStatus.signedOut,
+                lastError: '$e',
+              ));
+          return false;
+        }
+      }
+
+      // 3. 需要填配置、首次登录或输入同步口令：在主界面上方弹出对话框。
+      final ctx = navigatorKey.currentContext;
+      if (ctx == null || !ctx.mounted) return false;
+      return openSignInDialog(
+        ctx,
+        reason: '播放 Google Drive 云端曲目需要先登录 Google Drive。',
+      );
+    }()
+        .whenComplete(() => playbackAuthInFlight = null);
   }
 
-  showSetupPage();
+  /// 后台异步探测尚未拿到时长的本机音频（MP3/OGG/WAV 等），2 路并发不卡界面。
+  void scheduleLocalDurationProbe(List<String> trackIds) {
+    final pending = <({String id, String url})>[];
+    for (final id in trackIds) {
+      final url = client.localAudioUrlOf(id);
+      if (url == null || url.isEmpty) continue;
+      final t = client.store.getTrack(id)['track'] as Map<String, dynamic>;
+      if ((t['durationMs'] as num? ?? 0) <= 0) {
+        pending.add((id: id, url: url));
+      }
+    }
+    if (pending.isEmpty) return;
+    final gen = durationProbeGen;
+    unawaited(() async {
+      var next = 0;
+      var updatedSinceNotify = 0;
+      final workers = pending.length < 2 ? pending.length : 2;
+      await Future.wait([
+        for (var w = 0; w < workers; w++)
+          () async {
+            while (gen == durationProbeGen) {
+              final idx = next++;
+              if (idx >= pending.length) break;
+              final item = pending[idx];
+              final ms = await probeAudioDurationMs(item.url);
+              if (gen != durationProbeGen) break;
+              if (ms > 0 &&
+                  client.updateLocalTrackDuration(
+                    item.id,
+                    ms,
+                    emitEvent: false,
+                  )) {
+                updatedSinceNotify++;
+                if (updatedSinceNotify >= 8) {
+                  updatedSinceNotify = 0;
+                  client.notifyLibraryChanged();
+                }
+              }
+            }
+          }(),
+      ]);
+      if (gen == durationProbeGen && updatedSinceNotify > 0) {
+        client.notifyLibraryChanged();
+      }
+    }());
+  }
+
+  Future<int> importLocal(
+      Future<List<LocalBrowserTrackInput>> Function() pick) async {
+    session.update((s) => s.copyWith(importingLocal: true));
+    try {
+      final picked = await pick();
+      if (picked.isEmpty) return 0;
+      final res = client.addLocalTracks(picked);
+      for (final oldUrl in res.revokedUrls) {
+        revokeObjectUrl(oldUrl);
+      }
+      session.update((s) => s.copyWith(
+            localTrackCount: client.store.localTrackCount,
+          ));
+      scheduleLocalDurationProbe(res.trackIds);
+      return res.trackIds.length;
+    } finally {
+      session.update((s) => s.copyWith(importingLocal: false));
+    }
+  }
+
+  Future<void> clearLocalTracks() async {
+    durationProbeGen++;
+    final urls = client.clearLocalTracks();
+    for (final url in urls) {
+      revokeObjectUrl(url);
+    }
+    session.update((s) => s.copyWith(localTrackCount: 0));
+  }
+
+  Future<void> signOutCloud() async {
+    await client.flushChanges().catchError((Object _) {});
+    storage.clearSyncKey();
+    storage.clearLibraryCache();
+    auth.signOut();
+    loadedHeader = null;
+    client.detachCloudLibrary(clearCloudTracks: true);
+    session.update((s) => s.copyWith(
+          status: WebCloudStatus.signedOut,
+          hasCachedCloudTracks: false,
+          syncing: false,
+          clearError: true,
+        ));
+  }
+
+  final actions = WebCloudActions(
+    openSignInDialog: openSignInDialog,
+    pickLocalFolder: () => importLocal(pickLocalAudioFolder),
+    pickLocalFiles: () => importLocal(pickLocalAudioFiles),
+    clearLocalTracks: clearLocalTracks,
+    syncNow: (context) async {
+      if (!client.isCloudConnected) {
+        final ok = await openSignInDialog(
+          context,
+          reason: '请先登录 Google Drive 以同步云端曲库与歌单。',
+        );
+        if (!ok) return;
+      } else if (!auth.hasValidToken) {
+        await auth.getAccessToken(forceRefresh: true, interactive: true);
+      }
+      await syncConnectedLibrary(silent: false);
+    },
+    signOut: signOutCloud,
+  );
+
+  // 立刻进入音匣主界面：零登录墙、零启动阻塞。
+  runApp(_cloudApp(
+    client: client,
+    drive: drive,
+    auth: auth,
+    config: config,
+    navigatorKey: navigatorKey,
+    session: session,
+    actions: actions,
+    ensureCloudReadyForPlayback: ensureCloudReadyForPlayback,
+    onManualSync: () => syncConnectedLibrary(silent: false),
+    onSignOut: signOutCloud,
+  ));
+
+  // 若刚从 Worker OAuth 回调回来，或本地已有有效令牌/续期票据，在后台静默恢复连接并同步。
+  if (redirect.signedIn || auth.canAutoRestore) {
+    unawaited(() async {
+      inAutoRestore = true;
+      try {
+        final restored = await (redirect.signedIn
+                ? Future<bool>.value(true)
+                : auth.tryRestoreSession())
+            .timeout(const Duration(seconds: 15));
+        if (!restored) {
+          session.update((s) => s.copyWith(status: WebCloudStatus.signedOut));
+          return;
+        }
+        final res = await loadLibraryAndTryAutoUnlock(fromAutoRestore: true)
+            .timeout(const Duration(seconds: 35));
+        if (res.autoUnlocked) return;
+        if (res.libraryFound) {
+          session.update(
+            (s) => s.copyWith(status: WebCloudStatus.needsPassphrase),
+          );
+          if (redirect.signedIn) {
+            // 刚从 OAuth 跳转回来需要输口令：等首帧就绪后自动弹出输口令框。
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final ctx = navigatorKey.currentContext;
+              if (ctx != null && ctx.mounted) {
+                unawaited(openSignInDialog(ctx));
+              }
+            });
+          }
+        } else {
+          session.update((s) => s.copyWith(
+                status: WebCloudStatus.signedOut,
+                lastError: 'Google Drive 里还没有音匣同步库。'
+                    '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。',
+              ));
+        }
+      } on Object catch (e) {
+        console.warn('[Yinxia Cloud] background auto-restore failed: $e'.toJS);
+        auth.clearCachedToken();
+        session.update((s) => s.copyWith(
+              status: WebCloudStatus.signedOut,
+              lastError: e is TimeoutException ? '自动恢复登录超时，可随时手动点击登录' : '$e',
+            ));
+      } finally {
+        inAutoRestore = false;
+      }
+    }());
+  }
 }
 
 /// 重新进一次页面（配好了、解除了、会话没了、重试，都走这里）。
@@ -401,14 +605,18 @@ Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
   );
 }
 
-/// 静态云端模式的主界面（§24 Google Drive 直连）。
+/// 静态网页模式的主界面（§24 / §24.9：免登录本地音乐 + Google Drive 按需直连）。
 Widget _cloudApp({
   required DriveWebCoreClient client,
   required DriveWebApi drive,
   required BrowserGoogleAuth auth,
-  required BrowserCloudStorage storage,
   required AppConfig config,
-  VoidCallback? onSyncComplete,
+  required GlobalKey<NavigatorState> navigatorKey,
+  required WebCloudSessionController session,
+  required WebCloudActions actions,
+  required Future<bool> Function() ensureCloudReadyForPlayback,
+  required Future<void> Function() onManualSync,
+  required Future<void> Function() onSignOut,
 }) {
   return ProviderScope(
     overrides: [
@@ -418,9 +626,24 @@ Widget _cloudApp({
       }),
       appConfigProvider.overrideWithValue(config),
       themeModeProvider.overrideWith((_) => config.theme),
+      webCloudSessionProvider.overrideWith((ref) => session),
+      webCloudActionsProvider.overrideWithValue(actions),
       trackPathResolverProvider.overrideWithValue((trackId) async {
+        // 1. 浏览器免登录导入的本机音频：直接返回 Blob URL，零网络请求。
+        final localUrl = client.localAudioUrlOf(trackId);
+        if (localUrl != null && localUrl.isNotEmpty) return localUrl;
+
+        // 2. Google Drive 云端音频：若未登录或 token 过期，按需触发登录。
         final fileId = client.fileIdOf(trackId);
         if (fileId == null || fileId.isEmpty) return null;
+        if (!client.isCloudConnected || !auth.hasValidToken) {
+          final ready = await ensureCloudReadyForPlayback();
+          if (!ready) {
+            throw const PlaybackAuthRequiredException(
+              '请先登录 Google Drive 以播放云端曲目',
+            );
+          }
+        }
         return auth.resolveAudioUrl(
           fileId,
           drive,
@@ -428,26 +651,15 @@ Widget _cloudApp({
           size: client.sizeOf(trackId),
         );
       }),
-      webCloudSyncNowProvider.overrideWithValue(() async {
-        await client.syncFromDrive();
-        onSyncComplete?.call();
-      }),
-      unpairProvider.overrideWithValue(() async {
-        await client.flushChanges().catchError((Object _) {});
-        storage.clearSyncKey();
-        storage.clearLibraryCache();
-        auth.signOut();
-        reloadPage();
-      }),
+      webCloudSyncNowProvider.overrideWithValue(onManualSync),
+      unpairProvider.overrideWithValue(onSignOut),
     ],
-    child: const YinxiaApp(),
+    child: YinxiaApp(navigatorKey: navigatorKey),
   );
 }
 
 Widget _gateway({required Widget page, required AppThemeMode mode}) {
   return MaterialApp(
-    // 显式按页面类型换 key，确保 runApp 从 _ConnectingPage 切到 CloudSetupPage
-    // 时一定会重建 Navigator 首页，不会停在转圈页上。
     key: ValueKey<Type>(page.runtimeType),
     title: '音匣',
     theme: buildYxLightTheme(),
@@ -462,32 +674,13 @@ Widget _gateway({required Widget page, required AppThemeMode mode}) {
 }
 
 class _ConnectingPage extends StatelessWidget {
-  const _ConnectingPage({this.message, this.onCancel});
-
-  final String? message;
-  final VoidCallback? onCancel;
+  const _ConnectingPage();
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return const Scaffold(
       body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            if (message != null) ...[
-              const SizedBox(height: 16),
-              Text(message!),
-            ],
-            if (onCancel != null) ...[
-              const SizedBox(height: 12),
-              TextButton(
-                onPressed: onCancel,
-                child: const Text('返回登录页'),
-              ),
-            ],
-          ],
-        ),
+        child: CircularProgressIndicator(),
       ),
     );
   }

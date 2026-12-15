@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/core/cloud/cloud_library_store.dart'
+    show LocalBrowserTrackInput;
 import 'package:yinxia/core/cloud/cloud_mode.dart';
 import 'package:yinxia/core/cloud/drive_web_api.dart';
 import 'package:yinxia/core/cloud/drive_web_core_client.dart';
@@ -718,5 +720,157 @@ void main() {
     expect(full2.toSet(), full1.toSet());
 
     await client.dispose();
+  });
+
+  test('免登录本地模式：可离线预览云端缓存、导入本地音频与封面歌词且不污染同步队列', () async {
+    final http = _FakeCloudHttp();
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 17));
+    const libId = 'lib-guest-1';
+
+    // 先由已连接客户端导出一段云端缓存快照。
+    final appRoot = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(appRoot, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final pcDir = http.addFolder(devDir, 'pc-1');
+    final cat = encodeDriveCatalog(
+      roots: const [
+        LibraryRoot(
+          id: 'r-gd',
+          path: 'Music',
+          enabled: true,
+          addedAt: 1000,
+          trackCount: 1,
+          kind: 'gdrive',
+          locator: 'gd-root-folder',
+          priority: 30,
+          syncEnabled: true,
+        ),
+      ],
+      tracks: const [
+        Track(
+          id: 't-cloud-1',
+          rootId: 'r-gd',
+          path: 'A.flac',
+          locator: 'gd-file-1',
+          contentId: null,
+          title: '云端歌曲',
+          artist: '云端歌手',
+          album: '云端专辑',
+          albumArtist: '云端歌手',
+          trackNo: 1,
+          discNo: 1,
+          year: 2024,
+          genre: '',
+          durationMs: 180000,
+          bitrate: 0,
+          sampleRate: 44100,
+          channels: 2,
+          format: 'flac',
+          size: 5000000,
+          mtime: 1000,
+          coverId: null,
+          sourceId: null,
+          remoteId: null,
+          addedAt: 1000,
+          rev: 1,
+          updatedAt: 1000,
+          deletedAt: null,
+        ),
+      ],
+      updatedAtMs: 1700000000000,
+    );
+    http.addFile(
+      pcDir,
+      'catalog.yxs',
+      await sealMetaYxs(
+        crypto,
+        key: key,
+        libraryId: libId,
+        author: 'pc-1',
+        fileName: 'catalog.yxs',
+        kind: 'catalog',
+        appVersion: '0.3.0',
+        nowMs: 1700000000000,
+        body: cat.body,
+      ),
+    );
+    final seedClient = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-seed',
+    );
+    await seedClient.syncFromDrive();
+    final cachedSnapshot = seedClient.exportLocalCache();
+    await seedClient.dispose();
+
+    // 构造未登录客户端（不传 syncKey 和 libraryId）：
+    final guest = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async =>
+            throw StateError('未登录不应请求 token'),
+      ),
+      http: http,
+      crypto: crypto,
+      deviceId: 'web-guest',
+    );
+    expect(guest.isCloudConnected, isFalse);
+    expect(guest.loadLocalCache(cachedSnapshot, allowAnyLibrary: true), isTrue);
+    expect(guest.store.cloudTrackCount, 1);
+
+    // 免登录导入本地音频（含封面和同目录 .lrc）。
+    final imported = guest.addLocalTracks(const [
+      LocalBrowserTrackInput(
+        relativePath: 'MyAlbum/01. 本地歌手 - 本地好歌.mp3',
+        audioUrl: 'blob:audio-1',
+        title: '本地好歌',
+        artist: '本地歌手',
+        album: 'MyAlbum',
+        format: 'mp3',
+        size: 123456,
+        coverUrl: 'blob:cover-1',
+        lrcText: '[00:01.00]本地同步歌词',
+      ),
+    ]);
+    expect(imported.trackIds, hasLength(1));
+    final localId = imported.trackIds.first;
+    expect(guest.isLocalTrack(localId), isTrue);
+    expect(guest.localAudioUrlOf(localId), 'blob:audio-1');
+    expect(guest.fileIdOf(localId), isNull);
+    expect(guest.store.trackCount, 2);
+
+    // 封面与本地 .lrc 都能直接取到。
+    final cover = await guest.call(CoreMethods.coverGet, {'trackId': localId});
+    expect(cover['path'], 'blob:cover-1');
+    final lrc = await guest.lyrics(localId);
+    expect(lrc?.source, 'sidecar');
+    expect(lrc?.lines.first.text, '本地同步歌词');
+
+    // 本地曲目点红心、记历史不污染云端同步 outbox。
+    await guest
+        .call(CoreMethods.favoriteSet, {'trackId': localId, 'value': true});
+    await guest.call(CoreMethods.historyRecord, {'trackId': localId});
+    expect(guest.store.hasPendingPublish, isFalse);
+
+    // 退出云端只清云端缓存，完整保留本地曲目。
+    guest.detachCloudLibrary(clearCloudTracks: true);
+    expect(guest.store.cloudTrackCount, 0);
+    expect(guest.store.localTrackCount, 1);
+    expect(guest.localAudioUrlOf(localId), 'blob:audio-1');
+
+    // 清空本地曲目返回音频与封面 Blob URL 供释放。
+    final revoked = guest.clearLocalTracks();
+    expect(revoked, containsAll(['blob:audio-1', 'blob:cover-1']));
+    expect(guest.store.trackCount, 0);
+
+    await guest.dispose();
   });
 }

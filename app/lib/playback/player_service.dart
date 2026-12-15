@@ -52,6 +52,17 @@ const kCrossfadeTailMs = 150;
 
 const _crossfadeStep = Duration(milliseconds: 33);
 
+/// 解析播放地址时发现用户尚未登录云端曲源（或取消了登录弹窗）：停止本次播放并
+/// 给出提示，绝不触发自动连跳下一首（避免对整队云端曲目连续弹登录框）。
+class PlaybackAuthRequiredException implements Exception {
+  const PlaybackAuthRequiredException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// §6.3 的状态机。
 enum PlayerStatus {
   /// 没有队列（或 sequential 播完即停之后）。
@@ -677,6 +688,16 @@ class PlayerService extends ChangeNotifier {
     final String? uri;
     try {
       uri = await _resolvePath(id);
+    } on PlaybackAuthRequiredException catch (e) {
+      if (!_isCurrent(token)) return;
+      _status = PlayerStatus.idle;
+      _waitingForRestoreSeek = false;
+      _stopRamp();
+      _cancelHandover();
+      _notices.add(e.message);
+      notifyListeners();
+      if (_backendToken != null) await _runBackend(token, _backend.pause);
+      return;
     } on Object catch (e) {
       if (_isCurrent(token)) await _reportFailure(id, '$e', autoPlay: autoPlay);
       return;
