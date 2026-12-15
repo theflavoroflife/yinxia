@@ -289,6 +289,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   /// 一首歌的 Google Drive fileId（给音频代理 / Blob 播放用）。
   String? fileIdOf(String trackId) => store.fileIdOf(trackId);
 
+  /// 一首歌的格式（给音频代理 / Blob 补标准 MIME 类型）。
+  String? formatOf(String trackId) => store.formatOf(trackId);
+
   @override
   Future<Lyrics?> lyrics(String trackId) async {
     final cached = _lyricsCache[trackId];

@@ -103,6 +103,8 @@ class BrowserGoogleAuth {
   String? _accessToken;
   int _expiresAtMs = 0;
   bool _swReady = false;
+  String? _swScope;
+  Future<bool>? _swInit;
   String? _lastBlobUrl;
 
   String get clientId => _clientId;
@@ -114,37 +116,72 @@ class BrowserGoogleAuth {
       DateTime.now().millisecondsSinceEpoch < _expiresAtMs - 60000;
 
   /// 向浏览器注册极薄音频代理 Service Worker（`drive_audio_sw.js`）。
-  Future<bool> registerAudioServiceWorker() async {
+  Future<bool> registerAudioServiceWorker() {
+    return _swInit ??= _doRegisterAudioServiceWorker();
+  }
+
+  Future<bool> _doRegisterAudioServiceWorker() async {
     try {
       final swContainer = window.navigator.serviceWorker;
-      final swUri = Uri.base.resolve('drive_audio_sw.js');
-      await swContainer.register(swUri.toString().toJS).toDart;
+      final swUri = _baseDirUri().resolve('drive_audio_sw.js');
+      final reg = await swContainer.register(swUri.toString().toJS).toDart;
+      _swScope = reg.scope;
       await swContainer.ready.toDart;
+      // 首次注册时 clients.claim() 触发 controllerchange 可能稍晚于 ready，最多等 2 秒。
+      if (swContainer.controller == null) {
+        final claimed = Completer<void>();
+        late final JSFunction listener;
+        listener = ((Event _) {
+          if (!claimed.isCompleted) claimed.complete();
+        }).toJS;
+        swContainer.addEventListener('controllerchange', listener);
+        try {
+          await claimed.future.timeout(const Duration(seconds: 2));
+        } on TimeoutException {
+          // 没接管住时走 Blob 兜底。
+        } finally {
+          swContainer.removeEventListener('controllerchange', listener);
+        }
+      }
       _swReady = swContainer.controller != null;
       if (_swReady && _accessToken != null) {
         await _pushTokenToSw(_accessToken!);
       }
       return _swReady;
-    } on Object {
+    } on Object catch (e) {
+      console.warn('[Yinxia Cloud] SW register failed: $e'.toJS);
       _swReady = false;
       return false;
     }
   }
 
-  Future<void> _pushTokenToSw(String token) async {
+  Future<bool> _pushTokenToSw(String token) async {
     try {
       final controller = window.navigator.serviceWorker.controller;
       if (controller == null) {
         _swReady = false;
-        return;
+        return false;
       }
+      // 经 MessageChannel 等 SW 明确回 {ok: true}，避免 SW 刚休眠唤醒时 fetch 先到、
+      // 拿到空令牌直接回 401。
+      final channel = MessageChannel();
+      final ack = Completer<bool>();
+      channel.port1.onmessage = ((MessageEvent _) {
+        if (!ack.isCompleted) ack.complete(true);
+      }).toJS;
       final msg = JSObject()
         ..['type'] = 'setToken'.toJS
         ..['token'] = token.toJS;
-      controller.postMessage(msg);
-      _swReady = true;
-    } on Object {
+      controller.postMessage(msg, [channel.port2].toJS);
+      final ok = await ack.future
+          .timeout(const Duration(seconds: 2), onTimeout: () => false);
+      channel.port1.close();
+      _swReady = ok;
+      return ok;
+    } on Object catch (e) {
+      console.warn('[Yinxia Cloud] SW setToken failed: $e'.toJS);
       _swReady = false;
+      return false;
     }
   }
 
@@ -173,23 +210,68 @@ class BrowserGoogleAuth {
 
   /// 为 `<audio>` 解析一首歌的播放地址：优先走 Service Worker 流式代理（支持 206
   /// Range 拖进度），SW 未就绪时自动退化为 `fetch` + `Blob URL`。
-  Future<String?> resolveAudioUrl(String fileId, DriveWebApi drive) async {
+  Future<String?> resolveAudioUrl(
+    String fileId,
+    DriveWebApi drive, {
+    String? format,
+  }) async {
     final token = await getAccessToken(forceRefresh: false);
+    await registerAudioServiceWorker();
+    final mime = _audioMimeType(format);
     if (window.navigator.serviceWorker.controller != null) {
-      await _pushTokenToSw(token);
-      if (_swReady) {
-        return Uri.base
-            .resolve('drive-audio/${Uri.encodeComponent(fileId)}')
-            .toString();
+      final acked = await _pushTokenToSw(token);
+      if (acked) {
+        final scopeBase = _swScope != null && _swScope!.isNotEmpty
+            ? Uri.parse(_swScope!)
+            : _baseDirUri();
+        final url = scopeBase.resolve(
+          'drive-audio/${Uri.encodeComponent(fileId)}'
+          '${mime != null ? '?mime=${Uri.encodeQueryComponent(mime)}' : ''}',
+        );
+        return url.toString();
       }
     }
-    // 兜底：不支持 SW 或首屏尚未接管时拉整首成 Blob URL，并释放上一首避免内存堆积。
+    // 兜底：不支持 SW 或未能接管时拉整首成带标准音频 MIME 的 Blob URL。
+    console.warn(
+        '[Yinxia Cloud] SW unavailable, falling back to Blob URL for $fileId'
+            .toJS);
     final bytes = await drive.downloadFileBytes(fileId);
     _revokeLastBlob();
-    final blob = Blob([bytes.toJS].toJS);
+    final blob = mime != null
+        ? Blob([bytes.toJS].toJS, BlobPropertyBag(type: mime))
+        : Blob([bytes.toJS].toJS);
     final url = URL.createObjectURL(blob);
     _lastBlobUrl = url;
     return url;
+  }
+
+  static Uri _baseDirUri() {
+    final base = Uri.base;
+    if (base.path.endsWith('/')) return base.replace(query: '', fragment: '');
+    return base.replace(path: '${base.path}/', query: '', fragment: '');
+  }
+
+  static String? _audioMimeType(String? format) {
+    switch (format?.trim().toLowerCase()) {
+      case 'flac':
+        return 'audio/flac';
+      case 'mp3':
+        return 'audio/mpeg';
+      case 'm4a':
+      case 'mp4':
+      case 'aac':
+      case 'alac':
+        return 'audio/mp4';
+      case 'wav':
+        return 'audio/wav';
+      case 'ogg':
+      case 'opus':
+        return 'audio/ogg';
+      case 'webm':
+        return 'audio/webm';
+      default:
+        return null;
+    }
   }
 
   void _revokeLastBlob() {

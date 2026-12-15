@@ -240,7 +240,7 @@ class DriveWebApi {
   Future<Uint8List> downloadFileBytes(String fileId) async {
     final uri = _endpoint.replace(
       path: '${_endpoint.path}/files/${Uri.encodeComponent(fileId)}',
-      queryParameters: {'alt': 'media'},
+      queryParameters: {'alt': 'media', 'supportsAllDrives': 'true'},
     );
     final res = await _authorizedRequest('GET', uri);
     return res.bodyBytes;

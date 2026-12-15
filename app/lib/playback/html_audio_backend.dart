@@ -51,12 +51,22 @@ class HtmlAudioBackend implements AudioBackend {
       _pushDuration();
     }).toJS;
     _element.ondurationchange = ((Event _) => _pushDuration()).toJS;
-    _element.onerror =
-        ((JSAny? event, String? source, int? line, int? column, JSAny? error) {
-      final code = _element.error?.code;
-      final message = code == null ? null : htmlMediaErrorMessage(code);
-      if (message != null && !_errors.isClosed) _errors.add(message);
-    }).toJS;
+    // 用 addEventListener('error', Event)：HTMLMediaElement 的 error 事件只传 1 个
+    // Event 参数；挂 5 参的 onerror 回调在 dart2wasm 下会直接抛 WebAssembly.Exception，
+    // 导致错误吞掉、播放栏卡在 00:00。
+    _element.addEventListener(
+      'error',
+      ((Event _) {
+        final err = _element.error;
+        final code = err?.code;
+        final detail = err?.message ?? '';
+        console.error(
+            '[Yinxia Audio] error code=$code message=$detail src=${_element.currentSrc}'
+                .toJS);
+        final message = code == null ? null : htmlMediaErrorMessage(code);
+        if (message != null && !_errors.isClosed) _errors.add(message);
+      }).toJS,
+    );
   }
 
   final HTMLAudioElement _element;

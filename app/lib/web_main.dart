@@ -229,7 +229,11 @@ Widget _cloudApp({
       trackPathResolverProvider.overrideWithValue((trackId) async {
         final fileId = client.fileIdOf(trackId);
         if (fileId == null || fileId.isEmpty) return null;
-        return auth.resolveAudioUrl(fileId, drive);
+        return auth.resolveAudioUrl(
+          fileId,
+          drive,
+          format: client.formatOf(trackId),
+        );
       }),
       webCloudSyncNowProvider.overrideWithValue(() => client.syncFromDrive()),
       unpairProvider.overrideWithValue(() async {

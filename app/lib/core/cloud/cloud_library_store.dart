@@ -326,6 +326,9 @@ class CloudLibraryStore {
   /// 找出一首歌的 Google Drive fileId。
   String? fileIdOf(String trackId) => _tracks[trackId]?.locator;
 
+  /// 找出一首歌的音频格式（如 `flac` / `mp3`），给音频代理补标准 MIME 类型。
+  String? formatOf(String trackId) => _tracks[trackId]?.format;
+
   /// 找出一首歌所属根的 Drive folderId 与相对路径（找同目录 `.lrc` 用）。
   ({String rootFolderId, String relativePath})? driveLocationOf(
       String trackId) {
