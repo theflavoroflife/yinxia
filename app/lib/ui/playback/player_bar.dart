@@ -11,6 +11,9 @@
 //
 // 进度条 100ms 一跳的 position tick 会带着整栏重绘——栏上就十几个 widget，
 // 不值当再拆局部 select；真卡了再拆。
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -746,49 +749,94 @@ class PlayerRateButton extends ConsumerWidget {
   }
 }
 
-/// 桌面端音量（§7.1 的 🔊）。拖完（onChangeEnd）才写 config——拖的过程
-/// 里每格都落盘没意义。
-class _VolumeControl extends ConsumerWidget {
+/// 桌面端音量（§7.1 的 🔊，交互参照网易云桌面端）：
+///  · 点喇叭静音前记住原来的非零音量，再点恢复原值（而非固定回 50%）；
+///  · 鼠标悬停在喇叭或滑块上滚动滚轮按 5% 微调音量；
+///  · 按音量档位切换图标（静音 / 低音量 / 高音量）并在 tooltip 标出百分比；
+///  · 拖完（onChangeEnd）才写 config，避免拖动过程每帧落盘。
+class _VolumeControl extends ConsumerStatefulWidget {
   const _VolumeControl({required this.volume});
 
   final double volume;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          tooltip: volume <= 0 ? '取消静音' : '静音',
-          iconSize: 18,
-          icon:
-              Icon(volume <= 0 ? Icons.volume_off : Icons.volume_up, size: 18),
-          // 点喇叭 = 静音 / 取消静音：记住静音前的音量不方便（音量只有一个
-          // 值），所以取消静音回到一个不大不小的 50%。
-          onPressed: () async {
-            final next = volume <= 0 ? 0.5 : 0.0;
-            await ref.read(playerServiceProvider).setVolume(next);
-            final config = ref.read(appConfigProvider);
-            config.volume = next;
-            await config.save();
-          },
-        ),
-        SizedBox(
-          width: 88,
-          child: IsolatedSemantics(
-            child: Slider(
-              value: volume,
-              max: 1,
-              onChanged: (v) => ref.read(playerServiceProvider).setVolume(v),
-              onChangeEnd: (v) async {
-                final config = ref.read(appConfigProvider);
-                config.volume = v;
-                await config.save();
-              },
+  ConsumerState<_VolumeControl> createState() => _VolumeControlState();
+}
+
+class _VolumeControlState extends ConsumerState<_VolumeControl> {
+  double _lastNonZero = 0.5;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.volume > 0) _lastNonZero = widget.volume;
+  }
+
+  @override
+  void didUpdateWidget(covariant _VolumeControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.volume > 0) _lastNonZero = widget.volume;
+  }
+
+  Future<void> _setAndSave(double value) async {
+    final clamped = value.clamp(0.0, 1.0).toDouble();
+    if (clamped > 0) _lastNonZero = clamped;
+    await ref.read(playerServiceProvider).setVolume(clamped);
+    final config = ref.read(appConfigProvider);
+    config.volume = clamped;
+    await config.save();
+  }
+
+  IconData _iconFor(double v) {
+    if (v <= 0) return Icons.volume_off;
+    if (v < 0.5) return Icons.volume_down;
+    return Icons.volume_up;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final volume = widget.volume;
+    final pct = (volume * 100).round();
+    return Listener(
+      onPointerSignal: (event) {
+        if (event is! PointerScrollEvent) return;
+        final dy = event.scrollDelta.dy;
+        if (dy == 0) return;
+        final delta = dy < 0 ? 0.05 : -0.05;
+        unawaited(_setAndSave(volume + delta));
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: volume <= 0 ? '取消静音' : '静音（$pct%）',
+            iconSize: 18,
+            icon: Icon(_iconFor(volume), size: 18),
+            onPressed: () => _setAndSave(volume <= 0 ? _lastNonZero : 0.0),
+          ),
+          Tooltip(
+            message: '音量 $pct%',
+            child: SizedBox(
+              width: 88,
+              child: IsolatedSemantics(
+                child: Slider(
+                  value: volume,
+                  max: 1,
+                  onChanged: (v) {
+                    if (v > 0) _lastNonZero = v;
+                    ref.read(playerServiceProvider).setVolume(v);
+                  },
+                  onChangeEnd: (v) async {
+                    final config = ref.read(appConfigProvider);
+                    config.volume = v;
+                    await config.save();
+                  },
+                ),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

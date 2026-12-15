@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/config/providers.dart';
 import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/core/models/track.dart';
 import 'package:yinxia/features/downloads/library_track_download.dart';
@@ -543,6 +544,45 @@ void main() {
       // 三段式才有「词」（一行式和窄屏栏没有）。
       expect(find.text('词'), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('音量控制：点喇叭静音后恢复原音量，低音量切换为 volume_down 图标', (tester) async {
+      tester.view.physicalSize = const Size(1280, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final player = FakePlayer(paths: (id) => '/music/$id.mp3');
+      await player.service.setVolume(0.75);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          ...player.overrides,
+          appConfigProvider.overrideWithValue(AppConfig.forTesting()),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(width: 1079, child: PlayerBar()),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.volume_up), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.volume_up));
+      await tester.pump();
+      expect(player.service.volume, 0.0);
+      expect(find.byIcon(Icons.volume_off), findsOneWidget);
+
+      // 再次点击取消静音：恢复到之前的 0.75 而不是写死回 0.5。
+      await tester.tap(find.byIcon(Icons.volume_off));
+      await tester.pump();
+      expect(player.service.volume, closeTo(0.75, 1e-9));
+
+      // 低于 50% 切换为低音量喇叭图标。
+      await player.service.setVolume(0.3);
+      await tester.pump();
+      expect(find.byIcon(Icons.volume_down), findsOneWidget);
     });
   });
 }

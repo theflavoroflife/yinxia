@@ -147,11 +147,10 @@ class HtmlAudioBackend implements AudioBackend {
 
   @override
   Future<void> setVolume(double level) async {
-    // 控制值不是振幅：libmpv 把 0..1 的控制值按三次曲线换成增益，这里照它算，
-    // 同一个滑块位置在电脑上和网页上一样响。iPhone / iPad 上浏览器不归网页管
+    // 按 v^1.5 心理声学曲线换算成线性振幅（和 PC 端 media_kit_backend 一致），
+    // 50% 滑块时振幅 0.354（-9 dB）清晰可闻。iPhone / iPad 上浏览器不归网页管
     // 音量（设了不生效），是已知局限（design.md §23.4）。
-    final value = level.clamp(0.0, 1.0);
-    _element.volume = value * value * value;
+    _element.volume = volumeControlToAmplitude(level);
   }
 
   @override

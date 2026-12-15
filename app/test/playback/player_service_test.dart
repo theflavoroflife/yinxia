@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yinxia/playback/audio_backend.dart';
 import 'package:yinxia/playback/playback_queue.dart';
 import 'package:yinxia/playback/player_service.dart';
 
@@ -531,6 +532,23 @@ void main() {
     expect(recordPlays, isEmpty);
   });
 
+  test('音量曲线：PC（libmpv）与网页（<audio>）输出同一份 v^1.5 振幅，50% 清晰可闻', () {
+    expect(volumeControlToAmplitude(0.0), 0.0);
+    expect(volumeControlToAmplitude(1.0), 1.0);
+    expect(volumeControlToAmplitude(0.5), closeTo(0.3536, 0.001));
+    expect(volumeControlToAmplitude(0.25), closeTo(0.125, 0.001));
+
+    // libmpv 把收到的百分比按三次曲线换算成增益，校验两端振幅严格一致。
+    for (final v in [0.0, 0.1, 0.25, 0.5, 0.75, 1.0]) {
+      final mpvPct = volumeControlToMpvPercent(v);
+      final mpvGain = math.pow(mpvPct / 100.0, 3).toDouble();
+      expect(mpvGain, closeTo(volumeControlToAmplitude(v), 1e-9),
+          reason: 'v=$v');
+      expect(amplitudeToVolumeControl(volumeControlToAmplitude(v)),
+          closeTo(v, 1e-9));
+    }
+  });
+
   test('音量：中低档直接传给后端，越界钳到静音和满音量', () async {
     for (final (input, expected) in [
       (-1.0, 0.0),
@@ -739,14 +757,14 @@ void main() {
       expect(recordPlays, ['a', 'b']);
       expect(sessions, contains(('b', 0)));
 
-      // 叠到一半：两个都在响。等功率——控制值是振幅的三次方，两条曲线的
-      // 振幅平方和不变（线性交叉的话这里会塌下去）。
+      // 叠到一半：两个都在响。等功率——控制值按 v^1.5 映射到振幅，两条曲线的
+      // 振幅平方和（即 (control)^3 之和）不变（线性交叉的话这里会塌下去）。
       await Future<void>.delayed(const Duration(milliseconds: 380));
       final incoming = standby.lastVolumeLinear!;
       final outgoing = backend.lastVolumeLinear!;
       expect(incoming, inExclusiveRange(0.0, 0.8));
       expect(outgoing, inExclusiveRange(0.0, 0.8));
-      final power = math.pow(incoming / 0.8, 6) + math.pow(outgoing / 0.8, 6);
+      final power = math.pow(incoming / 0.8, 3) + math.pow(outgoing / 0.8, 3);
       expect(power, closeTo(1.0, 0.2));
 
       // 叠完：新曲满音量，旧曲停下（旧曲那次的播完不会再触发跳下一首）。

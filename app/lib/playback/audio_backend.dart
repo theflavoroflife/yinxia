@@ -11,6 +11,49 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
+
+/// 音量滑块的心理声学指数：0..1 的滑块位置 `v` 映射为线性振幅 `v^1.5`（§6.3）。
+///
+/// 原先直接用 libmpv 的三次曲线（`v^3`），滑块拉到 50% 时振幅只剩 0.125（-18 dB），
+/// 在常见的系统音量下几乎听不到声音。改为 `v^1.5` 后：
+///  · 100% → 振幅 1.000（0 dB）
+///  ·  75% → 振幅 0.650（-3.7 dB）
+///  ·  50% → 振幅 0.354（-9.0 dB，人耳体感约一半响度，清晰可闻）
+///  ·  25% → 振幅 0.125（-18.1 dB，轻柔背景音仍可闻）
+///  ·  10% → 振幅 0.032（-30.0 dB）
+///  ·   0% → 0（静音）
+/// PC（libmpv）和网页（`<audio>`）都经下面的函数换算，同一滑块位置两端一样响。
+const kVolumeCurveExponent = 1.5;
+
+/// 0..1 的音量控制值 → 线性振幅增益（0..1），网页 `<audio>.volume` 直接用它。
+double volumeControlToAmplitude(double level) {
+  final v = level.clamp(0.0, 1.0).toDouble();
+  if (v <= 0.0) return 0.0;
+  if (v >= 1.0) return 1.0;
+  return math.pow(v, kVolumeCurveExponent).toDouble();
+}
+
+/// 0..1 的音量控制值 → 传给 libmpv 的百分比（0..100）。
+///
+/// libmpv 内部把 `volume` 按三次曲线换算成增益 `(mpv/100)^3`。为了让最终输出的
+/// 线性振幅等于 `v^1.5`，传给 mpv 的值是 `(v^1.5)^(1/3) * 100 = sqrt(v) * 100`
+/// （例如 50% → 70.71，libmpv 计算 0.7071^3 = 0.3536 = 0.5^1.5）。
+double volumeControlToMpvPercent(double level) {
+  final v = level.clamp(0.0, 1.0).toDouble();
+  if (v <= 0.0) return 0.0;
+  if (v >= 1.0) return 100.0;
+  return math.pow(v, kVolumeCurveExponent / 3.0).toDouble() * 100.0;
+}
+
+/// 线性振幅（0..1）→ 对应的音量控制值（[volumeControlToAmplitude] 的反函数），
+/// 给交叉淡化的等功率曲线用。
+double amplitudeToVolumeControl(double amplitude) {
+  final a = amplitude.clamp(0.0, 1.0).toDouble();
+  if (a <= 0.0) return 0.0;
+  if (a >= 1.0) return 1.0;
+  return math.pow(a, 1.0 / kVolumeCurveExponent).toDouble();
+}
 
 /// 均衡器的 7 段中心频率（Hz），顺序就是设置页滑块的顺序、config 里 gains 的顺序。
 const kEqBands = [60.0, 150.0, 400.0, 1000.0, 2400.0, 6000.0, 16000.0];
@@ -55,8 +98,8 @@ abstract class AudioBackend {
   /// 跳到位置（毫秒）。
   Future<void> seek(int positionMs);
 
-  /// 0..1 的音量控制值，包含淡入淡出 / 交叉淡化的倍率。控制值不是振幅：
-  /// libmpv 把它按三次曲线换算成增益（控制值 50 = 振幅的 1/8）。
+  /// 0..1 的音量控制值，包含淡入淡出 / 交叉淡化的倍率。两端统一按
+  /// [volumeControlToAmplitude]（`v^1.5`）换算成线性振幅增益。
   Future<void> setVolume(double level);
 
   /// 播放速度（1.0 = 原速，FR-5.3）。变速不变调；换曲后沿用。

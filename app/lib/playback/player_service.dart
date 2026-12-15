@@ -909,8 +909,8 @@ class PlayerService extends ChangeNotifier {
 
   /// 每 33ms 挪一格。两条曲线是**等功率**的（sin / cos）：两首不相关，
   /// 功率相加始终是 1，中间不会塌下去；线性交叉（一升一降相加为 1）
-  /// 中段会轻 3 dB。算出来是振幅，mpv 的音量控制值是振幅的三次方
-  /// （§6.3 滑块音量的落地注），所以开三次方再交过去。
+  /// 中段会轻 3 dB。算出来是振幅，再经 [amplitudeToVolumeControl] 换回
+  /// 后端的音量控制值（§6.3 滑块音量的落地注）。
   void _crossfadeTick() {
     if (_crossfadeTimer == null ||
         _status != PlayerStatus.playing ||
@@ -933,7 +933,7 @@ class PlayerService extends ChangeNotifier {
   }
 
   static double _controlOf(double amplitude) =>
-      amplitude <= 0 ? 0.0 : math.pow(amplitude, 1 / 3).toDouble();
+      amplitudeToVolumeControl(amplitude);
 
   /// 另一个后端上的时长：预载的文件载入完了。
   void _onOtherDuration(int ms) {

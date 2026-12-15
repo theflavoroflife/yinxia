@@ -55,8 +55,8 @@ class MediaKitAudioBackend implements AudioBackend {
 
   @override
   Future<void> setVolume(double level) =>
-      // media_kit 原样传给 mpv，mpv 将 0..100 的控制值按三次曲线换算成增益。
-      _player.setVolume(level * 100);
+      // 抵消 mpv 内部的三次曲线，让最终线性振幅对齐 v^1.5（见 audio_backend.dart）。
+      _player.setVolume(volumeControlToMpvPercent(level));
 
   @override
   Future<void> setRate(double rate) =>
