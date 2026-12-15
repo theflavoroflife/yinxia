@@ -369,10 +369,13 @@ class BrowserGoogleAuth {
   /// 获取当前有效的 Google access_token：
   ///   1. 缓存未过期直接返回；
   ///   2. 配了 Worker 且持有续期票据时经 Worker `/oauth/refresh` 静默换新令牌；
-  ///   3. 否则走纯前端 GIS 获取令牌，并缓存到 localStorage（1 小时内刷新免重登）。
+  ///   3. 若 [allowGisPopup] 为 false（启动自动恢复阶段），直接清理失效缓存并抛错，
+  ///      避免无用户点击时弹 GIS 被浏览器静默拦截而永久转圈；
+  ///   4. 否则走纯前端 GIS 获取令牌，并缓存到 localStorage（1 小时内刷新免重登）。
   Future<String> getAccessToken({
     bool forceRefresh = false,
     bool interactive = false,
+    bool allowGisPopup = true,
   }) async {
     if (!forceRefresh && hasValidToken) {
       return _accessToken!;
@@ -380,6 +383,10 @@ class BrowserGoogleAuth {
     if (!interactive && hasWorker && hasRefreshTicket) {
       return _refreshInFlight ??=
           _refreshViaWorker().whenComplete(() => _refreshInFlight = null);
+    }
+    if (!allowGisPopup) {
+      clearCachedToken();
+      throw StateError('登录状态已过期，请点击重新登录 Google Drive');
     }
     if (_clientId.isEmpty) {
       throw StateError(
@@ -392,10 +399,20 @@ class BrowserGoogleAuth {
     final result = await _requestTokenViaGis(
       clientId: _clientId,
       prompt: interactive ? 'select_account' : '',
+    ).timeout(
+      const Duration(seconds: 90),
+      onTimeout: () => throw StateError('Google 登录超时或弹窗被拦截，请重试'),
     );
     _setToken(result.token, result.expiresInSec);
     await _pushTokenToSw(result.token);
     return result.token;
+  }
+
+  /// 仅清理当前缓存的短期 access_token（不动 refreshTicket 与同步密钥）。
+  void clearCachedToken() {
+    _accessToken = null;
+    _expiresAtMs = 0;
+    _storage.clearCachedToken();
   }
 
   Future<String> _refreshViaWorker() async {
@@ -411,7 +428,12 @@ class BrowserGoogleAuth {
       headers: jsHeaders,
       body: jsonEncode({'ticket': ticket}).toJS,
     );
-    final response = await window.fetch(uri.toString().toJS, init).toDart;
+    final response =
+        await window.fetch(uri.toString().toJS, init).toDart.timeout(
+              const Duration(seconds: 12),
+              onTimeout: () => throw StateError(
+                  '连接 Cloudflare Worker 超时，请检查网络或清空 Worker 地址改用直连登录'),
+            );
     final text = (await response.text().toDart).toDart;
     Map<String, dynamic>? decoded;
     try {

@@ -127,10 +127,13 @@ Future<void> _startCloudMode(
   // 消费 Cloudflare Worker OAuth 重定向带回的 #yinxia_auth=...（或错误）。
   final redirect = auth.consumeAuthRedirect();
 
+  var inAutoRestore = false;
   final drive = DriveWebApi(
     http: http,
-    accessToken: ({bool forceRefresh = false}) =>
-        auth.getAccessToken(forceRefresh: forceRefresh),
+    accessToken: ({bool forceRefresh = false}) => auth.getAccessToken(
+      forceRefresh: forceRefresh,
+      allowGisPopup: !inAutoRestore,
+    ),
   );
   YxsLibraryHeader? loadedHeader;
   final isGitHubPages = base.host.toLowerCase() == 'github.io' ||
@@ -180,14 +183,88 @@ Future<void> _startCloudMode(
   //   2. 缓存的 access_token 还在 1 小时有效期内；或
   //   3. 配了 Cloudflare Worker 且持有续期票据 → 静默换新令牌。
   // 命中后若本地记住了同步密钥，刷新页面直接进曲库，无需再点登录。
+  // 任何一步超 15 秒或失败都立刻回落到登录页，绝不永久停在转圈页。
   var initialSignedIn = false;
   var initialError = redirect.error;
+  var cancelledAutoRestore = false;
+
+  void showSetupPage() {
+    runApp(_gateway(
+      mode: config.theme,
+      page: CloudSetupPage(
+        initialClientId: initialClientId,
+        clientIdFromBuild: kGoogleWebClientId.isNotEmpty,
+        initialWorkerUrl: initialWorkerUrl,
+        workerUrlFromBuild: kAuthWorkerUrl.isNotEmpty,
+        initialSignedIn: initialSignedIn,
+        initialError: initialError,
+        onSwitchToLocal: isGitHubPages
+            ? null
+            : () {
+                storage.savedMode = null;
+                reloadPage();
+              },
+        onSignInWithWorker: (workerUrl) async {
+          auth.workerUrl = workerUrl;
+          if (kAuthWorkerUrl.isEmpty) {
+            storage.savedWorkerUrl = workerUrl;
+          }
+          auth.startWorkerLogin();
+        },
+        onSignIn: (clientId) async {
+          auth.clientId = clientId;
+          auth.workerUrl = '';
+          if (kGoogleWebClientId.isEmpty) {
+            storage.savedClientId = clientId;
+          }
+          if (kAuthWorkerUrl.isEmpty) {
+            storage.savedWorkerUrl = null;
+          }
+          await auth.getAccessToken(forceRefresh: true, interactive: true);
+          return loadLibraryAndTryAutoUnlock();
+        },
+        onUnlock: (passphrase, rememberKey) async {
+          final header = loadedHeader;
+          if (header == null) return '同步库信息还没加载完，请重新登录 Google Drive';
+          final key = await unlockLibraryYxs(crypto, header, passphrase);
+          if (key == null) return '同步口令不对，请重试';
+          if (rememberKey) {
+            storage.saveSyncKey(libraryId: header.libraryId, key: key);
+          } else {
+            storage.clearSyncKey();
+          }
+          await enterCloudApp(header, key);
+          return null;
+        },
+      ),
+    ));
+  }
+
   if (redirect.signedIn || auth.canAutoRestore) {
-    runApp(_gateway(page: const _ConnectingPage(), mode: config.theme));
+    console.log(
+        '[Yinxia Cloud] trying auto-restore (redirect=${redirect.signedIn}, hasToken=${auth.hasValidToken}, hasWorker=${auth.hasWorker})'
+            .toJS);
+    runApp(_gateway(
+      mode: config.theme,
+      page: _ConnectingPage(
+        message: '正在连接 Google Drive…',
+        onCancel: () {
+          cancelledAutoRestore = true;
+          auth.clearCachedToken();
+          showSetupPage();
+        },
+      ),
+    ));
+    inAutoRestore = true;
     try {
-      final restored = redirect.signedIn || await auth.tryRestoreSession();
-      if (restored) {
-        final res = await loadLibraryAndTryAutoUnlock();
+      final restored = await (redirect.signedIn
+              ? Future<bool>.value(true)
+              : auth.tryRestoreSession())
+          .timeout(const Duration(seconds: 15));
+      if (!cancelledAutoRestore && restored) {
+        final res = await loadLibraryAndTryAutoUnlock()
+            .timeout(const Duration(seconds: 20));
+        if (cancelledAutoRestore) return;
         if (res.autoUnlocked) return;
         if (res.libraryFound) {
           initialSignedIn = true;
@@ -198,59 +275,16 @@ Future<void> _startCloudMode(
       }
     } on Object catch (e) {
       console.warn('[Yinxia Cloud] auto-restore failed: $e'.toJS);
-      initialError = '$e';
+      auth.clearCachedToken();
+      initialError =
+          e is TimeoutException ? '自动恢复登录超时，请重新点击登录 Google Drive' : '$e';
+    } finally {
+      inAutoRestore = false;
     }
+    if (cancelledAutoRestore) return;
   }
 
-  runApp(_gateway(
-    mode: config.theme,
-    page: CloudSetupPage(
-      initialClientId: initialClientId,
-      clientIdFromBuild: kGoogleWebClientId.isNotEmpty,
-      initialWorkerUrl: initialWorkerUrl,
-      workerUrlFromBuild: kAuthWorkerUrl.isNotEmpty,
-      initialSignedIn: initialSignedIn,
-      initialError: initialError,
-      onSwitchToLocal: isGitHubPages
-          ? null
-          : () {
-              storage.savedMode = null;
-              reloadPage();
-            },
-      onSignInWithWorker: (workerUrl) async {
-        auth.workerUrl = workerUrl;
-        if (kAuthWorkerUrl.isEmpty) {
-          storage.savedWorkerUrl = workerUrl;
-        }
-        auth.startWorkerLogin();
-      },
-      onSignIn: (clientId) async {
-        auth.clientId = clientId;
-        auth.workerUrl = '';
-        if (kGoogleWebClientId.isEmpty) {
-          storage.savedClientId = clientId;
-        }
-        if (kAuthWorkerUrl.isEmpty) {
-          storage.savedWorkerUrl = null;
-        }
-        await auth.getAccessToken(forceRefresh: true, interactive: true);
-        return loadLibraryAndTryAutoUnlock();
-      },
-      onUnlock: (passphrase, rememberKey) async {
-        final header = loadedHeader;
-        if (header == null) return '同步库信息还没加载完，请重新登录 Google Drive';
-        final key = await unlockLibraryYxs(crypto, header, passphrase);
-        if (key == null) return '同步口令不对，请重试';
-        if (rememberKey) {
-          storage.saveSyncKey(libraryId: header.libraryId, key: key);
-        } else {
-          storage.clearSyncKey();
-        }
-        await enterCloudApp(header, key);
-        return null;
-      },
-    ),
-  ));
+  showSetupPage();
 }
 
 /// 重新进一次页面（配好了、解除了、会话没了、重试，都走这里）。
@@ -318,6 +352,9 @@ Widget _cloudApp({
 
 Widget _gateway({required Widget page, required AppThemeMode mode}) {
   return MaterialApp(
+    // 显式按页面类型换 key，确保 runApp 从 _ConnectingPage 切到 CloudSetupPage
+    // 时一定会重建 Navigator 首页，不会停在转圈页上。
+    key: ValueKey<Type>(page.runtimeType),
     title: '音匣',
     theme: buildYxLightTheme(),
     darkTheme: buildYxDarkTheme(),
@@ -331,10 +368,33 @@ Widget _gateway({required Widget page, required AppThemeMode mode}) {
 }
 
 class _ConnectingPage extends StatelessWidget {
-  const _ConnectingPage();
+  const _ConnectingPage({this.message, this.onCancel});
+
+  final String? message;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            if (message != null) ...[
+              const SizedBox(height: 16),
+              Text(message!),
+            ],
+            if (onCancel != null) ...[
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: onCancel,
+                child: const Text('返回登录页'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }

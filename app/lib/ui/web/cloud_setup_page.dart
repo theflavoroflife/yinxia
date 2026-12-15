@@ -83,10 +83,17 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
   bool _showConfig = false;
   late String? _error = widget.initialError;
 
-  bool get _hasConfiguredAuth =>
-      (widget.workerUrlFromBuild &&
-          widget.initialWorkerUrl.trim().isNotEmpty) ||
-      (widget.clientIdFromBuild && widget.initialClientId.trim().isNotEmpty);
+  bool get _hasConfiguredAuth {
+    // 如果 localStorage 里保存了手动填过的 Worker 地址（非编译期注入），始终展开配置框，
+    // 方便用户在 Worker 不通时一眼看到并清空它。
+    if (!widget.workerUrlFromBuild &&
+        widget.initialWorkerUrl.trim().isNotEmpty) {
+      return false;
+    }
+    return (widget.workerUrlFromBuild &&
+            widget.initialWorkerUrl.trim().isNotEmpty) ||
+        (widget.clientIdFromBuild && widget.initialClientId.trim().isNotEmpty);
+  }
 
   @override
   void initState() {
