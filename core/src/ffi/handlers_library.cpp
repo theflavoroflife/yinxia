@@ -32,6 +32,7 @@ db::TrackSortField parseSortField(const std::string& field) {
   if (field == "artist") return db::TrackSortField::kArtist;
   if (field == "album") return db::TrackSortField::kAlbum;
   if (field == "durationMs") return db::TrackSortField::kDurationMs;
+  if (field == "random") return db::TrackSortField::kRandom;
   throw std::runtime_error("invalid_arg: unknown sort field: " + field);
 }
 
@@ -167,6 +168,13 @@ Json handleTracksQuery(CoreContext& ctx, const Json& args) {
           throw std::runtime_error("invalid_arg: sort.desc must be a boolean");
         }
         sort.descending = descIt->get<bool>();
+      }
+      auto seedIt = it->find("seed");
+      if (seedIt != it->end() && !seedIt->is_null()) {
+        if (!seedIt->is_number_integer()) {
+          throw std::runtime_error("invalid_arg: sort.seed must be an integer");
+        }
+        sort.seed = seedIt->get<int64_t>();
       }
     }
   }

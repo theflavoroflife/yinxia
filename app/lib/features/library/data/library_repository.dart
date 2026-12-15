@@ -1,5 +1,7 @@
 // design.md §15 的套路：一个 *Repository 包一组 FFI 方法 + 订阅相关事件，
 // 业务代码不碰 CoreClient.call，也就不碰裸字符串方法名和裸 Map。
+import 'dart:convert';
+
 import '../../../core/core_client.dart';
 import '../../../core/ffi/core_methods.dart';
 import '../../../core/models/library.dart';
@@ -13,21 +15,76 @@ enum TrackSortField {
   title('title'),
   artist('artist'),
   album('album'),
-  durationMs('durationMs');
+  durationMs('durationMs'),
+  random('random');
 
   const TrackSortField(this.wireName);
   final String wireName;
 }
 
+/// 当天本地 0 点（00:00:00.000）的 Unix 毫秒时间戳，用作「每日随机」排序的种子：
+/// 同一天内每次打开和翻页顺序稳定，跨到次日自动换一套全新顺序。
+int dailyRandomSeed([DateTime? now]) {
+  final t = now ?? DateTime.now();
+  return DateTime(t.year, t.month, t.day).millisecondsSinceEpoch;
+}
+
+/// 32 位无符号乘法，拆高低 16 位避免 dart2js（53 位浮点整数）溢丢精度。
+int _mul32(int a, int b) {
+  final aLo = a & 0xffff;
+  final aHi = (a >>> 16) & 0xffff;
+  final bLo = b & 0xffff;
+  final bHi = (b >>> 16) & 0xffff;
+  final lo = aLo * bLo;
+  final mid = (aLo * bHi + aHi * bLo) & 0xffff;
+  return (lo + (mid << 16)) & 0xffffffff;
+}
+
+/// FNV-1a-32 + Murmur3 fmix32，与 C++ 核心 `repo_tracks.cpp` 的 `dailyShuffleKey`
+/// 字节级一致，确保电脑 / 手机和网页端在同一天看到相同的每日随机顺序。
+int dailyShuffleKey(int seed, String trackId) {
+  var h = 2166136261;
+  void mix(int b) {
+    h = _mul32((h ^ (b & 0xff)) & 0xffffffff, 16777619);
+  }
+
+  // 取 seed 的 8 字节小端表示（正时间戳 ≤ 53 位，用整除兼容 dart2js）。
+  var s = seed < 0 ? 0 : seed;
+  for (var i = 0; i < 8; i++) {
+    mix(s % 256);
+    s = s ~/ 256;
+  }
+  for (final b in utf8.encode(trackId)) {
+    mix(b);
+  }
+  h ^= h >>> 16;
+  h = _mul32(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = _mul32(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h & 0xffffffff;
+}
+
 class TrackSort {
-  const TrackSort(
-      {this.field = TrackSortField.addedAt, this.descending = false});
+  const TrackSort({
+    this.field = TrackSortField.addedAt,
+    this.descending = false,
+    this.seed,
+  });
 
   final TrackSortField field;
   final bool descending;
 
-  Map<String, dynamic> toJson() =>
-      {'field': field.wireName, 'desc': descending};
+  /// 仅当 [field] 为 [TrackSortField.random] 时生效（由 [dailyRandomSeed] 生成）。
+  final int? seed;
+
+  bool get isRandom => field == TrackSortField.random;
+
+  Map<String, dynamic> toJson() => {
+        'field': field.wireName,
+        'desc': descending,
+        if (seed != null) 'seed': seed,
+      };
 }
 
 class TrackFilter {

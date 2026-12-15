@@ -80,8 +80,16 @@ class _SongsPageState extends ConsumerState<SongsPage> {
             controller: _search,
             focusNode: ref.watch(searchFocusProvider),
             onChanged: _onSearchChanged,
-            // 窄屏是紧凑行、没有列可点，排序换成搜索框旁的菜单。
-            trailing: narrow ? _SortMenu(sort: query.sort) : null,
+            // 窄屏有快捷随机按钮 + 排序菜单；中间档（600–900px）放一个「每日随机」开关。
+            trailing: narrow
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const DailyRandomToggleButton(compact: true),
+                      _SortMenu(sort: query.sort),
+                    ],
+                  )
+                : const DailyRandomToggleButton(),
           ),
         if (!narrow)
           TrackTableHeader(
@@ -165,6 +173,77 @@ class _SearchBar extends StatelessWidget {
 /// 「格式」那一列的宽度。
 const _formatWidth = 60.0;
 
+/// 「每日随机」切换按钮：按当天 0 点时间戳作为随机种子排列歌曲列表，
+/// 宽屏挂在「音乐库」页头曲目数旁，窄屏挂在搜索栏右侧。
+class DailyRandomToggleButton extends ConsumerWidget {
+  const DailyRandomToggleButton({super.key, this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final active = ref.watch(trackQueryProvider.select((s) => s.sort.isRandom));
+    final colors = YxColors.of(context);
+    const tip = '按每天 0 点作为随机种子排列歌曲（明天自动换一套顺序）';
+    void onTap() =>
+        unawaited(ref.read(trackQueryProvider.notifier).toggleDailyRandom());
+
+    if (compact) {
+      return IconButton(
+        tooltip: active ? '退出每日随机（恢复默认顺序）' : tip,
+        icon: Icon(
+          Icons.shuffle,
+          size: 20,
+          color: active ? colors.primary : colors.textSecondary,
+        ),
+        onPressed: onTap,
+      );
+    }
+
+    return Tooltip(
+      message: active ? '当前为今日随机顺序，点击恢复默认顺序' : tip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: active
+                ? colors.primary.withValues(alpha: 0.12)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: active
+                  ? colors.primary.withValues(alpha: 0.45)
+                  : colors.divider,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.shuffle,
+                size: 14,
+                color: active ? colors.primary : colors.textSecondary,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '每日随机',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  color: active ? colors.primary : colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 窄屏的排序：和表头同一套 setSort（同字段再选一次切升降序）。
 class _SortMenu extends ConsumerWidget {
   const _SortMenu({required this.sort});
@@ -172,6 +251,7 @@ class _SortMenu extends ConsumerWidget {
   final TrackSort sort;
 
   static const _labels = {
+    TrackSortField.random: '每日随机',
     TrackSortField.title: '标题',
     TrackSortField.artist: '艺术家',
     TrackSortField.album: '专辑',
@@ -194,9 +274,11 @@ class _SortMenu extends ConsumerWidget {
                 Expanded(child: Text(e.value)),
                 if (sort.field == e.key)
                   Icon(
-                      sort.descending
-                          ? Icons.arrow_downward
-                          : Icons.arrow_upward,
+                      e.key == TrackSortField.random
+                          ? Icons.shuffle
+                          : (sort.descending
+                              ? Icons.arrow_downward
+                              : Icons.arrow_upward),
                       size: 16,
                       color: primary),
               ],

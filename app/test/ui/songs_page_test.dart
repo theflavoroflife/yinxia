@@ -162,5 +162,32 @@ void main() {
 
       await f.finishInBody();
     });
+
+    testWidgets('宽屏：「每日随机」按钮切换随机列表与默认顺序', (tester) async {
+      final f = await scannedFixture(tester);
+      await pumpShell(tester, f);
+
+      expect(find.text('每日随机'), findsOneWidget);
+      await tester.tap(find.text('每日随机'));
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 200),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 1),
+      );
+      expect(find.byTooltip('当前为今日随机顺序，点击恢复默认顺序'), findsOneWidget);
+      expect(find.text('01'), findsOneWidget);
+      expect(find.text('02'), findsOneWidget);
+
+      // 再点一次退出每日随机，恢复默认顺序。
+      await tester.tap(find.text('每日随机'));
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 200),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 1),
+      );
+      expect(find.byTooltip('当前为今日随机顺序，点击恢复默认顺序'), findsNothing);
+
+      await f.finishInBody();
+    });
   });
 }

@@ -264,12 +264,29 @@ class TrackQueryState {
 /// 慢的旧响应回来那一刻请求号已经变了，直接丢弃，不然先发的旧结果
 /// 会把新结果盖掉（列表闪回旧内容）。
 class TrackQueryController extends StateNotifier<TrackQueryState> {
-  TrackQueryController(this._repo, {required bool dedupe})
-      : _dedupe = dedupe,
-        super(const TrackQueryState());
+  TrackQueryController(
+    this._repo, {
+    required bool dedupe,
+    bool initialDailyRandom = false,
+    Future<void> Function(bool enabled)? onDailyRandomChanged,
+    DateTime Function()? now,
+  })  : _dedupe = dedupe,
+        _onDailyRandomChanged = onDailyRandomChanged,
+        _now = now ?? DateTime.now,
+        super(TrackQueryState(
+          sort: initialDailyRandom
+              ? TrackSort(
+                  field: TrackSortField.random,
+                  seed: dailyRandomSeed((now ?? DateTime.now)()),
+                )
+              : const TrackSort(
+                  field: TrackSortField.addedAt, descending: true),
+        ));
 
   final LibraryRepository _repo;
   final bool _dedupe;
+  final Future<void> Function(bool enabled)? _onDailyRandomChanged;
+  final DateTime Function() _now;
   int _request = 0;
 
   /// 搜索词。null/空串清掉过滤。防抖在页面做（Timer 是 UI 关心的事）。
@@ -283,14 +300,36 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
     );
   }
 
-  /// 点表头换排序。同字段再点一次 = 切换升降序（§7.2 表格式交互）。
+  /// 切换「每日随机」顺序（以当天 0 点为随机种子）：打开时按今天种子随机排，
+  /// 关闭时回到默认的「添加时间倒序」。
+  Future<void> toggleDailyRandom() async {
+    final enable = !state.sort.isRandom;
+    final next = enable
+        ? TrackSort(
+            field: TrackSortField.random,
+            seed: dailyRandomSeed(_now()),
+          )
+        : const TrackSort(field: TrackSortField.addedAt, descending: true);
+    await _onDailyRandomChanged?.call(enable);
+    await _load(state.copyWith(sort: next), append: false);
+  }
+
+  /// 点表头换排序。同字段再点一次 = 切换升降序（§7.2 表格式交互）；
+  /// 选 [TrackSortField.random] 等价于切换「每日随机」。
   Future<void> setSort(TrackSortField field) async {
+    if (field == TrackSortField.random) {
+      await toggleDailyRandom();
+      return;
+    }
     final current = state.sort;
     final next = current.field == field
         ? TrackSort(field: field, descending: !current.descending)
         : TrackSort(field: field, descending: false);
     if (next.field == current.field && next.descending == current.descending) {
       return;
+    }
+    if (current.isRandom) {
+      await _onDailyRandomChanged?.call(false);
     }
     await _load(state.copyWith(sort: next), append: false);
   }
@@ -302,7 +341,18 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
   }
 
   /// 全量重查（比如 library.changed 之后由 ref.invalidate 触发重建）。
-  Future<void> refresh() => _load(state, append: false);
+  /// 跨零点刷新时同步更新当天的随机种子。
+  Future<void> refresh() {
+    final next = state.sort.isRandom
+        ? state.copyWith(
+            sort: TrackSort(
+              field: TrackSortField.random,
+              seed: dailyRandomSeed(_now()),
+            ),
+          )
+        : state;
+    return _load(next, append: false);
+  }
 
   Future<void> _load(TrackQueryState next, {required bool append}) async {
     final request = ++_request;
@@ -338,9 +388,15 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
 final trackQueryProvider =
     StateNotifierProvider.autoDispose<TrackQueryController, TrackQueryState>(
   (ref) {
+    final config = ref.watch(appConfigProvider);
     final controller = TrackQueryController(
       ref.watch(libraryRepositoryProvider),
-      dedupe: ref.watch(appConfigProvider).mergeDuplicateTracks,
+      dedupe: config.mergeDuplicateTracks,
+      initialDailyRandom: config.libraryDailyRandom,
+      onDailyRandomChanged: (enabled) async {
+        config.libraryDailyRandom = enabled;
+        await config.save();
+      },
     );
     // library.changed → 曲库内容变了：整页重查。
     ref.listen(libraryChangedProvider, (_, __) => controller.refresh());

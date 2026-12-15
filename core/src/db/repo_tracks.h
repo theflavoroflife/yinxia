@@ -159,7 +159,7 @@ struct ScanIndexEntry {
 std::unordered_map<std::string, ScanIndexEntry> loadScanIndex(Database& db,
                                                               std::string_view rootId);
 
-enum class TrackSortField { kAddedAt, kTitle, kArtist, kAlbum, kDurationMs };
+enum class TrackSortField { kAddedAt, kTitle, kArtist, kAlbum, kDurationMs, kRandom };
 
 struct TrackFilter {
   bool dedupe = false;
@@ -183,6 +183,9 @@ struct TrackFilter {
 struct TrackSort {
   TrackSortField field = TrackSortField::kAddedAt;
   bool descending = true;
+  // 仅当 field == kRandom 时生效：由前端传入当天 0 点时间戳，保证同一天内分页稳定、
+  // 跨天自动换一套顺序（与网页端 CloudLibraryStore 的哈希算法完全一致）。
+  int64_t seed = 0;
 };
 
 struct TrackPage {

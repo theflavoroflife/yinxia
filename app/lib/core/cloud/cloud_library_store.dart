@@ -14,6 +14,8 @@ library;
 
 import 'dart:math';
 
+import '../../features/library/data/library_repository.dart'
+    show dailyShuffleKey;
 import '../core_client.dart' show CoreErrorCodes, CoreException;
 import '../models/json.dart';
 import '../models/library.dart';
@@ -429,17 +431,29 @@ class CloudLibraryStore {
 
     final field = asString(sort['field'], 'addedAt');
     final desc = asBool(sort['desc']);
-    matched.sort((a, b) {
-      final cmp = switch (field) {
-        'title' => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        'artist' => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()),
-        'album' => a.album.toLowerCase().compareTo(b.album.toLowerCase()),
-        'durationMs' => a.durationMs.compareTo(b.durationMs),
-        _ => a.addedAt.compareTo(b.addedAt),
+    if (field == 'random') {
+      final seed = asInt(sort['seed']);
+      final keys = <String, int>{
+        for (final t in matched) t.id: dailyShuffleKey(seed, t.id),
       };
-      if (cmp != 0) return desc ? -cmp : cmp;
-      return a.id.compareTo(b.id);
-    });
+      matched.sort((a, b) {
+        final cmp = keys[a.id]!.compareTo(keys[b.id]!);
+        if (cmp != 0) return desc ? -cmp : cmp;
+        return a.id.compareTo(b.id);
+      });
+    } else {
+      matched.sort((a, b) {
+        final cmp = switch (field) {
+          'title' => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+          'artist' => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()),
+          'album' => a.album.toLowerCase().compareTo(b.album.toLowerCase()),
+          'durationMs' => a.durationMs.compareTo(b.durationMs),
+          _ => a.addedAt.compareTo(b.addedAt),
+        };
+        if (cmp != 0) return desc ? -cmp : cmp;
+        return a.id.compareTo(b.id);
+      });
+    }
 
     final page = _slice(matched, offset, limit);
     return {

@@ -1,6 +1,9 @@
 #include "db/repo_tracks.h"
 
+#include <algorithm>
 #include <stdexcept>
+#include <unordered_map>
+#include <utility>
 
 #include "db/repo_changelog.h"
 #include "db/track_identity.h"
@@ -75,10 +78,33 @@ const char* sortColumn(TrackSortField field) {
     case TrackSortField::kArtist: return "artist";
     case TrackSortField::kAlbum: return "album";
     case TrackSortField::kDurationMs: return "duration_ms";
+    case TrackSortField::kRandom: break;
   }
-  // 不可达：TrackSortField 只有这五个取值，写法同 repo_changelog.cpp 的
-  // opToString——漏加分支时让测试炸出来，而不是悄悄按错误的列排序。
+  // 不可达：kRandom 在 queryPage 里走确定性哈希分支，其余列都在上面。
   throw std::invalid_argument("repo_tracks: unknown TrackSortField");
+}
+
+// FNV-1a-32 + Murmur3 fmix32：和 Dart 侧 dailyShuffleKey 字节级一致，
+// 让电脑 / 手机与网页端在同一天按同一个顺序展示「每日随机」曲库。
+uint32_t dailyShuffleKey(int64_t seed, std::string_view id) {
+  uint32_t h = 2166136261u;
+  auto mix = [&h](uint8_t b) {
+    h ^= b;
+    h *= 16777619u;
+  };
+  const auto s = static_cast<uint64_t>(seed);
+  for (int i = 0; i < 8; ++i) {
+    mix(static_cast<uint8_t>((s >> (i * 8)) & 0xffu));
+  }
+  for (unsigned char c : id) {
+    mix(c);
+  }
+  h ^= h >> 16;
+  h *= 0x85ebca6bu;
+  h ^= h >> 13;
+  h *= 0xc2b2ae35u;
+  h ^= h >> 16;
+  return h;
 }
 
 // 拼 WHERE 子句，并提供配套的 bind 函数——count 查询和分页查询共用同一份，
@@ -417,6 +443,51 @@ TrackPage queryPage(Database& db,
                      int64_t offset,
                      int64_t limit) {
   std::string where = buildWhere(filter);
+
+  if (sort.field == TrackSortField::kRandom) {
+    TrackPage page;
+    std::vector<std::pair<uint32_t, std::string>> keyed;
+    {
+      auto stmt = db.prepare("SELECT id FROM tracks WHERE " + where);
+      bindWhere(stmt, filter, 1);
+      while (stmt.step()) {
+        std::string id = stmt.columnText(0);
+        uint32_t key = dailyShuffleKey(sort.seed, id);
+        keyed.emplace_back(key, std::move(id));
+      }
+    }
+    page.total = static_cast<int64_t>(keyed.size());
+    if (offset < 0) offset = 0;
+    if (limit <= 0 || offset >= page.total) return page;
+
+    const auto cmp = [desc = sort.descending](
+                         const std::pair<uint32_t, std::string>& a,
+                         const std::pair<uint32_t, std::string>& b) {
+      if (a.first != b.first) return desc ? (a.first > b.first) : (a.first < b.first);
+      return a.second < b.second;
+    };
+    const size_t begin = static_cast<size_t>(offset);
+    const size_t end = std::min(keyed.size(), begin + static_cast<size_t>(limit));
+    std::partial_sort(keyed.begin(), keyed.begin() + static_cast<std::ptrdiff_t>(end),
+                      keyed.end(), cmp);
+
+    std::vector<std::string> pageIds;
+    pageIds.reserve(end - begin);
+    for (size_t i = begin; i < end; ++i) {
+      pageIds.push_back(keyed[i].second);
+    }
+    std::unordered_map<std::string, TrackRecord> byId;
+    for (auto& rec : getByIds(db, pageIds)) {
+      byId.emplace(rec.id, std::move(rec));
+    }
+    page.items.reserve(pageIds.size());
+    for (const auto& id : pageIds) {
+      if (auto it = byId.find(id); it != byId.end()) {
+        page.items.push_back(std::move(it->second));
+      }
+    }
+    return page;
+  }
 
   TrackPage page;
   {

@@ -511,6 +511,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                 style: theme.textTheme.bodyMedium
                     ?.copyWith(color: colors.textSecondary),
               ),
+              if (_librarySub == YxSection.songs) ...[
+                const SizedBox(width: 12),
+                const DailyRandomToggleButton(),
+              ],
               const Spacer(),
               // 网页上没有「文件夹」标签（design.md §23.4）。
               for (final s in kLocalTabs)

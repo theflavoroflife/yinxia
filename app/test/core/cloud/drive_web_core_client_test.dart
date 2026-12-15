@@ -7,9 +7,11 @@ import 'package:yinxia/core/cloud/drive_web_api.dart';
 import 'package:yinxia/core/cloud/drive_web_core_client.dart';
 import 'package:yinxia/core/cloud/yxs_codec.dart';
 import 'package:yinxia/core/ffi/core_methods.dart';
-import 'package:yinxia/features/sync/mailbox_catalog.dart';
 import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/core/models/track.dart';
+import 'package:yinxia/features/library/data/library_repository.dart'
+    show dailyRandomSeed, dailyShuffleKey;
+import 'package:yinxia/features/sync/mailbox_catalog.dart';
 
 import 'yxs_codec_test.dart' show FakeCloudCrypto;
 
@@ -612,5 +614,109 @@ void main() {
 
     await c2.dispose();
     await c1.dispose();
+  });
+
+  test('每日随机排序：当天 0 点种子内顺序固定且分页稳定，跨天自动换顺序', () async {
+    final day1 = dailyRandomSeed(DateTime(2026, 12, 15, 16, 30));
+    final day1Morning = dailyRandomSeed(DateTime(2026, 12, 15, 0, 5));
+    final day2 = dailyRandomSeed(DateTime(2026, 12, 16, 0, 0));
+    expect(day1, day1Morning);
+    expect(day2, isNot(day1));
+    expect(dailyShuffleKey(day1, 'track-a'),
+        isNot(dailyShuffleKey(day2, 'track-a')));
+
+    final http = _FakeCloudHttp();
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 31));
+    const libId = 'lib-rand';
+    final home = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(home, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final pcDir = http.addFolder(devDir, 'pc-1');
+
+    final tracks = [
+      for (var i = 0; i < 12; i++)
+        _sampleTrack(
+          id: 't-${i.toString().padLeft(2, '0')}',
+          title: 'Song $i',
+          path: 'dir/$i.flac',
+          locator: 'gd-$i',
+        ),
+    ];
+    final cat = encodeDriveCatalog(
+      roots: const [
+        LibraryRoot(
+          id: 'root-gd-1',
+          path: 'gdrive://folder/gd-root',
+          enabled: true,
+          addedAt: 1000,
+          trackCount: 12,
+          kind: 'gdrive',
+          displayName: 'Drive',
+          locator: 'gd-root',
+        ),
+      ],
+      tracks: tracks,
+      updatedAtMs: 1700000000000,
+    );
+    final sealedCat = await sealMetaYxs(
+      crypto,
+      key: key,
+      libraryId: libId,
+      author: 'pc-1',
+      fileName: 'catalog.yxs',
+      kind: 'catalog',
+      appVersion: '0.3.0',
+      nowMs: 1700000000000,
+      body: cat.body,
+    );
+    http.addFile(pcDir, 'catalog.yxs', sealedCat);
+
+    final client = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-1',
+    );
+    await client.syncFromDrive();
+
+    List<String> idsOf(Map<String, dynamic> res) => [
+          for (final item in (res['items'] as List))
+            (item as Map<String, dynamic>)['id'] as String,
+        ];
+
+    final full1 = idsOf(await client.call(CoreMethods.libraryTracksQuery, {
+      'sort': {'field': 'random', 'desc': false, 'seed': day1},
+      'offset': 0,
+      'limit': 20,
+    }));
+    final p1 = idsOf(await client.call(CoreMethods.libraryTracksQuery, {
+      'sort': {'field': 'random', 'desc': false, 'seed': day1},
+      'offset': 0,
+      'limit': 5,
+    }));
+    final p2 = idsOf(await client.call(CoreMethods.libraryTracksQuery, {
+      'sort': {'field': 'random', 'desc': false, 'seed': day1},
+      'offset': 5,
+      'limit': 7,
+    }));
+    final full2 = idsOf(await client.call(CoreMethods.libraryTracksQuery, {
+      'sort': {'field': 'random', 'desc': false, 'seed': day2},
+      'offset': 0,
+      'limit': 20,
+    }));
+
+    expect(full1, hasLength(12));
+    expect([...p1, ...p2], full1);
+    expect(full2, isNot(full1));
+    expect(full2.toSet(), full1.toSet());
+
+    await client.dispose();
   });
 }

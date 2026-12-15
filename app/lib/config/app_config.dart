@@ -99,6 +99,15 @@ class AppConfig {
     _json['playbackRate'] = value.clamp(0.5, 2.0).toDouble();
   }
 
+  /// 音乐库「歌曲」页是否按「每日随机」（当天 0 点作为随机种子）排列，缺省关。
+  bool get libraryDailyRandom {
+    final v = _group('library')['dailyRandom'];
+    return v is bool ? v : false;
+  }
+
+  set libraryDailyRandom(bool value) =>
+      _group('library')['dailyRandom'] = value;
+
   // —— 无缝播放 / 均衡器（FR-5.7 / FR-5.8；§8.2 playback 子对象）——
 
   /// 切歌不留静音间隙（mpv gapless-audio）。缺省开——大部分人听不出间隙

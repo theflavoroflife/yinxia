@@ -444,3 +444,59 @@ TEST_CASE("repo_tracks: loadScanIndex returns size mtime and tombstone state", "
   CHECK(yinxia::db::loadScanIndex(db, "r2").size() == 1);
   CHECK(yinxia::db::loadScanIndex(db, "nope").empty());
 }
+
+TEST_CASE("repo_tracks: random sort is deterministic per seed and changes across days",
+          "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare("INSERT INTO roots (id, path, enabled, added_at) VALUES ('r1', '/m', 1, 0)").step();
+
+  std::vector<std::string> inserted;
+  {
+    auto txn = db.begin();
+    for (int i = 0; i < 12; ++i) {
+      auto id = upsertFromScan(db,
+                               basicInput("r1", "song_" + std::to_string(i) + ".mp3",
+                                          "Song " + std::to_string(i)),
+                               1000 + i, "dev-a");
+      inserted.push_back(id);
+    }
+    txn.commit();
+  }
+
+  constexpr int64_t kDay1 = 1797264000000LL; // 2026-12-15 00:00:00 +08:00
+  constexpr int64_t kDay2 = kDay1 + 86400000LL;
+
+  TrackSort day1{TrackSortField::kRandom, false, kDay1};
+  TrackSort day2{TrackSortField::kRandom, false, kDay2};
+
+  auto full1 = queryPage(db, {}, day1, 0, 20);
+  auto full1Again = queryPage(db, {}, day1, 0, 20);
+  REQUIRE(full1.total == 12);
+  REQUIRE(full1.items.size() == 12);
+
+  std::vector<std::string> order1, order1Again;
+  for (const auto& t : full1.items) order1.push_back(t.id);
+  for (const auto& t : full1Again.items) order1Again.push_back(t.id);
+  CHECK(order1 == order1Again);
+
+  // 分页拼起来必须和整页一模一样，不重复也不漏曲。
+  auto p1 = queryPage(db, {}, day1, 0, 5);
+  auto p2 = queryPage(db, {}, day1, 5, 5);
+  auto p3 = queryPage(db, {}, day1, 10, 5);
+  std::vector<std::string> paged;
+  for (const auto& t : p1.items) paged.push_back(t.id);
+  for (const auto& t : p2.items) paged.push_back(t.id);
+  for (const auto& t : p3.items) paged.push_back(t.id);
+  CHECK(paged == order1);
+
+  // 换一天（新种子）顺序要变，且依然包含全部 12 首。
+  auto full2 = queryPage(db, {}, day2, 0, 20);
+  std::vector<std::string> order2;
+  for (const auto& t : full2.items) order2.push_back(t.id);
+  CHECK(order2 != order1);
+  auto sorted1 = order1;
+  auto sorted2 = order2;
+  std::sort(sorted1.begin(), sorted1.end());
+  std::sort(sorted2.begin(), sorted2.end());
+  CHECK(sorted1 == sorted2);
+}
