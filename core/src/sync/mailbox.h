@@ -111,7 +111,8 @@ IngestResult ingest(Database& db,
 
 // ---- device.yxs / cursors.yxs ----
 
-// 封装本机的元信息文件。name 只能是 device.yxs 或 cursors.yxs，头的 kind 由它决定。
+// 封装本机的元信息文件。name 只能是 device.yxs、cursors.yxs 或 catalog.yxs，
+// 头的 kind 由它决定（catalog.yxs 供静态网页端读 Drive 曲库清单，design.md §24.2）。
 std::string sealMeta(const Mailbox& mb, std::string_view name, const Json& body);
 
 // 解开某个作者的元信息文件，返回第二行那个对象。头的 kind 必须和 name 对得上。

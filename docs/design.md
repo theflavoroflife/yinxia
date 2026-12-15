@@ -5735,3 +5735,114 @@ Future<void> main() async {
 - **中文字体**（§23.7 那条「没验的」查清了一半）：Flutter 的网页产物里没有中文字体，引擎启动后按需从 `fonts.gstatic.com` 取 Noto Sans SC 的分片（woff2），**不等它**——取不到时界面照常能用，只是中文全是方框（☒），数字和英文照常。用例里设 `YINXIA_WEB_SMOKE_BLOCK_FONTS=1` 会让 Chrome 把这个域名解析成「不存在」（`--host-resolver-rules`），两个场景照样走通，截图里就是方框。所以：**没外网的局域网里网页能用，但中文看不清**；手机连着家里的 Wi-Fi 时取不取得到字体，取决于手机自己的网络，没在真机上看过。要把字体随包带上，做法是在 `app/web/` 里自己放一份分片、由网页服务发给浏览器，再在启动脚本的加载配置里补一项字体回退的地址（引擎有这一项，`fontFallbackBaseUrl`，没试过）——第一版不带，见 §13.1。
 - **怎么跑**：缺省跳过（没设 `YINXIA_WEB_SMOKE_CHROME`，或 `app/build/web` 里没有编好的产物）。本机：先在 `app/` 下 `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn`，再设 `YINXIA_WEB_SMOKE_CHROME` 指到 Chrome / Edge 的 exe，单跑 `flutter test test/features/webservice/web_browser_smoke_test.dart`（要 `YINXIA_CORE_LIB`，和其余用真核心的用例一样）。`YINXIA_WEB_SMOKE_SHOTS=<目录>` 把每一步的截图存进去（给人看的，用例不断言图片）：`01-pairing`、`02-pairing-semantics`、`03-pairing-typed`、`04-library`、`05-playing`；失败时多一张 `99-failure`，并把请求清单、媒体错误、页面状态和无障碍树的摘要打进用例输出。CI：`windows.yml` 在 `flutter build web` 之后跑这一条，浏览器按「Chrome → Edge」的顺序在测试机上找，找不到直接报错。`8231c28` 那一轮是它第一次在 CI 上跑：GitHub 的 Windows 测试机上有 Chrome，两个场景一次通过，整步约 20 秒，走出来的请求和本机一样；下一个推送 `3cb17ba`（只改文档）这一步红了，是用例自己的假设不稳（上面 ③），`6cf778e` 修掉之后每一轮的结果记在 handoff.md 的 CI 那一条里。
 - 这一轮的数字：Dart `flutter test` 1113 条通过（另 4 条缺省跳过：2 条原生 mpv 回归和这两条）；`flutter analyze` 零 issue；棘轮的数字没变；核心没改，`ctest` 没重跑。
+
+---
+
+## 24. 静态网页端：GitHub Pages + Google Drive 无后端播放与同步（2026-12-15 定设计，动手中）
+
+> 对应 requirements.md **D16**。目标是让用户在**电脑关机、不维护任何服务器**的情况下，直接打开托管在 `github.io` 上的静态页面，登录自己的 Google 账号并输入同步口令，即可浏览、播放 Google Drive 里的音乐，并将收藏、歌单、播放历史与进度双向同步回 Windows / Android / iOS。
+>
+> **和 §23（电脑网页服务）的关系**：共用同一份 Flutter 网页产物（入口 `app/lib/web_main.dart`）。打开在电脑的局域网服务（`GET /api/session` 回 200 / 401）时走 §23 的本地配对模式，行为一点不变；打开在 `github.io` 等静态托管（`*.github.io`、`?mode=drive`、或 `/api/session` 回 404）时进入本节的**云端直连模式**。
+
+### 24.1 为什么不把 C++ 核心塞进 `github.io`
+
+§22 已验证核心编译到 WASM 必须开 `-pthread`（§22.3 规矩一），浏览器跑多线程 WASM 强制要求 `COOP / COEP` 响应头，但 **GitHub Pages 不支持自定义 HTTP 响应头**；靠 `coi-serviceworker` 强刷绕路在 Safari 上坑多且会与音频代理冲突。因此本节采用**纯 Dart 轻客户端 + 浏览器原生 Web Crypto + 原生端同步导出加密曲库清单 `catalog.yxs`** 的方案（方案 A）：
+
+- 不编 C++ 核心进浏览器，不引入 Cloudflare Worker（暂不做；将来如需 1 小时以上静默续期或 QQ 音乐在线歌词再作为可选扩展）；
+- 原生端（Windows / Android / iOS）平时扫描 Google Drive 并跑投递箱同步时，顺手将 Drive 根下的曲目清单加密写为 `devices/<deviceId>/catalog.yxs`；
+- 浏览器用 Web Crypto API（PBKDF2-HMAC-SHA256 + AES-256-GCM，与 `core/src/sync/crypto.cpp` 字节级兼容）解开 `catalog.yxs` 和投递箱里的 `snap-*.yxs` / `seg-*.yxs`，在内存中构建与 `CoreClient` 兼容的曲库状态机；
+- 音频流式播放通过同源的极薄 Service Worker（`app/web/drive_audio_sw.js`）给 Drive `?alt=media` 补上 `Authorization: Bearer` 与 `Range` 请求头，支持大文件边下边播与拖进度（SW 不可用时自动退化为 `fetch` + `Blob URL`）。
+
+### 24.2 目录扩展：`catalog.yxs`
+
+复用 §19.10 的 `sealMeta` / `openMeta` 封装（格式与 `device.yxs`、`cursors.yxs` 完全一致，AAD = `libraryId + "\n" + author + "\n" + "catalog.yxs"`），存放在 `lib-<libraryId>/devices/<deviceId>/catalog.yxs`：
+
+- `core/src/sync/mailbox.cpp` 的 `metaKind()` 放行 `"catalog.yxs"` → `"catalog"`，**无需新增 FFI 方法、无需数据库迁移**；老版本设备（v0.3.0 及更早）列目录时本就忽略不认识的文件名，完全向后兼容。
+- 明文第二行 JSON：
+
+```json
+{
+  "version": 1,
+  "updatedAt": 1734200000000,
+  "roots": [
+    {"id": "<rootId>", "kind": "gdrive", "path": "gdrive://folder/<folderId>", "displayName": "音乐", "locator": "<folderId>"}
+  ],
+  "tracks": [
+    {
+      "id": "<trackId>", "rootId": "<rootId>", "path": "Artist/Album/01.flac", "locator": "<fileId>",
+      "title": "...", "artist": "...", "album": "...", "albumArtist": "...",
+      "trackNo": 1, "discNo": 1, "year": 2024, "genre": "...",
+      "durationMs": 240000, "bitrate": 900, "sampleRate": 44100, "channels": 2,
+      "format": "flac", "size": 25000000, "mtime": 1734000000,
+      "coverId": null, "contentId": null, "sourceId": null, "remoteId": null,
+      "addedAt": 1734000000, "groupKey": "fp:..."
+    }
+  ]
+}
+```
+
+- `MailboxEngine` 仅在向 Google Drive 同步位置发布时构造该账号下 `kind == 'gdrive'` 根的 `catalog.yxs`，并按内容哈希去重（曲库未变化时不重复上传）。
+- 浏览器读取时收集所有设备目录中最新的 `catalog.yxs`（按 `(rootId, path)` 或 `locator` 合并去重，优先保留 `updatedAt` 更新的一份）。
+
+### 24.3 浏览器端模块划分（`app/lib/core/cloud/`）
+
+遵守 §23.4 棘轮规则：**所有协议、加解密编解码、LRC 解析、内存曲库与同步状态机放进纯 Dart 文件**（`flutter test` 在 Dart VM 上可直接全量测）；只把真正碰 `package:web` / `dart:js_interop` 的浏览器胶水放进 3 个薄文件，由 `web_main.dart` 导入。
+
+| 文件 | 平台 | 职责 |
+|---|---|---|
+| `core/cloud/yxs_codec.dart` | 纯 Dart | `.yxs` 字节布局（`YXS1` + flags + 12B nonce + 密文 + 16B tag）、`fileAad`、`library.json` 解析、`CloudCrypto` 抽象接口 |
+| `core/cloud/lrc_parser.dart` | 纯 Dart | 纯 Dart LRC 解析器（时间戳、`[offset:]`、`<mm:ss.xx>` 逐字、同时间戳译文行） |
+| `core/cloud/drive_web_api.dart` | 纯 Dart | Google Drive v3 API 客户端（只依赖 `CloudHttpClient` 接口）：`appDataFolder` 列表/读/写、按 `fileId` 读字节、按目录查同名 `.lrc` |
+| `core/cloud/cloud_library_store.dart` | 纯 Dart | 内存曲库 + LWW 投递箱合并引擎（`favorites` / `playlists` / `playlist_items` / `history` / `playstate` / `roots` + `detach` + 分数索引 + 查询/搜索/专辑/艺术家） |
+| `core/cloud/drive_web_core_client.dart` | 纯 Dart | 实现 `CoreClient` 接口（覆盖 `WebMethodPolicy` 全部读/写方法），支持写操作防抖发布 `seg-*.yxs` + `device.yxs`，提供 `lyrics(trackId)`（Drive 同目录 `.lrc` → LRCLIB）与 `fileIdOf(trackId)` |
+| `core/cloud/browser_cloud_http.dart` | Web (`package:web`) | `window.fetch` 实现 `CloudHttpClient`（支持文本与二进制 `Uint8List`） |
+| `core/cloud/browser_cloud_crypto.dart` | Web (`package:web`) | `window.crypto.subtle` 实现 `CloudCrypto`（PBKDF2-SHA256 + AES-256-GCM + `getRandomValues`） |
+| `core/cloud/browser_google_auth.dart` | Web (`package:web`) | Google Identity Services（`google.accounts.oauth2.initTokenClient`）授权、访问令牌续期、以及 `drive_audio_sw.js` 注册与令牌同步 |
+| `ui/web/cloud_setup_page.dart` | 纯 Flutter | 云端模式引导页：Google Web Client ID 配置 / Google 登录 / 同步口令解锁（支持保存派生密钥到 `localStorage` 下次免输） |
+
+### 24.4 音频流式代理 Service Worker（`app/web/drive_audio_sw.js`）
+
+- 仅在云端模式启动时由 `browser_google_auth.dart` 主动注册（本地电脑网页服务模式**不注册**，保持 §23.5 的行为不变）。
+- 主页面拿到 Google `access_token`（或续期）后，经 `navigator.serviceWorker.controller.postMessage({type: 'setToken', token})` 同步给 SW。
+- `trackPathResolverProvider` 在云端模式被 `web_main.dart` 覆盖：
+  - 若 SW 已接管页面：返回相对路径 `drive-audio/<fileId>`（兼容 GitHub Pages 子路径 `--base-href /<repo>/`）；SW 拦截 `fetch`，把 `Range` 头连同 `Authorization: Bearer <token>` 转发到 `https://www.googleapis.com/drive/v3/files/<fileId>?alt=media`，原样返回流式响应。
+  - 若浏览器不支持 SW 或尚未激活：自动退化为 `fetch` 拿 `Blob` 后 `URL.createObjectURL`（释放上一首的 ObjectURL 避免泄漏）。
+
+### 24.5 模式切换与 Google OAuth 配置
+
+- **模式选择**（`web_main.dart`）：
+  1. 若 URL 含 `?mode=drive`，或主机名以 `.github.io` 结尾，或编译期传了 `--dart-define=YINXIA_WEB_CLOUD_DEFAULT=true`：直接进入**云端模式**；
+  2. 否则按 §23 走 `checkSession`：200 → 本地已配对，401 → 本地配对页；连不上页（`UnreachablePage`）底部提供「改用 Google Drive 曲库」次要入口，方便自托管任意静态站点时切换。
+- **Google Web Client ID**：
+  - 优先读编译期常量 `String.fromEnvironment('YINXIA_GOOGLE_WEB_CLIENT_ID')`（GitHub Actions secret 注入，不进仓库）；
+  - 未在编译期注入时，引导页允许用户在页面上填写并保存在本机浏览器的 `localStorage` 里。
+- **GitHub Pages 部署**（`.github/workflows/pages.yml`）：
+  - 手动触发（`workflow_dispatch`）或推送到 `main` 时构建 `flutter build web --wasm --release -t lib/web_main.dart --base-href "/${{ github.event.repository.name }}/"` 并经官方 `actions/deploy-pages` 发布（需要仓库 Settings → Pages 选「GitHub Actions」）。
+
+### 24.6 已知限制（第一版接受）
+
+1. Google 纯前端 GIS 令牌 1 小时过期：到期自动尝试静默续期；若浏览器拦截第三方 Cookie 导致静默续期失败，提示用户点一下重新授权。
+2. 浏览器原生 `<audio>` 不支持 APE / WMA；Safari 对部分 OGG 有限制。
+3. 网页端不直接扫描 Google Drive 音频标签，依赖原生端同步生成的 `catalog.yxs`；封面暂用占位图标（后续可增量补充 `lib-<id>/covers/<coverId>.yxs`）。
+4. 国内访问 `github.io` 与 `googleapis.com` 仍需代理。
+
+### 24.7 落地注（2026-12-15，D16 第一版）
+
+- **C++ 核心**：`core/src/sync/mailbox.{h,cpp}` 的 `metaKind()` 放行 `"catalog.yxs"` → `"catalog"`，无新增 FFI、无数据库迁移；`core/tests/test_sync_mailbox.cpp` 补 `catalog.yxs` 往返校验。
+- **原生端导出清单**：`features/sync/mailbox_catalog.dart`（`buildDriveCatalog` / `encodeDriveCatalog`），`MailboxEngine._publish` 在向 `gdrive` 位置发布时按内容指纹（不含 `updatedAt`）去重，变动时经现有 `sealMeta('catalog.yxs', ...)` 加密上传到 `devices/<me>/catalog.yxs`。
+- **浏览器纯 Dart 云端引擎**：`core/cloud/{yxs_codec,lrc_parser,drive_web_api,cloud_library_store,drive_web_core_client,cloud_mode}.dart`（全纯 Dart，可在 VM 上单测，不进棘轮挡路名单），`WebLyricsClient` 抽进 `core/web/web_core_client.dart` 供本地与云端网页共用。
+- **浏览器胶水与音频代理**：`core/cloud/{browser_cloud_http,browser_cloud_crypto,browser_google_auth}.dart`（仅 `web_main.dart` 导入，使用 `window.crypto.subtle` 原生 Web Crypto + Google Identity Services），`app/web/drive_audio_sw.js`（仅云端模式注册，拦截 `./drive-audio/<fileId>` 补 Bearer + Range 流式透传，不支持或未接管时自动退化为 `fetch` + `Blob URL`），`app/web/index.html` 加 `async defer` 的 GIS 脚本。
+- **引导页与设置页**：`ui/web/cloud_setup_page.dart`（填写/记住 Web Client ID、Google 登录、同步口令解锁与记住密钥）；`ui/settings/web_settings_page.dart` 增加可选 `webCloudSyncNowProvider`（云端模式下显示「立即同步」与「退出 Google Drive…」）；`ui/web/startup_pages.dart` 的 `UnreachablePage` 增加可选「直连 Google Drive 曲库」切换入口。
+- **自动部署**：`.github/workflows/pages.yml`（构建 `flutter build web --wasm --release -t lib/web_main.dart --base-href /<repo>/ --dart-define=YINXIA_WEB_CLOUD_DEFAULT=true` 并经官方 `actions/deploy-pages` 发布，可选注入 `YINXIA_GOOGLE_WEB_CLIENT_ID` secret）。
+- **已验证（脚本 / 自动化）**：
+  - C++ `ctest` 666/666 全通过；
+  - `flutter analyze` 零 issue；
+  - `flutter test` 1125 条通过（另 4 条缺省跳过；比 §23 第 8 步新增 12 条，覆盖 `.yxs` 编解码与篡改、LRC 解析、内存 Drive 假服务端端到端同步读写与歌词、`encodeDriveCatalog` 指纹、云端模式判定、`CloudSetupPage` / `WebSettingsPage` widget 用例）；
+  - `web_compat_test.dart` 通过（`lib/web_main.dart` 基线仍为 0）；
+  - `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 一次编过（45.4s）；
+  - 无头 Chrome 冒烟（`web_browser_smoke_test.dart`）桌面与手机两场景均通过，确认原电脑网页服务模式零回归。
+- **未验证（需用户真机 / 真实账号验收，见 handoff.md「待人工验收」第 49 条）**：
+  - GitHub Pages 实际部署与 HTTPS 访问；
+  - 真实 Google Cloud「Web 应用」OAuth 弹窗登录、1 小时后静默续期；
+  - 真实浏览器 `window.crypto.subtle` 解密由 C++ 核心 Mbed TLS 加密的真实 `library.json`、`catalog.yxs` 和投递箱分段；
+  - `drive_audio_sw.js` 对真实 Google Drive FLAC/MP3 的 `206` Range 流式播放与拖进度（桌面 Chrome / Edge / Safari / 手机浏览器）。

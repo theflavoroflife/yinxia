@@ -21,6 +21,7 @@ import 'data/mailbox_repository.dart';
 import 'data/sync_repository.dart';
 import 'data/sync_server.dart';
 import 'l2_sync.dart';
+import 'mailbox_catalog.dart';
 import 'mailbox_cleanup.dart';
 import 'mailbox_engine.dart';
 import 'mailbox_locations.dart';
@@ -132,6 +133,11 @@ final mailboxEngineProvider = Provider<MailboxEngine?>((ref) {
     locations: ref.watch(mailboxLocationsProvider),
     keys: ref.watch(mailboxKeyStoreProvider),
     config: config,
+    buildCatalog: (accountId, nowMs) => buildDriveCatalog(
+      ref.read(libraryRepositoryProvider),
+      accountId: accountId,
+      nowMs: nowMs,
+    ),
   );
   ref.onDispose(engine.dispose);
   return engine;

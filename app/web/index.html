@@ -28,6 +28,9 @@
 
   <title>音匣</title>
   <link rel="manifest" href="manifest.json">
+  <!-- 静态云端模式（design.md §24）用 Google Identity Services 做纯前端 OAuth。
+       async defer：局域网离线打开本地网页服务时不阻塞首屏。 -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <!-- 加载期间先显示这一行：启动脚本（flutter_bootstrap.js）在界面起来之后把它

@@ -17,10 +17,15 @@ import '../shell/section.dart' show applyThemeMode;
 import '../theme/theme.dart';
 
 /// 设置页「解除配对」按钮做的事：向电脑上的音匣作废这台浏览器的会话，然后重新
-/// 进一次页面（回到配对页）。网页入口（web_main.dart）换上真的；这个页面只有
-/// 网页入口画得出来，漏接了点了就抛，用例里当场能看见。
+/// 进一次页面（回到配对页）；云端模式下是退出 Google Drive 并清掉已保存密钥。
 final unpairProvider = Provider<Future<void> Function()>(
     (ref) => () async => throw StateError('unpairProvider 没有接上：应在网页入口里换掉'));
+
+/// 云端模式（design.md §24）下注入：立刻从 Google Drive 拉取最新投递箱并推送本地改动。
+/// 电脑网页服务模式下为 null（页面只展示配对卡）。
+final webCloudSyncNowProvider = Provider<Future<void> Function()?>(
+  (ref) => null,
+);
 
 /// 网页上的设置页。构造函数和原生那一支一致（宽屏从侧栏进来时带标题）。
 class SettingsPage extends ConsumerWidget {
@@ -108,30 +113,60 @@ class _AppearanceTile extends ConsumerWidget {
 
 /// 解除配对：先问一句，再交给 [unpairProvider]。收藏、歌单、播放记录都在电脑上，
 /// 解除配对不动它们。
-class _UnpairCard extends ConsumerWidget {
+class _UnpairCard extends ConsumerStatefulWidget {
   const _UnpairCard();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_UnpairCard> createState() => _UnpairCardState();
+}
+
+class _UnpairCardState extends ConsumerState<_UnpairCard> {
+  bool _syncing = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final syncNow = ref.watch(webCloudSyncNowProvider);
+    final isCloud = syncNow != null;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('这台浏览器已和电脑上的音匣配对',
+            Text(isCloud ? '已直连 Google Drive 曲库（无后台服务器）' : '这台浏览器已和电脑上的音匣配对',
                 style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 4),
             Text(
-              '解除配对之后，要重新输入配对码才能再连上电脑。'
-              '收藏、歌单和播放记录都存在电脑上，不受影响。',
+              isCloud
+                  ? '音乐和同步数据都存在你自己的 Google Drive 里。'
+                      '退出后会清除本机浏览器记住的同步密钥，不影响云端文件。'
+                  : '解除配对之后，要重新输入配对码才能再连上电脑。'
+                      '收藏、歌单和播放记录都存在电脑上，不受影响。',
               style: TextStyle(color: YxColors.of(context).textSecondary),
             ),
             const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () => _confirmUnpair(context, ref),
-              icon: const Icon(Icons.link_off_outlined, size: 18),
-              label: const Text('解除配对…'),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                if (syncNow != null)
+                  FilledButton.icon(
+                    onPressed: _syncing ? null : () => _sync(syncNow),
+                    icon: _syncing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_outlined, size: 18),
+                    label: Text(_syncing ? '正在同步…' : '立即同步'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _confirmUnpair(context, ref, isCloud),
+                  icon: const Icon(Icons.link_off_outlined, size: 18),
+                  label: Text(isCloud ? '退出 Google Drive…' : '解除配对…'),
+                ),
+              ],
             ),
           ],
         ),
@@ -139,21 +174,40 @@ class _UnpairCard extends ConsumerWidget {
     );
   }
 
-  Future<void> _confirmUnpair(BuildContext context, WidgetRef ref) async {
+  Future<void> _sync(Future<void> Function() syncNow) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _syncing = true);
+    try {
+      await syncNow();
+      if (!mounted) return;
+      messenger
+          .showSnackBar(const SnackBar(content: Text('已与 Google Drive 完成同步')));
+    } on Object catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('同步失败：$e')));
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _confirmUnpair(
+      BuildContext context, WidgetRef ref, bool isCloud) async {
     // 过了 await 再用 context 之前先把 messenger 拿好。
     final messenger = ScaffoldMessenger.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('解除配对？'),
-        content: const Text('这台浏览器要重新输入配对码才能再连上电脑上的音匣。'),
+        title: Text(isCloud ? '退出 Google Drive？' : '解除配对？'),
+        content: Text(isCloud
+            ? '会清除本机浏览器记住的同步密钥，下次需要重新登录 Google Drive 并输入口令。'
+            : '这台浏览器要重新输入配对码才能再连上电脑上的音匣。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
               child: const Text('取消')),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('解除配对')),
+              child: Text(isCloud ? '退出' : '解除配对')),
         ],
       ),
     );

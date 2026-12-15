@@ -1,0 +1,84 @@
+# GitHub Pages 静态网页端部署（design.md §24.5）：
+# 把音匣的 Flutter WASM 网页产物发布到 GitHub Pages（如 https://<用户名>.github.io/yinxia/），
+# 浏览器打开后直连 Google Drive 播歌与同步，无需运行任何后台服务器。
+#
+# 使用前在仓库 Settings → Pages → Source 选「GitHub Actions」；
+# 可选在仓库 Secrets 里配 YINXIA_GOOGLE_WEB_CLIENT_ID（不配也可以在网页登录页手填）。
+name: Web Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/lib/**'
+      - 'app/web/**'
+      - 'app/pubspec.*'
+      - '.github/workflows/pages.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: 配置 GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: 构建静态网页端（WASM + JS）
+        working-directory: app
+        env:
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.YINXIA_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          flutter pub get
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          if [[ "$REPO_NAME" == *.github.io ]]; then
+            BASE_HREF="/"
+          else
+            BASE_HREF="/${REPO_NAME}/"
+          fi
+          ARGS=(
+            build web --wasm --release
+            -t lib/web_main.dart
+            --base-href "$BASE_HREF"
+            --dart-define=YINXIA_WEB_CLOUD_DEFAULT=true
+          )
+          if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then
+            ARGS+=(--dart-define="YINXIA_GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID")
+          fi
+          flutter "${ARGS[@]}"
+          # 静态托管不需要带未使用的 Flutter 默认 SW；保留我们自己的 drive_audio_sw.js。
+          rm -f build/web/flutter_service_worker.js
+
+      - name: 上传 Pages 产物
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: app/build/web
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: 部署到 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

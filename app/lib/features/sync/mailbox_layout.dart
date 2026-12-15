@@ -32,6 +32,10 @@ class MailboxLayout {
   static const deviceMeta = 'device.yxs';
   static const cursorsMeta = 'cursors.yxs';
 
+  /// 静态网页端（design.md §24.2）用的远程曲库快照：原生端同步到 Google Drive
+  /// 时顺手把该账号下的 Drive 根和曲目加密写进来，老版本列目录自动忽略它。
+  static const catalogMeta = 'catalog.yxs';
+
   /// `library.json` 所在的目录（相对账号根）。[accountConfig] 是 `accounts.config`
   /// 里的非机密部分：WebDAV 可以用 `syncHome` 改位置，别的种类不认这个键。
   static String syncHome(Map<String, dynamic> accountConfig, String kind) {

@@ -78,7 +78,13 @@ class WebSessionException implements Exception {
   String toString() => 'WebSessionException: 会话没了，要重新配对';
 }
 
-class WebCoreClient implements CoreClient {
+/// 网页端按曲目取歌词的统一接口：电脑网页服务（[WebCoreClient]）和静态云端模式
+/// （`DriveWebCoreClient`，design.md §24）各自实现一份。
+abstract class WebLyricsClient {
+  Future<Lyrics?> lyrics(String trackId);
+}
+
+class WebCoreClient implements CoreClient, WebLyricsClient {
   WebCoreClient({
     required Uri base,
     required WebTransport transport,
@@ -138,6 +144,7 @@ class WebCoreClient implements CoreClient {
   /// 一首歌的歌词（`GET /api/lyrics/{id}`，§23.2）：服务端按和桌面一样的顺序找
   /// ——电脑上改过的、核心给的（内嵌 / 同名 .lrc）、在线搜索——所以网页上看到的
   /// 和电脑上是同一份。没有歌词回 null（404）；会话没了、别的失败和 [call] 一样抛。
+  @override
   Future<Lyrics?> lyrics(String trackId) async {
     final response = await _transport.request(
       'GET',

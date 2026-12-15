@@ -34,6 +34,7 @@ import '../../platform/yx_platform.dart';
 import '../sources/storage_provider.dart';
 import 'data/mailbox_key_store.dart';
 import 'data/mailbox_repository.dart';
+import 'mailbox_catalog.dart';
 import 'mailbox_files.dart';
 import 'mailbox_layout.dart';
 import 'mailbox_locations.dart';
@@ -98,12 +99,15 @@ class MailboxEngine implements SyncRunner {
     required SyncLocationSource locations,
     required MailboxKeyStore keys,
     required AppConfig config,
+    Future<DriveCatalogPayload?> Function(String accountId, int nowMs)?
+        buildCatalog,
     String? platform,
     DateTime Function()? now,
   })  : _repo = repo,
         _locations = locations,
         _keys = keys,
         _config = config,
+        _buildCatalog = buildCatalog,
         _platform = platform ?? YxPlatform.operatingSystem,
         _now = now ?? DateTime.now;
 
@@ -111,6 +115,8 @@ class MailboxEngine implements SyncRunner {
   final SyncLocationSource _locations;
   final MailboxKeyStore _keys;
   final AppConfig _config;
+  final Future<DriveCatalogPayload?> Function(String accountId, int nowMs)?
+      _buildCatalog;
   final String _platform;
   final DateTime Function() _now;
 
@@ -124,6 +130,9 @@ class MailboxEngine implements SyncRunner {
 
   /// 每个位置上一轮写出去的 cursors.yxs 内容（对端 → 读到哪），有变化才重写。
   final _cursorsWritten = <String, Map<String, int>>{};
+
+  /// 每个 Google Drive 位置上一轮写出去的 catalog.yxs 指纹（design.md §24.2）。
+  final _catalogWritten = <String, String>{};
 
   Future<SyncReport>? _inFlight;
   bool _disposed = false;
@@ -343,6 +352,26 @@ class MailboxEngine implements SyncRunner {
     relayPublishedAt = _now().millisecondsSinceEpoch;
     final sealed = await _repo.sealMeta(MailboxLayout.deviceMeta, card);
     await _write(provider, loc, myDir, MailboxLayout.deviceMeta, sealed);
+
+    // 静态网页端（design.md §24.2）：往 Google Drive 发布时顺手写一份加密的
+    // catalog.yxs，供 github.io 纯浏览器模式秒开曲库。写失败只记日志，不拖累同步。
+    final buildCatalog = _buildCatalog;
+    if (provider.kind == 'gdrive' && buildCatalog != null) {
+      try {
+        final payload =
+            await buildCatalog(loc.id, _now().millisecondsSinceEpoch);
+        final key = '${loc.id}\n$me';
+        if (payload != null && _catalogWritten[key] != payload.fingerprint) {
+          final sealedCatalog =
+              await _repo.sealMeta(MailboxLayout.catalogMeta, payload.body);
+          await _write(
+              provider, loc, myDir, MailboxLayout.catalogMeta, sealedCatalog);
+          _catalogWritten[key] = payload.fingerprint;
+        }
+      } on Object catch (e) {
+        debugPrint('投递箱：写「${loc.displayName}」的 catalog.yxs 失败：$e');
+      }
+    }
     return (pushed: pushed, deviceId: me);
   }
 

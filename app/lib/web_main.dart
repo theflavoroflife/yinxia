@@ -1,20 +1,18 @@
-// 网页端的入口（design.md §23.4「网页入口怎么起来」、§23.8 第 6 步）。浏览器里只有
-// 界面：核心留在电脑上，数据经 WebCoreClient（/api/call、/api/events）向电脑上的
-// 音匣要，播放用 <audio>，配置放在浏览器里。
+// 网页端的入口（design.md §23.4「网页入口怎么起来」、§24 静态云端模式）。
 //
-// 起来的时候先问一句「这个浏览器配对过没有」（GET /api/session），三种结果：
-//   · 配对过：进主界面（YinxiaApp）。coreClientProvider 换成 WebCoreClient，配置
-//     从 localStorage 读——桌面入口 main.dart 里那一大段启动代码（核心、下载配置、
-//     扫描、同步）网页上都不要，那些都是电脑上的事；
-//   · 没配对（401）：配对页，配好了重新进一次页面；
-//   · 连不上：「连不上电脑上的音匣」页，重试也是重新进一次页面。
-// 「重新进一次页面」（reloadPage）而不是在原地换一份 ProviderScope：配对 / 解除
-// 配对之后所有缓存着的 provider 都得清掉重来，整页重来最省事，也不会留半截状态。
+// 同一份产物支持两种工作模式：
+//   1. 电脑网页服务模式（§23）：打开在电脑上的音匣（如 http://192.168.1.5:8730/），
+//      先问一句 GET /api/session：配对过 → 进主界面（WebCoreClient）；401 → 配对页；
+//      连不上 → 连不上页（底部提供切到 Google Drive 云端模式的入口）。
+//   2. 静态云端模式（§24）：托管在 github.io（或 ?mode=drive、或编译期默认云端），
+//      不需要后台服务器——浏览器用 Google Identity Services 登录 Google Drive，
+//      用原生 Web Crypto 解密 appDataFolder 里的投递箱与 catalog.yxs，经
+//      DriveWebCoreClient + drive_audio_sw.js 流式播歌并双向同步收藏和歌单。
 //
-// 这个文件 import 了 package:web，只有网页编得了它；它依赖的东西里只有
-// core/web/browser_transport.dart 也是这样，其余都是从网页入口出发也编得了的
-// 纯文件——棘轮用例（test/web_compat_test.dart）盯着这件事，基线是空的。
+// 这个文件 import 了 package:web，只有网页编得了它；棘轮用例（test/web_compat_test.dart）
+// 盯着它，基线是空的。
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,35 +21,47 @@ import 'package:web/web.dart' show window;
 import 'config/app_config.dart';
 import 'config/app_config_store.dart';
 import 'config/providers.dart';
+import 'core/cloud/browser_cloud_crypto.dart';
+import 'core/cloud/browser_cloud_http.dart';
+import 'core/cloud/browser_google_auth.dart';
+import 'core/cloud/cloud_mode.dart';
+import 'core/cloud/drive_web_api.dart';
+import 'core/cloud/drive_web_core_client.dart';
+import 'core/cloud/yxs_codec.dart';
 import 'core/web/browser_transport.dart';
 import 'core/web/web_core_client.dart';
 import 'core/web/web_session.dart';
 import 'features/library/providers.dart' show coreClientProvider;
+import 'features/sync/mailbox_layout.dart';
+import 'playback/track_path_resolver.dart' show trackPathResolverProvider;
 import 'ui/app.dart';
-import 'ui/settings/web_settings_page.dart' show unpairProvider;
+import 'ui/settings/web_settings_page.dart'
+    show unpairProvider, webCloudSyncNowProvider;
 import 'ui/theme/theme.dart';
+import 'ui/web/cloud_setup_page.dart';
 import 'ui/web/startup_pages.dart';
 
-/// 等「配对过没有」那一句最多等这么久。浏览器的 fetch 自己不超时：电脑关着、
-/// 地址栏里的 IP 又恰好没人应的话，它能等上一分多钟——这期间页面是白的。
+/// 等「配对过没有」那一句最多等这么久。
 const kStartTimeout = Duration(seconds: 10);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 网页是从哪台电脑的哪个端口打开的，接口、事件流、音频、封面就都在这个地址下。
   final base = Uri.base;
   final config = await loadAppConfig('');
-  // 先把「正在连接」画出来，再去问：问的那一句可能要等一会儿。
-  runApp(_gateway(page: const _ConnectingPage(), mode: config.theme));
+  const storage = BrowserCloudStorage();
 
+  if (shouldStartCloudMode(base, savedMode: storage.savedMode)) {
+    _startCloudMode(base, config, storage);
+    return;
+  }
+
+  runApp(_gateway(page: const _ConnectingPage(), mode: config.theme));
   final transport = BrowserWebTransport();
   final start = await checkSession(transport, base)
       .timeout(kStartTimeout, onTimeout: () => WebStart.unreachable);
   final address = '${base.host}${base.hasPort ? ':${base.port}' : ''}';
   switch (start) {
     case WebStart.paired:
-      // 之后任何一个请求回了 401（电脑那边解除了这台浏览器的配对）就重新进一次
-      // 页面，回到配对页。上面问的那一句没配对时也会回 401，所以问完才接上。
       transport.onUnauthorized = reloadPage;
       runApp(_pairedApp(base, transport, config));
     case WebStart.unpaired:
@@ -67,9 +77,112 @@ Future<void> main() async {
     case WebStart.unreachable:
       runApp(_gateway(
         mode: config.theme,
-        page: UnreachablePage(address: address, onRetry: reloadPage),
+        page: UnreachablePage(
+          address: address,
+          onRetry: reloadPage,
+          onUseGoogleDrive: () {
+            storage.savedMode = 'drive';
+            _startCloudMode(base, config, storage);
+          },
+        ),
       ));
   }
+}
+
+/// 启动静态云端模式（GitHub Pages + Google Drive，design.md §24）。
+void _startCloudMode(
+  Uri base,
+  AppConfig config,
+  BrowserCloudStorage storage,
+) {
+  const http = BrowserCloudHttpClient();
+  const crypto = BrowserCloudCrypto();
+  final initialClientId = kGoogleWebClientId.isNotEmpty
+      ? kGoogleWebClientId
+      : (storage.savedClientId ?? '');
+  final auth = BrowserGoogleAuth(clientId: initialClientId);
+  // 尽早注册极薄音频流式代理 SW；不支持或首屏未接管时自动退化为 Blob URL。
+  unawaited(auth.registerAudioServiceWorker());
+
+  final drive = DriveWebApi(
+    http: http,
+    accessToken: ({bool forceRefresh = false}) =>
+        auth.getAccessToken(forceRefresh: forceRefresh),
+  );
+  YxsLibraryHeader? loadedHeader;
+  final isGitHubPages = base.host.toLowerCase() == 'github.io' ||
+      base.host.toLowerCase().endsWith('.github.io');
+
+  Future<void> enterCloudApp(YxsLibraryHeader header, Uint8List key) async {
+    final deviceId = storage.getOrCreateDeviceId();
+    final client = DriveWebCoreClient(
+      drive: drive,
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: header.libraryId,
+      deviceId: deviceId,
+    );
+    await client.syncFromDrive();
+    runApp(_cloudApp(
+      client: client,
+      drive: drive,
+      auth: auth,
+      storage: storage,
+      config: config,
+    ));
+  }
+
+  runApp(_gateway(
+    mode: config.theme,
+    page: CloudSetupPage(
+      initialClientId: initialClientId,
+      clientIdFromBuild: kGoogleWebClientId.isNotEmpty,
+      onSwitchToLocal: isGitHubPages
+          ? null
+          : () {
+              storage.savedMode = null;
+              reloadPage();
+            },
+      onSignIn: (clientId) async {
+        auth.clientId = clientId;
+        if (kGoogleWebClientId.isEmpty) {
+          storage.savedClientId = clientId;
+        }
+        await auth.getAccessToken(forceRefresh: true, interactive: true);
+        final libPath = MailboxLayout.libraryJson(MailboxLayout.googleSyncHome);
+        final libText = await drive.readAppDataText(libPath);
+        if (libText == null) {
+          return const CloudSignInResult(libraryFound: false);
+        }
+        final header = parseLibraryJson(libText);
+        loadedHeader = header;
+        // 若浏览器记住过同一个同步库的派生密钥且校验通过，免输口令直接进入。
+        final saved = storage.readSavedSyncKey();
+        if (saved != null &&
+            saved.libraryId == header.libraryId &&
+            await verifyLibraryKey(crypto, header, saved.key)) {
+          await enterCloudApp(header, saved.key);
+          return const CloudSignInResult(
+              libraryFound: true, autoUnlocked: true);
+        }
+        return const CloudSignInResult(libraryFound: true);
+      },
+      onUnlock: (passphrase, rememberKey) async {
+        final header = loadedHeader;
+        if (header == null) return '同步库信息还没加载完，请重新登录 Google Drive';
+        final key = await unlockLibraryYxs(crypto, header, passphrase);
+        if (key == null) return '同步口令不对，请重试';
+        if (rememberKey) {
+          storage.saveSyncKey(libraryId: header.libraryId, key: key);
+        } else {
+          storage.clearSyncKey();
+        }
+        await enterCloudApp(header, key);
+        return null;
+      },
+    ),
+  ));
 }
 
 /// 重新进一次页面（配好了、解除了、会话没了、重试，都走这里）。
@@ -77,7 +190,7 @@ void reloadPage() {
   window.location.reload();
 }
 
-/// 配对过之后的主界面：和桌面入口同一份 YinxiaApp，只是几样东西换成网页的。
+/// 配对过之后的主界面（§23 电脑网页服务模式）。
 Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
   return ProviderScope(
     overrides: [
@@ -87,10 +200,7 @@ Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
         return client;
       }),
       appConfigProvider.overrideWithValue(config),
-      // 主题模式从浏览器里存的配置起步（和桌面入口一样），之后由设置页改。
       themeModeProvider.overrideWith((_) => config.theme),
-      // 设置页的「解除配对」：让电脑上的音匣作废这台浏览器的会话，再重新进一次
-      // 页面（回到配对页）。
       unpairProvider.overrideWithValue(() async {
         await unpairBrowser(transport, base);
         reloadPage();
@@ -100,8 +210,39 @@ Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
   );
 }
 
-/// 主界面之前的那几页（连接中、配对、连不上）共用的根：深浅两套主题跟着配置走，
-/// 没有壳。
+/// 静态云端模式的主界面（§24 Google Drive 直连）。
+Widget _cloudApp({
+  required DriveWebCoreClient client,
+  required DriveWebApi drive,
+  required BrowserGoogleAuth auth,
+  required BrowserCloudStorage storage,
+  required AppConfig config,
+}) {
+  return ProviderScope(
+    overrides: [
+      coreClientProvider.overrideWith((ref) {
+        ref.onDispose(client.dispose);
+        return client;
+      }),
+      appConfigProvider.overrideWithValue(config),
+      themeModeProvider.overrideWith((_) => config.theme),
+      trackPathResolverProvider.overrideWithValue((trackId) async {
+        final fileId = client.fileIdOf(trackId);
+        if (fileId == null || fileId.isEmpty) return null;
+        return auth.resolveAudioUrl(fileId, drive);
+      }),
+      webCloudSyncNowProvider.overrideWithValue(() => client.syncFromDrive()),
+      unpairProvider.overrideWithValue(() async {
+        await client.flushChanges().catchError((Object _) {});
+        storage.clearSyncKey();
+        auth.signOut();
+        reloadPage();
+      }),
+    ],
+    child: const YinxiaApp(),
+  );
+}
+
 Widget _gateway({required Widget page, required AppThemeMode mode}) {
   return MaterialApp(
     title: '音匣',

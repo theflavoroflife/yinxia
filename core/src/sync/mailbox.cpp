@@ -260,6 +260,7 @@ int64_t peerLastSeq(Database& db, std::string_view deviceId) {
 std::string metaKind(std::string_view name) {
   if (name == "device.yxs") return "device";
   if (name == "cursors.yxs") return "cursors";
+  if (name == "catalog.yxs") return "catalog";
   throw std::invalid_argument("invalid_arg: unknown mailbox meta file: " + std::string(name));
 }
 

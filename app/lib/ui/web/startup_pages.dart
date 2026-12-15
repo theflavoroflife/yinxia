@@ -172,6 +172,7 @@ class UnreachablePage extends StatelessWidget {
     super.key,
     required this.address,
     required this.onRetry,
+    this.onUseGoogleDrive,
   });
 
   /// 见 [PairingPage.address]。
@@ -179,6 +180,9 @@ class UnreachablePage extends StatelessWidget {
 
   /// 「重试」：重新进一次页面。
   final VoidCallback onRetry;
+
+  /// 可选：切到「Google Drive 静态云端模式」（design.md §24.5）。
+  final VoidCallback? onUseGoogleDrive;
 
   @override
   Widget build(BuildContext context) {
@@ -202,7 +206,18 @@ class UnreachablePage extends StatelessWidget {
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: colors.textTertiary)),
           const SizedBox(height: 20),
-          FilledButton(onPressed: onRetry, child: const Text('重试')),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              FilledButton(onPressed: onRetry, child: const Text('重试')),
+              if (onUseGoogleDrive != null)
+                OutlinedButton(
+                  onPressed: onUseGoogleDrive,
+                  child: const Text('直连 Google Drive 曲库'),
+                ),
+            ],
+          ),
         ],
       ),
     );

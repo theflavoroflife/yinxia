@@ -600,9 +600,13 @@ TEST_CASE("mailbox: device and cursors meta files seal and open with kind and au
 
   auto deviceBlob = sealMeta(ma, "device.yxs", device);
   auto cursorsBlob = sealMeta(ma, "cursors.yxs", cursors);
+  const Json catalog{{"version", 1}, {"roots", Json::array()}, {"tracks", Json::array()}};
+  auto catalogBlob = sealMeta(ma, "catalog.yxs", catalog);
   CHECK(openMeta(ma, "dev-a", "device.yxs", deviceBlob) == device);
   CHECK(openMeta(ma, "dev-a", "cursors.yxs", cursorsBlob) == cursors);
+  CHECK(openMeta(ma, "dev-a", "catalog.yxs", catalogBlob) == catalog);
   CHECK(openMeta(mailboxFor("dev-b"), "dev-a", "device.yxs", deviceBlob) == device); // 别的设备读
+  CHECK(openMeta(mailboxFor("dev-b"), "dev-a", "catalog.yxs", catalogBlob) == catalog);
 
   auto metaError = [&](const Mailbox& reader, const std::string& author, const std::string& name,
                        const std::string& blob) -> std::string {

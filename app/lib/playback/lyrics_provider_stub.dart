@@ -13,7 +13,9 @@ final lyricsProvider =
   // ref 只在第一个 await 之前用：autoDispose 的 provider 可能在等回应的
   // 时候已经被放掉了，那之后再碰 ref 是错的。
   final core = ref.watch(coreClientProvider);
-  // 网页入口换上的一定是 WebCoreClient；不是时（不该发生）退回核心给的那一份。
-  if (core is WebCoreClient) return await core.lyrics(trackId) ?? Lyrics.none;
+  // 电脑网页服务（WebCoreClient）或静态云端模式（DriveWebCoreClient）都走这里。
+  if (core is WebLyricsClient) {
+    return await (core as WebLyricsClient).lyrics(trackId) ?? Lyrics.none;
+  }
   return await ref.watch(libraryRepositoryProvider).lyrics(trackId);
 });
