@@ -5738,7 +5738,7 @@ Future<void> main() async {
 
 ---
 
-## 24. 静态网页端：GitHub Pages + Google Drive 无后端播放与同步（2026-12-15 定设计，动手中）
+## 24. 静态网页端：GitHub Pages + Google Drive 无后端播放与同步（2026-12-15 已落地并真机跑通播放）
 
 > 对应 requirements.md **D16**。目标是让用户在**电脑关机、不维护任何服务器**的情况下，直接打开托管在 `github.io` 上的静态页面，登录自己的 Google 账号并输入同步口令，即可浏览、播放 Google Drive 里的音乐，并将收藏、歌单、播放历史与进度双向同步回 Windows / Android / iOS。
 >
@@ -5834,15 +5834,16 @@ Future<void> main() async {
 - **浏览器胶水与音频代理**：`core/cloud/{browser_cloud_http,browser_cloud_crypto,browser_google_auth}.dart`（仅 `web_main.dart` 导入，使用 `window.crypto.subtle` 原生 Web Crypto + Google Identity Services），`app/web/drive_audio_sw.js`（仅云端模式注册，拦截 `./drive-audio/<fileId>` 补 Bearer + Range 流式透传，不支持或未接管时自动退化为 `fetch` + `Blob URL`），`app/web/index.html` 加 `async defer` 的 GIS 脚本。
 - **引导页与设置页**：`ui/web/cloud_setup_page.dart`（填写/记住 Web Client ID、Google 登录、同步口令解锁与记住密钥）；`ui/settings/web_settings_page.dart` 增加可选 `webCloudSyncNowProvider`（云端模式下显示「立即同步」与「退出 Google Drive…」）；`ui/web/startup_pages.dart` 的 `UnreachablePage` 增加可选「直连 Google Drive 曲库」切换入口。
 - **自动部署**：`.github/workflows/pages.yml`（构建 `flutter build web --wasm --release -t lib/web_main.dart --base-href /<repo>/ --dart-define=YINXIA_WEB_CLOUD_DEFAULT=true` 并经官方 `actions/deploy-pages` 发布，可选注入 `YINXIA_GOOGLE_WEB_CLIENT_ID` secret）。
-- **已验证（脚本 / 自动化）**：
-  - C++ `ctest` 666/666 全通过；
-  - `flutter analyze` 零 issue；
-  - `flutter test` 1125 条通过（另 4 条缺省跳过；比 §23 第 8 步新增 12 条，覆盖 `.yxs` 编解码与篡改、LRC 解析、内存 Drive 假服务端端到端同步读写与歌词、`encodeDriveCatalog` 指纹、云端模式判定、`CloudSetupPage` / `WebSettingsPage` widget 用例）；
-  - `web_compat_test.dart` 通过（`lib/web_main.dart` 基线仍为 0）；
-  - `flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 一次编过（45.4s）；
-  - 无头 Chrome 冒烟（`web_browser_smoke_test.dart`）桌面与手机两场景均通过，确认原电脑网页服务模式零回归。
-- **未验证（需用户真机 / 真实账号验收，见 handoff.md「待人工验收」第 49 条）**：
-  - GitHub Pages 实际部署与 HTTPS 访问；
-  - 真实 Google Cloud「Web 应用」OAuth 弹窗登录、1 小时后静默续期；
-  - 真实浏览器 `window.crypto.subtle` 解密由 C++ 核心 Mbed TLS 加密的真实 `library.json`、`catalog.yxs` 和投递箱分段；
-  - `drive_audio_sw.js` 对真实 Google Drive FLAC/MP3 的 `206` Range 流式播放与拖进度（桌面 Chrome / Edge / Safari / 手机浏览器）。
+- **2026-12-15 真浏览器联调修复（`09885c3`、`ec49ecc`）**：
+  - `playback/html_audio_backend.dart`：把 5 参的 `_element.onerror` 改为 1 参 `addEventListener('error', (Event _) { ... }.toJS)`（`dart2wasm` 下参数签名不匹配会直接抛 `WebAssembly.Exception` 并吞掉真实错误）；
+  - `web/drive_audio_sw.js` + `core/cloud/browser_google_auth.dart`：
+    1. `setToken` 改用 `MessageChannel` 等 SW 回 `{ok: true}`、首次注册等 `controllerchange`、用 `registration.scope` 拼绝对路径、请求加 `supportsAllDrives=true` 并补标准 MIME（`audio/flac` 等），注册时加 `updateViaCache: 'none'`；
+    2. **CORS `Content-Range` 补全**：Google Drive 跨域响应不暴露 `Content-Range`（不在 CORS 安全响应头白名单），透传 `206` 缺 `Content-Range` 会导致 Chrome `<audio>` 拒播。现经 `?size=<bytes>` 传入 `catalog.yxs` 记录的文件总字节数，由 SW 按 `Range` 请求头还原标准 `Content-Range` / `Content-Length`（缺大小时退回 `200`）；
+  - `playback/player_service.dart`：新增 `_openInFlightToken` 区分「`open()` 仍在执行」与「`open()` 已返回但异步到达的加载错误（如浏览器 `<audio>`）」，避免异步报错后播放栏永远卡在 `loading 00:00`（补 `player_service_test.dart` 单测）；
+  - `core/cloud/browser_cloud_crypto.dart`：修复 `dart2wasm` 下 `Uint8List.toJS` 会拷贝数组导致 `getRandomValues(out.toJS)` 丢弃随机数、返回全零 nonce 的问题（改为先 `.toJS` 再 `.toDart`）；
+  - `web_main.dart`：接入 `FlutterError.onError` 与 `PlatformDispatcher.instance.onError` 以及 `[Yinxia Cloud]` / `[Yinxia SW]` / `[Yinxia Audio]` 日志，避免 `dart2wasm` release 控制台只吐无栈 `Uncaught WebAssembly.Exception`。
+- **已验证**：
+  - 自动化：C++ `ctest` 666/666 全通过；`flutter analyze` 零 issue；Dart `flutter test`（含新增的异步 `<audio>` 加载报错单测、云端协议与 catalog 单测、棘轮用例）全过；`flutter build web --wasm --release -t lib/web_main.dart --no-web-resources-cdn` 通过；无头 Chrome 冒烟（`web_browser_smoke_test.dart`）桌面与手机两场景均通过；
+  - 用户真机 / 真实账号已验收：GitHub Pages（`https://theflavoroflife.github.io/yinxia/`）HTTPS 部署、真实 Google Cloud「Web 应用」OAuth 登录、桌面新版重编后上传 `catalog.yxs`、浏览器 `window.crypto.subtle` 解密 C++ 核心 Mbed TLS 加密的 `library.json` / `catalog.yxs` / 投递箱分段（完整加载 477 首 Google Drive 曲目与歌单）、桌面 Chrome 经 `drive_audio_sw.js` 真实播放 Google Drive 音频（含 FLAC）。
+- **尚未人工验收（见 handoff.md「待人工验收」第 49 条）**：
+  - 网页端收藏 / 改歌单后回推 Google Drive 并在电脑 / 手机端同步回来、记住密钥重开免输口令、1 小时后 GIS 静默续期、拖进度条与歌词展示、手机浏览器 / Safari 兼容性。
