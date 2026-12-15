@@ -70,6 +70,10 @@ jobs:
           flutter "${ARGS[@]}"
           # 静态托管不需要带未使用的 Flutter 默认 SW；保留我们自己的 drive_audio_sw.js。
           rm -f build/web/flutter_service_worker.js
+          # 给 index.html 里的 flutter_bootstrap.js 挂提交短哈希，避免 GitHub Pages
+          # 10 分钟 max-age=600 缓存让浏览器在连续发布后混用旧 bootstrap / 旧 .mjs。
+          SHORT_SHA="${GITHUB_SHA:0:8}"
+          sed -i "s|src=\"flutter_bootstrap.js\"|src=\"flutter_bootstrap.js?v=${SHORT_SHA}\"|g" build/web/index.html
 
       - name: 上传 Pages 产物
         uses: actions/upload-pages-artifact@v3

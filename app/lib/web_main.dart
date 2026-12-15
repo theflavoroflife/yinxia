@@ -139,7 +139,13 @@ Future<void> _startCloudMode(
   final isGitHubPages = base.host.toLowerCase() == 'github.io' ||
       base.host.toLowerCase().endsWith('.github.io');
 
-  Future<void> enterCloudApp(YxsLibraryHeader header, Uint8List key) async {
+  var abortAutoRestore = false;
+
+  Future<void> enterCloudApp(
+    YxsLibraryHeader header,
+    Uint8List key, {
+    bool checkAborted = false,
+  }) async {
     final deviceId = storage.getOrCreateDeviceId();
     final client = DriveWebCoreClient(
       drive: drive,
@@ -150,6 +156,7 @@ Future<void> _startCloudMode(
       deviceId: deviceId,
     );
     await client.syncFromDrive();
+    if (checkAborted && abortAutoRestore) return;
     runApp(_cloudApp(
       client: client,
       drive: drive,
@@ -159,9 +166,14 @@ Future<void> _startCloudMode(
     ));
   }
 
-  Future<CloudSignInResult> loadLibraryAndTryAutoUnlock() async {
+  Future<CloudSignInResult> loadLibraryAndTryAutoUnlock({
+    bool fromAutoRestore = false,
+  }) async {
     final libPath = MailboxLayout.libraryJson(MailboxLayout.googleSyncHome);
     final libText = await drive.readAppDataText(libPath);
+    if (fromAutoRestore && abortAutoRestore) {
+      return const CloudSignInResult(libraryFound: false);
+    }
     if (libText == null) {
       return const CloudSignInResult(libraryFound: false);
     }
@@ -172,7 +184,13 @@ Future<void> _startCloudMode(
     if (saved != null &&
         saved.libraryId == header.libraryId &&
         await verifyLibraryKey(crypto, header, saved.key)) {
-      await enterCloudApp(header, saved.key);
+      if (fromAutoRestore && abortAutoRestore) {
+        return const CloudSignInResult(libraryFound: true);
+      }
+      await enterCloudApp(header, saved.key, checkAborted: fromAutoRestore);
+      if (fromAutoRestore && abortAutoRestore) {
+        return const CloudSignInResult(libraryFound: true);
+      }
       return const CloudSignInResult(libraryFound: true, autoUnlocked: true);
     }
     return const CloudSignInResult(libraryFound: true);
@@ -183,10 +201,10 @@ Future<void> _startCloudMode(
   //   2. 缓存的 access_token 还在 1 小时有效期内；或
   //   3. 配了 Cloudflare Worker 且持有续期票据 → 静默换新令牌。
   // 命中后若本地记住了同步密钥，刷新页面直接进曲库，无需再点登录。
-  // 任何一步超 15 秒或失败都立刻回落到登录页，绝不永久停在转圈页。
+  // 任何一步超时或失败都立刻回落到登录页，绝不永久停在转圈页。
   var initialSignedIn = false;
   var initialError = redirect.error;
-  var cancelledAutoRestore = false;
+  var userCancelledAutoRestore = false;
 
   void showSetupPage() {
     runApp(_gateway(
@@ -249,7 +267,8 @@ Future<void> _startCloudMode(
       page: _ConnectingPage(
         message: '正在连接 Google Drive…',
         onCancel: () {
-          cancelledAutoRestore = true;
+          abortAutoRestore = true;
+          userCancelledAutoRestore = true;
           auth.clearCachedToken();
           showSetupPage();
         },
@@ -261,10 +280,10 @@ Future<void> _startCloudMode(
               ? Future<bool>.value(true)
               : auth.tryRestoreSession())
           .timeout(const Duration(seconds: 15));
-      if (!cancelledAutoRestore && restored) {
-        final res = await loadLibraryAndTryAutoUnlock()
-            .timeout(const Duration(seconds: 20));
-        if (cancelledAutoRestore) return;
+      if (!abortAutoRestore && restored) {
+        final res = await loadLibraryAndTryAutoUnlock(fromAutoRestore: true)
+            .timeout(const Duration(seconds: 35));
+        if (abortAutoRestore) return;
         if (res.autoUnlocked) return;
         if (res.libraryFound) {
           initialSignedIn = true;
@@ -275,13 +294,14 @@ Future<void> _startCloudMode(
       }
     } on Object catch (e) {
       console.warn('[Yinxia Cloud] auto-restore failed: $e'.toJS);
+      abortAutoRestore = true;
       auth.clearCachedToken();
       initialError =
           e is TimeoutException ? '自动恢复登录超时，请重新点击登录 Google Drive' : '$e';
     } finally {
       inAutoRestore = false;
     }
-    if (cancelledAutoRestore) return;
+    if (userCancelledAutoRestore) return;
   }
 
   showSetupPage();

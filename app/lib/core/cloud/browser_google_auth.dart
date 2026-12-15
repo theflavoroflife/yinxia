@@ -646,7 +646,10 @@ class BrowserGoogleAuth {
         return;
       }
       final expRaw = obj['expires_in']?.dartify();
-      final exp = expRaw is num ? expRaw.toInt() : 3600;
+      final expInt = expRaw is num
+          ? expRaw.toInt()
+          : (expRaw is String ? int.tryParse(expRaw) ?? 0 : 0);
+      final exp = expInt > 120 ? expInt : 3600;
       completer.complete((token: tok, expiresInSec: exp));
     }
 

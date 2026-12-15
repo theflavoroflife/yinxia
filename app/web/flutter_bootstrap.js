@@ -27,6 +27,31 @@
     loading.textContent = '音匣没能加载：' + message;
   }
 
+  // 给同一次构建产出的 main.dart.wasm / main.dart.mjs / main.dart.js 挂上同一个
+  // 内容哈希查询串：GitHub Pages 对静态文件带 10 分钟 max-age=600 缓存，若浏览器
+  // 把旧版 main.dart.mjs 和新版 main.dart.wasm 混在一起加载，dart2wasm 压缩后的
+  // 导入表槽位会错位（表现为 TypeError: x0.xxx is not a function）。
+  var wasmHash =
+    _flutter &&
+    _flutter.buildConfig &&
+    _flutter.buildConfig.wasmHashes &&
+    _flutter.buildConfig.wasmHashes['main.dart.wasm'];
+  if (wasmHash && _flutter.buildConfig.builds) {
+    var vTag = '?v=' + wasmHash.slice(0, 12);
+    for (var i = 0; i < _flutter.buildConfig.builds.length; i++) {
+      var b = _flutter.buildConfig.builds[i];
+      if (b.mainWasmPath && b.mainWasmPath.indexOf('?') < 0) {
+        b.mainWasmPath += vTag;
+      }
+      if (b.jsSupportRuntimePath && b.jsSupportRuntimePath.indexOf('?') < 0) {
+        b.jsSupportRuntimePath += vTag;
+      }
+      if (b.mainJsPath && b.mainJsPath.indexOf('?') < 0) {
+        b.mainJsPath += vTag;
+      }
+    }
+  }
+
   _flutter.loader.load({
     onEntrypointLoaded: async function (engineInitializer) {
       try {
