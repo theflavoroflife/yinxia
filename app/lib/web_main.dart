@@ -139,7 +139,13 @@ Future<void> _startCloudMode(
   final isGitHubPages = base.host.toLowerCase() == 'github.io' ||
       base.host.toLowerCase().endsWith('.github.io');
 
+  final startSw = Stopwatch()..start();
   var abortAutoRestore = false;
+
+  void persistClientCache(DriveWebCoreClient client) {
+    storage.saveFolderCache(drive.exportAppDataFolderCache());
+    storage.savedStoreCache = client.exportLocalCache();
+  }
 
   Future<void> enterCloudApp(
     YxsLibraryHeader header,
@@ -155,8 +161,38 @@ Future<void> _startCloudMode(
       libraryId: header.libraryId,
       deviceId: deviceId,
     );
+    // 命中本地曲库快照时零等待直接进主界面，后台静默跑增量同步；首次打开才阻塞等待同步。
+    final cached = storage.savedStoreCache;
+    final hydrated = cached != null && client.loadLocalCache(cached);
+    if (hydrated) {
+      console.log(
+          '[Yinxia Perf] instant enter from local cache (${client.store.trackCount} tracks) in ${startSw.elapsedMilliseconds}ms'
+              .toJS);
+      if (checkAborted && abortAutoRestore) return;
+      runApp(_cloudApp(
+        client: client,
+        drive: drive,
+        auth: auth,
+        storage: storage,
+        config: config,
+        onSyncComplete: () => persistClientCache(client),
+      ));
+      unawaited(client.syncFromDrive().then((_) {
+        persistClientCache(client);
+        console.log(
+            '[Yinxia Perf] background Drive sync done in ${startSw.elapsedMilliseconds}ms'
+                .toJS);
+      }).catchError((Object e) {
+        console.warn('[Yinxia Cloud] background sync failed: $e'.toJS);
+      }));
+      return;
+    }
+
     await client.syncFromDrive();
-    storage.saveFolderCache(drive.exportAppDataFolderCache());
+    persistClientCache(client);
+    console.log(
+        '[Yinxia Perf] cold Drive sync done (${client.store.trackCount} tracks) in ${startSw.elapsedMilliseconds}ms'
+            .toJS);
     if (checkAborted && abortAutoRestore) return;
     runApp(_cloudApp(
       client: client,
@@ -164,6 +200,7 @@ Future<void> _startCloudMode(
       auth: auth,
       storage: storage,
       config: config,
+      onSyncComplete: () => persistClientCache(client),
     ));
   }
 
@@ -371,6 +408,7 @@ Widget _cloudApp({
   required BrowserGoogleAuth auth,
   required BrowserCloudStorage storage,
   required AppConfig config,
+  VoidCallback? onSyncComplete,
 }) {
   return ProviderScope(
     overrides: [
@@ -390,7 +428,10 @@ Widget _cloudApp({
           size: client.sizeOf(trackId),
         );
       }),
-      webCloudSyncNowProvider.overrideWithValue(() => client.syncFromDrive()),
+      webCloudSyncNowProvider.overrideWithValue(() async {
+        await client.syncFromDrive();
+        onSyncComplete?.call();
+      }),
       unpairProvider.overrideWithValue(() async {
         await client.flushChanges().catchError((Object _) {});
         storage.clearSyncKey();

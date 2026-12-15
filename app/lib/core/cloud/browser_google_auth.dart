@@ -29,6 +29,7 @@ const _kKeyRefreshTicket = 'yinxia.cloud.refreshTicket';
 const _kKeyOAuthState = 'yinxia.cloud.oauthState';
 const _kKeyLibraryJson = 'yinxia.cloud.libraryJson';
 const _kKeyFolderCache = 'yinxia.cloud.folderCache';
+const _kKeyStoreCache = 'yinxia.cloud.storeCache';
 
 /// 浏览器 localStorage 里保存的云端模式状态。
 /// - 缓存的 `access_token`（1 小时有效）让刷新页面时无需重登；
@@ -128,9 +129,14 @@ class BrowserCloudStorage {
     }
   }
 
+  /// 缓存已解密的曲库与投递箱快照，刷新或再次登录时秒进曲库、后台增量同步。
+  String? get savedStoreCache => _read(_kKeyStoreCache);
+  set savedStoreCache(String? v) => _write(_kKeyStoreCache, v);
+
   void clearLibraryCache() {
     _write(_kKeyLibraryJson, null);
     _write(_kKeyFolderCache, null);
+    _write(_kKeyStoreCache, null);
   }
 
   ({String token, int expiresAtMs})? readCachedToken() {

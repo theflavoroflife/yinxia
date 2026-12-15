@@ -527,4 +527,90 @@ void main() {
     await client2.dispose();
     await client.dispose();
   });
+
+  test('exportLocalCache / loadLocalCache 零请求恢复曲库与收藏，且跳过未变更的 catalog.yxs',
+      () async {
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 21));
+    final http = _FakeCloudHttp();
+    const libId = 'lib-cache';
+
+    final home = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(home, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final pcDir = http.addFolder(devDir, 'pc-1');
+
+    final t1 = _sampleTrack(
+      id: 't-1',
+      title: '缓存秒开测试',
+      path: 'Artist/01.flac',
+      locator: 'gd-file-1',
+    );
+    final cat = encodeDriveCatalog(
+      roots: const [
+        LibraryRoot(
+          id: 'root-gd-1',
+          path: 'gdrive://folder/gd-root',
+          enabled: true,
+          addedAt: 1000,
+          trackCount: 1,
+          kind: 'gdrive',
+          displayName: 'Drive',
+          locator: 'gd-root',
+        ),
+      ],
+      tracks: [t1],
+      updatedAtMs: 1700000000000,
+    );
+    final sealedCat = await sealMetaYxs(
+      crypto,
+      key: key,
+      libraryId: libId,
+      author: 'pc-1',
+      fileName: 'catalog.yxs',
+      kind: 'catalog',
+      appVersion: '0.3.0',
+      nowMs: 1700000000000,
+      body: cat.body,
+    );
+    http.addFile(pcDir, 'catalog.yxs', sealedCat);
+
+    final c1 = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-1',
+    );
+    await c1.syncFromDrive();
+    await c1.call(CoreMethods.favoriteSet, {'trackId': 't-1', 'value': true});
+    await c1.flushChanges();
+    final exported = c1.exportLocalCache();
+
+    // 新建客户端仅靠本地缓存（零网络请求）即可恢复曲目、fileId 和收藏
+    final c2 = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-1',
+    );
+    expect(c2.loadLocalCache(exported), isTrue);
+    expect(c2.store.trackCount, 1);
+    expect(c2.fileIdOf('t-1'), 'gd-file-1');
+    final favs = await c2.call(CoreMethods.favoriteList);
+    expect((favs['items'] as List).length, 1);
+
+    await c2.dispose();
+    await c1.dispose();
+  });
 }

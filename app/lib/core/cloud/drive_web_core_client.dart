@@ -69,11 +69,98 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
 
   final _events = StreamController<CoreEvent>.broadcast();
   final _lyricsCache = <String, Lyrics>{};
+  final _cachedCatalogs =
+      <String, ({int modifiedMs, Map<String, dynamic> body})>{};
+  final _cachedChangesByKey = <String, Map<String, dynamic>>{};
   Timer? _flushTimer;
   int _flushDeadlineMs = 0;
   Future<void>? _flushInFlight;
   bool _compacting = false;
   bool _disposed = false;
+
+  /// 从浏览器 localStorage 恢复上次保存的本地曲库快照，让刷新或再次登录时
+  /// 无需等 Google Drive 网络请求即可立刻渲染全部曲目与歌单，随后再后台增量同步。
+  bool loadLocalCache(String rawJson) {
+    if (rawJson.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map<String, dynamic>) return false;
+      if (decoded['version'] != 1 || decoded['libraryId'] != _libraryId) {
+        return false;
+      }
+      final catalogs = decoded['catalogs'];
+      if (catalogs is List) {
+        for (final item in catalogs) {
+          if (item is! Map<String, dynamic>) continue;
+          final key = asString(item['key']);
+          final modMs = asInt(item['modifiedMs']);
+          final body = item['body'];
+          if (key.isNotEmpty && body is Map<String, dynamic>) {
+            _cachedCatalogs[key] = (modifiedMs: modMs, body: body);
+            store.loadCatalog(body);
+          }
+        }
+      }
+      final changes = decoded['changes'];
+      if (changes is List) {
+        final list = <Map<String, dynamic>>[];
+        for (final item in changes) {
+          if (item is Map<String, dynamic>) {
+            list.add(item);
+            _rememberChangeForCache(item);
+          }
+        }
+        if (list.isNotEmpty) store.applyChanges(list);
+      }
+      final cursors = decoded['peerCursors'];
+      if (cursors is Map) {
+        cursors.forEach((k, v) {
+          if (k is String && v is num) {
+            store.peerCursors[k] = v.toInt();
+          }
+        });
+      }
+      final seq = asInt(decoded['localSeq']);
+      if (seq > 0) store.seedLocalSeq(seq);
+      store.retryPending();
+      return store.trackCount > 0;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// 导出当前曲库与已同步状态的轻量 JSON 快照（供持久化到 localStorage）。
+  String exportLocalCache() {
+    return jsonEncode({
+      'version': 1,
+      'libraryId': _libraryId,
+      'localSeq': store.localSeq,
+      'peerCursors': store.peerCursors,
+      'catalogs': [
+        for (final e in _cachedCatalogs.entries)
+          {
+            'key': e.key,
+            'modifiedMs': e.value.modifiedMs,
+            'body': e.value.body,
+          },
+      ],
+      'changes': _cachedChangesByKey.values.toList(),
+    });
+  }
+
+  void _rememberChangeForCache(Map<String, dynamic> c) {
+    final entity = asString(c['entity']);
+    final entityId = asString(c['entityId']);
+    if (entity.isEmpty || entityId.isEmpty) return;
+    // 保留同一实体的最新记录（history 允许不同播放时间戳并存，上限 300 条）。
+    final key = entity == 'history'
+        ? 'history:${asInt(c['updatedAt'])}:$entityId'
+        : '$entity:$entityId';
+    final prev = _cachedChangesByKey[key];
+    if (prev == null || asInt(c['updatedAt']) >= asInt(prev['updatedAt'])) {
+      _cachedChangesByKey[key] = c;
+    }
+  }
 
   String get libraryId => _libraryId;
   String get deviceId => _deviceId;
@@ -109,19 +196,21 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
         concurrency: 6,
       );
 
-      // 2. 并行下载并解密所有设备的 catalog.yxs，让曲目全部就位，再应用收藏 / 歌单。
-      final catalogTasks = <({String author, DriveFileEntry file})>[
+      // 2. 并行下载并解密有更新的 catalog.yxs（修改时间与本地缓存一致的直接跳过下载）。
+      final catalogTasks = <({String key, String author, DriveFileEntry file})>[
         for (final peer in peerEntries)
           for (final f in peer.files)
             if (!f.isFolder && f.name == MailboxLayout.catalogMeta)
-              (author: peer.author, file: f),
+              if (_cachedCatalogs['${peer.author}:${f.id}']?.modifiedMs !=
+                  f.modifiedTimeMs)
+                (key: '${peer.author}:${f.id}', author: peer.author, file: f),
       ];
       final loadedCatalogs = await _mapParallel(
         catalogTasks,
         (t) async {
           try {
             final blob = await _drive.downloadFileBytes(t.file.id);
-            return await openMetaYxs(
+            final body = await openMetaYxs(
               _crypto,
               key: _syncKey,
               libraryId: _libraryId,
@@ -130,6 +219,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
               expectedKind: 'catalog',
               blob: blob,
             );
+            return (key: t.key, modifiedMs: t.file.modifiedTimeMs, body: body);
           } on Object {
             // 坏文件 / 解不开跳过，不影响其他设备。
             return null;
@@ -137,8 +227,14 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
         },
         concurrency: 6,
       );
-      for (final body in loadedCatalogs) {
-        if (body != null) store.loadCatalog(body);
+      for (final item in loadedCatalogs) {
+        if (item != null) {
+          _cachedCatalogs[item.key] = (
+            modifiedMs: item.modifiedMs,
+            body: item.body,
+          );
+          store.loadCatalog(item.body);
+        }
       }
 
       // 3. 并行下载并合入所有设备（含本设备过去发出去的）的快照和增量分段。
@@ -272,6 +368,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
             for (final c in decoded.changes)
               if (asInt(c['seq']) > cursor) c,
           ];
+          for (final c in fresh) {
+            _rememberChangeForCache(c);
+          }
           store.applyChanges(fresh);
           if (decoded.to > cursor) cursor = decoded.to;
         }
@@ -287,6 +386,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
           for (final c in decoded.changes)
             if (asInt(c['seq']) > cursor) c,
         ];
+        for (final c in fresh) {
+          _rememberChangeForCache(c);
+        }
         store.applyChanges(fresh);
         if (decoded.to > cursor) cursor = decoded.to;
       }
@@ -439,6 +541,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       );
       await _drive.writeAppDataBytes(
           '$myDir/${MailboxLayout.deviceMeta}', sealedDevice);
+      for (final c in batch.changes) {
+        _rememberChangeForCache(c);
+      }
       store.peerCursors[_deviceId] = batch.to;
       lastSyncAtMs = nowMs;
       lastSyncError = null;
