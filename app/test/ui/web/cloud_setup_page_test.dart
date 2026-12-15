@@ -66,6 +66,44 @@ void main() {
     expect(find.textContaining('Google Drive 里还没有音匣同步库'), findsOneWidget);
   });
 
+  testWidgets('CloudSetupPage 配置 Worker 地址后走 Worker 登录（免填 Client ID）',
+      (tester) async {
+    String? gotWorker;
+    await tester.pumpWidget(_wrap(CloudSetupPage(
+      initialClientId: '',
+      clientIdFromBuild: false,
+      onSignIn: (_) async => const CloudSignInResult(libraryFound: true),
+      onSignInWithWorker: (url) async => gotWorker = url,
+      onUnlock: (_, __) async => null,
+    )));
+
+    await tester.enterText(
+      find.byType(TextField).last,
+      'https://yinxia-oauth.foo.workers.dev/',
+    );
+    await tester.pump();
+    expect(find.text('登录 Google Drive（自动续期）'), findsOneWidget);
+
+    await tester.tap(find.text('登录 Google Drive（自动续期）'));
+    await tester.pump();
+    expect(gotWorker, 'https://yinxia-oauth.foo.workers.dev');
+  });
+
+  testWidgets('CloudSetupPage 从 Worker 回调回来（initialSignedIn）直接显示口令解锁',
+      (tester) async {
+    await tester.pumpWidget(_wrap(CloudSetupPage(
+      initialClientId: '',
+      clientIdFromBuild: false,
+      initialWorkerUrl: 'https://yinxia-oauth.foo.workers.dev',
+      workerUrlFromBuild: true,
+      initialSignedIn: true,
+      onSignIn: (_) async => const CloudSignInResult(libraryFound: true),
+      onUnlock: (_, __) async => null,
+    )));
+
+    expect(find.text('解锁并进入音匣'), findsOneWidget);
+  });
+
   testWidgets('WebSettingsPage 在云端模式下显示「立即同步」与「退出 Google Drive…」',
       (tester) async {
     var synced = false;

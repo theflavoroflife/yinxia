@@ -46,6 +46,7 @@ jobs:
         working-directory: app
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.YINXIA_GOOGLE_WEB_CLIENT_ID }}
+          AUTH_WORKER_URL: ${{ secrets.YINXIA_AUTH_WORKER_URL }}
         run: |
           flutter pub get
           REPO_NAME="${GITHUB_REPOSITORY#*/}"
@@ -62,6 +63,9 @@ jobs:
           )
           if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then
             ARGS+=(--dart-define="YINXIA_GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID")
+          fi
+          if [ -n "$AUTH_WORKER_URL" ]; then
+            ARGS+=(--dart-define="YINXIA_AUTH_WORKER_URL=$AUTH_WORKER_URL")
           fi
           flutter "${ARGS[@]}"
           # 静态托管不需要带未使用的 Flutter 默认 SW；保留我们自己的 drive_audio_sw.js。

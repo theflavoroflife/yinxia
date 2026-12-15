@@ -1,0 +1,9 @@
+name = "yinxia-oauth-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# 在部署前通过 Cloudflare Dashboard 或 `wrangler secret put` 注入：
+#   GOOGLE_CLIENT_ID
+#   GOOGLE_CLIENT_SECRET
+#   SESSION_SECRET
+#   ALLOWED_ORIGIN    (例如 https://theflavoroflife.github.io)

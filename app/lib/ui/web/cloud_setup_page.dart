@@ -1,7 +1,10 @@
-// design.md §24.3 / §24.5：静态网页端（GitHub Pages + Google Drive）的登录与
-// 同步口令解锁页。纯 Flutter，不依赖 package:web，可在 VM 上写 widget 单测。
+// design.md §24.3 / §24.5 / §24.8：静态网页端（GitHub Pages + Google Drive）的
+// 登录与同步口令解锁页。支持纯前端 GIS（1 小时内刷新免重登）与 Cloudflare Worker
+// （长期静默续期，刷新 / 跨天均免重登）两种模式。
+// 纯 Flutter，不依赖 package:web，可在 VM 上写 widget 单测。
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/cloud/cloud_mode.dart';
 import '../theme/theme.dart';
 
 /// 登录 Google 后拿到的状态：是否找到同步库、是否已用浏览器里存的密钥自动解锁。
@@ -24,6 +27,11 @@ class CloudSetupPage extends StatefulWidget {
     required this.clientIdFromBuild,
     required this.onSignIn,
     required this.onUnlock,
+    this.initialWorkerUrl = '',
+    this.workerUrlFromBuild = false,
+    this.onSignInWithWorker,
+    this.initialSignedIn = false,
+    this.initialError,
     this.onSwitchToLocal,
   });
 
@@ -33,12 +41,27 @@ class CloudSetupPage extends StatefulWidget {
   /// 是否已由构建期注入 Client ID（是则收起高级配置框，用户直接点登录）。
   final bool clientIdFromBuild;
 
-  /// 点「登录 Google Drive」时调：完成 OAuth、读 `library.json`、尝试用已存密钥自动解锁。
-  /// 若 [CloudSignInResult.autoUnlocked] 为真，调用方会直接切换进主界面。
+  /// 预填的 Cloudflare Worker 地址（来自编译期常量或上次保存的 localStorage）。
+  final String initialWorkerUrl;
+
+  /// 是否已由构建期注入 Worker 地址（是则默认隐藏配置框，一键跳转登录）。
+  final bool workerUrlFromBuild;
+
+  /// 点「登录 Google Drive」（纯前端 GIS 模式）时调：完成 OAuth、读 `library.json`、
+  /// 尝试用已存密钥自动解锁。若 [CloudSignInResult.autoUnlocked] 为真，调用方会直接进主界面。
   final Future<CloudSignInResult> Function(String clientId) onSignIn;
+
+  /// 配了 Cloudflare Worker 时点「登录 Google Drive」调：发起同页 OAuth 重定向。
+  final Future<void> Function(String workerUrl)? onSignInWithWorker;
 
   /// 提交同步口令：返回 null 表示解锁并同步成功（调用方进入主界面），非空为错误文案。
   final Future<String?> Function(String passphrase, bool rememberKey) onUnlock;
+
+  /// 已完成 Google 登录（如 Worker 回调回来但浏览器未保存同步密钥）时直接进输口令步骤。
+  final bool initialSignedIn;
+
+  /// 启动自动恢复或 OAuth 回调带来的初始错误提示。
+  final String? initialError;
 
   /// 可选：切回本地电脑网页服务配对模式（非 github.io 自托管时提供）。
   final VoidCallback? onSwitchToLocal;
@@ -50,32 +73,64 @@ class CloudSetupPage extends StatefulWidget {
 class _CloudSetupPageState extends State<CloudSetupPage> {
   late final TextEditingController _clientId =
       TextEditingController(text: widget.initialClientId);
+  late final TextEditingController _workerUrl =
+      TextEditingController(text: widget.initialWorkerUrl);
   final _passphrase = TextEditingController();
 
-  bool _signedIn = false;
+  late bool _signedIn = widget.initialSignedIn;
   bool _rememberKey = true;
   bool _busy = false;
-  bool _showClientId = false;
-  String? _error;
+  bool _showConfig = false;
+  late String? _error = widget.initialError;
+
+  bool get _hasConfiguredAuth =>
+      (widget.workerUrlFromBuild &&
+          widget.initialWorkerUrl.trim().isNotEmpty) ||
+      (widget.clientIdFromBuild && widget.initialClientId.trim().isNotEmpty);
 
   @override
   void initState() {
     super.initState();
-    _showClientId =
-        !widget.clientIdFromBuild || widget.initialClientId.trim().isEmpty;
+    _showConfig = !_hasConfiguredAuth;
   }
 
   @override
   void dispose() {
     _clientId.dispose();
+    _workerUrl.dispose();
     _passphrase.dispose();
     super.dispose();
   }
 
   Future<void> _signIn() async {
+    final workerRaw = _workerUrl.text.trim();
+    if (workerRaw.isNotEmpty && widget.onSignInWithWorker != null) {
+      final normalized = normalizeWorkerBaseUri(workerRaw);
+      if (normalized == null) {
+        setState(() => _error =
+            'Cloudflare Worker 地址格式不正确，请填写以 https:// 开头的地址（如 https://yinxia-oauth.xxx.workers.dev）');
+        return;
+      }
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      try {
+        await widget.onSignInWithWorker!(normalized.toString());
+      } on Object catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _busy = false;
+          _error = '$e';
+        });
+      }
+      return;
+    }
+
     final cid = _clientId.text.trim();
     if (cid.isEmpty) {
-      setState(() => _error = '请先填写 Google OAuth「Web 应用」Client ID');
+      setState(
+          () => _error = '请填写 Google Web Client ID，或填写 Cloudflare Worker 地址');
       return;
     }
     setState(() {
@@ -143,6 +198,8 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
   Widget build(BuildContext context) {
     final colors = YxColors.of(context);
     final theme = Theme.of(context);
+    final usingWorker =
+        _workerUrl.text.trim().isNotEmpty && widget.onSignInWithWorker != null;
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -167,27 +224,43 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                     ),
                     const SizedBox(height: 20),
                     if (!_signedIn) ...[
-                      if (_showClientId) ...[
-                        TextField(
-                          controller: _clientId,
-                          enabled: !_busy,
-                          decoration: const InputDecoration(
-                            labelText: 'Google Web Client ID',
-                            hintText: 'xxxx.apps.googleusercontent.com',
-                            helperText: '在 Google Cloud 控制台创建「Web 应用」OAuth 客户端，'
-                                '并把当前站点来源加入「已获授权的 JavaScript 来源」',
+                      if (_showConfig) ...[
+                        if (!usingWorker) ...[
+                          TextField(
+                            controller: _clientId,
+                            enabled: !_busy,
+                            decoration: const InputDecoration(
+                              labelText: 'Google Web Client ID',
+                              hintText: 'xxxx.apps.googleusercontent.com',
+                              helperText: '未配置 Worker 时必填；刷新后 1 小时内自动保持登录',
+                            ),
+                            onSubmitted: (_) => _signIn(),
                           ),
-                          onSubmitted: (_) => _signIn(),
-                        ),
-                        const SizedBox(height: 16),
+                          const SizedBox(height: 12),
+                        ],
+                        if (widget.onSignInWithWorker != null) ...[
+                          TextField(
+                            controller: _workerUrl,
+                            enabled: !_busy,
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Cloudflare Worker 地址（可选，长期免重复登录）',
+                              hintText: 'https://yinxia-oauth.xxx.workers.dev',
+                              helperText:
+                                  '填写后由 Worker 静默续期 Google 令牌，刷新和跨天均无需重登（不需要填 Client ID）',
+                            ),
+                            onSubmitted: (_) => _signIn(),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                       ] else ...[
                         Align(
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: _busy
                                 ? null
-                                : () => setState(() => _showClientId = true),
-                            child: const Text('修改 Client ID'),
+                                : () => setState(() => _showConfig = true),
+                            child: const Text('修改登录配置'),
                           ),
                         ),
                       ],
@@ -201,7 +274,11 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(Icons.cloud_outlined, size: 18),
-                        label: Text(_busy ? '正在连接…' : '登录 Google Drive'),
+                        label: Text(_busy
+                            ? '正在连接…'
+                            : (usingWorker
+                                ? '登录 Google Drive（自动续期）'
+                                : '登录 Google Drive')),
                       ),
                     ] else ...[
                       Text('已登录 Google Drive，请输入同步口令解锁曲库：',

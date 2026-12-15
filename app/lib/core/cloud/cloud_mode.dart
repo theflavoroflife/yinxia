@@ -1,11 +1,18 @@
-// design.md §24.5：网页端启动模式判定与构建期 Google Web Client ID 常量。
-// 纯 Dart，不依赖 package:web，给 web_main.dart 和单元测试共用。
+// design.md §24.5 / §24.8：网页端启动模式判定、构建期配置常量与 Cloudflare Worker
+// OAuth 回调解析。纯 Dart，不依赖 package:web，给 web_main.dart 和单元测试共用。
 library;
+
+import 'dart:convert';
 
 /// 编译期可选注入的 Google OAuth「Web 应用」Client ID（GitHub Actions secret）。
 /// 留空时用户可以在云端引导页手动填入，保存在浏览器的 localStorage 里。
 const kGoogleWebClientId =
     String.fromEnvironment('YINXIA_GOOGLE_WEB_CLIENT_ID');
+
+/// 编译期可选注入的 Cloudflare Worker OAuth 续期服务地址（GitHub Actions secret）。
+/// 形如 `https://yinxia-oauth.xxx.workers.dev`；留空时用户也可在引导页手动填写，
+/// 或不填继续使用纯前端 GIS 模式。
+const kAuthWorkerUrl = String.fromEnvironment('YINXIA_AUTH_WORKER_URL');
 
 /// 编译期是否默认以静态云端模式启动（例如 GitHub Pages 部署 workflow 设为 true）。
 const kWebCloudDefault = bool.fromEnvironment('YINXIA_WEB_CLOUD_DEFAULT');
@@ -29,4 +36,115 @@ bool shouldStartCloudMode(
   final host = base.host.toLowerCase();
   if (host == 'github.io' || host.endsWith('.github.io')) return true;
   return savedMode == 'drive';
+}
+
+/// 校验并规范化 Cloudflare Worker 根地址（去掉末尾 `/`、query 与 fragment）。
+/// 只接受 `https://`（或本机调试的 `http://localhost` / `http://127.0.0.1`），非法返回 null。
+Uri? normalizeWorkerBaseUri(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
+  final scheme = uri.scheme.toLowerCase();
+  final host = uri.host.toLowerCase();
+  final isLocalHttp =
+      scheme == 'http' && (host == 'localhost' || host == '127.0.0.1');
+  if (scheme != 'https' && !isLocalHttp) return null;
+  final cleanPath = uri.path.replaceAll(RegExp(r'/+$'), '');
+  return Uri(
+    scheme: scheme,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: cleanPath,
+  );
+}
+
+/// 拼出跳转到 Worker `/oauth/login` 的地址。
+Uri buildWorkerLoginUri(
+  Uri workerBase, {
+  required Uri returnTo,
+  required String state,
+}) {
+  final cleanReturn = returnTo.removeFragment();
+  return workerBase.replace(
+    path: '${workerBase.path}/oauth/login',
+    queryParameters: {
+      'return_to': cleanReturn.toString(),
+      'state': state,
+    },
+  );
+}
+
+/// Worker OAuth 回调经 URL `#fragment` 带回的结果。
+class WorkerAuthRedirect {
+  const WorkerAuthRedirect.success({
+    required this.state,
+    required this.accessToken,
+    required this.expiresInSec,
+    this.refreshTicket,
+  }) : error = null;
+
+  const WorkerAuthRedirect.error(this.error)
+      : state = null,
+        accessToken = null,
+        expiresInSec = 0,
+        refreshTicket = null;
+
+  final String? state;
+  final String? accessToken;
+  final int expiresInSec;
+  final String? refreshTicket;
+  final String? error;
+
+  bool get isError => error != null;
+}
+
+/// 解析 `window.location.hash` 里由 Worker 写入的 `#yinxia_auth=...` 或 `#yinxia_auth_error=...`。
+/// 不含音匣回调前缀时返回 null。
+WorkerAuthRedirect? parseWorkerAuthFragment(String rawFragment) {
+  final frag =
+      rawFragment.startsWith('#') ? rawFragment.substring(1) : rawFragment;
+  if (frag.isEmpty) return null;
+
+  const errPrefix = 'yinxia_auth_error=';
+  if (frag.startsWith(errPrefix)) {
+    final rawMsg = frag.substring(errPrefix.length);
+    try {
+      return WorkerAuthRedirect.error(Uri.decodeComponent(rawMsg));
+    } on Object {
+      return WorkerAuthRedirect.error(rawMsg);
+    }
+  }
+
+  const okPrefix = 'yinxia_auth=';
+  if (!frag.startsWith(okPrefix)) return null;
+  final encoded = frag.substring(okPrefix.length).trim();
+  if (encoded.isEmpty) {
+    return const WorkerAuthRedirect.error('登录回调数据为空');
+  }
+  try {
+    final normalized = base64Url.normalize(encoded);
+    final decoded = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+    if (decoded is! Map<String, dynamic>) {
+      return const WorkerAuthRedirect.error('登录回调格式无效');
+    }
+    final state = decoded['state'] as String? ?? '';
+    final accessToken = decoded['access_token'] as String? ?? '';
+    final expRaw = decoded['expires_in'];
+    final expiresIn = expRaw is num ? expRaw.toInt() : 3600;
+    final ticketRaw = decoded['ticket'];
+    final ticket =
+        ticketRaw is String && ticketRaw.isNotEmpty ? ticketRaw : null;
+    if (accessToken.isEmpty) {
+      return const WorkerAuthRedirect.error('Worker 未返回访问令牌');
+    }
+    return WorkerAuthRedirect.success(
+      state: state,
+      accessToken: accessToken,
+      expiresInSec: expiresIn > 0 ? expiresIn : 3600,
+      refreshTicket: ticket,
+    );
+  } on Object {
+    return const WorkerAuthRedirect.error('无法解析登录回调数据');
+  }
 }

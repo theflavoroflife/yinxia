@@ -421,9 +421,10 @@
 49. **静态网页端 · GitHub Pages + Google Drive（2026-12-15；requirements D16、design.md §24）**：
     - **已验通（桌面 Chrome + 真实 GitHub Pages / Google Drive）**：GitHub Pages 自动部署、Google OAuth 登录、桌面新版同步上传 `catalog.yxs`、Web Crypto 解密 `library.json` / `catalog.yxs` / 投递箱（加载全部曲库与歌单）、经 `drive_audio_sw.js` 播放 Drive 音频（含 FLAC）。
     - **仍待人工验收**：
+      - 部署 `worker/src/index.js` 到 Cloudflare Worker 并配置 `YINXIA_AUTH_WORKER_URL`（或在引导页填入），验证刷新页面 / 超过 1 小时静默续期免重登；
       - 拖进度条、打开播放页看同目录 `.lrc` 或 LRCLIB 歌词；
       - 在网页上收藏一首、新建歌单并加歌，点「设置 → 立即同步」后，在电脑 / 手机端同步确认变更回来；
-      - 关掉标签页重新打开：记住密钥后不再重复输口令；连续使用超过 1 小时验证令牌续期；
+      - 关掉标签页重新打开：记住密钥后不再重复输口令；
       - 手机浏览器（Android Chrome / iOS Safari）打开 `https://theflavoroflife.github.io/yinxia/` 试播。
 
 ## 剩余工作（按建议顺序）

@@ -64,7 +64,7 @@ Future<void> main() async {
   const storage = BrowserCloudStorage();
 
   if (shouldStartCloudMode(base, savedMode: storage.savedMode)) {
-    _startCloudMode(base, config, storage);
+    await _startCloudMode(base, config, storage);
     return;
   }
 
@@ -95,7 +95,7 @@ Future<void> main() async {
           onRetry: reloadPage,
           onUseGoogleDrive: () {
             storage.savedMode = 'drive';
-            _startCloudMode(base, config, storage);
+            unawaited(_startCloudMode(base, config, storage));
           },
         ),
       ));
@@ -103,19 +103,29 @@ Future<void> main() async {
 }
 
 /// 启动静态云端模式（GitHub Pages + Google Drive，design.md §24）。
-void _startCloudMode(
+Future<void> _startCloudMode(
   Uri base,
   AppConfig config,
   BrowserCloudStorage storage,
-) {
+) async {
   const http = BrowserCloudHttpClient();
   const crypto = BrowserCloudCrypto();
   final initialClientId = kGoogleWebClientId.isNotEmpty
       ? kGoogleWebClientId
       : (storage.savedClientId ?? '');
-  final auth = BrowserGoogleAuth(clientId: initialClientId);
+  final initialWorkerUrl = kAuthWorkerUrl.isNotEmpty
+      ? kAuthWorkerUrl
+      : (storage.savedWorkerUrl ?? '');
+  final auth = BrowserGoogleAuth(
+    clientId: initialClientId,
+    workerUrl: initialWorkerUrl,
+    storage: storage,
+  );
   // 尽早注册极薄音频流式代理 SW；不支持或首屏未接管时自动退化为 Blob URL。
   unawaited(auth.registerAudioServiceWorker());
+
+  // 消费 Cloudflare Worker OAuth 重定向带回的 #yinxia_auth=...（或错误）。
+  final redirect = auth.consumeAuthRedirect();
 
   final drive = DriveWebApi(
     http: http,
@@ -146,40 +156,85 @@ void _startCloudMode(
     ));
   }
 
+  Future<CloudSignInResult> loadLibraryAndTryAutoUnlock() async {
+    final libPath = MailboxLayout.libraryJson(MailboxLayout.googleSyncHome);
+    final libText = await drive.readAppDataText(libPath);
+    if (libText == null) {
+      return const CloudSignInResult(libraryFound: false);
+    }
+    final header = parseLibraryJson(libText);
+    loadedHeader = header;
+    // 若浏览器记住过同一个同步库的派生密钥且校验通过，免输口令直接进入。
+    final saved = storage.readSavedSyncKey();
+    if (saved != null &&
+        saved.libraryId == header.libraryId &&
+        await verifyLibraryKey(crypto, header, saved.key)) {
+      await enterCloudApp(header, saved.key);
+      return const CloudSignInResult(libraryFound: true, autoUnlocked: true);
+    }
+    return const CloudSignInResult(libraryFound: true);
+  }
+
+  // 启动自动续登：
+  //   1. 刚从 Worker OAuth 回调回来；或
+  //   2. 缓存的 access_token 还在 1 小时有效期内；或
+  //   3. 配了 Cloudflare Worker 且持有续期票据 → 静默换新令牌。
+  // 命中后若本地记住了同步密钥，刷新页面直接进曲库，无需再点登录。
+  var initialSignedIn = false;
+  var initialError = redirect.error;
+  if (redirect.signedIn || auth.canAutoRestore) {
+    runApp(_gateway(page: const _ConnectingPage(), mode: config.theme));
+    try {
+      final restored = redirect.signedIn || await auth.tryRestoreSession();
+      if (restored) {
+        final res = await loadLibraryAndTryAutoUnlock();
+        if (res.autoUnlocked) return;
+        if (res.libraryFound) {
+          initialSignedIn = true;
+        } else {
+          initialError = 'Google Drive 里还没有音匣同步库。'
+              '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。';
+        }
+      }
+    } on Object catch (e) {
+      console.warn('[Yinxia Cloud] auto-restore failed: $e'.toJS);
+      initialError = '$e';
+    }
+  }
+
   runApp(_gateway(
     mode: config.theme,
     page: CloudSetupPage(
       initialClientId: initialClientId,
       clientIdFromBuild: kGoogleWebClientId.isNotEmpty,
+      initialWorkerUrl: initialWorkerUrl,
+      workerUrlFromBuild: kAuthWorkerUrl.isNotEmpty,
+      initialSignedIn: initialSignedIn,
+      initialError: initialError,
       onSwitchToLocal: isGitHubPages
           ? null
           : () {
               storage.savedMode = null;
               reloadPage();
             },
+      onSignInWithWorker: (workerUrl) async {
+        auth.workerUrl = workerUrl;
+        if (kAuthWorkerUrl.isEmpty) {
+          storage.savedWorkerUrl = workerUrl;
+        }
+        auth.startWorkerLogin();
+      },
       onSignIn: (clientId) async {
         auth.clientId = clientId;
+        auth.workerUrl = '';
         if (kGoogleWebClientId.isEmpty) {
           storage.savedClientId = clientId;
         }
+        if (kAuthWorkerUrl.isEmpty) {
+          storage.savedWorkerUrl = null;
+        }
         await auth.getAccessToken(forceRefresh: true, interactive: true);
-        final libPath = MailboxLayout.libraryJson(MailboxLayout.googleSyncHome);
-        final libText = await drive.readAppDataText(libPath);
-        if (libText == null) {
-          return const CloudSignInResult(libraryFound: false);
-        }
-        final header = parseLibraryJson(libText);
-        loadedHeader = header;
-        // 若浏览器记住过同一个同步库的派生密钥且校验通过，免输口令直接进入。
-        final saved = storage.readSavedSyncKey();
-        if (saved != null &&
-            saved.libraryId == header.libraryId &&
-            await verifyLibraryKey(crypto, header, saved.key)) {
-          await enterCloudApp(header, saved.key);
-          return const CloudSignInResult(
-              libraryFound: true, autoUnlocked: true);
-        }
-        return const CloudSignInResult(libraryFound: true);
+        return loadLibraryAndTryAutoUnlock();
       },
       onUnlock: (passphrase, rememberKey) async {
         final header = loadedHeader;

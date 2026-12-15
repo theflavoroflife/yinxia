@@ -1,5 +1,6 @@
-// design.md §24.3 / §24.4：浏览器侧的 Google Identity Services 授权、
-// drive_audio_sw.js 音频流式代理注册、Blob URL 兜底与 localStorage 状态持久化。
+// design.md §24.3 / §24.4 / §24.8：浏览器侧的 Google 授权（支持 Cloudflare Worker
+// 长期自动续期与纯前端 GIS 两种模式）、drive_audio_sw.js 音频流式代理注册、
+// Blob URL 兜底与 localStorage 状态持久化。
 // 只有 web_main.dart 导入它（依赖 package:web）。
 import 'dart:async';
 import 'dart:convert';
@@ -10,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' hide WebTransport;
 
+import 'cloud_mode.dart';
 import 'drive_web_api.dart';
 
 const _kCloudScopes = 'https://www.googleapis.com/auth/drive.readonly '
@@ -17,11 +19,20 @@ const _kCloudScopes = 'https://www.googleapis.com/auth/drive.readonly '
 
 const _kKeyMode = 'yinxia.cloud.mode';
 const _kKeyClientId = 'yinxia.cloud.clientId';
+const _kKeyWorkerUrl = 'yinxia.cloud.workerUrl';
 const _kKeyDeviceId = 'yinxia.cloud.deviceId';
 const _kKeyLibraryId = 'yinxia.cloud.libraryId';
 const _kKeySyncKey = 'yinxia.cloud.syncKey';
+const _kKeyAccessToken = 'yinxia.cloud.accessToken';
+const _kKeyAccessTokenExp = 'yinxia.cloud.accessTokenExp';
+const _kKeyRefreshTicket = 'yinxia.cloud.refreshTicket';
+const _kKeyOAuthState = 'yinxia.cloud.oauthState';
 
-/// 浏览器 localStorage 里保存的云端模式状态（不包含 Google access_token）。
+/// 浏览器 localStorage 里保存的云端模式状态。
+/// - 缓存的 `access_token`（1 小时有效）让刷新页面时无需重登；
+/// - 若配置了 Cloudflare Worker，还会存 Worker 用 AES-256-GCM 封装后的不透明
+///   `refreshTicket`（前端无法解出 Google refresh_token 或 client_secret），实现
+///   跨天 / 跨重启的静默续期。
 class BrowserCloudStorage {
   const BrowserCloudStorage();
 
@@ -45,11 +56,62 @@ class BrowserCloudStorage {
     }
   }
 
+  String? _readSession(String key) {
+    try {
+      final v = window.sessionStorage.getItem(key);
+      if (v != null && v.isNotEmpty) return v;
+    } on Object {
+      // ignore
+    }
+    return _read(key);
+  }
+
+  void _writeSession(String key, String? value) {
+    try {
+      if (value == null || value.isEmpty) {
+        window.sessionStorage.removeItem(key);
+      } else {
+        window.sessionStorage.setItem(key, value);
+      }
+    } on Object {
+      // ignore
+    }
+    _write(key, value);
+  }
+
   String? get savedMode => _read(_kKeyMode);
   set savedMode(String? v) => _write(_kKeyMode, v);
 
   String? get savedClientId => _read(_kKeyClientId);
   set savedClientId(String? v) => _write(_kKeyClientId, v);
+
+  String? get savedWorkerUrl => _read(_kKeyWorkerUrl);
+  set savedWorkerUrl(String? v) => _write(_kKeyWorkerUrl, v);
+
+  String? get savedRefreshTicket => _read(_kKeyRefreshTicket);
+  set savedRefreshTicket(String? v) => _write(_kKeyRefreshTicket, v);
+
+  String? get pendingOAuthState => _readSession(_kKeyOAuthState);
+  set pendingOAuthState(String? v) => _writeSession(_kKeyOAuthState, v);
+
+  ({String token, int expiresAtMs})? readCachedToken() {
+    final tok = _read(_kKeyAccessToken);
+    final expRaw = _read(_kKeyAccessTokenExp);
+    if (tok == null || tok.isEmpty || expRaw == null) return null;
+    final exp = int.tryParse(expRaw);
+    if (exp == null || exp <= 0) return null;
+    return (token: tok, expiresAtMs: exp);
+  }
+
+  void saveCachedToken({required String token, required int expiresAtMs}) {
+    _write(_kKeyAccessToken, token);
+    _write(_kKeyAccessTokenExp, '$expiresAtMs');
+  }
+
+  void clearCachedToken() {
+    _write(_kKeyAccessToken, null);
+    _write(_kKeyAccessTokenExp, null);
+  }
 
   /// 这台浏览器在同步投递箱里的持久设备 id（避免每次刷新都建一个新设备目录）。
   String getOrCreateDeviceId() {
@@ -95,13 +157,30 @@ class BrowserCloudStorage {
   }
 }
 
-/// Google Identity Services 纯前端授权 + Service Worker 音频流式代理管理。
+/// Google 授权 + Cloudflare Worker 静默续期 + Service Worker 音频流式代理管理。
 class BrowserGoogleAuth {
-  BrowserGoogleAuth({required String clientId}) : _clientId = clientId;
+  BrowserGoogleAuth({
+    required String clientId,
+    String workerUrl = '',
+    BrowserCloudStorage storage = const BrowserCloudStorage(),
+  })  : _clientId = clientId.trim(),
+        _workerUrl = workerUrl.trim(),
+        _storage = storage {
+    final cached = _storage.readCachedToken();
+    if (cached != null) {
+      _accessToken = cached.token;
+      _expiresAtMs = cached.expiresAtMs;
+    }
+    _refreshTicket = _storage.savedRefreshTicket;
+  }
 
+  final BrowserCloudStorage _storage;
   String _clientId;
+  String _workerUrl;
   String? _accessToken;
   int _expiresAtMs = 0;
+  String? _refreshTicket;
+  Future<String>? _refreshInFlight;
   bool _swReady = false;
   String? _swScope;
   Future<bool>? _swInit;
@@ -110,10 +189,107 @@ class BrowserGoogleAuth {
   String get clientId => _clientId;
   set clientId(String value) => _clientId = value.trim();
 
+  String get workerUrl => _workerUrl;
+  set workerUrl(String value) => _workerUrl = value.trim();
+
+  Uri? get workerBaseUri => normalizeWorkerBaseUri(_workerUrl);
+  bool get hasWorker => workerBaseUri != null;
+  bool get hasRefreshTicket =>
+      _refreshTicket != null && _refreshTicket!.isNotEmpty;
+
   bool get hasValidToken =>
       _accessToken != null &&
       _accessToken!.isNotEmpty &&
       DateTime.now().millisecondsSinceEpoch < _expiresAtMs - 60000;
+
+  /// 页面刚打开时，能否在不弹登录框的前提下自动恢复 Google 会话。
+  bool get canAutoRestore => hasValidToken || (hasWorker && hasRefreshTicket);
+
+  /// 页面启动时消费 Worker OAuth 重定向回来的 `#yinxia_auth=...`（或错误），
+  /// 并立刻从地址栏抹掉 fragment，防止留在历史记录里。
+  ({bool signedIn, String? error}) consumeAuthRedirect() {
+    final hash = window.location.hash;
+    final parsed = parseWorkerAuthFragment(hash);
+    if (parsed == null) return (signedIn: false, error: null);
+
+    // 无论成功或失败，立刻从地址栏清掉敏感 fragment。
+    try {
+      final cleanUrl = Uri.base.removeFragment().toString();
+      window.history.replaceState(null, '', cleanUrl);
+    } on Object {
+      // ignore
+    }
+
+    final expectedState = _storage.pendingOAuthState;
+    _storage.pendingOAuthState = null;
+
+    if (parsed.isError) {
+      return (signedIn: false, error: parsed.error);
+    }
+    if (expectedState == null ||
+        expectedState.isEmpty ||
+        parsed.state != expectedState) {
+      return (signedIn: false, error: '登录状态校验失败，请重新点击登录 Google Drive');
+    }
+
+    _setToken(parsed.accessToken!, parsed.expiresInSec);
+    if (parsed.refreshTicket != null && parsed.refreshTicket!.isNotEmpty) {
+      _refreshTicket = parsed.refreshTicket;
+      _storage.savedRefreshTicket = parsed.refreshTicket;
+    }
+    unawaited(_pushTokenToSw(parsed.accessToken!));
+    return (signedIn: true, error: null);
+  }
+
+  /// 发起 Cloudflare Worker 授权码登录（同页跳转，兼容桌面与 iOS Safari）。
+  void startWorkerLogin() {
+    final base = workerBaseUri;
+    if (base == null) {
+      throw StateError('Cloudflare Worker 地址格式不正确（需以 https:// 开头）');
+    }
+    final state = _randomHex(24);
+    _storage.pendingOAuthState = state;
+    final loginUri = buildWorkerLoginUri(
+      base,
+      returnTo: Uri.base,
+      state: state,
+    );
+    window.location.assign(loginUri.toString());
+  }
+
+  /// 尝试静默恢复已登录会话：缓存令牌未过期直接返回 true；过期且有 Worker 票据时
+  /// 静默调用 Worker `/oauth/refresh` 换新令牌；失败返回 false（不抛异常）。
+  Future<bool> tryRestoreSession() async {
+    if (hasValidToken) {
+      unawaited(_pushTokenToSw(_accessToken!));
+      return true;
+    }
+    if (hasWorker && hasRefreshTicket) {
+      try {
+        await getAccessToken(forceRefresh: true);
+        return true;
+      } on Object catch (e) {
+        console.warn('[Yinxia Cloud] silent Worker refresh failed: $e'.toJS);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  void _setToken(String token, int expiresInSec) {
+    _accessToken = token;
+    _expiresAtMs = DateTime.now().millisecondsSinceEpoch + expiresInSec * 1000;
+    _storage.saveCachedToken(token: token, expiresAtMs: _expiresAtMs);
+  }
+
+  static String _randomHex(int bytesLen) {
+    final rand = Random.secure();
+    final buf = StringBuffer();
+    for (var i = 0; i < bytesLen; i++) {
+      buf.write(rand.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return buf.toString();
+  }
 
   /// 向浏览器注册极薄音频代理 Service Worker（`drive_audio_sw.js`）。
   Future<bool> registerAudioServiceWorker() {
@@ -190,7 +366,10 @@ class BrowserGoogleAuth {
     }
   }
 
-  /// 获取当前有效的 Google access_token；过期或 [forceRefresh] 时经 GIS 续期。
+  /// 获取当前有效的 Google access_token：
+  ///   1. 缓存未过期直接返回；
+  ///   2. 配了 Worker 且持有续期票据时经 Worker `/oauth/refresh` 静默换新令牌；
+  ///   3. 否则走纯前端 GIS 获取令牌，并缓存到 localStorage（1 小时内刷新免重登）。
   Future<String> getAccessToken({
     bool forceRefresh = false,
     bool interactive = false,
@@ -198,19 +377,79 @@ class BrowserGoogleAuth {
     if (!forceRefresh && hasValidToken) {
       return _accessToken!;
     }
+    if (!interactive && hasWorker && hasRefreshTicket) {
+      return _refreshInFlight ??=
+          _refreshViaWorker().whenComplete(() => _refreshInFlight = null);
+    }
     if (_clientId.isEmpty) {
-      throw StateError('请先填写 Google OAuth Web Client ID');
+      throw StateError(
+        hasWorker
+            ? '登录状态已失效，请重新点击登录 Google Drive'
+            : '请先填写 Google OAuth Web Client ID',
+      );
     }
     await _waitForGis();
     final result = await _requestTokenViaGis(
       clientId: _clientId,
       prompt: interactive ? 'select_account' : '',
     );
-    _accessToken = result.token;
-    _expiresAtMs =
-        DateTime.now().millisecondsSinceEpoch + result.expiresInSec * 1000;
+    _setToken(result.token, result.expiresInSec);
     await _pushTokenToSw(result.token);
     return result.token;
+  }
+
+  Future<String> _refreshViaWorker() async {
+    final base = workerBaseUri;
+    final ticket = _refreshTicket;
+    if (base == null || ticket == null || ticket.isEmpty) {
+      throw StateError('缺少 Worker 续期票据，请重新登录');
+    }
+    final uri = base.replace(path: '${base.path}/oauth/refresh');
+    final jsHeaders = JSObject()..['Content-Type'] = 'application/json'.toJS;
+    final init = RequestInit(
+      method: 'POST',
+      headers: jsHeaders,
+      body: jsonEncode({'ticket': ticket}).toJS,
+    );
+    final response = await window.fetch(uri.toString().toJS, init).toDart;
+    final text = (await response.text().toDart).toDart;
+    Map<String, dynamic>? decoded;
+    try {
+      final raw = jsonDecode(text);
+      if (raw is Map<String, dynamic>) decoded = raw;
+    } on Object {
+      // ignore
+    }
+    if (response.status == 401) {
+      // 票据失效或已被用户在 Google 侧吊销：清掉本地票据和缓存令牌。
+      _refreshTicket = null;
+      _accessToken = null;
+      _expiresAtMs = 0;
+      _storage.savedRefreshTicket = null;
+      _storage.clearCachedToken();
+      final msg = decoded?['message'] as String? ?? 'Google 长期登录已过期，请重新登录';
+      throw StateError(msg);
+    }
+    if (response.status < 200 || response.status >= 300) {
+      final msg =
+          decoded?['message'] as String? ?? '续期服务返回 HTTP ${response.status}';
+      throw StateError(msg);
+    }
+    final token = decoded?['access_token'] as String? ?? '';
+    if (token.isEmpty) {
+      throw StateError('续期服务未返回有效访问令牌');
+    }
+    final expRaw = decoded?['expires_in'];
+    final expSec = expRaw is num ? expRaw.toInt() : 3600;
+    final nextTicket = decoded?['ticket'];
+    if (nextTicket is String && nextTicket.isNotEmpty) {
+      _refreshTicket = nextTicket;
+      _storage.savedRefreshTicket = nextTicket;
+    }
+    _setToken(token, expSec);
+    await _pushTokenToSw(token);
+    console.log('[Yinxia Cloud] refreshed token via Worker'.toJS);
+    return token;
   }
 
   /// 为 `<audio>` 解析一首歌的播放地址：优先走 Service Worker 流式代理（支持 206
@@ -300,11 +539,30 @@ class BrowserGoogleAuth {
 
   void signOut() {
     final tok = _accessToken;
+    final ticket = _refreshTicket;
+    final worker = workerBaseUri;
     _accessToken = null;
     _expiresAtMs = 0;
+    _refreshTicket = null;
+    _storage.clearCachedToken();
+    _storage.savedRefreshTicket = null;
+    _storage.pendingOAuthState = null;
     _revokeLastBlob();
     unawaited(_pushTokenToSw(''));
-    if (tok != null && tok.isNotEmpty) {
+
+    if (worker != null && ticket != null && ticket.isNotEmpty) {
+      final uri = worker.replace(path: '${worker.path}/oauth/revoke');
+      final jsHeaders = JSObject()..['Content-Type'] = 'application/json'.toJS;
+      final init = RequestInit(
+        method: 'POST',
+        headers: jsHeaders,
+        body: jsonEncode({'ticket': ticket}).toJS,
+      );
+      unawaited(window
+          .fetch(uri.toString().toJS, init)
+          .toDart
+          .then<void>((_) {}, onError: (Object _) {}));
+    } else if (tok != null && tok.isNotEmpty) {
       try {
         final oauth2 = _gisOAuth2();
         if (oauth2 != null) {

@@ -5847,3 +5847,17 @@ Future<void> main() async {
   - 用户真机 / 真实账号已验收：GitHub Pages（`https://theflavoroflife.github.io/yinxia/`）HTTPS 部署、真实 Google Cloud「Web 应用」OAuth 登录、桌面新版重编后上传 `catalog.yxs`、浏览器 `window.crypto.subtle` 解密 C++ 核心 Mbed TLS 加密的 `library.json` / `catalog.yxs` / 投递箱分段（完整加载 477 首 Google Drive 曲目与歌单）、桌面 Chrome 经 `drive_audio_sw.js` 真实播放 Google Drive 音频（含 FLAC）。
 - **尚未人工验收（见 handoff.md「待人工验收」第 49 条）**：
   - 网页端收藏 / 改歌单后回推 Google Drive 并在电脑 / 手机端同步回来、记住密钥重开免输口令、1 小时后 GIS 静默续期、拖进度条与歌词展示、手机浏览器 / Safari 兼容性。
+
+### 24.8 免重复登录：本地令牌缓存 + 可选 Cloudflare Worker（2026-12-15 落地）
+
+为了解决「刷新页面或超过 1 小时后需要重新登录」的痛点，分两层落地：
+
+1. **零配置第一层（不部署 Worker 也生效）**：
+   - `BrowserCloudStorage`（`core/cloud/browser_google_auth.dart`）将当前 `access_token` 与过期时间缓存到 `localStorage`；
+   - `web_main.dart` 启动时若发现有效缓存令牌 + 已记住的同步派生密钥，直接跳进主界面（1 小时内任意刷新页面都免重登、免输口令）。
+2. **长期自动续期第二层（可选 Cloudflare Worker，`worker/`）**：
+   - 单文件零依赖 ES Module（`worker/src/index.js` + `worker/wrangler.toml` + `worker/README.md` + `worker/test.mjs`），既支持 `wrangler deploy`，也可直接复制粘贴进 Cloudflare Dashboard 网页编辑器；
+   - **规避第三方 Cookie 限制**（Safari ITP / Brave 会拦 `github.io → workers.dev` 的跨站 Cookie）：Worker 拿到 Google `refresh_token` 后，用 `SESSION_SECRET` 经 **AES-256-GCM** 封成不透明票据 `ticket`（`v1.<iv>.<cipher>`）经 URL `#yinxia_auth=...`（不进服务端日志，前端启动立刻 `history.replaceState` 抹掉）返回给前端存 `localStorage`；浏览器无法解出 `refresh_token` 或 `client_secret`；
+   - 接口：`GET /health`、`GET /oauth/login`（校验 `return_to` 在 `ALLOWED_ORIGIN` 白名单内并 HMAC 签名 `state`）、`GET /oauth/callback`（授权码换令牌并封装 `ticket`）、`POST /oauth/refresh`（校验 `Origin`、解封 `ticket` 静默换新 `access_token`）、`POST /oauth/revoke`（退出时吊销）；音频流依然由浏览器 SW 直连 Google Drive，不经过 Worker 流量；
+   - 配置方式：支持在 `CloudSetupPage` 的「Cloudflare Worker 地址」输入框填写（填了就不需要再填 Client ID），或写进 GitHub Actions Secret `YINXIA_AUTH_WORKER_URL`（`.github/workflows/pages.yml` 自动注入编译期常量 `kAuthWorkerUrl`）；
+   - **已验证（自动化）**：`node worker/test.mjs`（7 条全过：白名单拦截、授权码换令牌、AES-GCM 票据、篡改 401、refresh/revoke）、`flutter test` 新增 `cloud_mode_test.dart` 与 `cloud_setup_page_test.dart`（32/32 通过）、`flutter build web --wasm --release` 通过、无头 Chrome 冒烟 2/2 通过；**待人工验收**：在真实 Cloudflare 账号部署 Worker 并用真实 Google 账号验刷新与跨小时静默续期。
