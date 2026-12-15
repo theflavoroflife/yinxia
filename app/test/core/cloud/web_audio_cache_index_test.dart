@@ -2,14 +2,95 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/core/cloud/web_audio_cache_index.dart';
 
 void main() {
-  test('默认上限为 2 GB 且字节格式化清晰准确', () {
-    expect(kDefaultWebAudioCacheLimitBytes, 2 * kGiB);
+  test('手机默认 2 GB、PC 默认 10 GB，档位含 10 GB 且字节格式化清晰准确', () {
+    expect(kDefaultMobileWebAudioCacheLimitBytes, 2 * kGiB);
+    expect(kDefaultDesktopWebAudioCacheLimitBytes, 10 * kGiB);
+    expect(defaultWebAudioCacheLimitBytes(isMobile: true), 2 * kGiB);
+    expect(defaultWebAudioCacheLimitBytes(isMobile: false), 10 * kGiB);
     expect(kWebAudioCacheLimitPresets.first, 0);
+    expect(kWebAudioCacheLimitPresets, contains(10 * kGiB));
     expect(kWebAudioCacheLimitPresets.last, 16 * kGiB);
     expect(formatCacheLimitLabel(0), '关闭');
     expect(formatCacheLimitLabel(500 * kMiB), '500 MB');
     expect(formatCacheLimitLabel(2 * kGiB), '2 GB');
+    expect(formatCacheLimitLabel(10 * kGiB), '10 GB');
     expect(formatCacheBytes(1536 * kMiB), '1.5 GB');
+  });
+
+  test('isMobileWebClient 与 detectWebDeviceName 正确区分手机与 PC 浏览器', () {
+    expect(
+      isMobileWebClient(
+        userAgent:
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+      ),
+      isTrue,
+    );
+    expect(
+      detectWebDeviceName(
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+      ),
+      'iPhone 网页',
+    );
+    expect(
+      isMobileWebClient(
+        userAgent:
+            'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Mobile Safari/537.36',
+      ),
+      isTrue,
+    );
+    expect(
+      detectWebDeviceName(
+        userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)',
+      ),
+      'Android 网页',
+    );
+    // iPadOS 13+ 桌面 UA + 多点触控
+    expect(
+      isMobileWebClient(
+        userAgent:
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+        maxTouchPoints: 5,
+      ),
+      isTrue,
+    );
+    expect(
+      detectWebDeviceName(
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        maxTouchPoints: 5,
+      ),
+      'iPad 网页',
+    );
+    // Windows PC Chrome
+    expect(
+      isMobileWebClient(
+        userAgent:
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+        uaDataMobile: false,
+      ),
+      isFalse,
+    );
+    expect(
+      detectWebDeviceName(
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0',
+      ),
+      'Windows 网页',
+    );
+    // macOS 桌面 Safari（无多点触控）
+    expect(
+      isMobileWebClient(
+        userAgent:
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15',
+        maxTouchPoints: 0,
+      ),
+      isFalse,
+    );
+    expect(
+      detectWebDeviceName(
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        maxTouchPoints: 0,
+      ),
+      'macOS 网页',
+    );
   });
 
   test('effectiveWebAudioCacheLimit 受浏览器配额 80% 安全护栏限制', () {

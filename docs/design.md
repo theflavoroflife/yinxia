@@ -5895,8 +5895,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
 
 静态网页版播放 Google Drive 云端歌曲时，自动将完整音频缓存到浏览器的 **Cache Storage**（`yinxia-drive-audio-v1`），实现再次播放 0 流量秒开、未登录也可直接播放已缓存歌曲：
 
-1. **纯 Dart LRU 索引与配额护栏（`app/lib/core/cloud/web_audio_cache_index.dart`）**：
-   - 档位：`关闭（0）` / `500 MB` / `1 GB` / **`2 GB`（默认）** / `4 GB` / `8 GB` / `16 GB`；
+1. **纯 Dart LRU 索引、设备识别与配额护栏（`app/lib/core/cloud/web_audio_cache_index.dart`）**：
+   - 档位：`关闭（0）` / `500 MB` / `1 GB` / `2 GB` / `4 GB` / `8 GB` / `10 GB` / `16 GB`；
+   - 按浏览器设备形态（`isMobileWebClient`，结合 `userAgentData.mobile`、`userAgent`、iPadOS 桌面 UA + 多点触控与屏幕短边）区分默认值：**手机 / 平板浏览器默认 2 GB，PC 桌面浏览器默认 10 GB**；同时同步设备名自动区分为「iPhone 网页 / iPad 网页 / Android 网页 / Windows 网页 / macOS 网页 / 桌面网页」；
    - 有效上限 = `min(用户设定上限, 浏览器总可用配额 * 80%)`，超出时按最久未播放（LRU）自动淘汰旧歌，并保护当前刚写入的曲目；
    - 索引持久化到 `localStorage['yinxia.cloud.audioCacheIndex']`，启动时与真实 Cache Storage 键集合对齐（自动剔除已被浏览器清理的条目）。
 2. **Service Worker 缓存直出与后台写入（`app/web/drive_audio_sw.js`）**：

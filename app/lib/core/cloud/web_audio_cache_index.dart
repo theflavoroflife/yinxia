@@ -20,11 +20,69 @@ const List<int> kWebAudioCacheLimitPresets = <int>[
   2 * kGiB,
   4 * kGiB,
   8 * kGiB,
+  10 * kGiB,
   16 * kGiB,
 ];
 
-/// 默认本地音频缓存上限：2 GB。
-const int kDefaultWebAudioCacheLimitBytes = 2 * kGiB;
+/// 手机浏览器默认音频缓存上限：2 GB。
+const int kDefaultMobileWebAudioCacheLimitBytes = 2 * kGiB;
+
+/// PC 桌面浏览器默认音频缓存上限：10 GB。
+const int kDefaultDesktopWebAudioCacheLimitBytes = 10 * kGiB;
+
+/// 兜底默认音频缓存上限（未区分设备时按移动端保守值 2 GB）。
+const int kDefaultWebAudioCacheLimitBytes =
+    kDefaultMobileWebAudioCacheLimitBytes;
+
+/// 按浏览器 User-Agent、Client Hints、触控点数与屏幕短边识别是否为移动端浏览器。
+/// 兼容 iPadOS 13+ 默认上报 `Macintosh` 桌面 UA 的场景（`maxTouchPoints > 1`）。
+bool isMobileWebClient({
+  required String userAgent,
+  bool? uaDataMobile,
+  int maxTouchPoints = 0,
+  int screenMinSide = 0,
+}) {
+  if (uaDataMobile == true) return true;
+  final ua = userAgent.toLowerCase();
+  if (ua.contains('iphone') ||
+      ua.contains('ipad') ||
+      ua.contains('ipod') ||
+      ua.contains('android') ||
+      ua.contains('mobile') ||
+      ua.contains('harmonyos') ||
+      ua.contains('windows phone')) {
+    return true;
+  }
+  // iPadOS 13+ Safari 默认伪装为 macOS 桌面 UA，但具备多点触控。
+  if (ua.contains('macintosh') && maxTouchPoints > 1) {
+    return true;
+  }
+  if (uaDataMobile == false) return false;
+  return maxTouchPoints > 0 && screenMinSide > 0 && screenMinSide < 600;
+}
+
+/// 根据设备形态返回默认音频缓存上限：手机 / 平板 2 GB，PC 桌面浏览器 10 GB。
+int defaultWebAudioCacheLimitBytes({required bool isMobile}) => isMobile
+    ? kDefaultMobileWebAudioCacheLimitBytes
+    : kDefaultDesktopWebAudioCacheLimitBytes;
+
+/// 为同步投递箱设备卡片生成可读设备名，便于区分手机网页与电脑网页。
+String detectWebDeviceName({
+  required String userAgent,
+  bool? uaDataMobile,
+  int maxTouchPoints = 0,
+}) {
+  final ua = userAgent.toLowerCase();
+  if (ua.contains('iphone')) return 'iPhone 网页';
+  if (ua.contains('ipad') || (ua.contains('macintosh') && maxTouchPoints > 1)) {
+    return 'iPad 网页';
+  }
+  if (ua.contains('android')) return 'Android 网页';
+  if (uaDataMobile == true || ua.contains('mobile')) return '手机网页';
+  if (ua.contains('windows')) return 'Windows 网页';
+  if (ua.contains('macintosh') || ua.contains('mac os')) return 'macOS 网页';
+  return '桌面网页';
+}
 
 /// 把字节数格式化成人类可读文本（如 `500 MB`、`2 GB`、`12.4 MB`）。
 String formatCacheBytes(int bytes) {

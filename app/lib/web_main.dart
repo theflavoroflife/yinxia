@@ -14,6 +14,7 @@
 // 盯着它，基线是空的。
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -33,6 +34,8 @@ import 'core/cloud/cloud_library_store.dart' show LocalBrowserTrackInput;
 import 'core/cloud/cloud_mode.dart';
 import 'core/cloud/drive_web_api.dart';
 import 'core/cloud/drive_web_core_client.dart';
+import 'core/cloud/web_audio_cache_index.dart'
+    show defaultWebAudioCacheLimitBytes, detectWebDeviceName, isMobileWebClient;
 import 'core/cloud/yxs_codec.dart';
 import 'core/web/browser_transport.dart';
 import 'core/web/web_core_client.dart';
@@ -143,12 +146,16 @@ Future<void> _startCloudMode(
     ),
   )..seedAppDataFolderCache(storage.readFolderCache());
 
+  final webEnv = _detectBrowserClientEnv();
+  final defaultAudioCacheLimit =
+      defaultWebAudioCacheLimitBytes(isMobile: webEnv.isMobile);
   final deviceId = storage.getOrCreateDeviceId();
   final client = DriveWebCoreClient(
     drive: drive,
     http: http,
     crypto: crypto,
     deviceId: deviceId,
+    deviceName: webEnv.deviceName,
   );
 
   // 未登录时如果本机已有上次解密保存的曲库快照，立刻离线预加载进主界面（0ms 秒进）。
@@ -169,11 +176,14 @@ Future<void> _startCloudMode(
         ? WebCloudStatus.connecting
         : WebCloudStatus.signedOut,
     hasCachedCloudTracks: client.store.cloudTrackCount > 0,
+    audioCacheLimitBytes:
+        storage.savedAudioCacheLimitBytes ?? defaultAudioCacheLimit,
     lastError: redirect.error,
   ));
   audioCache = BrowserAudioCache(
     storage: storage,
     auth: auth,
+    defaultLimitBytes: defaultAudioCacheLimit,
     onStatsChanged: (s) {
       session.update((cur) => cur.copyWith(
             audioCacheLimitBytes: s.limitBytes,
@@ -598,6 +608,46 @@ Future<void> _startCloudMode(
       }
     }());
   }
+}
+
+/// 识别当前运行的是手机浏览器还是 PC 桌面浏览器（用于默认缓存上限与设备展示名）。
+({bool isMobile, String deviceName}) _detectBrowserClientEnv() {
+  var userAgent = '';
+  var maxTouchPoints = 0;
+  var screenMinSide = 0;
+  bool? uaDataMobile;
+  try {
+    userAgent = window.navigator.userAgent;
+    maxTouchPoints = window.navigator.maxTouchPoints;
+    final w = window.screen.width;
+    final h = window.screen.height;
+    screenMinSide = w < h ? w : h;
+    final navObj = window.navigator as JSObject;
+    if (navObj.hasProperty('userAgentData'.toJS).toDart) {
+      final uaData = navObj.getProperty<JSAny?>('userAgentData'.toJS);
+      if (uaData != null && uaData.typeofEquals('object')) {
+        final mobileProp =
+            (uaData as JSObject).getProperty<JSAny?>('mobile'.toJS);
+        if (mobileProp != null && mobileProp.typeofEquals('boolean')) {
+          uaDataMobile = (mobileProp as JSBoolean).toDart;
+        }
+      }
+    }
+  } on Object {
+    // 忽略异常，按已有字段兜底。
+  }
+  final isMobile = isMobileWebClient(
+    userAgent: userAgent,
+    uaDataMobile: uaDataMobile,
+    maxTouchPoints: maxTouchPoints,
+    screenMinSide: screenMinSide,
+  );
+  final deviceName = detectWebDeviceName(
+    userAgent: userAgent,
+    uaDataMobile: uaDataMobile,
+    maxTouchPoints: maxTouchPoints,
+  );
+  return (isMobile: isMobile, deviceName: deviceName);
 }
 
 /// 重新进一次页面（配好了、解除了、会话没了、重试，都走这里）。

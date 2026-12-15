@@ -34,11 +34,11 @@ class BrowserAudioCache {
     required BrowserCloudStorage storage,
     required BrowserGoogleAuth auth,
     required void Function(BrowserAudioCacheStats stats) onStatsChanged,
+    int defaultLimitBytes = kDefaultWebAudioCacheLimitBytes,
   })  : _storage = storage,
         _auth = auth,
         _onStatsChanged = onStatsChanged {
-    _limitBytes =
-        _storage.savedAudioCacheLimitBytes ?? kDefaultWebAudioCacheLimitBytes;
+    _limitBytes = _storage.savedAudioCacheLimitBytes ?? defaultLimitBytes;
     _index.loadJsonString(_storage.savedAudioCacheIndex);
   }
 

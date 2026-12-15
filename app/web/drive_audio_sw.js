@@ -13,7 +13,7 @@ const CACHE_KEY_PREFIX = 'https://yinxia.cache/drive-audio/';
 
 let driveAccessToken = '';
 let audioCacheEnabled = true;
-let audioCacheMaxFileBytes = 2 * 1024 * 1024 * 1024; // 默认 2 GB，由主页面同步覆盖
+let audioCacheMaxFileBytes = 10 * 1024 * 1024 * 1024; // 主页面启动后按设备形态同步覆盖（手机 2 GB / PC 10 GB）
 const inFlightCacheJobs = new Map();
 
 self.addEventListener('install', (event) => {
