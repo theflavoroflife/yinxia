@@ -1,8 +1,8 @@
 # iOS：出未签名的 IPA + 在模拟器里冒烟（design.md §20）。
 # 开发机是 Windows，编不了 iOS——这台 macOS 机器是 iOS 这条线唯一的验证手段：
 #  · ipa：交叉编译 C++ 核心 → flutter build ios --release --no-codesign → 打成未签名的
-#    IPA 进 Artifacts。装到手机上要用 Apple ID 重签（免费 Apple ID 每 7 天一次，
-#    见 requirements.md §9.1）；这个包不进 GitHub Release（没签名，分发出去也装不上）。
+#    IPA 进 Artifacts；推 v* 标签时一并挂到 GitHub Release（装到手机上需用 Apple ID 重签，
+#    免费 Apple ID 每 7 天一次，见 requirements.md §9.1）。
 #  · core-tests：核心单测在 iOS 模拟器里跑一遍（含一次真的 HTTPS 握手）——同一份源码，
 #    第一次在 Apple 的编译器和 libc++ 上过。
 #  · simulator：Swift 桥接的逻辑单测和类型检查（app/ios/bridge_tests），再把 App 装进
@@ -14,7 +14,8 @@ name: iOS
 on:
   push:
     branches: [main]
-    # 只在动到相关文件时才跑：macOS 机器排队久，一档要十几分钟。
+    tags: ['v*']
+    # 只在动到相关文件时才跑：macOS 机器排队久，一档要十几分钟（推 tag 时 paths 不拦）。
     paths:
       - 'app/ios/**'
       - 'app/lib/**'
@@ -40,6 +41,9 @@ on:
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: write   # 只有打 tag 挂未签名 IPA 到 Release 用得到
 
 # 用 Intel 的 macOS 机器而不用 macos-15（现在是 arm64）：arm64 那批机器容量紧张，
 # 排队十五分钟左右的作业会被平台直接取消（「The job was not acquired by Runner …
@@ -91,22 +95,42 @@ jobs:
           v=$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/p' app/pubspec.yaml)
           test -n "$v" || { echo "pubspec.yaml 里没读到版本号"; exit 1; }
           echo "app=$v" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v$v" ]; then
+            echo "标签 ${{ github.ref_name }} 与 pubspec 版本 v$v 不一致"; exit 1
+          fi
 
       - name: 打包未签名的 IPA
         working-directory: app/build/ios/iphoneos
         run: |
-          rm -rf Payload yinxia-ios-unsigned.ipa
+          rm -rf Payload yinxia-*-ios-unsigned.ipa
           mkdir Payload
           cp -R Runner.app Payload/
-          zip -qry yinxia-ios-unsigned.ipa Payload
-          ls -l yinxia-ios-unsigned.ipa
+          zip -qry "yinxia-${{ steps.version.outputs.app }}-ios-unsigned.ipa" Payload
+          ls -l "yinxia-${{ steps.version.outputs.app }}-ios-unsigned.ipa"
 
       - name: 上传 IPA
         uses: actions/upload-artifact@v6
         with:
           name: yinxia-${{ steps.version.outputs.app }}-ios-unsigned-ipa
-          path: app/build/ios/iphoneos/yinxia-ios-unsigned.ipa
+          path: app/build/ios/iphoneos/yinxia-${{ steps.version.outputs.app }}-ios-unsigned.ipa
           if-no-files-found: error
+
+      - name: 写出发布说明（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git fetch --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag ]; then
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > release-notes.md
+          else
+            : > release-notes.md
+          fi
+
+      - name: 发布 GitHub Release（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: release-notes.md
+          files: app/build/ios/iphoneos/yinxia-${{ steps.version.outputs.app }}-ios-unsigned.ipa
 
   core-tests:
     runs-on: macos-15-intel

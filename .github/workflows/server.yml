@@ -7,8 +7,12 @@ name: yinxiad (Linux)
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write   # 只有打 tag 挂 yinxiad 到 Release 用得到
 
 jobs:
   build:
@@ -43,3 +47,25 @@ jobs:
           path: |
             build/server/yinxiad
           if-no-files-found: error
+
+      - name: 打包并发布 yinxiad 到 GitHub Release（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/p' app/pubspec.yaml)
+          if [ "${{ github.ref_name }}" != "v$v" ]; then
+            echo "标签 ${{ github.ref_name }} 与 pubspec 版本 v$v 不一致"; exit 1
+          fi
+          tar -czf "yinxiad-${v}-linux-x64.tar.gz" -C build/server yinxiad
+          git fetch --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag ]; then
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > release-notes.md
+          else
+            : > release-notes.md
+          fi
+
+      - name: 发布 GitHub Release（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: release-notes.md
+          files: yinxiad-*-linux-x64.tar.gz
