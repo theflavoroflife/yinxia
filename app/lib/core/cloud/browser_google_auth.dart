@@ -27,6 +27,8 @@ const _kKeyAccessToken = 'yinxia.cloud.accessToken';
 const _kKeyAccessTokenExp = 'yinxia.cloud.accessTokenExp';
 const _kKeyRefreshTicket = 'yinxia.cloud.refreshTicket';
 const _kKeyOAuthState = 'yinxia.cloud.oauthState';
+const _kKeyLibraryJson = 'yinxia.cloud.libraryJson';
+const _kKeyFolderCache = 'yinxia.cloud.folderCache';
 
 /// 浏览器 localStorage 里保存的云端模式状态。
 /// - 缓存的 `access_token`（1 小时有效）让刷新页面时无需重登；
@@ -93,6 +95,43 @@ class BrowserCloudStorage {
 
   String? get pendingOAuthState => _readSession(_kKeyOAuthState);
   set pendingOAuthState(String? v) => _writeSession(_kKeyOAuthState, v);
+
+  /// 缓存已验证过的 `library.json` 文本（同步库一旦创建就不可变），刷新时省去 4 轮
+  /// 串行 Drive 请求。
+  String? get savedLibraryJson => _read(_kKeyLibraryJson);
+  set savedLibraryJson(String? v) => _write(_kKeyLibraryJson, v);
+
+  /// 缓存 `appDataFolder` 目录 id 映射，刷新时直接列 `devices` 目录，省去逐层查找。
+  Map<String, String> readFolderCache() {
+    final raw = _read(_kKeyFolderCache);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final out = <String, String>{};
+      decoded.forEach((k, v) {
+        if (k is String && v is String && k.isNotEmpty && v.isNotEmpty) {
+          out[k] = v;
+        }
+      });
+      return out;
+    } on Object {
+      return const {};
+    }
+  }
+
+  void saveFolderCache(Map<String, String> cache) {
+    if (cache.isEmpty) {
+      _write(_kKeyFolderCache, null);
+    } else {
+      _write(_kKeyFolderCache, jsonEncode(cache));
+    }
+  }
+
+  void clearLibraryCache() {
+    _write(_kKeyLibraryJson, null);
+    _write(_kKeyFolderCache, null);
+  }
 
   ({String token, int expiresAtMs})? readCachedToken() {
     final tok = _read(_kKeyAccessToken);

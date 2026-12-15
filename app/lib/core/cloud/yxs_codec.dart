@@ -412,3 +412,36 @@ Future<({String name, Uint8List data})> buildSegmentYxs(
   );
   return (name: name, data: data);
 }
+
+/// 打包一个快照（snap-<upTo:012>.yxs，§19.10.8），用于压缩本浏览器积累的多个小分段。
+Future<({String name, Uint8List data})> buildSnapshotYxs(
+  CloudCrypto crypto, {
+  required Uint8List key,
+  required String libraryId,
+  required String author,
+  required String appVersion,
+  required int nowMs,
+  required int upTo,
+  required List<Map<String, dynamic>> changes,
+}) async {
+  final name = 'snap-${upTo.toString().padLeft(12, '0')}.yxs';
+  final header = <String, dynamic>{
+    'kind': 'snapshot',
+    'author': author,
+    'upTo': upTo,
+    'createdAt': nowMs,
+    'app': appVersion,
+    'schema': kMailboxSchema,
+  };
+  final buf = StringBuffer()..writeln(jsonEncode(header));
+  for (final c in changes) {
+    buf.writeln(jsonEncode(c));
+  }
+  final data = await sealYxs(
+    crypto,
+    key: key,
+    aad: yxsFileAad(libraryId, author, name),
+    plaintext: Uint8List.fromList(utf8.encode(buf.toString())),
+  );
+  return (name: name, data: data);
+}

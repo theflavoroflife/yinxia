@@ -36,7 +36,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     required String libraryId,
     required String deviceId,
     String deviceName = '网页浏览器',
-    Duration flushDebounce = const Duration(seconds: 3),
+    Duration flushDebounce = const Duration(seconds: 5),
+    Duration playstateFlushDebounce = const Duration(seconds: 60),
+    int compactSegmentThreshold = 6,
     DateTime Function()? now,
   })  : _drive = drive,
         _http = http,
@@ -46,6 +48,8 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
         _deviceId = deviceId,
         _deviceName = deviceName,
         _flushDebounce = flushDebounce,
+        _playstateFlushDebounce = playstateFlushDebounce,
+        _compactSegmentThreshold = compactSegmentThreshold,
         _now = now ?? DateTime.now,
         store = CloudLibraryStore(deviceId: deviceId, now: now);
 
@@ -57,6 +61,8 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   final String _deviceId;
   final String _deviceName;
   final Duration _flushDebounce;
+  final Duration _playstateFlushDebounce;
+  final int _compactSegmentThreshold;
   final DateTime Function() _now;
 
   final CloudLibraryStore store;
@@ -64,7 +70,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   final _events = StreamController<CoreEvent>.broadcast();
   final _lyricsCache = <String, Lyrics>{};
   Timer? _flushTimer;
+  int _flushDeadlineMs = 0;
   Future<void>? _flushInFlight;
+  bool _compacting = false;
   bool _disposed = false;
 
   String get libraryId => _libraryId;
@@ -80,46 +88,61 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
 
   String get _devicesDir => MailboxLayout.devicesDir(_libraryDir);
 
-  /// 从 Google Drive 拉取所有设备的 `catalog.yxs` 和投递箱分段 / 快照。
+  /// 从 Google Drive 并行拉取所有设备的 `catalog.yxs` 和投递箱分段 / 快照。
   Future<void> syncFromDrive() async {
     if (_disposed) return;
     try {
       await flushChanges();
       final devDirs = await _drive.listAppDataDir(_devicesDir);
-      final peerEntries = <({String author, List<DriveFileEntry> files})>[];
+      final validDirs = [
+        for (final d in devDirs)
+          if (d.isFolder && d.name.isNotEmpty) d,
+      ];
 
-      for (final d in devDirs) {
-        if (!d.isFolder || d.name.isEmpty) continue;
-        final files = await _drive.listAppDataDir('$_devicesDir/${d.name}');
-        peerEntries.add((author: d.name, files: files));
-      }
+      // 1. 并行列出所有设备目录。
+      final peerEntries = await _mapParallel(
+        validDirs,
+        (d) async {
+          final files = await _drive.listAppDataDir('$_devicesDir/${d.name}');
+          return (author: d.name, files: files);
+        },
+        concurrency: 6,
+      );
 
-      // 第一遍：先加载所有设备的 catalog.yxs，让曲目全部就位，再应用收藏 / 歌单。
-      for (final peer in peerEntries) {
-        for (final f in peer.files) {
-          if (f.isFolder || f.name != MailboxLayout.catalogMeta) continue;
+      // 2. 并行下载并解密所有设备的 catalog.yxs，让曲目全部就位，再应用收藏 / 歌单。
+      final catalogTasks = <({String author, DriveFileEntry file})>[
+        for (final peer in peerEntries)
+          for (final f in peer.files)
+            if (!f.isFolder && f.name == MailboxLayout.catalogMeta)
+              (author: peer.author, file: f),
+      ];
+      final loadedCatalogs = await _mapParallel(
+        catalogTasks,
+        (t) async {
           try {
-            final blob = await _drive.downloadFileBytes(f.id);
-            final body = await openMetaYxs(
+            final blob = await _drive.downloadFileBytes(t.file.id);
+            return await openMetaYxs(
               _crypto,
               key: _syncKey,
               libraryId: _libraryId,
-              author: peer.author,
-              fileName: f.name,
+              author: t.author,
+              fileName: t.file.name,
               expectedKind: 'catalog',
               blob: blob,
             );
-            store.loadCatalog(body);
           } on Object {
             // 坏文件 / 解不开跳过，不影响其他设备。
+            return null;
           }
-        }
+        },
+        concurrency: 6,
+      );
+      for (final body in loadedCatalogs) {
+        if (body != null) store.loadCatalog(body);
       }
 
-      // 第二遍：合入所有设备（含本设备过去发出去的）的快照和分段。
-      for (final peer in peerEntries) {
-        await _ingestPeer(peer.author, peer.files);
-      }
+      // 3. 并行下载并合入所有设备（含本设备过去发出去的）的快照和增量分段。
+      await _ingestAllPeers(peerEntries);
 
       store.retryPending();
       lastSyncAtMs = _now().millisecondsSinceEpoch;
@@ -131,96 +154,246 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     }
   }
 
-  Future<void> _ingestPeer(String author, List<DriveFileEntry> files) async {
-    final last = store.peerCursors[author] ?? 0;
-    final snaps = <({int upTo, DriveFileEntry file})>[];
-    final segs = <({int from, int to, DriveFileEntry file})>[];
-    var maxPublished = 0;
+  Future<void> _ingestAllPeers(
+    List<({String author, List<DriveFileEntry> files})> peerEntries,
+  ) async {
+    final plans = <_PeerIngestPlan>[];
+    final downloadJobs = <_MailboxDownloadJob>[];
 
-    for (final f in files) {
-      if (f.isFolder) continue;
-      final upTo = MailboxLayout.parseSnapshot(f.name);
-      if (upTo != null) {
-        snaps.add((upTo: upTo, file: f));
-        if (upTo > maxPublished) maxPublished = upTo;
-        continue;
+    for (final peer in peerEntries) {
+      final author = peer.author;
+      final last = store.peerCursors[author] ?? 0;
+      final snaps = <({int upTo, DriveFileEntry file})>[];
+      final segs = <({int from, int to, DriveFileEntry file})>[];
+      var maxPublished = 0;
+
+      for (final f in peer.files) {
+        if (f.isFolder) continue;
+        final upTo = MailboxLayout.parseSnapshot(f.name);
+        if (upTo != null) {
+          snaps.add((upTo: upTo, file: f));
+          if (upTo > maxPublished) maxPublished = upTo;
+          continue;
+        }
+        final seg = MailboxLayout.parseSegment(f.name);
+        if (seg != null) {
+          segs.add((from: seg.from, to: seg.to, file: f));
+          if (seg.to > maxPublished) maxPublished = seg.to;
+        }
       }
-      final seg = MailboxLayout.parseSegment(f.name);
-      if (seg != null) {
-        segs.add((from: seg.from, to: seg.to, file: f));
-        if (seg.to > maxPublished) maxPublished = seg.to;
+
+      if (author == _deviceId) {
+        store.seedLocalSeq(maxPublished);
+      }
+
+      segs.sort((a, b) => a.from.compareTo(b.from));
+      snaps.sort((a, b) => b.upTo.compareTo(a.upTo));
+
+      final newerSegs = [
+        for (final s in segs)
+          if (s.to > last) s,
+      ];
+      // 只要有覆盖到比当前游标更新的快照，且能省下多个分段（或存在缺口），直接走快照。
+      final snap =
+          snaps.isNotEmpty && snaps.first.upTo > last ? snaps.first : null;
+      final useSnap = snap != null &&
+          (newerSegs.isEmpty ||
+              newerSegs.first.from > last + 1 ||
+              newerSegs.length > 1);
+      final afterSnapCursor = useSnap ? snap.upTo : last;
+      final segsToFetch = [
+        for (final s in newerSegs)
+          if (s.to > afterSnapCursor) s,
+      ];
+
+      final plan = _PeerIngestPlan(
+        author: author,
+        initialCursor: last,
+        snapToFetch: useSnap ? snap.file : null,
+        segsToFetch: [for (final s in segsToFetch) s.file],
+        allOwnSegs:
+            author == _deviceId ? [for (final s in segs) s.file] : const [],
+        allOwnSnaps:
+            author == _deviceId ? [for (final s in snaps) s.file] : const [],
+        maxPublished: maxPublished,
+      );
+      plans.add(plan);
+      if (plan.snapToFetch != null) {
+        downloadJobs.add(_MailboxDownloadJob(
+          author: author,
+          file: plan.snapToFetch!,
+        ));
+      }
+      for (final f in plan.segsToFetch) {
+        downloadJobs.add(_MailboxDownloadJob(author: author, file: f));
       }
     }
 
-    if (author == _deviceId) {
-      store.seedLocalSeq(maxPublished);
-    }
-
-    segs.sort((a, b) => a.from.compareTo(b.from));
-    snaps.sort((a, b) => b.upTo.compareTo(a.upTo));
-
-    final newerSegs = [
-      for (final s in segs)
-        if (s.to > last) s
-    ];
-    final needSnap = newerSegs.isEmpty || newerSegs.first.from > last + 1;
-    var cursor = last;
-
-    if (needSnap && snaps.isNotEmpty) {
-      final snap = snaps.first;
-      if (snap.upTo > cursor) {
+    // 统一并发下载并解密所有需要拉取的快照与分段（上限 6 并发，避免串行几十轮 RTT）。
+    final decodedList = await _mapParallel(
+      downloadJobs,
+      (job) async {
         try {
-          final blob = await _drive.downloadFileBytes(snap.file.id);
-          final decoded = await openMailboxFileYxs(
+          final blob = await _drive.downloadFileBytes(job.file.id);
+          return await openMailboxFileYxs(
             _crypto,
             key: _syncKey,
             libraryId: _libraryId,
-            author: author,
-            fileName: snap.file.name,
+            author: job.author,
+            fileName: job.file.name,
             blob: blob,
           );
+        } on Object {
+          return null;
+        }
+      },
+      concurrency: 6,
+    );
+    final decodedByFileId = <String, DecodedMailboxFile>{};
+    for (var i = 0; i < downloadJobs.length; i++) {
+      final decoded = decodedList[i];
+      if (decoded != null) {
+        decodedByFileId[downloadJobs[i].file.id] = decoded;
+      }
+    }
+
+    // 按设备和分段顺序确定性合入内存曲库。
+    for (final plan in plans) {
+      var cursor = plan.initialCursor;
+      final ownAccumulated = <Map<String, dynamic>>[];
+
+      if (plan.snapToFetch != null) {
+        final decoded = decodedByFileId[plan.snapToFetch!.id];
+        if (decoded != null) {
+          if (plan.author == _deviceId) {
+            ownAccumulated.addAll(decoded.changes);
+          }
           final fresh = [
             for (final c in decoded.changes)
               if (asInt(c['seq']) > cursor) c,
           ];
           store.applyChanges(fresh);
           if (decoded.to > cursor) cursor = decoded.to;
-        } on Object {
-          // 跳过坏快照。
         }
       }
-    }
 
-    for (final s in segs) {
-      if (s.to <= cursor) continue;
-      try {
-        final blob = await _drive.downloadFileBytes(s.file.id);
-        final decoded = await openMailboxFileYxs(
-          _crypto,
-          key: _syncKey,
-          libraryId: _libraryId,
-          author: author,
-          fileName: s.file.name,
-          blob: blob,
-        );
+      for (final f in plan.segsToFetch) {
+        final decoded = decodedByFileId[f.id];
+        if (decoded == null) continue;
+        if (plan.author == _deviceId) {
+          ownAccumulated.addAll(decoded.changes);
+        }
         final fresh = [
           for (final c in decoded.changes)
             if (asInt(c['seq']) > cursor) c,
         ];
         store.applyChanges(fresh);
         if (decoded.to > cursor) cursor = decoded.to;
-      } on Object {
-        // 跳过坏分段，不推进游标。
+      }
+
+      store.peerCursors[plan.author] = cursor;
+
+      // 本浏览器的目录如果已经积累了较多零散分段（例如之前每 5 秒刷盘留下的），
+      // 后台合并成单个 snap-*.yxs 并清理旧分段，不阻塞主界面进入。
+      if (plan.author == _deviceId &&
+          plan.initialCursor == 0 &&
+          plan.allOwnSegs.length >= _compactSegmentThreshold &&
+          plan.maxPublished > 0 &&
+          ownAccumulated.isNotEmpty) {
+        unawaited(_compactOwnMailbox(
+          upTo: plan.maxPublished,
+          rawChanges: ownAccumulated,
+          oldSegs: plan.allOwnSegs,
+          oldSnaps: plan.allOwnSnaps,
+        ));
       }
     }
+  }
 
-    store.peerCursors[author] = cursor;
+  /// 后台将本浏览器目录下多个旧分段压缩为单个 `snap-<upTo>.yxs` 并删掉已覆盖旧文件。
+  Future<void> _compactOwnMailbox({
+    required int upTo,
+    required List<Map<String, dynamic>> rawChanges,
+    required List<DriveFileEntry> oldSegs,
+    required List<DriveFileEntry> oldSnaps,
+  }) async {
+    if (_disposed || _compacting) return;
+    _compacting = true;
+    try {
+      // 同一个 (entity, entityId) 只保留 seq 最大的一条，极大缩小快照体积。
+      final latestByKey = <String, Map<String, dynamic>>{};
+      for (final c in rawChanges) {
+        final entity = asString(c['entity']);
+        final entityId = asString(c['entityId']);
+        final key = '$entity:$entityId';
+        final prev = latestByKey[key];
+        if (prev == null || asInt(c['seq']) >= asInt(prev['seq'])) {
+          latestByKey[key] = c;
+        }
+      }
+      final compacted = latestByKey.values.toList()
+        ..sort((a, b) => asInt(a['seq']).compareTo(asInt(b['seq'])));
+      if (compacted.isEmpty) return;
+
+      final nowMs = _now().millisecondsSinceEpoch;
+      final snap = await buildSnapshotYxs(
+        _crypto,
+        key: _syncKey,
+        libraryId: _libraryId,
+        author: _deviceId,
+        appVersion: appVersion,
+        nowMs: nowMs,
+        upTo: upTo,
+        changes: compacted,
+      );
+      final myDir = MailboxLayout.deviceDir(_libraryDir, _deviceId);
+      await _drive.writeAppDataBytes('$myDir/${snap.name}', snap.data);
+
+      final toDelete = <DriveFileEntry>[
+        ...oldSegs,
+        for (final s in oldSnaps)
+          if (s.name != snap.name) s,
+      ];
+      await _mapParallel(
+        toDelete,
+        (f) => _drive.deleteFile(f.id).catchError((Object _) {}),
+        concurrency: 4,
+      );
+    } on Object {
+      // 压缩失败不影响正常使用，下次再试。
+    } finally {
+      _compacting = false;
+    }
+  }
+
+  /// 有限并发异步映射（保持与输入相同的顺序）。
+  static Future<List<R>> _mapParallel<T, R>(
+    List<T> items,
+    Future<R> Function(T item) task, {
+    required int concurrency,
+  }) async {
+    if (items.isEmpty) return <R>[];
+    final out = List<R?>.filled(items.length, null);
+    var next = 0;
+    final workerCount = items.length < concurrency ? items.length : concurrency;
+    await Future.wait([
+      for (var w = 0; w < workerCount; w++)
+        () async {
+          while (true) {
+            final idx = next++;
+            if (idx >= items.length) break;
+            out[idx] = await task(items[idx]);
+          }
+        }(),
+    ]);
+    return [for (final v in out) v as R];
   }
 
   /// 立刻把本机待发布的变更写回 Google Drive。
   Future<void> flushChanges() {
     _flushTimer?.cancel();
     _flushTimer = null;
+    _flushDeadlineMs = 0;
     if (_disposed || !store.hasPendingPublish) return Future.value();
     final running = _flushInFlight;
     if (running != null) return running;
@@ -277,11 +450,22 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     }
   }
 
-  void _scheduleFlush() {
+  void _scheduleFlush({Duration? delay}) {
     if (_disposed || !store.hasPendingPublish) return;
+    final wait = delay ?? _flushDebounce;
+    final targetDeadline = _now().millisecondsSinceEpoch + wait.inMilliseconds;
+    // 如果已经有更早到期的定时器（例如刚改过收藏/歌单的 5s 定时器），不要被
+    // 播放进度的 60s 定时器推迟；反之新操作更急则缩短等待。
+    if (_flushTimer != null &&
+        _flushDeadlineMs > 0 &&
+        _flushDeadlineMs <= targetDeadline) {
+      return;
+    }
     _flushTimer?.cancel();
-    _flushTimer = Timer(_flushDebounce, () {
+    _flushDeadlineMs = targetDeadline;
+    _flushTimer = Timer(wait, () {
       _flushTimer = null;
+      _flushDeadlineMs = 0;
       unawaited(flushChanges().catchError((Object _) {}));
     });
   }
@@ -506,7 +690,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       case CoreMethods.playstateSet:
         final res = store.setPlayState(
             asString(args['trackId']), asInt(args['positionMs']));
-        _scheduleFlush();
+        // 播放中每 5 秒上报一次进度：放慢到 60 秒批量刷一次 Drive，避免每听 10 分钟
+        // 就堆出上百个零散 seg-*.yxs 拖慢下次打开速度。
+        _scheduleFlush(delay: _playstateFlushDebounce);
         return res;
 
       default:
@@ -529,6 +715,34 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     _disposed = true;
     _flushTimer?.cancel();
     _flushTimer = null;
+    _flushDeadlineMs = 0;
     if (!_events.isClosed) await _events.close();
   }
+}
+
+class _PeerIngestPlan {
+  const _PeerIngestPlan({
+    required this.author,
+    required this.initialCursor,
+    required this.snapToFetch,
+    required this.segsToFetch,
+    required this.allOwnSegs,
+    required this.allOwnSnaps,
+    required this.maxPublished,
+  });
+
+  final String author;
+  final int initialCursor;
+  final DriveFileEntry? snapToFetch;
+  final List<DriveFileEntry> segsToFetch;
+  final List<DriveFileEntry> allOwnSegs;
+  final List<DriveFileEntry> allOwnSnaps;
+  final int maxPublished;
+}
+
+class _MailboxDownloadJob {
+  const _MailboxDownloadJob({required this.author, required this.file});
+
+  final String author;
+  final DriveFileEntry file;
 }

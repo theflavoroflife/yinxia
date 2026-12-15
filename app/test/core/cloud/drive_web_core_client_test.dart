@@ -82,6 +82,17 @@ class _FakeCloudHttp implements CloudHttpClient {
       );
     }
 
+    // 0. 删除文件 DELETE /drive/v3/files/<id>
+    if (method == 'DELETE' && uri.path.startsWith('/drive/v3/files/')) {
+      final id =
+          Uri.decodeComponent(uri.path.substring('/drive/v3/files/'.length));
+      final removed = nodes.remove(id);
+      return CloudHttpResponse(
+        status: removed == null ? 404 : 204,
+        bodyBytes: Uint8List(0),
+      );
+    }
+
     // 1. 下载文件内容 GET /drive/v3/files/<id>?alt=media
     if (method == 'GET' &&
         uri.path.startsWith('/drive/v3/files/') &&
@@ -431,7 +442,89 @@ void main() {
     expect((bItems['items'] as List).length, 1);
     expect((bItems['items'] as List).first['trackId'], 't-2');
 
-    webA.dispose();
-    webB.dispose();
+    await webA.dispose();
+    await webB.dispose();
+  });
+
+  test('本浏览器积累多个零散分段时自动后台压缩成单个 snap-*.yxs 并清理旧分段', () async {
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 11));
+    final http = _FakeCloudHttp();
+    const libId = 'lib-compact';
+
+    final home = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(home, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final webDir = http.addFolder(devDir, 'web-me');
+
+    // 模拟积累的 4 个零散分段（对同一个歌单连续改名）
+    for (var i = 1; i <= 4; i++) {
+      final seg = await buildSegmentYxs(
+        crypto,
+        key: key,
+        libraryId: libId,
+        author: 'web-me',
+        appVersion: '0.3.0',
+        nowMs: 1700000000000 + i * 5000,
+        from: i,
+        to: i,
+        changes: [
+          {
+            'seq': i,
+            'entity': 'playlists',
+            'entityId': 'pl-1',
+            'op': 'upsert',
+            'rev': i,
+            'updatedAt': 1700000000000 + i * 5000,
+            'deviceId': 'web-me',
+            'payload': {'name': '歌单第 $i 版', 'sortKey': 'V', 'createdAt': 1000},
+          },
+        ],
+      );
+      http.addFile(webDir, seg.name, seg.data);
+    }
+
+    final client = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-me',
+      compactSegmentThreshold: 4,
+    );
+
+    await client.syncFromDrive();
+    // 等后台压缩任务跑完。
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    final remainingNames = [
+      for (final n in http.nodes.values)
+        if (n.parentId == webDir) n.name,
+    ];
+    expect(remainingNames, ['snap-000000000004.yxs']);
+
+    // 再次从零同步：只读 1 个快照即可恢复最新版本。
+    final client2 = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-me',
+    );
+    await client2.syncFromDrive();
+    final pls = await client2.call(CoreMethods.playlistList);
+    expect((pls['items'] as List).single['name'], '歌单第 4 版');
+
+    await client2.dispose();
+    await client.dispose();
   });
 }

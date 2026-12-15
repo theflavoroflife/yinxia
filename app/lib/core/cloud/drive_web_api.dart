@@ -102,6 +102,17 @@ class DriveWebApi {
     _lrcIndex.clear();
   }
 
+  /// 注入上次在浏览器 localStorage 里记下的 appDataFolder 目录 id 映射，省掉刷新后
+  /// 逐层查找 `yinxia-sync / v1 / lib-<id> / devices` 的 4 轮串行 RTT。
+  void seedAppDataFolderCache(Map<String, String> entries) {
+    entries.forEach((k, v) {
+      if (k.isNotEmpty && v.isNotEmpty) _appDataFolders[k] = v;
+    });
+  }
+
+  Map<String, String> exportAppDataFolderCache() =>
+      Map<String, String>.unmodifiable(_appDataFolders);
+
   /// 拆出相对 `appDataFolder` 的路径段（接受带或不带 `appDataFolder/` 前缀）。
   List<String> _appDataParts(String path) {
     final trimmed = path.replaceAll(RegExp(r'^/+|/+$'), '');
@@ -147,11 +158,33 @@ class DriveWebApi {
   }
 
   /// 列出 `appDataFolder` 下某个目录的直接子项；目录不存在返回空列表。
+  /// 若命中了过期的目录 id 缓存（回 404），清空目录缓存后按路径重查一次。
   Future<List<DriveFileEntry>> listAppDataDir(String dir) async {
-    final folderId =
-        await _resolveAppDataFolder(_appDataParts(dir), create: false);
+    final parts = _appDataParts(dir);
+    final folderId = await _resolveAppDataFolder(parts, create: false);
     if (folderId == null) return const [];
-    return _listChildren(folderId, space: 'appDataFolder');
+    try {
+      return await _listChildren(folderId, space: 'appDataFolder');
+    } on DriveApiException catch (e) {
+      if (!e.isNotFound || _appDataFolders.isEmpty) rethrow;
+      _appDataFolders.clear();
+      final freshId = await _resolveAppDataFolder(parts, create: false);
+      if (freshId == null) return const [];
+      return _listChildren(freshId, space: 'appDataFolder');
+    }
+  }
+
+  /// 删除 `appDataFolder` 下的单个文件（压缩旧分段后清理用）；已不存在（404）视为成功。
+  Future<void> deleteFile(String fileId) async {
+    final uri = _endpoint.replace(
+      path: '${_endpoint.path}/files/${Uri.encodeComponent(fileId)}',
+    );
+    try {
+      await _authorizedRequest('DELETE', uri);
+    } on DriveApiException catch (e) {
+      if (e.isNotFound) return;
+      rethrow;
+    }
   }
 
   /// 读取 `appDataFolder` 下某个文件的字节；文件不存在返回 null。

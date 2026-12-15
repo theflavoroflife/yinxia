@@ -134,7 +134,7 @@ Future<void> _startCloudMode(
       forceRefresh: forceRefresh,
       allowGisPopup: !inAutoRestore,
     ),
-  );
+  )..seedAppDataFolderCache(storage.readFolderCache());
   YxsLibraryHeader? loadedHeader;
   final isGitHubPages = base.host.toLowerCase() == 'github.io' ||
       base.host.toLowerCase().endsWith('.github.io');
@@ -156,6 +156,7 @@ Future<void> _startCloudMode(
       deviceId: deviceId,
     );
     await client.syncFromDrive();
+    storage.saveFolderCache(drive.exportAppDataFolderCache());
     if (checkAborted && abortAutoRestore) return;
     runApp(_cloudApp(
       client: client,
@@ -169,16 +170,47 @@ Future<void> _startCloudMode(
   Future<CloudSignInResult> loadLibraryAndTryAutoUnlock({
     bool fromAutoRestore = false,
   }) async {
+    // 刷新快速路径：library.json 不可变，若本地已缓存且保存的同步密钥校验通过，
+    // 直接省掉 4 轮串行 Drive 请求，立刻进入并行拉曲库。
+    if (fromAutoRestore) {
+      final cachedJson = storage.savedLibraryJson;
+      final saved = storage.readSavedSyncKey();
+      if (cachedJson != null && cachedJson.isNotEmpty && saved != null) {
+        try {
+          final header = parseLibraryJson(cachedJson);
+          if (saved.libraryId == header.libraryId &&
+              await verifyLibraryKey(crypto, header, saved.key)) {
+            loadedHeader = header;
+            if (abortAutoRestore) {
+              return const CloudSignInResult(libraryFound: true);
+            }
+            await enterCloudApp(header, saved.key, checkAborted: true);
+            if (abortAutoRestore) {
+              return const CloudSignInResult(libraryFound: true);
+            }
+            return const CloudSignInResult(
+                libraryFound: true, autoUnlocked: true);
+          }
+        } on Object {
+          // 缓存损坏或远端换库，退回向 Drive 重新读取。
+          storage.clearLibraryCache();
+        }
+      }
+    }
+
     final libPath = MailboxLayout.libraryJson(MailboxLayout.googleSyncHome);
     final libText = await drive.readAppDataText(libPath);
     if (fromAutoRestore && abortAutoRestore) {
       return const CloudSignInResult(libraryFound: false);
     }
     if (libText == null) {
+      storage.clearLibraryCache();
       return const CloudSignInResult(libraryFound: false);
     }
     final header = parseLibraryJson(libText);
     loadedHeader = header;
+    storage.savedLibraryJson = libText;
+    storage.saveFolderCache(drive.exportAppDataFolderCache());
     // 若浏览器记住过同一个同步库的派生密钥且校验通过，免输口令直接进入。
     final saved = storage.readSavedSyncKey();
     if (saved != null &&
@@ -362,6 +394,7 @@ Widget _cloudApp({
       unpairProvider.overrideWithValue(() async {
         await client.flushChanges().catchError((Object _) {});
         storage.clearSyncKey();
+        storage.clearLibraryCache();
         auth.signOut();
         reloadPage();
       }),
