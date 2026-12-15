@@ -353,6 +353,23 @@ void main() {
     expect(notices.single, contains('no such file'));
   });
 
+  test('open 返回后仍在 loading 时才异步报错（网页 <audio> 形态）：不卡死，报错并跳下一首', () async {
+    backend.deferPlayEvent = true;
+    await service.playQueue(['a', 'b']);
+    await pumpEventQueue();
+    expect(service.status, PlayerStatus.loading);
+    expect(backend.opened, ['/music/a.mp3']);
+
+    // 模拟浏览器稍后收到网络 / 解码错误：此时 _openUriResolved 已退出。
+    backend.deferPlayEvent = false;
+    backend.fail('网络错误');
+    await pumpEventQueue();
+    expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+    expect(service.currentId, 'b');
+    expect(service.status, PlayerStatus.playing);
+    expect(notices.single, contains('网络错误'));
+  });
+
   test('连环失败跳到队列尽头，停在 error', () async {
     missing.addAll(['a', 'b']);
     await service.playQueue(['a', 'b']);

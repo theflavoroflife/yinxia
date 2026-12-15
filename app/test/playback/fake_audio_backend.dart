@@ -48,6 +48,10 @@ class FakeAudioBackend implements AudioBackend {
   /// media_kit 的默认失败形态。
   String? errorOnOpen;
 
+  /// 为 true 时 open() 立即返回、不主动发 duration / playing（模拟浏览器 `<audio>`
+  /// 这种异步载入的后端，由测试代码稍后手动驱动 setPlaying 或 fail）。
+  bool deferPlayEvent = false;
+
   @override
   Future<void> open(String uri, {required bool autoPlay}) async {
     opened.add(uri);
@@ -65,6 +69,7 @@ class FakeAudioBackend implements AudioBackend {
       _errors.add(errored);
       return;
     }
+    if (deferPlayEvent) return;
     _duration.add(trackDurationMs);
     if (autoPlay) setPlaying(true);
   }

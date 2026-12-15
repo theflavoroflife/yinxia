@@ -12,11 +12,13 @@
 // 这个文件 import 了 package:web，只有网页编得了它；棘轮用例（test/web_compat_test.dart）
 // 盯着它，基线是空的。
 import 'dart:async';
+import 'dart:js_interop';
 import 'dart:typed_data';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:web/web.dart' show window;
+import 'package:web/web.dart' show console, window;
 
 import 'config/app_config.dart';
 import 'config/app_config_store.dart';
@@ -46,6 +48,17 @@ const kStartTimeout = Duration(seconds: 10);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 把未捕获的 Dart 异常直接打印成可读文本，避免 dart2wasm release 只在浏览器控制台
+  // 里吐出没有消息的 `Uncaught WebAssembly.Exception`。
+  FlutterError.onError = (details) {
+    console.error(
+        '[Yinxia FlutterError] ${details.exceptionAsString()}\n${details.stack}'
+            .toJS);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    console.error('[Yinxia Uncaught] $error\n$stack'.toJS);
+    return true;
+  };
   final base = Uri.base;
   final config = await loadAppConfig('');
   const storage = BrowserCloudStorage();
@@ -233,6 +246,7 @@ Widget _cloudApp({
           fileId,
           drive,
           format: client.formatOf(trackId),
+          size: client.sizeOf(trackId),
         );
       }),
       webCloudSyncNowProvider.overrideWithValue(() => client.syncFromDrive()),

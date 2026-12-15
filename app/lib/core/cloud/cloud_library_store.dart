@@ -329,6 +329,9 @@ class CloudLibraryStore {
   /// 找出一首歌的音频格式（如 `flac` / `mp3`），给音频代理补标准 MIME 类型。
   String? formatOf(String trackId) => _tracks[trackId]?.format;
 
+  /// 找出一首歌的文件总字节数，给 Service Worker 在 CORS 隐藏 Content-Range 时补齐 206 头。
+  int sizeOf(String trackId) => _tracks[trackId]?.size ?? 0;
+
   /// 找出一首歌所属根的 Drive folderId 与相对路径（找同目录 `.lrc` 用）。
   ({String rootFolderId, String relativePath})? driveLocationOf(
       String trackId) {

@@ -124,7 +124,12 @@ class BrowserGoogleAuth {
     try {
       final swContainer = window.navigator.serviceWorker;
       final swUri = _baseDirUri().resolve('drive_audio_sw.js');
-      final reg = await swContainer.register(swUri.toString().toJS).toDart;
+      final reg = await swContainer
+          .register(
+            swUri.toString().toJS,
+            RegistrationOptions(updateViaCache: 'none'),
+          )
+          .toDart;
       _swScope = reg.scope;
       await swContainer.ready.toDart;
       // 首次注册时 clients.claim() 触发 controllerchange 可能稍晚于 ready，最多等 2 秒。
@@ -214,6 +219,7 @@ class BrowserGoogleAuth {
     String fileId,
     DriveWebApi drive, {
     String? format,
+    int size = 0,
   }) async {
     final token = await getAccessToken(forceRefresh: false);
     await registerAudioServiceWorker();
@@ -224,10 +230,14 @@ class BrowserGoogleAuth {
         final scopeBase = _swScope != null && _swScope!.isNotEmpty
             ? Uri.parse(_swScope!)
             : _baseDirUri();
-        final url = scopeBase.resolve(
-          'drive-audio/${Uri.encodeComponent(fileId)}'
-          '${mime != null ? '?mime=${Uri.encodeQueryComponent(mime)}' : ''}',
-        );
+        final params = <String, String>{
+          if (mime != null) 'mime': mime,
+          if (size > 0) 'size': '$size',
+        };
+        final url = scopeBase
+            .resolve('drive-audio/${Uri.encodeComponent(fileId)}')
+            .replace(queryParameters: params.isEmpty ? null : params);
+        console.log('[Yinxia Cloud] audio -> SW: $url'.toJS);
         return url.toString();
       }
     }
@@ -242,6 +252,8 @@ class BrowserGoogleAuth {
         : Blob([bytes.toJS].toJS);
     final url = URL.createObjectURL(blob);
     _lastBlobUrl = url;
+    console.log(
+        '[Yinxia Cloud] audio -> Blob (${bytes.length} bytes, $mime)'.toJS);
     return url;
   }
 

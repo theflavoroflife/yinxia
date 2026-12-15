@@ -76,9 +76,11 @@ class BrowserCloudCrypto implements CloudCrypto {
 
   @override
   Uint8List randomBytes(int length) {
-    final out = Uint8List(length);
-    window.crypto.getRandomValues(out.toJS);
-    return out;
+    // dart2wasm 里 Uint8List.toJS 会拷一份 JS Uint8Array，必须把填完随机数的
+    // jsBuf 再 .toDart 拿回来，不能返回原来的全零数组。
+    final jsBuf = Uint8List(length).toJS;
+    window.crypto.getRandomValues(jsBuf);
+    return jsBuf.toDart;
   }
 
   Future<CryptoKey> _importAesKey(Uint8List key, String usage) async {

@@ -237,6 +237,12 @@ class PlayerService extends ChangeNotifier {
 
   /// loading 期间 errors 流上收到的 open 失败，open 链返回后处置。
   String? _pendingOpenError;
+
+  /// 正在 `_openUriResolved` / `_startCrossfade` 里等待 `_backend.open` / `play`
+  /// 返回的那个 token；离开后置空。后端如果像浏览器 `<audio>` 那样 `open()` 立即
+  /// 返回、网络/解码错误稍后异步到达（此时仍在 `loading` 态），靠它区分「等会儿
+  /// open 链会来收」还是「open 链已经退出了，得在这里立刻走失败分支」。
+  int? _openInFlightToken;
   bool _waitingForRestoreSeek = false;
 
   /// 连续打开失败的次数。真开始播了（或用户手动换曲）清零；够到队列
@@ -867,6 +873,7 @@ class PlayerService extends ChangeNotifier {
         math.min(_crossfadeMs, math.max(remainingMs, 0)), kCrossfadeMinMs);
     notifyListeners();
     unawaited(_writePosition(nextId, 0, saveToLibrary: false));
+    _openInFlightToken = token;
     try {
       await _runBackend(token, () async {
         await _applyVolume(); // 新曲从 0 起，旧曲保持原来的倍率。
@@ -874,8 +881,11 @@ class PlayerService extends ChangeNotifier {
         if (_isCurrent(token)) _startBlend(blendMs);
       });
     } on Object catch (e) {
+      if (_openInFlightToken == token) _openInFlightToken = null;
       if (_isCurrent(token)) await _reportFailure(nextId, '$e', autoPlay: true);
       return;
+    } finally {
+      if (_openInFlightToken == token) _openInFlightToken = null;
     }
     await save;
     if (!_isCurrent(token)) return;
@@ -1028,6 +1038,7 @@ class PlayerService extends ChangeNotifier {
       await _reportFailure(id, '曲目不在库里（可能刚被移出）', autoPlay: autoPlay);
       return;
     }
+    _openInFlightToken = token;
     try {
       await _runBackend(token, () async {
         if (fadePrevious) await _fadeToSilence(() => _isCurrent(token));
@@ -1047,8 +1058,11 @@ class PlayerService extends ChangeNotifier {
         }
       });
     } on Object catch (e) {
+      if (_openInFlightToken == token) _openInFlightToken = null;
       if (_isCurrent(token)) await _reportFailure(id, '$e', autoPlay: autoPlay);
       return;
+    } finally {
+      if (_openInFlightToken == token) _openInFlightToken = null;
     }
     if (!_isCurrent(token)) return;
     // media_kit 把 open 失败发在 errors 流上：loading 期间 _onBackendError
@@ -1174,10 +1188,23 @@ class PlayerService extends ChangeNotifier {
     }
     if (!_receivesBackendEvents) return;
     // loading 中收到的错误就是 open 的失败（media_kit 不抛、发流，
-    // audio_backend 的约定注）——这时 open 链还没走完，不能在这里抢：
-    // 存起来，等 _openUriResolved 的 await 返回后自己处置。
+    // audio_backend 的约定注）：如果 open 链还在跑，存起来等 await 返回后处置；
+    // 如果后端（例如网页 <audio>）open() 早已返回、错误稍后才异步到达，这里
+    // 立刻切到 error 并走 _reportFailure，避免播放栏永远卡在 loading 00:00。
     if (_status == PlayerStatus.loading) {
-      _pendingOpenError ??= message;
+      if (_openInFlightToken == _openToken) {
+        _pendingOpenError ??= message;
+        return;
+      }
+      final token = _openToken;
+      final id = _queue.currentId;
+      _status = PlayerStatus.error;
+      notifyListeners();
+      unawaited(Future<void>(() async {
+        if (_isCurrent(token)) {
+          await _reportFailure(id, message, autoPlay: true);
+        }
+      }));
       return;
     }
     // libmpv 一次解码失败常连发好几条 error，再跟一个 end-file。

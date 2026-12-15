@@ -292,6 +292,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   /// 一首歌的格式（给音频代理 / Blob 补标准 MIME 类型）。
   String? formatOf(String trackId) => store.formatOf(trackId);
 
+  /// 一首歌的文件总字节数（给 Service Worker 补全 206 Content-Range）。
+  int sizeOf(String trackId) => store.sizeOf(trackId);
+
   @override
   Future<Lyrics?> lyrics(String trackId) async {
     final cached = _lyricsCache[trackId];
