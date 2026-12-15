@@ -30,6 +30,8 @@ const _kKeyOAuthState = 'yinxia.cloud.oauthState';
 const _kKeyLibraryJson = 'yinxia.cloud.libraryJson';
 const _kKeyFolderCache = 'yinxia.cloud.folderCache';
 const _kKeyStoreCache = 'yinxia.cloud.storeCache';
+const _kKeyAudioCacheLimit = 'yinxia.cloud.audioCacheLimit';
+const _kKeyAudioCacheIndex = 'yinxia.cloud.audioCacheIndex';
 
 /// 浏览器 localStorage 里保存的云端模式状态。
 /// - 缓存的 `access_token`（1 小时有效）让刷新页面时无需重登；
@@ -132,6 +134,20 @@ class BrowserCloudStorage {
   /// 缓存已解密的曲库与投递箱快照，刷新或再次登录时秒进曲库、后台增量同步。
   String? get savedStoreCache => _read(_kKeyStoreCache);
   set savedStoreCache(String? v) => _write(_kKeyStoreCache, v);
+
+  /// 用户设定的浏览器本地音频缓存上限（字节），null 表示未自定义（走默认 2 GB）。
+  int? get savedAudioCacheLimitBytes {
+    final raw = _read(_kKeyAudioCacheLimit);
+    if (raw == null || raw.isEmpty) return null;
+    return int.tryParse(raw);
+  }
+
+  set savedAudioCacheLimitBytes(int? v) =>
+      _write(_kKeyAudioCacheLimit, v == null ? null : '$v');
+
+  /// 浏览器本地音频缓存的 LRU 索引 JSON。
+  String? get savedAudioCacheIndex => _read(_kKeyAudioCacheIndex);
+  set savedAudioCacheIndex(String? v) => _write(_kKeyAudioCacheIndex, v);
 
   void clearLibraryCache() {
     _write(_kKeyLibraryJson, null);
@@ -519,13 +535,63 @@ class BrowserGoogleAuth {
     return token;
   }
 
+  /// 同步音频本地缓存开关与单文件上限给 Service Worker（§24.10）。
+  Future<bool> pushCacheConfigToSw({
+    required bool enabled,
+    required int maxFileBytes,
+  }) async {
+    final controller = window.navigator.serviceWorker.controller;
+    if (controller == null) return false;
+    final completer = Completer<bool>();
+    try {
+      final channel = MessageChannel();
+      channel.port1.onmessage = ((MessageEvent _) {
+        if (!completer.isCompleted) completer.complete(true);
+      }).toJS;
+      final msg = JSObject()
+        ..['type'] = 'setCacheConfig'.toJS
+        ..['enabled'] = enabled.toJS
+        ..['maxFileBytes'] = maxFileBytes.toJS;
+      controller.postMessage(msg, [channel.port2].toJS);
+      return await completer.future.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => false,
+      );
+    } on Object {
+      return false;
+    }
+  }
+
+  /// 当音频已经命中本地 Cache Storage 且 SW 已接管时，免登录直接拼出 SW 代理 URL。
+  Future<String?> buildCachedSwAudioUrl(
+    String fileId, {
+    String? format,
+    int size = 0,
+  }) async {
+    await registerAudioServiceWorker();
+    if (window.navigator.serviceWorker.controller == null) return null;
+    final mime = _audioMimeType(format);
+    final scopeBase = _swScope != null && _swScope!.isNotEmpty
+        ? Uri.parse(_swScope!)
+        : _baseDirUri();
+    final params = <String, String>{
+      if (mime != null) 'mime': mime,
+      if (size > 0) 'size': '$size',
+    };
+    final url = scopeBase
+        .resolve('drive-audio/${Uri.encodeComponent(fileId)}')
+        .replace(queryParameters: params.isEmpty ? null : params);
+    return url.toString();
+  }
+
   /// 为 `<audio>` 解析一首歌的播放地址：优先走 Service Worker 流式代理（支持 206
-  /// Range 拖进度），SW 未就绪时自动退化为 `fetch` + `Blob URL`。
+  /// Range 拖进度与顺手本地缓存），SW 未就绪时自动退化为 `fetch` + `Blob URL`。
   Future<String?> resolveAudioUrl(
     String fileId,
     DriveWebApi drive, {
     String? format,
     int size = 0,
+    Future<void> Function(Uint8List bytes, String mime)? onDownloadedFallback,
   }) async {
     final token = await getAccessToken(forceRefresh: false);
     await registerAudioServiceWorker();
@@ -552,6 +618,12 @@ class BrowserGoogleAuth {
         '[Yinxia Cloud] SW unavailable, falling back to Blob URL for $fileId'
             .toJS);
     final bytes = await drive.downloadFileBytes(fileId);
+    if (onDownloadedFallback != null) {
+      unawaited(
+        onDownloadedFallback(bytes, mime ?? 'application/octet-stream')
+            .catchError((Object _) {}),
+      );
+    }
     _revokeLastBlob();
     final blob = mime != null
         ? Blob([bytes.toJS].toJS, BlobPropertyBag(type: mime))

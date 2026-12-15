@@ -24,6 +24,7 @@ import 'package:web/web.dart' show console, window;
 import 'config/app_config.dart';
 import 'config/app_config_store.dart';
 import 'config/providers.dart';
+import 'core/cloud/browser_audio_cache.dart';
 import 'core/cloud/browser_cloud_crypto.dart';
 import 'core/cloud/browser_cloud_http.dart';
 import 'core/cloud/browser_google_auth.dart';
@@ -162,6 +163,7 @@ Future<void> _startCloudMode(
   }
 
   final navigatorKey = GlobalKey<NavigatorState>();
+  late final BrowserAudioCache audioCache;
   final session = WebCloudSessionController(WebCloudSessionState(
     status: (redirect.signedIn || auth.canAutoRestore)
         ? WebCloudStatus.connecting
@@ -169,6 +171,20 @@ Future<void> _startCloudMode(
     hasCachedCloudTracks: client.store.cloudTrackCount > 0,
     lastError: redirect.error,
   ));
+  audioCache = BrowserAudioCache(
+    storage: storage,
+    auth: auth,
+    onStatsChanged: (s) {
+      session.update((cur) => cur.copyWith(
+            audioCacheLimitBytes: s.limitBytes,
+            cachedAudioCount: s.cachedCount,
+            cachedAudioBytes: s.cachedBytes,
+            browserQuotaBytes: s.browserQuotaBytes,
+          ));
+    },
+  );
+  // 尽早初始化本地音频缓存索引并在 SW 就绪后同步配置。
+  unawaited(auth.registerAudioServiceWorker().then((_) => audioCache.init()));
 
   YxsLibraryHeader? loadedHeader;
   Future<bool>? playbackAuthInFlight;
@@ -486,6 +502,7 @@ Future<void> _startCloudMode(
     storage.clearSyncKey();
     storage.clearLibraryCache();
     auth.signOut();
+    await audioCache.clearAll();
     loadedHeader = null;
     client.detachCloudLibrary(clearCloudTracks: true);
     session.update((s) => s.copyWith(
@@ -514,6 +531,8 @@ Future<void> _startCloudMode(
       await syncConnectedLibrary(silent: false);
     },
     signOut: signOutCloud,
+    setAudioCacheLimit: audioCache.setLimitBytes,
+    clearAudioCache: audioCache.clearAll,
   );
 
   // 立刻进入音匣主界面：零登录墙、零启动阻塞。
@@ -521,6 +540,7 @@ Future<void> _startCloudMode(
     client: client,
     drive: drive,
     auth: auth,
+    audioCache: audioCache,
     config: config,
     navigatorKey: navigatorKey,
     session: session,
@@ -605,11 +625,12 @@ Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
   );
 }
 
-/// 静态网页模式的主界面（§24 / §24.9：免登录本地音乐 + Google Drive 按需直连）。
+/// 静态网页模式的主界面（§24 / §24.9 / §24.10：免登录本地音乐 + 本地音频缓存 + Google Drive 按需直连）。
 Widget _cloudApp({
   required DriveWebCoreClient client,
   required DriveWebApi drive,
   required BrowserGoogleAuth auth,
+  required BrowserAudioCache audioCache,
   required AppConfig config,
   required GlobalKey<NavigatorState> navigatorKey,
   required WebCloudSessionController session,
@@ -633,9 +654,23 @@ Widget _cloudApp({
         final localUrl = client.localAudioUrlOf(trackId);
         if (localUrl != null && localUrl.isNotEmpty) return localUrl;
 
-        // 2. Google Drive 云端音频：若未登录或 token 过期，按需触发登录。
+        // 2. Google Drive 云端音频：先查浏览器本地 Cache Storage，命中则免登录 0 流量秒播。
         final fileId = client.fileIdOf(trackId);
         if (fileId == null || fileId.isEmpty) return null;
+        final format = client.formatOf(trackId);
+        final size = client.sizeOf(trackId);
+        if (await audioCache.hasCachedFile(fileId)) {
+          final swUrl = await auth.buildCachedSwAudioUrl(
+            fileId,
+            format: format,
+            size: size,
+          );
+          if (swUrl != null) return swUrl;
+          final blobUrl = await audioCache.readCachedBlobUrl(fileId);
+          if (blobUrl != null) return blobUrl;
+        }
+
+        // 3. 未命中本地缓存：按需登录 Google Drive，流式播放并在后台顺手写入本地缓存。
         if (!client.isCloudConnected || !auth.hasValidToken) {
           final ready = await ensureCloudReadyForPlayback();
           if (!ready) {
@@ -644,11 +679,14 @@ Widget _cloudApp({
             );
           }
         }
+        unawaited(audioCache.syncConfigToSw());
         return auth.resolveAudioUrl(
           fileId,
           drive,
-          format: client.formatOf(trackId),
-          size: client.sizeOf(trackId),
+          format: format,
+          size: size,
+          onDownloadedFallback: (bytes, mime) =>
+              audioCache.putBytes(fileId, bytes, mime),
         );
       }),
       webCloudSyncNowProvider.overrideWithValue(onManualSync),

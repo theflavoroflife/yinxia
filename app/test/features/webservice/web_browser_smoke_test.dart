@@ -181,6 +181,7 @@ class _Rig {
       await browser.waitAppStarted();
       await browser.enableSemantics();
       await browser.waitText(title, timeout: const Duration(seconds: 60));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
       await browser.shot('$shotsPrefix-04-library');
 
       await play(browser);
@@ -563,6 +564,11 @@ class _Browser {
   }
 
   Future<void> clickAt(num x, num y, {int clicks = 1}) async {
+    await send('Input.dispatchMouseEvent', {
+      'type': 'mouseMoved',
+      'x': x,
+      'y': y,
+    });
     for (var i = 1; i <= clicks; i++) {
       await send('Input.dispatchMouseEvent', {
         'type': 'mousePressed',
@@ -581,7 +587,9 @@ class _Browser {
         'clickCount': i,
       });
       if (i < clicks) {
-        await Future<void>.delayed(const Duration(milliseconds: 60));
+        // 落在 Flutter DoubleTapGestureRecognizer 的 [40ms, 300ms] 窗口正中，
+        // 避免机器卡帧把两下并进同一帧（<40ms）而被当作误触丢掉。
+        await Future<void>.delayed(const Duration(milliseconds: 100));
       }
     }
   }

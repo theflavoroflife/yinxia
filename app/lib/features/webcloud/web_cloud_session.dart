@@ -8,6 +8,9 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/cloud/web_audio_cache_index.dart'
+    show kDefaultWebAudioCacheLimitBytes;
+
 /// Google Drive 云端连接状态。
 enum WebCloudStatus {
   /// 未登录（可直接浏览本地缓存曲库，或导入本机音频免登录播放）。
@@ -30,6 +33,10 @@ class WebCloudSessionState {
     this.localTrackCount = 0,
     this.syncing = false,
     this.importingLocal = false,
+    this.audioCacheLimitBytes = kDefaultWebAudioCacheLimitBytes,
+    this.cachedAudioCount = 0,
+    this.cachedAudioBytes = 0,
+    this.browserQuotaBytes,
     this.lastError,
   });
 
@@ -38,6 +45,10 @@ class WebCloudSessionState {
   final int localTrackCount;
   final bool syncing;
   final bool importingLocal;
+  final int audioCacheLimitBytes;
+  final int cachedAudioCount;
+  final int cachedAudioBytes;
+  final int? browserQuotaBytes;
   final String? lastError;
 
   bool get isConnected => status == WebCloudStatus.connected;
@@ -48,6 +59,10 @@ class WebCloudSessionState {
     int? localTrackCount,
     bool? syncing,
     bool? importingLocal,
+    int? audioCacheLimitBytes,
+    int? cachedAudioCount,
+    int? cachedAudioBytes,
+    int? browserQuotaBytes,
     String? lastError,
     bool clearError = false,
   }) {
@@ -57,6 +72,10 @@ class WebCloudSessionState {
       localTrackCount: localTrackCount ?? this.localTrackCount,
       syncing: syncing ?? this.syncing,
       importingLocal: importingLocal ?? this.importingLocal,
+      audioCacheLimitBytes: audioCacheLimitBytes ?? this.audioCacheLimitBytes,
+      cachedAudioCount: cachedAudioCount ?? this.cachedAudioCount,
+      cachedAudioBytes: cachedAudioBytes ?? this.cachedAudioBytes,
+      browserQuotaBytes: browserQuotaBytes ?? this.browserQuotaBytes,
       lastError: clearError ? null : (lastError ?? this.lastError),
     );
   }
@@ -83,6 +102,8 @@ class WebCloudActions {
     required this.clearLocalTracks,
     required this.syncNow,
     required this.signOut,
+    this.setAudioCacheLimit,
+    this.clearAudioCache,
   });
 
   /// 弹出 Google Drive 登录 / 输入同步口令对话框。返回 true 表示最终已连接并解锁。
@@ -103,6 +124,12 @@ class WebCloudActions {
 
   /// 退出 Google Drive（清除令牌、同步密钥与云端缓存，保留主界面与本地曲目）。
   final Future<void> Function() signOut;
+
+  /// 设置浏览器本地音频缓存上限（字节，0 表示关闭缓存）。
+  final Future<void> Function(int limitBytes)? setAudioCacheLimit;
+
+  /// 清空浏览器本地已缓存的所有云端音频。
+  final Future<void> Function()? clearAudioCache;
 }
 
 final webCloudSessionProvider =

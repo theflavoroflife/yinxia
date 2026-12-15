@@ -110,6 +110,10 @@ void main() {
   });
 
   testWidgets('顶栏胶囊与设置页在未登录 / 已连接状态下正确切换', (tester) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     final controller = WebCloudSessionController(
       const WebCloudSessionState(
         status: WebCloudStatus.signedOut,
@@ -202,5 +206,63 @@ void main() {
 
     expect(unlockedWith, 'my-secret');
     expect(dialogResult, isTrue);
+  });
+
+  testWidgets('设置页「音频本地缓存」卡支持切换档位与清空缓存', (tester) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    int? changedLimit;
+    var cleared = 0;
+    final controller = WebCloudSessionController(
+      const WebCloudSessionState(
+        status: WebCloudStatus.signedOut,
+        audioCacheLimitBytes: 2 * 1024 * 1024 * 1024,
+        cachedAudioCount: 3,
+        cachedAudioBytes: 45 * 1024 * 1024,
+        browserQuotaBytes: 20 * 1024 * 1024 * 1024,
+      ),
+    );
+    final actions = WebCloudActions(
+      openSignInDialog: (_, {String? reason}) async => false,
+      pickLocalFolder: () async => 0,
+      pickLocalFiles: () async => 0,
+      clearLocalTracks: () async {},
+      syncNow: (_) async {},
+      signOut: () async {},
+      setAudioCacheLimit: (limit) async {
+        changedLimit = limit;
+        controller.update((s) => s.copyWith(audioCacheLimitBytes: limit));
+      },
+      clearAudioCache: () async {
+        cleared++;
+        controller.update(
+          (s) => s.copyWith(cachedAudioCount: 0, cachedAudioBytes: 0),
+        );
+      },
+    );
+
+    await tester.pumpWidget(_wrap(
+      const SettingsPage(),
+      [
+        webCloudSessionProvider.overrideWith((_) => controller),
+        webCloudActionsProvider.overrideWithValue(actions),
+      ],
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('音频本地缓存'), findsOneWidget);
+    expect(find.textContaining('已缓存 3 首'), findsOneWidget);
+    expect(find.text('4 GB'), findsOneWidget);
+
+    await tester.tap(find.text('4 GB'));
+    await tester.pumpAndSettle();
+    expect(changedLimit, 4 * 1024 * 1024 * 1024);
+
+    await tester.tap(find.text('清空音频缓存'));
+    await tester.pumpAndSettle();
+    expect(cleared, 1);
+    expect(find.textContaining('已缓存 0 首'), findsOneWidget);
   });
 }

@@ -12,6 +12,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_version.dart';
 import '../../config/app_config.dart' show AppThemeMode;
 import '../../config/providers.dart';
+import '../../core/cloud/web_audio_cache_index.dart'
+    show
+        effectiveWebAudioCacheLimit,
+        formatCacheBytes,
+        formatCacheLimitLabel,
+        kWebAudioCacheLimitPresets;
 import '../../features/settings/providers.dart' show appInfoProvider;
 import '../../features/webcloud/web_cloud_session.dart';
 import '../shell/section.dart' show applyThemeMode;
@@ -47,6 +53,9 @@ class SettingsPage extends ConsumerWidget {
         if (webCloud != null) ...[
           const _SectionTitle('本机音乐（免登录）'),
           _WebLocalMusicCard(actions: webCloud),
+          const SizedBox(height: 24),
+          const _SectionTitle('音频本地缓存'),
+          _WebAudioCacheCard(actions: webCloud),
           const SizedBox(height: 24),
           const _SectionTitle('Google Drive 云端曲库'),
           _WebCloudAccountCard(actions: webCloud),
@@ -206,6 +215,111 @@ class _WebLocalMusicCard extends ConsumerWidget {
                   ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 静态网页版的浏览器本地音频缓存管理卡（默认 2 GB，支持按 LRU 自动淘汰）。
+class _WebAudioCacheCard extends ConsumerStatefulWidget {
+  const _WebAudioCacheCard({required this.actions});
+
+  final WebCloudActions actions;
+
+  @override
+  ConsumerState<_WebAudioCacheCard> createState() => _WebAudioCacheCardState();
+}
+
+class _WebAudioCacheCardState extends ConsumerState<_WebAudioCacheCard> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final session = ref.watch(webCloudSessionProvider);
+    final colors = YxColors.of(context);
+    final limit = session.audioCacheLimitBytes;
+    final quota = session.browserQuotaBytes;
+    final effective = effectiveWebAudioCacheLimit(
+      configuredLimitBytes: limit,
+      browserQuotaBytes: quota,
+    );
+    final statusLine = limit <= 0
+        ? '已关闭音频本地缓存（每次播放都从 Google Drive 实时拉取）'
+        : '已缓存 ${session.cachedAudioCount} 首 · 占用 ${formatCacheBytes(session.cachedAudioBytes)} / 上限 ${formatCacheBytes(effective)}';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(statusLine, style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 4),
+            Text(
+              quota != null && quota > 0
+                  ? '听过的云端歌曲会自动保存在浏览器本地（再次播放 0 流量秒开，未登录也能直接播）；当前浏览器总可用空间约 ${formatCacheBytes(quota)}，超出上限自动清理最久未听的歌曲。'
+                  : '听过的云端歌曲会自动保存在浏览器本地（再次播放 0 流量秒开，未登录也能直接播）；超出上限自动清理最久未听的歌曲。',
+              style: TextStyle(color: colors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final preset in kWebAudioCacheLimitPresets)
+                  ChoiceChip(
+                    label: Text(formatCacheLimitLabel(preset)),
+                    selected: limit == preset,
+                    onSelected: _busy ||
+                            widget.actions.setAudioCacheLimit == null
+                        ? null
+                        : (selected) async {
+                            if (!selected || preset == limit) return;
+                            final messenger =
+                                ScaffoldMessenger.maybeOf(context);
+                            setState(() => _busy = true);
+                            try {
+                              await widget.actions.setAudioCacheLimit!(preset);
+                              messenger?.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    preset <= 0
+                                        ? '已关闭并清空音频本地缓存'
+                                        : '音频本地缓存上限已设为 ${formatCacheLimitLabel(preset)}',
+                                  ),
+                                ),
+                              );
+                            } finally {
+                              if (mounted) setState(() => _busy = false);
+                            }
+                          },
+                  ),
+              ],
+            ),
+            if (session.cachedAudioCount > 0 &&
+                widget.actions.clearAudioCache != null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        final messenger = ScaffoldMessenger.maybeOf(context);
+                        setState(() => _busy = true);
+                        try {
+                          await widget.actions.clearAudioCache!();
+                          messenger?.showSnackBar(
+                            const SnackBar(content: Text('已清空浏览器音频缓存')),
+                          );
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
+                      },
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: const Text('清空音频缓存'),
+              ),
+            ],
           ],
         ),
       ),

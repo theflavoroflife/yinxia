@@ -5889,3 +5889,20 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
    - 网页设置页（`ui/settings/web_settings_page.dart`）拆为「本机音乐（免登录）」与「Google Drive 云端曲库」两张卡；电脑网页服务模式与原生端保持原样。
 5. **刻意没做的**：
    - 浏览器安全模型限制页面刷新后 `ObjectURL` 失效，未做 `IndexedDB` 持久化本机 `FileSystemDirectoryHandle`（刷新后本地曲目自动清空，需重新选择）。
+
+
+### 24.10 浏览器本地音频持久缓存（Cache Storage + LRU，2026-12-15 落地）
+
+静态网页版播放 Google Drive 云端歌曲时，自动将完整音频缓存到浏览器的 **Cache Storage**（`yinxia-drive-audio-v1`），实现再次播放 0 流量秒开、未登录也可直接播放已缓存歌曲：
+
+1. **纯 Dart LRU 索引与配额护栏（`app/lib/core/cloud/web_audio_cache_index.dart`）**：
+   - 档位：`关闭（0）` / `500 MB` / `1 GB` / **`2 GB`（默认）** / `4 GB` / `8 GB` / `16 GB`；
+   - 有效上限 = `min(用户设定上限, 浏览器总可用配额 * 80%)`，超出时按最久未播放（LRU）自动淘汰旧歌，并保护当前刚写入的曲目；
+   - 索引持久化到 `localStorage['yinxia.cloud.audioCacheIndex']`，启动时与真实 Cache Storage 键集合对齐（自动剔除已被浏览器清理的条目）。
+2. **Service Worker 缓存直出与后台写入（`app/web/drive_audio_sw.js`）**：
+   - 拦截 `/drive-audio/<fileId>` 时**先查 Cache Storage，再校验 Google 令牌**：命中缓存直接按请求 `Range` 切片返回 `206 Partial Content`（带 `Content-Range` / `X-Yinxia-Cache: HIT`），未登录或断网也能正常播歌和拖进度；
+   - 未命中缓存时照常流式透传 Google Drive 秒播，同时若上游本次覆盖整首文件则直接 `upstream.clone()` 后台落缓存（1 倍流量），局部 Range 则去重后台拉整首；写缓存前严格校验 `blob.size === expectedSize`，绝不写入切歌截断的半截损坏文件；写完通过 `clients.matchAll` 通知主页面更新 LRU 并淘汰超限旧歌。
+3. **浏览器缓存管理器与免登录直播（`core/cloud/browser_audio_cache.dart` + `web_main.dart`）**：
+   - `trackPathResolverProvider` 对 Google Drive 曲目先查 `audioCache.hasCachedFile(fileId)`，命中直接免登录播放（优先走 SW 206 流，无 SW 时直接读 Blob URL）；未命中再按需登录并顺手缓存；
+   - 首次写入时温柔请求 `navigator.storage.persist()` 提升抗系统清理优先级；退出 Google Drive 时一并清空本地音频缓存保护隐私；
+   - 网页设置页（`ui/settings/web_settings_page.dart`）新增「音频本地缓存」卡，实时展示已缓存首数、占用空间、浏览器可用配额、档位切换与「清空音频缓存」按钮。
