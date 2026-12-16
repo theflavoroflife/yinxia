@@ -210,11 +210,20 @@ Future<void> _startCloudMode(
     }
   }
 
-  Future<void> syncConnectedLibrary({bool silent = false}) async {
+  Future<void> syncConnectedLibrary({
+    bool silent = false,
+    bool alsoScanDrive = false,
+  }) async {
     if (!client.isCloudConnected) return;
     session.update((s) => s.copyWith(syncing: true, clearError: true));
     try {
       await client.syncFromDrive();
+      if (alsoScanDrive) {
+        final scanRes = await client.scanDriveFolders();
+        console.log(
+            '[Yinxia Cloud] Drive scan after sync: +${scanRes.added} ~${scanRes.updated} -${scanRes.removed} (total ${scanRes.total})'
+                .toJS);
+      }
       persistClientCache();
       session.update((s) => s.copyWith(
             status: WebCloudStatus.connected,
@@ -367,6 +376,45 @@ Future<void> _startCloudMode(
         return null;
       },
     );
+  }
+
+  Future<String?> scanDriveFoldersInteractive(BuildContext context) async {
+    if (!client.isCloudConnected) {
+      final ok = await openSignInDialog(
+        context,
+        reason: '请先登录 Google Drive 以扫描网盘里的新歌。',
+      );
+      if (!ok) return null;
+    } else if (!auth.hasValidToken) {
+      await auth.getAccessToken(forceRefresh: true, interactive: true);
+    }
+    session.update((s) => s.copyWith(scanningDrive: true, clearError: true));
+    try {
+      final res = await client.scanDriveFolders();
+      if (res.hasChanges) {
+        persistClientCache();
+      }
+      session.update((s) => s.copyWith(
+            hasCachedCloudTracks: client.store.cloudTrackCount > 0,
+            scanningDrive: false,
+            clearError: true,
+          ));
+      if (res.rootsScanned == 0) {
+        return '还没有关联的 Google Drive 音乐目录，请先在电脑或手机端添加一次 Drive 音乐文件夹。';
+      }
+      if (!res.hasChanges) {
+        return 'Google Drive 音乐文件夹已是最新（共 ${res.total} 首，无新增歌曲）';
+      }
+      final parts = <String>[
+        if (res.added > 0) '新增 ${res.added} 首',
+        if (res.updated > 0) '更新 ${res.updated} 首',
+        if (res.removed > 0) '移除 ${res.removed} 首',
+      ];
+      return '扫描完成：${parts.join('，')}（共 ${res.total} 首）';
+    } on Object catch (e) {
+      session.update((s) => s.copyWith(scanningDrive: false, lastError: '$e'));
+      rethrow;
+    }
   }
 
   /// 点播 Google Drive 云端曲目时若未登录或 token 已过期，按需触发登录：
@@ -540,9 +588,10 @@ Future<void> _startCloudMode(
       } else if (!auth.hasValidToken) {
         await auth.getAccessToken(forceRefresh: true, interactive: true);
       }
-      await syncConnectedLibrary(silent: false);
+      await syncConnectedLibrary(silent: false, alsoScanDrive: true);
     },
     signOut: signOutCloud,
+    scanDriveFolders: scanDriveFoldersInteractive,
     setAudioCacheLimit: audioCache.setLimitBytes,
     clearAudioCache: audioCache.clearAll,
   );

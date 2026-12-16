@@ -170,6 +170,7 @@ class CloudLibraryStore {
   final Map<String, Track> _tracks = {};
   final Map<String, String> _byRootPath = {}; // "$rootId\n$path" -> trackId
   final Map<String, int> _catalogTrackUpdatedAt = {};
+  final Map<String, int> _rootCatalogUpdatedAt = {};
   final Map<String, String> _localAudioUrls = {}; // trackId -> blob: audio URL
   final Map<String, String> _localCoverUrls = {}; // trackId -> blob: cover URL
   final Map<String, String> _localLrcTexts = {}; // trackId -> sidecar .lrc text
@@ -204,6 +205,89 @@ class CloudLibraryStore {
   String? localAudioUrlOf(String trackId) => _localAudioUrls[trackId];
   String? localCoverUrlOf(String trackId) => _localCoverUrls[trackId];
   String? localLrcOf(String trackId) => _localLrcTexts[trackId];
+
+  /// 当前已关联的 Google Drive 音乐根目录（带 Drive folderId）。
+  List<LibraryRoot> get driveRoots => [
+        for (final r in _roots.values)
+          if (r.kind == 'gdrive' &&
+              r.enabled &&
+              r.locator != null &&
+              r.locator!.isNotEmpty)
+            r,
+      ]..sort((a, b) => a.id.compareTo(b.id));
+
+  /// 当前所有云端曲目（不含浏览器本地临时导入的曲目）。
+  List<Track> get cloudTracks => [
+        for (final e in _tracks.entries)
+          if (!_localAudioUrls.containsKey(e.key)) e.value,
+      ];
+
+  /// 某个根下已有的全部曲目。
+  List<Track> tracksOfRoot(String rootId) => [
+        for (final t in _tracks.values)
+          if (t.rootId == rootId) t,
+      ];
+
+  /// 应用一次网页端对单个 Google Drive 音乐根目录的直接扫描结果（新增、更新、清理已删）。
+  ({int added, int updated, int removed}) applyDriveRootScan({
+    required String rootId,
+    required List<Track> scannedTracks,
+    required Set<String> presentPaths,
+    required int scannedAtMs,
+  }) {
+    var added = 0;
+    var updated = 0;
+    var removed = 0;
+
+    // 1. 清理 Drive 目录里已经不存在的旧曲目。
+    final staleIds = <String>[];
+    for (final t in _tracks.values) {
+      if (t.rootId == rootId && !presentPaths.contains(t.path)) {
+        staleIds.add(t.id);
+      }
+    }
+    for (final id in staleIds) {
+      final old = _tracks.remove(id);
+      if (old != null) {
+        final key = '${old.rootId}\n${old.path}';
+        _byRootPath.remove(key);
+        _catalogTrackUpdatedAt.remove(key);
+        removed++;
+      }
+    }
+
+    // 2. 合入新增和有变更的曲目。
+    for (final t in scannedTracks) {
+      final key = '${t.rootId}\n${t.path}';
+      final prevId = _byRootPath[key];
+      final prevTrack = prevId != null ? _tracks[prevId] : _tracks[t.id];
+      if (prevTrack == null) {
+        added++;
+      } else if (prevTrack.locator != t.locator ||
+          prevTrack.size != t.size ||
+          prevTrack.mtime != t.mtime ||
+          prevTrack.title != t.title ||
+          prevTrack.artist != t.artist ||
+          prevTrack.album != t.album ||
+          prevTrack.durationMs != t.durationMs) {
+        updated++;
+      }
+      if (prevId != null && prevId != t.id) {
+        _tracks.remove(prevId);
+      }
+      _byRootPath[key] = t.id;
+      _tracks[t.id] = t;
+      _catalogTrackUpdatedAt[key] = scannedAtMs;
+    }
+
+    final prevRootAt = _rootCatalogUpdatedAt[rootId] ?? -1;
+    if (scannedAtMs >= prevRootAt) {
+      _rootCatalogUpdatedAt[rootId] = scannedAtMs;
+    }
+    _recomputeRootCounts();
+    retryPending();
+    return (added: added, updated: updated, removed: removed);
+  }
 
   /// 导入一批浏览器本地音频文件（免登录直接播放，不进入云端同步投递箱）。
   /// 返回新增或更新的曲目 id 列表，以及因重复路径替换而被淘汰的旧 Blob URL 列表。
@@ -373,6 +457,7 @@ class CloudLibraryStore {
       }
     }
     _roots.removeWhere((id, _) => id != browserLocalRootId);
+    _rootCatalogUpdatedAt.clear();
     _favorites.removeWhere((id, _) => !_localAudioUrls.containsKey(id));
     _playlists.clear();
     _items.clear();
@@ -422,15 +507,20 @@ class CloudLibraryStore {
     if (clamped > _clockFloor) _clockFloor = clamped;
   }
 
-  /// 合入一份 `catalog.yxs` 的正文（§24.2）。按 `(rootId, path)` 去重，保留更新的一份。
+  /// 合入一份 `catalog.yxs` 的正文（§24.2）。按每个 rootId 保留更新时间戳的一份，
+  /// 避免旧设备的过时清单把已在 Drive 删除的歌曲重新复活。
   void loadCatalog(Map<String, dynamic> body) {
     final catalogUpdatedAt = asInt(body['updatedAt']);
+    final freshRoots = <String>{};
     final rawRoots = body['roots'];
     if (rawRoots is List) {
       for (final item in rawRoots) {
         if (item is! Map<String, dynamic>) continue;
         final id = asString(item['id']);
         if (id.isEmpty) continue;
+        final prevRootAt = _rootCatalogUpdatedAt[id] ?? -1;
+        if (catalogUpdatedAt < prevRootAt) continue;
+        freshRoots.add(id);
         _roots[id] = LibraryRoot(
           id: id,
           path: asString(item['path']),
@@ -447,6 +537,7 @@ class CloudLibraryStore {
       }
     }
 
+    final incomingByRoot = <String, Set<String>>{};
     final rawTracks = body['tracks'];
     if (rawTracks is List) {
       for (final item in rawTracks) {
@@ -455,6 +546,8 @@ class CloudLibraryStore {
         if (t.id.isEmpty || t.rootId.isEmpty || t.path.isEmpty) continue;
         // 静态网页端只收录有 Drive fileId（locator）的曲目，确保能直接播。
         if (t.locator == null || t.locator!.isEmpty) continue;
+        final prevRootAt = _rootCatalogUpdatedAt[t.rootId] ?? -1;
+        if (catalogUpdatedAt < prevRootAt) continue;
         final key = '${t.rootId}\n${t.path}';
         final prevUpdated = _catalogTrackUpdatedAt[key] ?? -1;
         if (catalogUpdatedAt < prevUpdated) continue;
@@ -465,6 +558,28 @@ class CloudLibraryStore {
         _byRootPath[key] = t.id;
         _tracks[t.id] = t;
         _catalogTrackUpdatedAt[key] = catalogUpdatedAt;
+        (incomingByRoot[t.rootId] ??= <String>{}).add(t.path);
+      }
+    }
+
+    // 当收到同一根更新时间戳的完整 catalog 时，移除旧快照中已被删掉的曲目。
+    for (final rootId in freshRoots) {
+      final prevRootAt = _rootCatalogUpdatedAt[rootId] ?? -1;
+      if (catalogUpdatedAt > prevRootAt) {
+        final keepPaths = incomingByRoot[rootId] ?? const <String>{};
+        final stale = <String>[
+          for (final t in _tracks.values)
+            if (t.rootId == rootId && !keepPaths.contains(t.path)) t.id,
+        ];
+        for (final id in stale) {
+          final old = _tracks.remove(id);
+          if (old != null) {
+            final key = '${old.rootId}\n${old.path}';
+            _byRootPath.remove(key);
+            _catalogTrackUpdatedAt.remove(key);
+          }
+        }
+        _rootCatalogUpdatedAt[rootId] = catalogUpdatedAt;
       }
     }
 

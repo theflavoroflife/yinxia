@@ -5913,3 +5913,17 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   3. 对小区间 Range（≤ 512 KB，含 Safari 探测 `Range: bytes=0-1`）先实体化为 `ArrayBuffer` 再返回精确 `206 Partial Content`，并在 2 字节探测包阶段不抢跑整首后台缓存；
   4. `<audio>` 补 `crossOrigin = 'anonymous'` 与 `playsinline`，同时跳过重复 `pushToken` / 未命中缓存的异步查盘，保留 iOS 用户手势激活窗口；
   5. `HtmlAudioBackend` 增加 `fallbackUriResolver`：若 SW 代理首播即失败（如 iOS WKWebView 媒体进程绕过 SW），原地无缝降级为本地缓存或 `fetch` `Blob URL` 重试并记住本会话优先走 Blob；最终仍失败时把原生 `error.message` 一并透出到提示里便于真机定位。
+
+
+### 24.11 Web 端直扫 Google Drive 音乐文件夹（2026-12-16 落地）
+
+消除此前「往 Google Drive 上传新歌后必须先开 PC 版扫描并同步一次，Web 端才能看到新歌」的中转依赖：
+
+1. **Drive 增量遍历与头部范围读取（`drive_web_api.dart` + `drive_web_core_client.dart`）**：
+   - `DriveWebApi` 新增 `listDriveDir(folderId)` 与 `downloadFileRange(fileId, start, end)`；
+   - `DriveWebCoreClient.scanDriveFolders()` 广度优先（6 路并发）遍历已关联的 `kind == 'gdrive'` 音乐目录，路径编码与重名消歧对齐原生 `GDriveProvider._segment`，时间按秒对齐原生 `RemoteScanner`（`mtime ~/ 1000`），按 `(path, fileId, size, mtimeSec)` 与现有曲库增量比对——**未变更曲目零下载**，仅对新增或变动的音频（4 路并发）用 `Range` 拉取前 256 KB 文件头，经 `parseLocalAudioMeta` 提取 ID3v2 / FLAC / MP4 标签与时长（或文件名拆解兜底），同时清理已在 Drive 删除的旧曲目。
+2. **自动回推 `catalog.yxs` 与防删歌复活（`cloud_library_store.dart`）**：
+   - 发现增删改时，Web 端用 `encodeDriveCatalog` + `sealMetaYxs` 将最新完整清单加密发布到自己的 `devices/<webDeviceId>/catalog.yxs` 并刷新本地快照缓存，其他网页端无需开电脑也能直接共享；
+   - `CloudLibraryStore.loadCatalog` 按每个 `rootId` 记录最新 `catalogUpdatedAt`，收到更新时间戳的完整清单时同步剔除旧快照中已删曲目，防止其他设备的旧清单将已删歌曲复活。
+3. **入口（`web_cloud_controls.dart` + `web_settings_page.dart` + `web_main.dart`）**：
+   - 顶栏 Google Drive 菜单与设置页卡片新增「扫描 Drive 新歌」；点「立即同步曲库」时同步完投递箱也会顺手做一次快速增量扫描。

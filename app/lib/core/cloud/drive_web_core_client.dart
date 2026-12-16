@@ -16,16 +16,39 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../app_version.dart';
+import '../../features/sync/mailbox_catalog.dart' show encodeDriveCatalog;
 import '../../features/sync/mailbox_layout.dart';
 import '../core_client.dart';
 import '../ffi/core_methods.dart';
 import '../models/json.dart';
 import '../models/lyrics.dart';
+import '../models/track.dart';
 import '../web/web_core_client.dart' show WebLyricsClient;
 import 'cloud_library_store.dart';
 import 'drive_web_api.dart';
+import 'local_audio_metadata.dart'
+    show audioExtensionOf, isSupportedLocalAudioFile, parseLocalAudioMeta;
 import 'lrc_parser.dart';
 import 'yxs_codec.dart';
+
+/// 网页端直接扫描 Google Drive 音乐目录的结果统计。
+class DriveScanResult {
+  const DriveScanResult({
+    required this.rootsScanned,
+    required this.added,
+    required this.updated,
+    required this.removed,
+    required this.total,
+  });
+
+  final int rootsScanned;
+  final int added;
+  final int updated;
+  final int removed;
+  final int total;
+
+  bool get hasChanges => added > 0 || updated > 0 || removed > 0;
+}
 
 class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   DriveWebCoreClient({
@@ -341,6 +364,259 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       lastSyncError = '$e';
       rethrow;
     }
+  }
+
+  /// 直接扫描已关联的 Google Drive 音乐文件夹（design.md §24.11）：
+  ///   1. 递归列目录，与当前内存曲库按 `(fileId, size, mtime)` 增量比对；
+  ///   2. 仅对新增 / 有修改的音频用 Range 拉前 256 KB 文件头解析标签与时长；
+  ///   3. 立刻合入内存曲库并刷新界面；若有增删改，自动加密发布最新的 `catalog.yxs`
+  ///      回 Drive，让其他网页端也能共享，彻底摆脱 PC 端中转扫描。
+  Future<DriveScanResult> scanDriveFolders() async {
+    final syncKey = _syncKey;
+    if (_disposed || syncKey == null || _libraryId.isEmpty) {
+      return DriveScanResult(
+        rootsScanned: 0,
+        added: 0,
+        updated: 0,
+        removed: 0,
+        total: store.cloudTrackCount,
+      );
+    }
+
+    final roots = store.driveRoots;
+    if (roots.isEmpty) {
+      return DriveScanResult(
+        rootsScanned: 0,
+        added: 0,
+        updated: 0,
+        removed: 0,
+        total: store.cloudTrackCount,
+      );
+    }
+
+    final scanNowMs = _now().millisecondsSinceEpoch;
+    var totalAdded = 0;
+    var totalUpdated = 0;
+    var totalRemoved = 0;
+
+    for (final root in roots) {
+      final rootFolderId = root.locator!;
+      final remoteFiles = await _walkDriveAudioFolder(rootFolderId);
+      final existingList = store.tracksOfRoot(root.id);
+      final existingByPath = <String, Track>{
+        for (final t in existingList) t.path: t,
+      };
+      final existingByLocator = <String, Track>{
+        for (final t in existingList)
+          if (t.locator != null && t.locator!.isNotEmpty) t.locator!: t,
+      };
+
+      final unchanged = <Track>[];
+      final toProbe = <({String relPath, DriveFileEntry entry, Track? prev})>[];
+      final presentPaths = <String>{};
+
+      for (final item in remoteFiles) {
+        presentPaths.add(item.relPath);
+        final prev =
+            existingByPath[item.relPath] ?? existingByLocator[item.entry.id];
+        final isSameFile = prev != null &&
+            prev.path == item.relPath &&
+            prev.locator == item.entry.id &&
+            prev.size == item.entry.size &&
+            (prev.mtime ~/ 1000) == (item.entry.modifiedTimeMs ~/ 1000) &&
+            prev.title.isNotEmpty;
+        if (isSameFile) {
+          unchanged.add(prev);
+        } else {
+          toProbe.add((relPath: item.relPath, entry: item.entry, prev: prev));
+        }
+      }
+
+      // 仅对新增 / 变动文件并发拉取前 256 KB 文件头解析标签（不拉整首音频）。
+      final probedTracks = await _mapParallel(
+        toProbe,
+        (job) async {
+          Uint8List? header;
+          if (job.entry.size > 0) {
+            final end = job.entry.size < 262144 ? job.entry.size - 1 : 262143;
+            try {
+              header = await _drive.downloadFileRange(
+                job.entry.id,
+                start: 0,
+                end: end,
+              );
+            } on Object {
+              // Range 读取失败时退回文件名拆解，保证新歌仍可入库和播放。
+              header = null;
+            }
+          }
+          final meta = parseLocalAudioMeta(
+            relativePath: job.relPath,
+            headerBytes: header,
+          );
+          final format = meta.format.isNotEmpty
+              ? meta.format
+              : audioExtensionOf(job.entry.name);
+          final id = job.prev?.id ?? 'gdrive:${root.id}:${job.entry.id}';
+          final durationMs = meta.durationMs > 0
+              ? meta.durationMs
+              : (job.prev?.durationMs ?? 0);
+          return Track(
+            id: id,
+            rootId: root.id,
+            path: job.relPath,
+            locator: job.entry.id,
+            contentId: job.prev?.contentId,
+            title: meta.title.isEmpty ? job.entry.name : meta.title,
+            artist: meta.artist,
+            album: meta.album,
+            albumArtist: meta.artist,
+            trackNo: meta.trackNo,
+            discNo: job.prev?.discNo ?? 0,
+            year: job.prev?.year ?? 0,
+            genre: job.prev?.genre ?? '',
+            durationMs: durationMs,
+            bitrate: job.prev?.bitrate ?? 0,
+            sampleRate: job.prev?.sampleRate ?? 0,
+            channels: job.prev?.channels ?? 0,
+            format: format.isEmpty ? null : format,
+            size: job.entry.size,
+            mtime: (job.entry.modifiedTimeMs ~/ 1000) * 1000,
+            coverId: job.prev?.coverId,
+            sourceId: job.prev?.sourceId,
+            remoteId: job.prev?.remoteId,
+            addedAt: job.prev?.addedAt ?? scanNowMs,
+            rev: (job.prev?.rev ?? 0) + 1,
+            updatedAt: scanNowMs,
+            deletedAt: null,
+          );
+        },
+        concurrency: 4,
+      );
+
+      final diff = store.applyDriveRootScan(
+        rootId: root.id,
+        scannedTracks: [...unchanged, ...probedTracks],
+        presentPaths: presentPaths,
+        scannedAtMs: scanNowMs,
+      );
+      totalAdded += diff.added;
+      totalUpdated += diff.updated;
+      totalRemoved += diff.removed;
+    }
+
+    if (totalAdded > 0 || totalUpdated > 0 || totalRemoved > 0) {
+      await _publishWebCatalog(syncKey, scanNowMs);
+      lastSyncAtMs = scanNowMs;
+      lastSyncError = null;
+      _emitLibraryChanged();
+    }
+
+    return DriveScanResult(
+      rootsScanned: roots.length,
+      added: totalAdded,
+      updated: totalUpdated,
+      removed: totalRemoved,
+      total: store.cloudTrackCount,
+    );
+  }
+
+  /// 广度优先并发递归遍历一个 Google Drive 音乐文件夹，返回全部受支持音频文件。
+  Future<List<({String relPath, DriveFileEntry entry})>> _walkDriveAudioFolder(
+    String rootFolderId,
+  ) async {
+    final visited = <String>{rootFolderId};
+    final out = <({String relPath, DriveFileEntry entry})>[];
+    var frontier = <({String folderId, String prefix})>[
+      (folderId: rootFolderId, prefix: ''),
+    ];
+
+    while (frontier.isNotEmpty) {
+      final level = frontier;
+      frontier = <({String folderId, String prefix})>[];
+      final listings = await _mapParallel(
+        level,
+        (dir) async {
+          final entries = await _drive.listDriveDir(dir.folderId);
+          return (prefix: dir.prefix, entries: entries);
+        },
+        concurrency: 6,
+      );
+      for (final item in listings) {
+        final nameCounts = <String, int>{};
+        for (final entry in item.entries) {
+          if (entry.name.isEmpty || entry.name.startsWith('.')) continue;
+          nameCounts.update(entry.name, (c) => c + 1, ifAbsent: () => 1);
+        }
+        for (final entry in item.entries) {
+          if (entry.name.isEmpty || entry.name.startsWith('.')) continue;
+          final seg = _drivePathSegment(
+            entry,
+            duplicate: (nameCounts[entry.name] ?? 0) > 1,
+          );
+          final rel = item.prefix.isEmpty ? seg : '${item.prefix}/$seg';
+          if (entry.isFolder) {
+            if (visited.add(entry.id)) {
+              frontier.add((folderId: entry.id, prefix: rel));
+            }
+          } else if (isSupportedLocalAudioFile(entry.name)) {
+            out.add((relPath: rel, entry: entry));
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 与桌面/移动端 `GDriveProvider._segment` 保持一致的路径段编码与重名消歧，
+  /// 确保网页直扫出来的相对路径能直接命中桌面端已扫过的旧曲目记录。
+  static String _drivePathSegment(
+    DriveFileEntry entry, {
+    required bool duplicate,
+  }) {
+    final name = entry.name
+        .replaceAll('%', '%25')
+        .replaceAll('/', '%2F')
+        .replaceAll(r'\', '%5C')
+        .replaceAll(':', '%3A')
+        .replaceAll(RegExp(r'[\x00-\x1F]'), '_');
+    final safe =
+        name == '.' || name == '..' || name.isEmpty ? '%00$name' : name;
+    if (!duplicate) return safe;
+    final suffix = '%ID-${entry.id}';
+    final dot = entry.isFolder ? -1 : safe.lastIndexOf('.');
+    return dot > 0
+        ? '${safe.substring(0, dot)}$suffix${safe.substring(dot)}'
+        : '$safe$suffix';
+  }
+
+  /// 把网页端扫描得到的最新云端曲库加密发布为自己的 `devices/<me>/catalog.yxs`。
+  Future<void> _publishWebCatalog(Uint8List syncKey, int nowMs) async {
+    final payload = encodeDriveCatalog(
+      roots: store.driveRoots,
+      tracks: store.cloudTracks,
+      updatedAtMs: nowMs,
+    );
+    final sealed = await sealMetaYxs(
+      _crypto,
+      key: syncKey,
+      libraryId: _libraryId,
+      author: _deviceId,
+      fileName: MailboxLayout.catalogMeta,
+      kind: 'catalog',
+      appVersion: appVersion,
+      nowMs: nowMs,
+      body: payload.body,
+    );
+    final myDir = MailboxLayout.deviceDir(_libraryDir, _deviceId);
+    await _drive.writeAppDataBytes(
+        '$myDir/${MailboxLayout.catalogMeta}', sealed);
+    // 清理旧的缓存条目并写入最新一份，保证刷新秒进时立即可见新歌。
+    _cachedCatalogs.clear();
+    _cachedCatalogs['$_deviceId:web-scan'] = (
+      modifiedMs: nowMs,
+      body: payload.body,
+    );
   }
 
   Future<void> _ingestAllPeers(

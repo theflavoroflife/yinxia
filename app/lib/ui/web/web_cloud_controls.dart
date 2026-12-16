@@ -12,7 +12,7 @@ import '../theme/theme.dart';
 
 enum _LocalMenuAction { pickFolder, pickFiles, clearLocal }
 
-enum _CloudMenuAction { syncNow, signOut }
+enum _CloudMenuAction { syncNow, scanDrive, signOut }
 
 class WebCloudTopBarControls extends ConsumerWidget {
   const WebCloudTopBarControls({super.key, this.compact = false});
@@ -228,10 +228,21 @@ class _CloudStatusButton extends StatelessWidget {
         try {
           await actions.syncNow(context);
           messenger?.showSnackBar(
-            const SnackBar(content: Text('已与 Google Drive 完成同步')),
+            const SnackBar(content: Text('已与 Google Drive 完成同步并检查新歌')),
           );
         } on Object catch (e) {
           messenger?.showSnackBar(SnackBar(content: Text('同步失败：$e')));
+        }
+      case _CloudMenuAction.scanDrive:
+        final scan = actions.scanDriveFolders;
+        if (scan == null) return;
+        try {
+          final summary = await scan(context);
+          if (summary != null && summary.isNotEmpty) {
+            messenger?.showSnackBar(SnackBar(content: Text(summary)));
+          }
+        } on Object catch (e) {
+          messenger?.showSnackBar(SnackBar(content: Text('扫描 Drive 新歌失败：$e')));
         }
       case _CloudMenuAction.signOut:
         final confirmed = await showDialog<bool>(
@@ -265,8 +276,11 @@ class _CloudStatusButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (session.status == WebCloudStatus.connected) {
+      final busy = session.syncing || session.scanningDrive;
       return PopupMenuButton<_CloudMenuAction>(
-        tooltip: session.syncing ? '正在与 Google Drive 同步…' : 'Google Drive 已连接',
+        tooltip: session.scanningDrive
+            ? '正在扫描 Google Drive 音乐文件夹…'
+            : (session.syncing ? '正在与 Google Drive 同步…' : 'Google Drive 已连接'),
         onSelected: (a) => _onCloudAction(context, a),
         itemBuilder: (_) => [
           const PopupMenuItem(
@@ -279,6 +293,17 @@ class _CloudStatusButton extends StatelessWidget {
               ],
             ),
           ),
+          if (actions.scanDriveFolders != null)
+            const PopupMenuItem(
+              value: _CloudMenuAction.scanDrive,
+              child: Row(
+                children: [
+                  Icon(Icons.manage_search_outlined, size: 18),
+                  SizedBox(width: 10),
+                  Text('扫描 Drive 新歌'),
+                ],
+              ),
+            ),
           const PopupMenuDivider(),
           PopupMenuItem(
             value: _CloudMenuAction.signOut,
@@ -294,7 +319,7 @@ class _CloudStatusButton extends StatelessWidget {
         child: compact
             ? Padding(
                 padding: const EdgeInsets.all(6),
-                child: session.syncing
+                child: busy
                     ? const SizedBox(
                         width: 18,
                         height: 18,
@@ -313,7 +338,7 @@ class _CloudStatusButton extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (session.syncing)
+                    if (busy)
                       const SizedBox(
                         width: 12,
                         height: 12,
@@ -330,7 +355,9 @@ class _CloudStatusButton extends StatelessWidget {
                       ),
                     const SizedBox(width: 6),
                     Text(
-                      session.syncing ? '同步中…' : 'Google Drive',
+                      session.scanningDrive
+                          ? '扫描中…'
+                          : (session.syncing ? '同步中…' : 'Google Drive'),
                       style:
                           TextStyle(fontSize: 12, color: colors.textSecondary),
                     ),

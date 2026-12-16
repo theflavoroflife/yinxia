@@ -39,6 +39,7 @@ class _FakeNode {
 /// 内存 Google Drive v3 + LRCLIB 假服务器，覆写 DriveWebApi 用到的所有端点。
 class _FakeCloudHttp implements CloudHttpClient {
   final Map<String, _FakeNode> nodes = {};
+  final List<String> rangeRequestedIds = [];
   Map<String, dynamic>? lrclibResponse;
   int _seq = 1;
 
@@ -56,9 +57,9 @@ class _FakeCloudHttp implements CloudHttpClient {
   }
 
   String addFile(String parentId, String name, Uint8List content,
-      {String space = 'appDataFolder', String? id}) {
+      {String space = 'appDataFolder', String? id, int? modifiedMs}) {
     final nid = id ?? 'file${_seq++}';
-    nodes[nid] = _FakeNode(
+    final node = _FakeNode(
       id: nid,
       name: name,
       parentId: parentId,
@@ -66,6 +67,10 @@ class _FakeCloudHttp implements CloudHttpClient {
       mimeType: 'application/octet-stream',
       content: content,
     );
+    if (modifiedMs != null) {
+      node.modifiedMs = modifiedMs;
+    }
+    nodes[nid] = node;
     return nid;
   }
 
@@ -106,6 +111,24 @@ class _FakeCloudHttp implements CloudHttpClient {
       final node = nodes[id];
       if (node == null) {
         return CloudHttpResponse(status: 404, bodyBytes: Uint8List(0));
+      }
+      final rangeHeader = headers['Range'] ?? headers['range'];
+      if (rangeHeader != null) {
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(rangeHeader);
+        if (m != null) {
+          rangeRequestedIds.add(id);
+          final start = int.parse(m.group(1)!);
+          final end = int.parse(m.group(2)!);
+          if (start >= node.content.length) {
+            return CloudHttpResponse(status: 416, bodyBytes: Uint8List(0));
+          }
+          final clampedEnd =
+              end >= node.content.length ? node.content.length - 1 : end;
+          return CloudHttpResponse(
+            status: 206,
+            bodyBytes: node.content.sublist(start, clampedEnd + 1),
+          );
+        }
       }
       return CloudHttpResponse(status: 200, bodyBytes: node.content);
     }
@@ -873,4 +896,288 @@ void main() {
 
     await guest.dispose();
   });
+
+  test('Web 端直扫 Google Drive 音乐目录：增量解析新歌标签、清理已删歌曲并发布 catalog.yxs', () async {
+    final http = _FakeCloudHttp();
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 53));
+    const libId = 'lib-web-scan';
+
+    // 1. 建立 appDataFolder 同步目录，并由 pc-1 发布一份旧的 catalog.yxs（含 1 首保留歌 + 1 首即将被删的歌）。
+    final appRoot = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(appRoot, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final pcDir = http.addFolder(devDir, 'pc-1');
+
+    // 2. 在普通 Google Drive 空间建好音乐目录：
+    //    - OldKeep.flac：与 PC 清单一致（带非零毫秒，验证秒级对齐不触发 Range 重复下载）
+    //    - NewAlbum/02. 新上传.flac：昨日新上传的 FLAC（带 STREAMINFO 90 秒 + VORBIS_COMMENT 标签）
+    //    - Solo/夜曲 - 周杰伦.mp3：无标签文件，走文件名兜底
+    //    - Notes.txt：非音频文件，忽略
+    //    - OldRemoved.flac：已在 Drive 删除，应从曲库清理
+    const driveRootFolderId = 'gd-music-root';
+    http.addFolder('root', 'Music', space: 'drive', id: driveRootFolderId);
+    final keepBytes = Uint8List(1024);
+    final keepId = http.addFile(
+      driveRootFolderId,
+      'OldKeep.flac',
+      keepBytes,
+      space: 'drive',
+      id: 'gd-keep-1',
+      modifiedMs: 1700000000567,
+    );
+    final albumDirId =
+        http.addFolder(driveRootFolderId, 'NewAlbum', space: 'drive');
+    final newFlacBytes = _buildMiniFlacBytes(
+      sampleRate: 44100,
+      totalSamples: 44100 * 90,
+      tags: const [
+        'TITLE=新上传的歌',
+        'ARTIST=新歌手',
+        'ALBUM=新专辑',
+        'TRACKNUMBER=2/10',
+      ],
+    );
+    final newFlacId = http.addFile(
+      albumDirId,
+      '02. 新上传.flac',
+      newFlacBytes,
+      space: 'drive',
+      id: 'gd-new-flac',
+      modifiedMs: 1700000200345,
+    );
+    final soloDirId = http.addFolder(driveRootFolderId, 'Solo', space: 'drive');
+    final newMp3Id = http.addFile(
+      soloDirId,
+      '周杰伦 - 夜曲.mp3',
+      Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00]),
+      space: 'drive',
+      id: 'gd-new-mp3',
+      modifiedMs: 1700000300000,
+    );
+    http.addFile(
+      driveRootFolderId,
+      'Notes.txt',
+      Uint8List.fromList(utf8.encode('ignore me')),
+      space: 'drive',
+    );
+
+    final pcCat = encodeDriveCatalog(
+      roots: const [
+        LibraryRoot(
+          id: 'root-gd-1',
+          path: 'gdrive://folder/$driveRootFolderId',
+          enabled: true,
+          addedAt: 1000,
+          trackCount: 2,
+          kind: 'gdrive',
+          displayName: 'Drive Music',
+          locator: driveRootFolderId,
+        ),
+      ],
+      tracks: [
+        Track(
+          id: 't-keep',
+          rootId: 'root-gd-1',
+          path: 'OldKeep.flac',
+          locator: keepId,
+          contentId: null,
+          title: '保留老歌',
+          artist: '老歌手',
+          album: '老专辑',
+          albumArtist: '老歌手',
+          trackNo: 1,
+          discNo: 1,
+          year: 2023,
+          genre: '',
+          durationMs: 200000,
+          bitrate: 0,
+          sampleRate: 44100,
+          channels: 2,
+          format: 'flac',
+          size: keepBytes.length,
+          mtime: 1700000000000,
+          coverId: null,
+          sourceId: null,
+          remoteId: null,
+          addedAt: 1000,
+          rev: 1,
+          updatedAt: 1000,
+          deletedAt: null,
+        ),
+        const Track(
+          id: 't-removed',
+          rootId: 'root-gd-1',
+          path: 'OldRemoved.flac',
+          locator: 'gd-removed-1',
+          contentId: null,
+          title: '已删旧歌',
+          artist: '旧歌手',
+          album: '旧专辑',
+          albumArtist: '旧歌手',
+          trackNo: 2,
+          discNo: 1,
+          year: 2022,
+          genre: '',
+          durationMs: 180000,
+          bitrate: 0,
+          sampleRate: 44100,
+          channels: 2,
+          format: 'flac',
+          size: 4096,
+          mtime: 1700000000000,
+          coverId: null,
+          sourceId: null,
+          remoteId: null,
+          addedAt: 1000,
+          rev: 1,
+          updatedAt: 1000,
+          deletedAt: null,
+        ),
+      ],
+      updatedAtMs: 1700000100000,
+    );
+    http.addFile(
+      pcDir,
+      'catalog.yxs',
+      await sealMetaYxs(
+        crypto,
+        key: key,
+        libraryId: libId,
+        author: 'pc-1',
+        fileName: 'catalog.yxs',
+        kind: 'catalog',
+        appVersion: '0.4.0',
+        nowMs: 1700000100000,
+        body: pcCat.body,
+      ),
+      modifiedMs: 1700000100000,
+    );
+
+    // 3. web-a 同步后直扫 Google Drive 文件夹。
+    var nowMs = 1700000500000;
+    final webA = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-a',
+      now: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
+    );
+    await webA.syncFromDrive();
+    expect(webA.store.trackCount, 2);
+
+    final result = await webA.scanDriveFolders();
+    expect(result.rootsScanned, 1);
+    expect(result.added, 2);
+    expect(result.updated, 0);
+    expect(result.removed, 1);
+    expect(result.total, 3);
+
+    // 未变动的 OldKeep.flac 不应发 Range 请求；仅新歌会拉前 256 KB 文件头。
+    expect(http.rangeRequestedIds, isNot(contains(keepId)));
+    expect(http.rangeRequestedIds, containsAll([newFlacId, newMp3Id]));
+
+    // 校验新扫入歌曲的标签与时长。
+    final flacTrack =
+        webA.store.cloudTracks.firstWhere((t) => t.locator == newFlacId);
+    expect(flacTrack.title, '新上传的歌');
+    expect(flacTrack.artist, '新歌手');
+    expect(flacTrack.album, '新专辑');
+    expect(flacTrack.trackNo, 2);
+    expect(flacTrack.durationMs, 90000);
+    expect(flacTrack.mtime, 1700000200000);
+
+    final mp3Track =
+        webA.store.cloudTracks.firstWhere((t) => t.locator == newMp3Id);
+    expect(mp3Track.artist, '周杰伦');
+    expect(mp3Track.title, '夜曲');
+    expect(mp3Track.album, 'Solo');
+
+    // 已删旧歌已移除。
+    expect(webA.store.cloudTracks.any((t) => t.id == 't-removed'), isFalse);
+
+    // 4. 第二台网页端 web-b 同步：应直接拿到 3 首歌，且不会从 pc-1 的旧 catalog 复活已删歌曲。
+    final webB = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-b',
+      now: () => DateTime.fromMillisecondsSinceEpoch(nowMs + 1000),
+    );
+    await webB.syncFromDrive();
+    expect(webB.store.trackCount, 3);
+    expect(webB.store.cloudTracks.any((t) => t.locator == newFlacId), isTrue);
+    expect(webB.store.cloudTracks.any((t) => t.locator == newMp3Id), isTrue);
+    expect(webB.store.cloudTracks.any((t) => t.id == 't-removed'), isFalse);
+
+    await webB.dispose();
+    await webA.dispose();
+  });
+}
+
+/// 构造一段最小合法 FLAC 字节流（STREAMINFO + VORBIS_COMMENT），供标签/时长探针测试。
+Uint8List _buildMiniFlacBytes({
+  required int sampleRate,
+  required int totalSamples,
+  required List<String> tags,
+}) {
+  final out = BytesBuilder();
+  out.add(ascii.encode('fLaC'));
+
+  // Block 0: STREAMINFO (type=0, not last, length=34)
+  final si = Uint8List(34);
+  // 字节 10..17：20 位 sampleRate | 3 位 channels-1 | 5 位 bps-1 | 36 位 totalSamples
+  const channelsMinus1 = 1; // 2 ch
+  const bpsMinus1 = 15; // 16 bit
+  si[10] = (sampleRate >> 12) & 0xFF;
+  si[11] = (sampleRate >> 4) & 0xFF;
+  si[12] = ((sampleRate & 0x0F) << 4) |
+      ((channelsMinus1 & 0x07) << 1) |
+      ((bpsMinus1 >> 4) & 0x01);
+  si[13] = ((bpsMinus1 & 0x0F) << 4) | ((totalSamples >> 32) & 0x0F);
+  si[14] = (totalSamples >> 24) & 0xFF;
+  si[15] = (totalSamples >> 16) & 0xFF;
+  si[16] = (totalSamples >> 8) & 0xFF;
+  si[17] = totalSamples & 0xFF;
+  out.add([0x00, 0x00, 0x00, 34]);
+  out.add(si);
+
+  // Block 1: VORBIS_COMMENT (type=4, last=true -> 0x84)
+  final vc = BytesBuilder();
+  void addU32Le(int v) => vc.add([
+        v & 0xFF,
+        (v >> 8) & 0xFF,
+        (v >> 16) & 0xFF,
+        (v >> 24) & 0xFF,
+      ]);
+  final vendor = utf8.encode('yinxia-test');
+  addU32Le(vendor.length);
+  vc.add(vendor);
+  addU32Le(tags.length);
+  for (final t in tags) {
+    final bytes = utf8.encode(t);
+    addU32Le(bytes.length);
+    vc.add(bytes);
+  }
+  final vcBytes = vc.toBytes();
+  out.add([
+    0x84,
+    (vcBytes.length >> 16) & 0xFF,
+    (vcBytes.length >> 8) & 0xFF,
+    vcBytes.length & 0xFF,
+  ]);
+  out.add(vcBytes);
+
+  return out.toBytes();
 }

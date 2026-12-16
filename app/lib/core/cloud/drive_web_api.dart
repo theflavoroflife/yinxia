@@ -269,6 +269,37 @@ class DriveWebApi {
     );
   }
 
+  /// 列出普通 Drive 空间（`spaces=drive`）下某个文件夹的直接子项（扫描音乐目录用）。
+  Future<List<DriveFileEntry>> listDriveDir(String folderId) {
+    if (folderId.isEmpty) return Future.value(const []);
+    return _listChildren(folderId, space: 'drive');
+  }
+
+  /// 按字节区间读取 Drive 文件头部字节（例如拉前 256 KB 解析音频标签与时长）。
+  Future<Uint8List> downloadFileRange(
+    String fileId, {
+    required int start,
+    required int end,
+  }) async {
+    if (start < 0 || end < start) return Uint8List(0);
+    final uri = _endpoint.replace(
+      path: '${_endpoint.path}/files/${Uri.encodeComponent(fileId)}',
+      queryParameters: {'alt': 'media', 'supportsAllDrives': 'true'},
+    );
+    try {
+      final res = await _authorizedRequest(
+        'GET',
+        uri,
+        headers: {'range': 'bytes=$start-$end'},
+      );
+      return res.bodyBytes;
+    } on DriveApiException catch (e) {
+      // 空文件或超出末尾（HTTP 416）按空切片返回，不中断扫描。
+      if (e.status == 416) return Uint8List(0);
+      rethrow;
+    }
+  }
+
   /// 按 Drive fileId 下载完整字节（读 `.yxs`、读 `.lrc`、以及无 SW 时的音频兜底）。
   Future<Uint8List> downloadFileBytes(String fileId) async {
     final uri = _endpoint.replace(

@@ -32,6 +32,7 @@ class WebCloudSessionState {
     this.hasCachedCloudTracks = false,
     this.localTrackCount = 0,
     this.syncing = false,
+    this.scanningDrive = false,
     this.importingLocal = false,
     this.audioCacheLimitBytes = kDefaultWebAudioCacheLimitBytes,
     this.cachedAudioCount = 0,
@@ -44,6 +45,7 @@ class WebCloudSessionState {
   final bool hasCachedCloudTracks;
   final int localTrackCount;
   final bool syncing;
+  final bool scanningDrive;
   final bool importingLocal;
   final int audioCacheLimitBytes;
   final int cachedAudioCount;
@@ -58,6 +60,7 @@ class WebCloudSessionState {
     bool? hasCachedCloudTracks,
     int? localTrackCount,
     bool? syncing,
+    bool? scanningDrive,
     bool? importingLocal,
     int? audioCacheLimitBytes,
     int? cachedAudioCount,
@@ -71,6 +74,7 @@ class WebCloudSessionState {
       hasCachedCloudTracks: hasCachedCloudTracks ?? this.hasCachedCloudTracks,
       localTrackCount: localTrackCount ?? this.localTrackCount,
       syncing: syncing ?? this.syncing,
+      scanningDrive: scanningDrive ?? this.scanningDrive,
       importingLocal: importingLocal ?? this.importingLocal,
       audioCacheLimitBytes: audioCacheLimitBytes ?? this.audioCacheLimitBytes,
       cachedAudioCount: cachedAudioCount ?? this.cachedAudioCount,
@@ -102,6 +106,7 @@ class WebCloudActions {
     required this.clearLocalTracks,
     required this.syncNow,
     required this.signOut,
+    this.scanDriveFolders,
     this.setAudioCacheLimit,
     this.clearAudioCache,
   });
@@ -119,11 +124,14 @@ class WebCloudActions {
   /// 清空本次会话导入的本机曲目并释放 ObjectURL。
   final Future<void> Function() clearLocalTracks;
 
-  /// 手动立即与 Google Drive 同步（未登录时会先引导登录）。
+  /// 手动立即与 Google Drive 同步并顺手增量扫描新歌（未登录时会先引导登录）。
   final Future<void> Function(BuildContext context) syncNow;
 
   /// 退出 Google Drive（清除令牌、同步密钥与云端缓存，保留主界面与本地曲目）。
   final Future<void> Function() signOut;
+
+  /// 直接扫描 Google Drive 音乐文件夹发现新歌 / 清理已删歌曲，返回人类可读摘要。
+  final Future<String?> Function(BuildContext context)? scanDriveFolders;
 
   /// 设置浏览器本地音频缓存上限（字节，0 表示关闭缓存）。
   final Future<void> Function(int limitBytes)? setAudioCacheLimit;

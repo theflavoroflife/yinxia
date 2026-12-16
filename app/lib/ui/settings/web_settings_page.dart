@@ -400,7 +400,7 @@ class _WebCloudAccountCard extends ConsumerWidget {
                   )
                 else ...[
                   FilledButton.icon(
-                    onPressed: session.syncing
+                    onPressed: (session.syncing || session.scanningDrive)
                         ? null
                         : () async {
                             final messenger =
@@ -409,7 +409,7 @@ class _WebCloudAccountCard extends ConsumerWidget {
                               await actions.syncNow(context);
                               messenger?.showSnackBar(
                                 const SnackBar(
-                                    content: Text('已与 Google Drive 完成同步')),
+                                    content: Text('已与 Google Drive 完成同步并检查新歌')),
                               );
                             } on Object catch (e) {
                               messenger?.showSnackBar(
@@ -426,6 +426,37 @@ class _WebCloudAccountCard extends ConsumerWidget {
                         : const Icon(Icons.sync_outlined, size: 18),
                     label: Text(session.syncing ? '正在同步…' : '立即同步'),
                   ),
+                  if (actions.scanDriveFolders != null)
+                    OutlinedButton.icon(
+                      onPressed: (session.syncing || session.scanningDrive)
+                          ? null
+                          : () async {
+                              final messenger =
+                                  ScaffoldMessenger.maybeOf(context);
+                              try {
+                                final summary =
+                                    await actions.scanDriveFolders!(context);
+                                if (summary != null && summary.isNotEmpty) {
+                                  messenger?.showSnackBar(
+                                    SnackBar(content: Text(summary)),
+                                  );
+                                }
+                              } on Object catch (e) {
+                                messenger?.showSnackBar(
+                                  SnackBar(content: Text('扫描新歌失败：$e')),
+                                );
+                              }
+                            },
+                      icon: session.scanningDrive
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.manage_search_outlined, size: 18),
+                      label:
+                          Text(session.scanningDrive ? '正在扫描…' : '扫描 Drive 新歌'),
+                    ),
                   OutlinedButton.icon(
                     onPressed: () async {
                       final messenger = ScaffoldMessenger.maybeOf(context);
