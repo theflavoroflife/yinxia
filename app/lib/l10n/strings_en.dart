@@ -1257,4 +1257,6 @@ const Map<String, String> kStringsEn = <String, String>{
   '默认音频输出设备断开或切换时暂停播放': 'Pause playback when the default audio output device disconnects or changes',
   '，': ', ',
   '；': '; ',
+  '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Sign-in expired. No cached or playable tracks remain in the current queue.',
+  '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Cloud sign-in expired. Re-authorize to play uncached tracks.',
 };

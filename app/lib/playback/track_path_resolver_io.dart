@@ -4,5 +4,5 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../features/sources/providers.dart' show trackResolverProvider;
 
 final trackPathResolverProvider =
-    Provider<Future<String?> Function(String trackId)>(
+    Provider<Future<String?> Function(String trackId, {bool interactive})>(
         (ref) => ref.watch(trackResolverProvider).resolve);

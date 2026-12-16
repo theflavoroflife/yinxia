@@ -1257,4 +1257,6 @@ const Map<String, String> kStringsId = <String, String>{
   '默认音频输出设备断开或切换时暂停播放': 'Jeda pemutaran saat perangkat output audio bawaan terputus atau berubah',
   '，': ', ',
   '；': '; ',
+  '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Sesi masuk berakhir. Tidak ada lagu ter-cache atau yang dapat diputar di antrean saat ini.',
+  '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Sesi cloud berakhir. Otorisasi ulang untuk memutar lagu yang belum di-cache.',
 };

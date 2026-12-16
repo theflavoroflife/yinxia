@@ -829,7 +829,10 @@ Widget _cloudApp({
       localeModeProvider.overrideWith((_) => config.locale),
       webCloudSessionProvider.overrideWith((ref) => session),
       webCloudActionsProvider.overrideWithValue(actions),
-      trackPathResolverProvider.overrideWithValue((trackId) async {
+      trackPathResolverProvider.overrideWithValue((
+        trackId, {
+        bool interactive = true,
+      }) async {
         // 1. 浏览器免登录导入的本机音频：直接返回 Blob URL，零网络请求。
         final localUrl = client.localAudioUrlOf(trackId);
         if (localUrl != null && localUrl.isNotEmpty) return localUrl;
@@ -854,13 +857,36 @@ Widget _cloudApp({
           if (blobUrl != null) return blobUrl;
         }
 
-        // 3. 未命中本地缓存：按需登录 Google Drive，流式播放并在后台顺手写入本地缓存。
+        // 3. 未命中本地缓存：
+        //    - 非交互切歌/「播放全部」（interactive == false）：绝不弹窗打断；
+        //      若配置了 Worker 仅尝试无感静默续期，仍未就绪则抛 skippable 异常，
+        //      由 PlayerService 静默跳过未缓存曲目、继续播放已缓存或本机歌曲。
+        //    - 用户主动双击/点播单曲（interactive == true）：按需弹出登录窗。
         if (!client.isCloudConnected || !auth.hasValidToken) {
-          final ready = await ensureCloudReadyForPlayback();
-          if (!ready) {
-            throw PlaybackAuthRequiredException(
-              yxTr('请先登录 Google Drive 以播放云端曲目'),
-            );
+          if (!interactive) {
+            if (auth.canAutoRestore) {
+              final restored = await auth.tryRestoreSession();
+              if (restored && client.isCloudConnected && auth.hasValidToken) {
+                // Worker 无感续期成功，继续正常在线播放。
+              } else {
+                throw PlaybackAuthRequiredException(
+                  yxTr('请先登录 Google Drive 以播放云端曲目'),
+                  skippable: true,
+                );
+              }
+            } else {
+              throw PlaybackAuthRequiredException(
+                yxTr('请先登录 Google Drive 以播放云端曲目'),
+                skippable: true,
+              );
+            }
+          } else {
+            final ready = await ensureCloudReadyForPlayback();
+            if (!ready) {
+              throw PlaybackAuthRequiredException(
+                yxTr('请先登录 Google Drive 以播放云端曲目'),
+              );
+            }
           }
         }
         unawaited(audioCache.syncConfigToSw());

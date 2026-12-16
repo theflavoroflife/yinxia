@@ -51,7 +51,8 @@ class FavoritesPage extends ConsumerWidget {
               actions: [
                 PlayAllButton(
                   // 整个收藏视图入队，从头开始（§6.3）。
-                  onPressed: () => unawaited(playTrackList(ref, items, 0)),
+                  onPressed: () => unawaited(
+                      playTrackList(ref, items, 0, skipUnavailable: true)),
                 ),
               ],
             ),

@@ -1257,4 +1257,6 @@ const Map<String, String> kStringsDe = <String, String>{
   '默认音频输出设备断开或切换时暂停播放': 'Wiedergabe pausieren, wenn das Standard-Audiogerät getrennt oder gewechselt wird',
   '，': ', ',
   '；': '; ',
+  '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Anmeldung abgelaufen. Keine zwischengespeicherten oder abspielbaren Titel in der Warteschlange.',
+  '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Cloud-Anmeldung abgelaufen. Bitte erneut anmelden, um nicht zwischengespeicherte Titel abzuspielen.',
 };

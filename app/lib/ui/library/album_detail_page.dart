@@ -149,7 +149,8 @@ class _Header extends ConsumerWidget {
       // 整张专辑从头播：专辑曲序整体入队（§6.3）。
       onPressed: tracks.isEmpty
           ? null
-          : () => unawaited(playTrackList(ref, tracks, 0)),
+          : () =>
+              unawaited(playTrackList(ref, tracks, 0, skipUnavailable: true)),
     );
 
     if (MediaQuery.of(context).size.width < trackTableMinWidth) {

@@ -53,12 +53,23 @@ const kCrossfadeTailMs = 150;
 
 const _crossfadeStep = Duration(milliseconds: 33);
 
-/// 解析播放地址时发现用户尚未登录云端曲源（或取消了登录弹窗）：停止本次播放并
-/// 给出提示，绝不触发自动连跳下一首（避免对整队云端曲目连续弹登录框）。
+/// 解析播放地址时发现用户尚未登录云端曲源（或登录令牌已失效 / 取消登录弹窗）。
+///
+/// - 用户主动点播单曲时（`interactiveAuth == true`）：停在 idle 并提示登录，
+///   不自动跳下一首（避免对整队云端曲目连续弹登录框）。
+/// - 队列自动切歌 / 下一首 / 上一首 / 「播放全部」时（`skipUnplayable == true`）：
+///   不弹窗、静默跳过未缓存的云端曲目，直接播下一首已缓存或本机可播放的歌曲；
+///   若整份队列都无歌可播，停在 idle 并给出一次总提示。
 class PlaybackAuthRequiredException implements Exception {
-  const PlaybackAuthRequiredException(this.message);
+  const PlaybackAuthRequiredException(
+    this.message, {
+    this.skippable = false,
+  });
 
   final String message;
+
+  /// 为 true 表示因登录失效/未登录而无法拉取未缓存云端音频，在队列巡航时可静默跳过。
+  final bool skippable;
 
   @override
   String toString() => message;
@@ -107,13 +118,16 @@ class PlayerService extends ChangeNotifier {
     required Future<void> Function(String trackId, int positionMs) savePosition,
     required Future<void> Function(PlaybackSession session) persistSession,
     required Future<String?> Function(String trackId) resolvePath,
+    Future<String?> Function(String trackId, {required bool interactive})?
+        resolvePathInteractive,
   })  : _primary = backend,
         _backend = backend,
         _createStandby = createStandby,
         _recordPlay = recordPlay,
         _savePosition = savePosition,
         _persistSession = persistSession,
-        _resolvePath = resolvePath {
+        _resolvePath = resolvePath,
+        _resolvePathInteractive = resolvePathInteractive {
     _attach(backend);
   }
 
@@ -137,6 +151,19 @@ class PlayerService extends ChangeNotifier {
   final Future<void> Function(String trackId, int positionMs) _savePosition;
   final Future<void> Function(PlaybackSession session) _persistSession;
   final Future<String?> Function(String trackId) _resolvePath;
+  final Future<String?> Function(String trackId, {required bool interactive})?
+      _resolvePathInteractive;
+
+  Future<String?> _resolveForPlayback(
+    String trackId, {
+    required bool interactive,
+  }) {
+    final withCtx = _resolvePathInteractive;
+    if (withCtx != null) {
+      return withCtx(trackId, interactive: interactive);
+    }
+    return _resolvePath(trackId);
+  }
 
   final _notices = StreamController<String>.broadcast();
 
@@ -262,6 +289,9 @@ class PlayerService extends ChangeNotifier {
   /// 这个上限就是一个无穷跳转的死循环。
   int _failStreak = 0;
 
+  /// 登录失效时连续静默跳过未缓存云端曲目的次数，上限为队列长度（防循环模式死循环）。
+  int _authSkipStreak = 0;
+
   /// sequential 自然播完停下了（cursor 还在最后一首）。这时按 ▶ 应该
   /// 从队首重来，而不是把最后一首再放一遍。
   bool _ended = false;
@@ -272,12 +302,22 @@ class PlayerService extends ChangeNotifier {
   // —— 对外 API（§6.3 的清单） ——
 
   /// 点列表某行：整个视图顺序入队，从该行开始（§6.3 队列规则）。
-  Future<void> playQueue(List<String> ids, {int startIndex = 0}) async {
+  /// [skipUnavailable] 为 true（如点「播放全部」）时，若登录已失效则静默跳过未缓存
+  /// 云端曲目，直接播队列中第一首已缓存或本机可播放的歌曲。
+  Future<void> playQueue(
+    List<String> ids, {
+    int startIndex = 0,
+    bool skipUnavailable = false,
+  }) async {
     if (_stopped) return;
     final save = _saveNow();
     _queue.playQueue(ids, startIndex: startIndex);
     _userAction();
-    await _openCurrent();
+    await _openCurrent(
+      interactiveAuth: !skipUnavailable,
+      skipUnplayable: skipUnavailable,
+      stepForward: true,
+    );
     await save;
   }
 
@@ -378,7 +418,11 @@ class PlayerService extends ChangeNotifier {
     if (outcome == PreviousOutcome.restartedCurrent) {
       await seek(0, persist: false);
     } else {
-      await _openCurrent();
+      await _openCurrent(
+        interactiveAuth: false,
+        skipUnplayable: true,
+        stepForward: false,
+      );
     }
     await save;
   }
@@ -640,7 +684,12 @@ class PlayerService extends ChangeNotifier {
     _queue.playQueue(index < 0 ? [trackId] : queueIds,
         startIndex: index < 0 ? 0 : index);
     _userAction();
-    await _openCurrent(seekToMs: positionMs, autoPlay: false);
+    await _openCurrent(
+      seekToMs: positionMs,
+      autoPlay: false,
+      interactiveAuth: false,
+      skipUnplayable: false,
+    );
   }
 
   @override
@@ -655,6 +704,7 @@ class PlayerService extends ChangeNotifier {
   /// 用户主动换了曲/队列：之前的失败连跳作废，「播完停下」也不再成立。
   void _userAction() {
     _failStreak = 0;
+    _authSkipStreak = 0;
     _ended = false;
   }
 
@@ -667,7 +717,12 @@ class PlayerService extends ChangeNotifier {
       _ended = true;
       await _stopPlayback(pauseBackend: !auto);
     } else {
-      await _openCurrent(fadePrevious: !auto);
+      await _openCurrent(
+        fadePrevious: !auto,
+        interactiveAuth: false,
+        skipUnplayable: true,
+        stepForward: true,
+      );
     }
     await save;
   }
@@ -678,6 +733,9 @@ class PlayerService extends ChangeNotifier {
     int? seekToMs,
     bool autoPlay = true,
     bool fadePrevious = true,
+    bool interactiveAuth = true,
+    bool skipUnplayable = false,
+    bool stepForward = true,
   }) async {
     final id = _queue.currentId;
     if (id == null) {
@@ -688,14 +746,43 @@ class PlayerService extends ChangeNotifier {
     final token = _beginOpen(restorePositionMs: seekToMs ?? 0);
     final String? uri;
     try {
-      uri = await _resolvePath(id);
+      uri = await _resolveForPlayback(id, interactive: interactiveAuth);
     } on PlaybackAuthRequiredException catch (e) {
       if (!_isCurrent(token)) return;
+      if (skipUnplayable) {
+        _authSkipStreak++;
+        final hasMore = _authSkipStreak < _queue.length &&
+            (stepForward
+                ? _queue.next(auto: false)
+                : _queue.previous() == PreviousOutcome.steppedToEarlier);
+        if (hasMore) {
+          await _openCurrent(
+            autoPlay: autoPlay,
+            fadePrevious: fadePlaying,
+            interactiveAuth: false,
+            skipUnplayable: true,
+            stepForward: stepForward,
+          );
+          return;
+        }
+        _status = PlayerStatus.idle;
+        _waitingForRestoreSeek = false;
+        _stopRamp();
+        _cancelHandover();
+        _notices.add(
+          yxTr('登录已失效，当前播放列表中没有已缓存或可播放的歌曲'),
+        );
+        notifyListeners();
+        if (_backendToken != null) await _runBackend(token, _backend.pause);
+        return;
+      }
       _status = PlayerStatus.idle;
       _waitingForRestoreSeek = false;
       _stopRamp();
       _cancelHandover();
-      _notices.add(e.message);
+      if (interactiveAuth) {
+        _notices.add(e.message);
+      }
       notifyListeners();
       if (_backendToken != null) await _runBackend(token, _backend.pause);
       return;
@@ -704,6 +791,7 @@ class PlayerService extends ChangeNotifier {
       return;
     }
     if (!_isCurrent(token)) return;
+    _authSkipStreak = 0;
     await _openUriResolved(uri,
         id: id,
         token: token,
@@ -814,7 +902,7 @@ class PlayerService extends ChangeNotifier {
     _handover = _Handover.preloading;
     final String? uri;
     try {
-      uri = await _resolvePath(nextId);
+      uri = await _resolveForPlayback(nextId, interactive: false);
     } on Object {
       // 路径解析失败：不在这里报，等旧曲播完走正常的「通知 + 下一首」。
       _failPreload();
@@ -1124,7 +1212,12 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
     if (!_isCurrent(token)) return;
     if (_failStreak < _queue.length && _queue.next(auto: false)) {
-      await _openCurrent(autoPlay: autoPlay);
+      await _openCurrent(
+        autoPlay: autoPlay,
+        interactiveAuth: false,
+        skipUnplayable: true,
+        stepForward: true,
+      );
       return;
     }
     // 队列跳空了（或本来就剩这一首、或整队都坏）：停在 error。

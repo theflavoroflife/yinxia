@@ -9,8 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/web/web_core_client.dart' show apiUri;
 
 final trackPathResolverProvider =
-    Provider<Future<String?> Function(String trackId)>((ref) {
-  return (trackId) async => apiUri(
+    Provider<Future<String?> Function(String trackId, {bool interactive})>(
+        (ref) {
+  return (trackId, {bool interactive = true}) async => apiUri(
         Uri.base,
         'api/audio/${Uri.encodeComponent(trackId)}',
       ).toString();

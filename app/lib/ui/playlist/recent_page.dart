@@ -44,7 +44,8 @@ class RecentPage extends ConsumerWidget {
               actions: [
                 PlayAllButton(
                   // 最近播放这个视图顺序入队，从头开始（§6.3）。
-                  onPressed: () => unawaited(playTrackList(ref, view, 0)),
+                  onPressed: () => unawaited(
+                      playTrackList(ref, view, 0, skipUnavailable: true)),
                 ),
                 const SizedBox(width: 12),
                 TextButton.icon(

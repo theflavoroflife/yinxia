@@ -48,7 +48,9 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
           queueIds: session.queueIds, queueIndex: session.queueIndex);
       await config.save();
     },
-    resolvePath: resolvePath,
+    resolvePath: (id) => resolvePath(id),
+    resolvePathInteractive: (id, {required interactive}) =>
+        resolvePath(id, interactive: interactive),
   );
   // 接上 config 里保存的音量滑块位置、倍速和播放模式。
   unawaited(service.setVolume(config.volume));
@@ -99,14 +101,17 @@ final queueTrackProvider =
 
 /// 列表页点行播放的共用入口（§6.3 队列规则：整个视图顺序入队，从
 /// 该行开始）。各列表页只管把自己的 List<Track> 交进来。
+/// [skipUnavailable] 为 true（如「播放全部」）时，登录失效会自动跳过未缓存云端曲目。
 Future<void> playTrackList(
   WidgetRef ref,
   List<Track> tracks,
-  int index,
-) async {
+  int index, {
+  bool skipUnavailable = false,
+}) async {
   if (tracks.isEmpty || index < 0 || index >= tracks.length) return;
   await ref.read(playerServiceProvider).playQueue(
     [for (final t in tracks) t.id],
     startIndex: index,
+    skipUnavailable: skipUnavailable,
   );
 }

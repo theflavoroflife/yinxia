@@ -1257,4 +1257,6 @@ const Map<String, String> kStringsPt = <String, String>{
   '默认音频输出设备断开或切换时暂停播放': 'Pausar quando o dispositivo de saída de áudio padrão for desconectado ou alterado',
   '，': ', ',
   '；': '; ',
+  '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Sessão expirada. Não há faixas em cache ou reproduzíveis na fila atual.',
+  '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Sessão na nuvem expirada. Autorize novamente para reproduzir faixas sem cache.',
 };

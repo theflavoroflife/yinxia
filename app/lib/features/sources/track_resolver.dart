@@ -4,6 +4,8 @@ import 'dart:io';
 
 import '../../core/models/library.dart';
 import '../../core/models/track.dart';
+import '../../l10n/yx_l10n.dart';
+import '../../playback/player_service.dart' show PlaybackAuthRequiredException;
 import '../library/data/library_repository.dart';
 import 'account_repository.dart';
 import 'media_proxy.dart';
@@ -23,12 +25,13 @@ class TrackResolver {
   final void Function()? onCacheChanged;
   late final MediaProxy _proxy;
 
-  Future<String?> resolve(String id) async {
+  Future<String?> resolve(String id, {bool interactive = true}) async {
     try {
       final track = await _library.getTrack(id);
       final roots = await _library.roots();
       final choices = await _library.alternates(id);
       final cache = await _availableCache();
+      var sawReauthRemote = false;
       for (final candidate in choices.isEmpty ? [track] : choices) {
         final cached = await _cachedFile(cache, candidate);
         if (cached != null) return cached.path;
@@ -39,7 +42,11 @@ class TrackResolver {
           if (File(path).existsSync()) return path;
           continue;
         }
-        if (root.state != 'ready' || root.accountId == null) continue;
+        if (root.accountId == null) continue;
+        if (root.state != 'ready') {
+          if (root.state == 'reauth') sawReauthRemote = true;
+          continue;
+        }
         if (cache != null && (autoCacheOnPlay?.call() ?? false)) {
           unawaited(cache.download(candidate.id).then((stored) {
             if (stored) onCacheChanged?.call();
@@ -47,7 +54,15 @@ class TrackResolver {
         }
         return await _proxy.urlFor(candidate.id);
       }
+      if (sawReauthRemote) {
+        throw PlaybackAuthRequiredException(
+          yxTr('网盘登录已失效，请重新授权后再播放未缓存歌曲'),
+          skippable: !interactive,
+        );
+      }
       return null;
+    } on PlaybackAuthRequiredException {
+      rethrow;
     } on Object {
       return null;
     }

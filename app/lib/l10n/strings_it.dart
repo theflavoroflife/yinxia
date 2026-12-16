@@ -1257,4 +1257,6 @@ const Map<String, String> kStringsIt = <String, String>{
   '默认音频输出设备断开或切换时暂停播放': 'Metti in pausa quando il dispositivo audio predefinito viene disconnesso o cambiato',
   '，': ', ',
   '；': '; ',
+  '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Accesso scaduto. Nessun brano in cache o riproducibile nella coda attuale.',
+  '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Accesso cloud scaduto. Riautorizza per riprodurre i brani non in cache.',
 };

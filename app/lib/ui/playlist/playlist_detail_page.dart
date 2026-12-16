@@ -135,7 +135,8 @@ class PlaylistDetailPage extends ConsumerWidget {
                 PlayAllButton(
                   onPressed: playable.isEmpty
                       ? null
-                      : () => unawaited(playTrackList(ref, playable, 0)),
+                      : () => unawaited(playTrackList(ref, playable, 0,
+                          skipUnavailable: true)),
                 ),
               ],
             ),

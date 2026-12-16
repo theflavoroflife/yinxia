@@ -33,6 +33,8 @@ void main() {
   /// 解析不到的 id（模拟「曲目刚被移出库」）。
   final missing = <String>{};
   Future<String?> Function(String id)? resolveOverride;
+  Future<String?> Function(String id, {required bool interactive})?
+      resolveInteractiveOverride;
   Future<void> Function(String id, int ms)? beforeSave;
 
   setUp(() {
@@ -45,6 +47,7 @@ void main() {
     notices = [];
     missing.clear();
     resolveOverride = null;
+    resolveInteractiveOverride = null;
     beforeSave = null;
     service = PlayerService(
       backend: backend,
@@ -60,6 +63,13 @@ void main() {
         sessionSnapshots.add(session);
       },
       resolvePath: (id) async {
+        final hook = resolveOverride;
+        if (hook != null) return hook(id);
+        return missing.contains(id) ? null : '/music/$id.mp3';
+      },
+      resolvePathInteractive: (id, {required interactive}) async {
+        final withCtx = resolveInteractiveOverride;
+        if (withCtx != null) return withCtx(id, interactive: interactive);
         final hook = resolveOverride;
         if (hook != null) return hook(id);
         return missing.contains(id) ? null : '/music/$id.mp3';
@@ -221,6 +231,74 @@ void main() {
     expect(service.status, PlayerStatus.idle);
     expect(backend.opened, isEmpty);
     expect(notices, ['请先登录 Google Drive 以播放云端曲目']);
+  });
+
+  test('登录失效方案 A：自动连播、下一首、上一首与「播放全部」静默跳过未缓存歌，只播可播放曲目', () async {
+    final cached = <String>{'a', 'd'};
+    final interactiveCalls = <String>[];
+    resolveInteractiveOverride = (id, {required interactive}) async {
+      if (interactive) interactiveCalls.add(id);
+      if (cached.contains(id)) return '/cached/$id.flac';
+      throw const PlaybackAuthRequiredException(
+        '请先登录 Google Drive 以播放云端曲目',
+        skippable: true,
+      );
+    };
+
+    // 1. 「播放全部」（skipUnavailable: true）：b/c 未缓存，应从首首未缓存自动跳到 d，且绝不触发交互弹窗。
+    await service.playQueue(['b', 'c', 'd', 'e', 'a'], skipUnavailable: true);
+    await pumpEventQueue();
+    expect(interactiveCalls, isEmpty);
+    expect(service.currentId, 'd');
+    expect(service.status, PlayerStatus.playing);
+    expect(backend.opened, ['/cached/d.flac']);
+    expect(notices, isEmpty);
+
+    // 2. 自动播完进入下一首：跳过未缓存的 e，直接播放已缓存的 a，不弹窗也不刷报错。
+    backend.complete();
+    await pumpEventQueue();
+    expect(interactiveCalls, isEmpty);
+    expect(service.currentId, 'a');
+    expect(service.status, PlayerStatus.playing);
+    expect(backend.opened, ['/cached/d.flac', '/cached/a.flac']);
+    expect(notices, isEmpty);
+
+    // 3. 点「上一首」：跳过未缓存的 e，直接回到已缓存的 d，不弹窗。
+    await service.previous();
+    await pumpEventQueue();
+    expect(interactiveCalls, isEmpty);
+    expect(service.currentId, 'd');
+    expect(service.status, PlayerStatus.playing);
+    expect(notices, isEmpty);
+
+    // 4. 用户主动点播未缓存单曲 b（默认 skipUnavailable: false）：触发 interactive == true，取消后停住不连跳。
+    await service.playQueue(['b', 'c', 'd'], startIndex: 0);
+    await pumpEventQueue();
+    expect(interactiveCalls, ['b']);
+    expect(service.currentId, 'b');
+    expect(service.status, PlayerStatus.idle);
+    expect(notices, ['请先登录 Google Drive 以播放云端曲目']);
+  });
+
+  test('登录失效方案 A：整份队列无一首已缓存时（含列表循环）不死循环，停在 idle 并只给一次提示', () async {
+    var resolveCount = 0;
+    resolveInteractiveOverride = (id, {required interactive}) async {
+      resolveCount++;
+      expect(interactive, isFalse);
+      throw const PlaybackAuthRequiredException(
+        '请先登录 Google Drive 以播放云端曲目',
+        skippable: true,
+      );
+    };
+
+    service.setMode(PlayMode.repeatAll);
+    await service.playQueue(['u1', 'u2', 'u3'], skipUnavailable: true);
+    await pumpEventQueue();
+
+    expect(resolveCount, 3);
+    expect(service.status, PlayerStatus.idle);
+    expect(backend.opened, isEmpty);
+    expect(notices, ['登录已失效，当前播放列表中没有已缓存或可播放的歌曲']);
   });
 
   test('退出不等待读路径，已取消的打开不会触碰后端', () async {

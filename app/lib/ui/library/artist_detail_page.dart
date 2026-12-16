@@ -95,7 +95,8 @@ class _Header extends ConsumerWidget {
       // 这位艺术家的曲目按页面上的顺序（专辑序）整体入队（§6.3）。
       onPressed: tracks.isEmpty
           ? null
-          : () => unawaited(playTrackList(ref, tracks, 0)),
+          : () =>
+              unawaited(playTrackList(ref, tracks, 0, skipUnavailable: true)),
     );
 
     if (MediaQuery.of(context).size.width < trackTableMinWidth) {

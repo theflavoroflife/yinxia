@@ -1257,4 +1257,6 @@ const Map<String, String> kStringsVi = <String, String>{
   '默认音频输出设备断开或切换时暂停播放': 'Tạm dừng phát khi thiết bị xuất âm thanh mặc định bị ngắt hoặc thay đổi',
   '，': ', ',
   '；': '; ',
+  '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Phiên đăng nhập đã hết hạn. Không có bài hát đã lưu đệm hoặc phát được trong danh sách hiện tại.',
+  '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Phiên đăng nhập đám mây đã hết hạn. Hãy xác thực lại để phát bài chưa lưu đệm.',
 };
