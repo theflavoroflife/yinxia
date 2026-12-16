@@ -25,6 +25,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/lyrics.dart';
 import '../../features/library/providers.dart';
@@ -34,8 +35,6 @@ import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
 import 'lyrics_native.dart';
 import 'lyrics_pick_dialog.dart';
-
-const _sidecarHint = '把同名的 .lrc 文件放在歌曲旁边即可显示';
 
 class LyricsView extends ConsumerStatefulWidget {
   const LyricsView({
@@ -107,7 +106,8 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   Widget build(BuildContext context) {
     final id = widget.trackId;
     if (id == null) {
-      return _Message(widget.isPreview ? '在线试听没有歌词' : '暂无歌词');
+      return _Message(
+          widget.isPreview ? context.tr('在线试听没有歌词') : context.tr('暂无歌词'));
     }
     final online = ref.watch(lyricsOnlineProvider);
     final track = ref.watch(queueTrackProvider(id)).valueOrNull;
@@ -118,19 +118,24 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
         false;
     return ref.watch(lyricsProvider(id)).when(
           // 读一个本地小文件，几毫秒的事；要是在线去找（几秒）才出「正在找」。
-          loading: () => const _DelayedMessage('正在找歌词…'),
+          loading: () => _DelayedMessage(context.tr('正在找歌词…')),
           // 读失败（曲目刚被移出库之类）和「没有歌词」对用户是一回事。
-          error: (_, __) => const _Message('暂无歌词', hints: [_sidecarHint]),
+          error: (_, __) => _Message(
+            context.tr('暂无歌词'),
+            hints: [context.tr('把同名的 .lrc 文件放在歌曲旁边即可显示')],
+          ),
           data: (lyrics) {
             if (lyrics.isEmpty) {
               return _Message(
-                '暂无歌词',
+                context.tr('暂无歌词'),
                 // 手机上往歌曲旁边放文件不现实：那里提「添加歌词」。
                 hints: [
-                  if (online) '网上也没找到',
+                  if (online) context.tr('网上也没找到'),
                   // 网页上没有改歌词（§23.4）：那两句提示也就不提。
                   if (lyricsEditorSupported)
-                    canSaveLyricsBeside ? _sidecarHint : '也可以自己写一份',
+                    canSaveLyricsBeside
+                        ? context.tr('把同名的 .lrc 文件放在歌曲旁边即可显示')
+                        : context.tr('也可以自己写一份'),
                 ],
                 // 自动匹配没认哪一条，不等于没搜到：让用户自己从候选里挑。
                 // 都没有就自己写：打开编辑器（§6.2「改歌词」）。
@@ -140,17 +145,17 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                     if (online) ...[
                       TextButton(
                         onPressed: _busy ? null : _refresh,
-                        child: const Text('重新搜索'),
+                        child: Text(context.tr('重新搜索')),
                       ),
                       TextButton(
                         onPressed: _busy ? null : _pick,
-                        child: const Text('选择歌词'),
+                        child: Text(context.tr('选择歌词')),
                       ),
                     ],
                     if (lyricsEditorSupported)
                       TextButton(
                         onPressed: () => showLyricsEditor(context, ref, id),
-                        child: const Text('添加歌词'),
+                        child: Text(context.tr('添加歌词')),
                       ),
                   ],
                 ),
@@ -201,7 +206,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       if (!mounted) return;
       ref.invalidate(lyricsProvider(id));
     } on Object {
-      if (mounted) _toast('没能重新搜索，稍后再试');
+      if (mounted) _toast(context.tr('没能重新搜索，稍后再试'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -230,12 +235,12 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       final lyrics = await service.choose(query, hit);
       if (!mounted) return;
       if (lyrics == null) {
-        _toast('这条歌词没取到，换一条试试');
+        _toast(context.tr('这条歌词没取到，换一条试试'));
         return;
       }
       ref.invalidate(lyricsProvider(id));
     } on Object {
-      if (mounted) _toast('没能搜索歌词，稍后再试');
+      if (mounted) _toast(context.tr('没能搜索歌词，稍后再试'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -261,11 +266,11 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
             mounted ? _confirmOverwrite(target) : null,
       );
       if (!saved || !mounted) return;
-      _toast('已保存到歌曲旁边');
+      _toast(context.tr('已保存到歌曲旁边'));
       // 现在它是本地歌词了：重读一遍，之后离线也能看。
       ref.invalidate(lyricsProvider(id));
     } on Object {
-      if (mounted) _toast('没保存成功：那个目录可能没有写入权限');
+      if (mounted) _toast(context.tr('没保存成功：那个目录可能没有写入权限'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -274,16 +279,19 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   Future<bool?> _confirmOverwrite(String path) => showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('覆盖已有的歌词？'),
-          content: Text('歌曲旁边已经有一份 .lrc 了。要用网上找来的这份替换它吗？\n\n$path'),
+          title: Text(dialogContext.tr('覆盖已有的歌词？')),
+          content: Text(dialogContext.tr(
+            '歌曲旁边已经有一份 .lrc 了。要用网上找来的这份替换它吗？\n\n{path}',
+            {'path': path},
+          )),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('不替换'),
+              child: Text(dialogContext.tr('不替换')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('替换'),
+              child: Text(dialogContext.tr('替换')),
             ),
           ],
         ),
@@ -442,7 +450,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '歌词未带时间轴，不随播放滚动',
+            context.tr('歌词未带时间轴，不随播放滚动'),
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: YxColors.of(context).textSecondary),
@@ -692,22 +700,26 @@ class _OnlineFooter extends StatelessWidget {
           Flexible(
             child: Text(
               providerName.isEmpty
-                  ? '在线歌词'
-                  : '歌词来自 $providerName${manual ? '（手动选择）' : ''}',
+                  ? context.tr('在线歌词')
+                  : manual
+                      ? context.tr(
+                          '歌词来自 {provider}（手动选择）', {'provider': providerName})
+                      : context
+                          .tr('歌词来自 {provider}', {'provider': providerName}),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(color: secondary),
             ),
           ),
           IconButton(
-            tooltip: '换一条',
+            tooltip: context.tr('换一条'),
             visualDensity: VisualDensity.compact,
             iconSize: 18,
             icon: const Icon(Icons.swap_horiz),
             onPressed: busy ? null : onPick,
           ),
           IconButton(
-            tooltip: '重新搜索',
+            tooltip: context.tr('重新搜索'),
             visualDensity: VisualDensity.compact,
             iconSize: 18,
             icon: const Icon(Icons.refresh),
@@ -715,7 +727,7 @@ class _OnlineFooter extends StatelessWidget {
           ),
           if (onSave != null)
             IconButton(
-              tooltip: '保存到歌曲旁边',
+              tooltip: context.tr('保存到歌曲旁边'),
               visualDensity: VisualDensity.compact,
               iconSize: 18,
               icon: const Icon(Icons.save_alt),

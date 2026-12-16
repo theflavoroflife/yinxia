@@ -21,6 +21,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'audio_backend.dart';
 import 'playback_queue.dart';
@@ -1056,7 +1057,7 @@ class PlayerService extends ChangeNotifier {
     required bool fadePrevious,
   }) async {
     if (uri == null || uri.isEmpty) {
-      await _reportFailure(id, '曲目不在库里（可能刚被移出）', autoPlay: autoPlay);
+      await _reportFailure(id, yxTr('曲目不在库里（可能刚被移出）'), autoPlay: autoPlay);
       return;
     }
     _openInFlightToken = token;
@@ -1113,7 +1114,10 @@ class PlayerService extends ChangeNotifier {
     _cancelHandover();
     // 一串连败只报第一条：一队坏文件不该刷出几百条 SnackBar。
     if (_failStreak == 0) {
-      _notices.add('无法播放 ${id ?? '在线流'}（$reason），已跳到下一首');
+      _notices.add(yxTr(
+        '无法播放 {target}（{reason}），已跳到下一首',
+        {'target': id ?? yxTr('在线流'), 'reason': reason},
+      ));
     }
     _status = PlayerStatus.error;
     _failStreak++;
@@ -1236,7 +1240,10 @@ class PlayerService extends ChangeNotifier {
     _status = PlayerStatus.error;
     notifyListeners();
     if (!_isCurrent(token)) return;
-    _notices.add('无法播放 ${id ?? '在线流'}（$message），已跳到下一首');
+    _notices.add(yxTr(
+      '无法播放 {target}（{reason}），已跳到下一首',
+      {'target': id ?? yxTr('在线流'), 'reason': message},
+    ));
     // 先让已排队的这批事件送完，避免它们被下一首当成自己的打开错误。
     unawaited(Future<void>(() async {
       if (_isCurrent(token)) await _advance(auto: false);

@@ -14,6 +14,7 @@
 // kHiddenSections 不出。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/playlist.dart';
 import '../../features/playlist/providers.dart';
@@ -72,7 +73,7 @@ class YxSidebar extends ConsumerWidget {
                         size: 18, color: Colors.white),
                   ),
                   const SizedBox(width: 10),
-                  Text('音匣',
+                  Text(context.tr('音匣'),
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                           fontSize: 20, fontWeight: FontWeight.w700)),
                 ],
@@ -87,28 +88,28 @@ class YxSidebar extends ConsumerWidget {
                   _NavItem(
                     icon: Icons.travel_explore_outlined,
                     selectedIcon: Icons.travel_explore,
-                    label: kSectionTitles[YxSection.discover]!,
+                    label: sectionTitle(context, YxSection.discover),
                     selected: section == YxSection.discover,
                     onTap: () => onSelect(YxSection.discover),
                   ),
                 _NavItem(
                   icon: Icons.library_music_outlined,
                   selectedIcon: Icons.library_music,
-                  label: kSectionTitles[YxSection.songs]!,
+                  label: sectionTitle(context, YxSection.songs),
                   selected: kLocalTabs.contains(section),
                   onTap: () => onSelect(YxSection.songs),
                 ),
-                const _GroupTitle('我的音乐'),
+                _GroupTitle(context.tr('我的音乐')),
                 _NavItem(
                   icon: Icons.favorite_outline,
                   selectedIcon: Icons.favorite,
-                  label: kSectionTitles[YxSection.favorites]!,
+                  label: sectionTitle(context, YxSection.favorites),
                   selected: section == YxSection.favorites,
                   onTap: () => onSelect(YxSection.favorites),
                 ),
                 _NavItem(
                   icon: Icons.history,
-                  label: kSectionTitles[YxSection.recent]!,
+                  label: sectionTitle(context, YxSection.recent),
                   selected: section == YxSection.recent,
                   onTap: () => onSelect(YxSection.recent),
                 ),
@@ -116,14 +117,14 @@ class YxSidebar extends ConsumerWidget {
                   _NavItem(
                     icon: Icons.download_outlined,
                     selectedIcon: Icons.download,
-                    label: kSectionTitles[YxSection.downloads]!,
+                    label: sectionTitle(context, YxSection.downloads),
                     selected: section == YxSection.downloads,
                     onTap: () => onSelect(YxSection.downloads),
                   ),
                 _GroupTitle(
-                  '歌单',
+                  context.tr('歌单'),
                   trailing: IconButton(
-                    tooltip: '新建歌单',
+                    tooltip: context.tr('新建歌单'),
                     iconSize: 16,
                     padding: EdgeInsets.zero,
                     constraints:
@@ -135,7 +136,7 @@ class YxSidebar extends ConsumerWidget {
                 ),
                 _NavItem(
                   icon: Icons.format_list_bulleted,
-                  label: kSectionTitles[YxSection.playlists]!,
+                  label: sectionTitle(context, YxSection.playlists),
                   selected: section == YxSection.playlists &&
                       selectedPlaylistId == null,
                   onTap: () => onSelect(YxSection.playlists),
@@ -144,7 +145,7 @@ class YxSidebar extends ConsumerWidget {
                   // 仅本机歌单换一把小锁（design.md §19.14），tooltip 说明是什么。
                   if (p.localOnly)
                     Tooltip(
-                      message: '仅本机，不同步',
+                      message: context.tr('仅本机，不同步'),
                       child: _playlistNavItem(p, Icons.phonelink_lock_outlined),
                     )
                   else
@@ -160,7 +161,7 @@ class YxSidebar extends ConsumerWidget {
               child: _NavItem(
                 icon: Icons.settings_outlined,
                 selectedIcon: Icons.settings,
-                label: kSectionTitles[YxSection.settings]!,
+                label: sectionTitle(context, YxSection.settings),
                 selected: section == YxSection.settings,
                 onTap: () => onSelect(YxSection.settings),
               ),

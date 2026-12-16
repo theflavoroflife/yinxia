@@ -15,6 +15,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart' show appConfigProvider;
 import '../../platform/desktop_host.dart';
@@ -161,17 +162,17 @@ class WindowButtons extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _CaptionButton(
-          tooltip: '最小化',
+          tooltip: context.tr('最小化'),
           onPressed: host.minimizeWindow,
           glyph: _Glyph.minimize,
         ),
         _CaptionButton(
-          tooltip: maximized ? '还原' : '最大化',
+          tooltip: maximized ? context.tr('还原') : context.tr('最大化'),
           onPressed: host.toggleMaximizeWindow,
           glyph: maximized ? _Glyph.restore : _Glyph.maximize,
         ),
         _CaptionButton(
-          tooltip: '关闭窗口',
+          tooltip: context.tr('关闭窗口'),
           close: true,
           onPressed: host.closeWindow,
           glyph: _Glyph.close,

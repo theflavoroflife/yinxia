@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/app_config.dart';
 import '../../core/core_client.dart';
@@ -170,12 +171,13 @@ class WebAccessController extends ChangeNotifier {
     final wanted = _port ?? _config.webPort;
     try {
       if (!hasWebFiles) {
-        _problem = '没有找到网页文件（$_webRoot${YxPlatform.pathSeparator}index.html）';
+        _problem = yxTr('没有找到网页文件（{path}）',
+            {'path': '$_webRoot${YxPlatform.pathSeparator}index.html'});
         return;
       }
       final dataDir = await _dataDir();
       if (dataDir == null || dataDir.isEmpty) {
-        _problem = '数据目录还没有准备好，稍后再试';
+        _problem = yxTr('数据目录还没有准备好，稍后再试');
         return;
       }
       final service = WebService(
@@ -194,8 +196,11 @@ class WebAccessController extends ChangeNotifier {
       } on SocketException catch (error) {
         _problem = switch (error.osError?.errorCode) {
           // Windows 10048（WSAEADDRINUSE）、Linux 98（EADDRINUSE）。
-          10048 || 98 => '端口 $wanted 已被别的程序占用，换一个端口再试',
-          _ => '端口 $wanted 没法监听（${error.osError?.message ?? error.message}）',
+          10048 || 98 => yxTr('端口 {port} 已被别的程序占用，换一个端口再试', {'port': wanted}),
+          _ => yxTr('端口 {port} 没法监听（{reason}）', {
+              'port': wanted,
+              'reason': error.osError?.message ?? error.message,
+            }),
         };
         return;
       }
@@ -203,7 +208,7 @@ class WebAccessController extends ChangeNotifier {
       _problem = null;
       _addresses = await lanIPv4Addresses();
     } on Object catch (error) {
-      _problem = '网页服务没能启动：$error';
+      _problem = yxTr('网页服务没能启动：{error}', {'error': error});
     } finally {
       _starting = false;
       notifyListeners();

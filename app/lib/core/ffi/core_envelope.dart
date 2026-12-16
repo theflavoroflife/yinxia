@@ -5,6 +5,8 @@
 // 开数据库。core_client.dart 里只剩"调 native + 把结果交给这里"。
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../core_client.dart' show CoreErrorCodes, CoreException;
 
 /// 把 yx_call 返回的 JSON 拆成 `data`，失败时抛 [CoreException]。
@@ -13,10 +15,12 @@ Map<String, dynamic> unwrapEnvelope(String raw) {
   try {
     decoded = jsonDecode(raw);
   } on FormatException catch (e) {
-    throw CoreException(CoreErrorCodes.internal, '核心返回的不是合法 JSON：$e');
+    throw CoreException(
+        CoreErrorCodes.internal, yxTr('核心返回的不是合法 JSON：{error}', {'error': e}));
   }
   if (decoded is! Map<String, dynamic>) {
-    throw CoreException(CoreErrorCodes.internal, '核心返回的信封不是对象：$raw');
+    throw CoreException(
+        CoreErrorCodes.internal, yxTr('核心返回的信封不是对象：{raw}', {'raw': raw}));
   }
 
   if (decoded['ok'] == true) {
@@ -29,7 +33,8 @@ Map<String, dynamic> unwrapEnvelope(String raw) {
   final error = decoded['error'];
   if (error is! Map<String, dynamic>) {
     // ok 不为 true 又没有 error——核心不会这么返回，真遇到就是版本对不上。
-    throw CoreException(CoreErrorCodes.internal, '核心返回了无法识别的信封：$raw');
+    throw CoreException(
+        CoreErrorCodes.internal, yxTr('核心返回了无法识别的信封：{raw}', {'raw': raw}));
   }
   final code = error['code'];
   final message = error['message'];

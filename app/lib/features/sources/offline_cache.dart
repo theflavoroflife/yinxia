@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/track.dart';
@@ -97,8 +99,8 @@ class OfflineCache {
         return true;
       }
       if (YxPlatform.isAndroid && wifiOnly && await isMetered()) {
-        throw const StorageException(
-            StorageErrorCode.offline, '当前为移动网络，已按“仅 Wi-Fi 下载”跳过');
+        throw StorageException(
+            StorageErrorCode.offline, yxTr('当前为移动网络，已按“仅 Wi-Fi 下载”跳过'));
       }
       final roots = await _library.roots();
       final root = roots.where((item) => item.id == track.rootId).firstOrNull;
@@ -107,7 +109,7 @@ class OfflineCache {
           root.accountId == null ||
           !root.enabled ||
           root.state != 'ready') {
-        throw const StorageException(StorageErrorCode.offline, '曲目来源当前不可用');
+        throw StorageException(StorageErrorCode.offline, yxTr('曲目来源当前不可用'));
       }
       final provider = await _resolveProvider(root.accountId!);
       await provider.ensureAuthorized();
@@ -120,7 +122,7 @@ class OfflineCache {
               locator: track.locator)
           : await provider.stat(remotePath);
       if (remote == null) {
-        throw const StorageException(StorageErrorCode.notFound, '远程文件不存在');
+        throw StorageException(StorageErrorCode.notFound, yxTr('远程文件不存在'));
       }
 
       await _directory.create(recursive: true);
@@ -147,7 +149,7 @@ class OfflineCache {
       }
       final expected = body.totalLength ?? body.contentLength ?? remote.size;
       if (expected > 0 && size != expected) {
-        throw const StorageException(StorageErrorCode.protocol, '缓存文件长度不符');
+        throw StorageException(StorageErrorCode.protocol, yxTr('缓存文件长度不符'));
       }
       if (await finalFile.exists()) await finalFile.delete();
       await partFile.rename(finalFile.path);

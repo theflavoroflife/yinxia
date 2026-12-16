@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart';
 import '../../core/models/download.dart';
@@ -86,7 +87,8 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
               onChanged: _onSearchChanged,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search, size: 20),
-                hintText: '搜索开放曲库（${source.displayName}）',
+                hintText: context
+                    .tr('搜索开放曲库（{source}）', {'source': source.displayName}),
               ),
             ),
           ),
@@ -119,9 +121,9 @@ class _TagChips extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
-          _chip(context, null, '推荐'),
+          _chip(context, null, context.tr('推荐')),
           for (final (value, label) in kDiscoverTags)
-            _chip(context, value, label),
+            _chip(context, value, _discoverTagLabel(context, value, label)),
         ],
       ),
     );
@@ -154,6 +156,19 @@ class _TagChips extends StatelessWidget {
   }
 }
 
+String _discoverTagLabel(BuildContext context, String value, String fallback) =>
+    switch (value) {
+      'electronic' => context.tr('电子'),
+      'rock' => context.tr('摇滚'),
+      'pop' => context.tr('流行'),
+      'jazz' => context.tr('爵士'),
+      'classical' => context.tr('古典'),
+      'hiphop' => context.tr('嘻哈'),
+      'folk' => context.tr('民谣'),
+      'soundtrack' => context.tr('原声'),
+      _ => fallback,
+    };
+
 /// 结果区三态。错误态给曲源错误码的降级文案（§6.4：network → 曲源暂不
 /// 可用、quota → 今日额度用尽）——本地库功能不受影响这话不用说两遍，
 /// 重试按钮够了。
@@ -175,7 +190,7 @@ class _Body extends ConsumerWidget {
       final theme = Theme.of(context);
       return Center(
         child: Text(
-          query.query.isEmpty ? '这一版没有内容' : '没有匹配的曲目',
+          query.query.isEmpty ? context.tr('这一版没有内容') : context.tr('没有匹配的曲目'),
           style: theme.textTheme.bodyMedium
               ?.copyWith(color: YxColors.of(context).textSecondary),
         ),
@@ -194,7 +209,8 @@ class _Body extends ConsumerWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '${query.failedSources.join('、')} 暂不可用，只显示其他曲源的结果',
+                    context.tr('{sources} 暂不可用，只显示其他曲源的结果',
+                        {'sources': query.failedSources.join(context.tr('、'))}),
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
@@ -265,7 +281,7 @@ class _CollectionRow extends ConsumerWidget {
       subtitle: Text(
         [
           if (item.artist.isNotEmpty) item.artist,
-          '专辑',
+          context.tr('专辑'),
           if (item.licenseShort != null) item.licenseShort!,
           if (origin != null) origin,
         ].join(' · '),
@@ -309,7 +325,7 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
           if (item.pageUrl != null)
             IconButton(
               icon: const Icon(Icons.open_in_new),
-              tooltip: '查看来源',
+              tooltip: context.tr('查看来源'),
               onPressed: () => openSourcePage(context, ref, item.pageUrl!),
             ),
         ],
@@ -329,7 +345,7 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
           final tracks = snap.data!;
           if (tracks.isEmpty) {
             return Center(
-              child: Text('这个条目里没有能播放的音频',
+              child: Text(context.tr('这个条目里没有能播放的音频'),
                   style: TextStyle(color: YxColors.of(context).textSecondary)),
             );
           }
@@ -348,7 +364,7 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
                       child: Text(
                         [
                           if (item.artist.isNotEmpty) item.artist,
-                          '${tracks.length} 首',
+                          context.tr('{n} 首', {'n': tracks.length}),
                           if (item.licenseShort != null) item.licenseShort!,
                         ].join(' · '),
                         style: TextStyle(
@@ -361,7 +377,7 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
                           : () => enqueueSourceDownloads(
                               context, ref, downloadable),
                       icon: const Icon(Icons.download, size: 18),
-                      label: const Text('全部下载'),
+                      label: Text(context.tr('全部下载')),
                     ),
                   ],
                 ),
@@ -409,12 +425,12 @@ class _ResultRow extends ConsumerWidget {
           if (track.pageUrl != null)
             IconButton(
               icon: const Icon(Icons.open_in_new, size: 18),
-              tooltip: '查看来源',
+              tooltip: context.tr('查看来源'),
               onPressed: () => openSourcePage(context, ref, track.pageUrl!),
             ),
           IconButton(
             icon: const Icon(Icons.play_arrow, size: 22),
-            tooltip: '试听',
+            tooltip: context.tr('试听'),
             // §6.4 试听：流地址直接交给播放器（playStream 不走队列/历史/
             // 断点——那是本地库的曲才有的待遇）。
             onPressed: () => unawaited(
@@ -423,7 +439,7 @@ class _ResultRow extends ConsumerWidget {
           track.canDownload
               ? IconButton(
                   icon: const Icon(Icons.download, size: 20),
-                  tooltip: '下载',
+                  tooltip: context.tr('下载'),
                   onPressed: () =>
                       enqueueSourceDownloads(context, ref, [track]),
                 )
@@ -431,7 +447,7 @@ class _ResultRow extends ConsumerWidget {
                   // §13.2：audiodownload_allowed=false 时置灰并说明仅可试听。
                   icon: Icon(Icons.download_outlined,
                       size: 20, color: theme.disabledColor),
-                  tooltip: '该曲目不提供下载，仅可试听',
+                  tooltip: context.tr('该曲目不提供下载，仅可试听'),
                   onPressed: null,
                 ),
         ],
@@ -456,9 +472,9 @@ Future<void> enqueueSourceDownloads(
   if (!allowMetered && config.downloadWifiOnly && metered) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: const Text('正在用移动数据，已设为仅 Wi-Fi 下载'),
+      content: Text(context.tr('正在用移动数据，已设为仅 Wi-Fi 下载')),
       action: SnackBarAction(
-        label: '仍要下载',
+        label: context.tr('仍要下载'),
         onPressed: () =>
             enqueueSourceDownloads(context, ref, tracks, allowMetered: true),
       ),
@@ -495,19 +511,24 @@ Future<void> enqueueSourceDownloads(
     } on SourceException catch (e) {
       failure ??= sourceErrorText(e);
     } on Object catch (e) {
-      failure ??= '下载没成：$e';
+      failure ??= yxTr('下载没成：{error}', {'error': e});
     }
   }
   if (added > 0) ref.invalidate(downloadsProvider);
+  if (!context.mounted) return;
   final String message;
   if (tracks.length == 1) {
-    message = failure ?? '已加入下载队列：${tracks.single.title}';
+    message = failure ??
+        context.tr('已加入下载队列：{title}', {'title': tracks.single.title});
   } else if (failure == null) {
-    message = '已加入下载队列：$added 首';
+    message = context.tr('已加入下载队列：{n} 首', {'n': added});
   } else {
-    message = '已加入 $added 首，${tracks.length - added} 首没成：$failure';
+    message = context.tr('已加入 {added} 首，{failed} 首没成：{failure}', {
+      'added': added,
+      'failed': tracks.length - added,
+      'failure': failure,
+    });
   }
-  if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
@@ -516,13 +537,13 @@ Future<void> enqueueSourceDownloads(
 String sourceErrorText(SourceException e) {
   switch (e.code) {
     case SourceException.network:
-      return '曲源暂不可用，稍后再试';
+      return yxTr('曲源暂不可用，稍后再试');
     case SourceException.quota:
-      return '今日额度用尽，明天再试';
+      return yxTr('今日额度用尽，明天再试');
     case SourceException.notDownloadable:
-      return '该曲目不提供下载，仅可试听';
+      return yxTr('该曲目不提供下载，仅可试听');
     case SourceException.unconfigured:
-      return '曲源还没配置';
+      return yxTr('曲源还没配置');
     default:
       return '$e';
   }
@@ -543,8 +564,8 @@ Future<void> openSourcePage(
   if (host.mediaSupported) {
     final opened = await host.openUrl(Uri.parse(url));
     if (!opened && context.mounted) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text('没能打开浏览器，请手动打开：$url')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(context.tr('没能打开浏览器，请手动打开：{url}', {'url': url}))));
     }
     return;
   }
@@ -598,10 +619,10 @@ class _UnconfiguredView extends StatelessWidget {
     final theme = Theme.of(context);
     final hasEnvId =
         const String.fromEnvironment('YINXIA_JAMENDO_CLIENT_ID').isNotEmpty;
-    final hint = hasEnvId
-        ? '音乐库不受影响。'
-        : '到「设置 → 在线曲源」里打开 Internet Archive，或填一个免费的 '
-            'Jamendo clientId 就能用了。音乐库不受影响。';
+    final body = hasEnvId
+        ? context.tr('发现页从开放授权曲库（Jamendo）取内容，音乐库不受影响。')
+        : context.tr(
+            '发现页从开放授权曲库（Jamendo）取内容，到「设置 → 在线曲源」里打开 Internet Archive，或填一个免费的 Jamendo clientId 就能用了。音乐库不受影响。');
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -611,10 +632,10 @@ class _UnconfiguredView extends StatelessWidget {
             Icon(Icons.travel_explore_outlined,
                 size: 72, color: theme.colorScheme.primary),
             const SizedBox(height: 16),
-            Text('在线曲库还没配置', style: theme.textTheme.titleLarge),
+            Text(context.tr('在线曲库还没配置'), style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(
-              '发现页从开放授权曲库（Jamendo）取内容，$hint',
+              body,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: YxColors.of(context).textSecondary),

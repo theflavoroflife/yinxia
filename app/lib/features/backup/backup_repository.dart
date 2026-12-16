@@ -4,6 +4,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/atomic_file.dart' show renameOverSync;
 import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
@@ -59,13 +61,16 @@ class BackupReport {
   /// 给 SnackBar 的一句话。
   String summary() {
     if (applied + historyAdded + playStatesApplied == 0 && failed == 0) {
-      return '备份里的东西本机都已经有（或更新）了，没有改动。';
+      return yxTr('备份里的东西本机都已经有（或更新）了，没有改动。');
     }
     return [
-      '导入 ${applied + historyAdded + playStatesApplied} 条',
-      if (unresolved > 0) '$unresolved 条等本机曲库出现对应曲目后再补',
-      if (failed > 0) '$failed 条失败${error != null ? '（$error）' : ''}',
-    ].join('，');
+      yxTr('导入 {n} 条', {'n': applied + historyAdded + playStatesApplied}),
+      if (unresolved > 0) yxTr('{n} 条等本机曲库出现对应曲目后再补', {'n': unresolved}),
+      if (failed > 0)
+        error != null
+            ? yxTr('{n} 条失败（{error}）', {'n': failed, 'error': error})
+            : yxTr('{n} 条失败', {'n': failed}),
+    ].join(yxTr('，'));
   }
 }
 
@@ -109,10 +114,10 @@ class BackupRepository {
     try {
       decoded = jsonDecode(text);
     } on FormatException {
-      throw const BackupFormatException('这个文件不是合法的 JSON。');
+      throw BackupFormatException(yxTr('这个文件不是合法的 JSON。'));
     }
     if (decoded is! Map<String, dynamic>) {
-      throw const BackupFormatException('这个文件的结构不像音匣的备份。');
+      throw BackupFormatException(yxTr('这个文件的结构不像音匣的备份。'));
     }
     final data =
         await _core.call(CoreMethods.backupImport, {'backup': decoded});

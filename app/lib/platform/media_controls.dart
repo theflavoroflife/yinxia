@@ -13,6 +13,8 @@ library;
 
 import 'dart:async';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../core/models/track.dart';
 import '../playback/player_service.dart';
 import 'desktop_host.dart';
@@ -129,7 +131,7 @@ class MediaControlsController {
     return MediaState(
       status: status,
       // 试听（playStream）没有库里的曲目：至少让卡片上有个名字。
-      title: track?.title ?? '音匣',
+      title: track?.title ?? yxTr('音匣'),
       artist: track?.artist ?? '',
       album: track?.album ?? '',
       coverPath: track == null ? '' : _cover,

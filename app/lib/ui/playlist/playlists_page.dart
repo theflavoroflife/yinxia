@@ -4,6 +4,7 @@
 // 「设为仅本机 / 开始同步」、仅本机歌单的小锁图标。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../config/app_config.dart';
 import '../../../config/providers.dart' show appConfigProvider;
@@ -37,7 +38,7 @@ class PlaylistsPage extends ConsumerWidget {
                 child: FilledButton.tonalIcon(
                   onPressed: () => createPlaylistFromUi(context, ref),
                   icon: const Icon(Icons.add),
-                  label: const Text('新建歌单'),
+                  label: Text(context.tr('新建歌单')),
                 ),
               ),
             ),
@@ -73,8 +74,8 @@ Future<void> createPlaylistFromUi(BuildContext context, WidgetRef ref) async {
     ref.invalidate(playlistsProvider);
   } on Object catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('建不了：$e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('建不了：{error}', {'error': e}))));
     }
   }
 }
@@ -92,15 +93,16 @@ Future<String?> setPlaylistLocalOnlyFromUi(
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('设为仅本机？'),
-        content: Text('其他设备上的「${playlist.name}」会保留，但从此不再同步。'),
+        title: Text(context.tr('设为仅本机？')),
+        content: Text(
+            context.tr('其他设备上的「{name}」会保留，但从此不再同步。', {'name': playlist.name})),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消')),
+              child: Text(context.tr('取消'))),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('设为仅本机')),
+              child: Text(context.tr('设为仅本机'))),
         ],
       ),
     );
@@ -124,8 +126,8 @@ Future<String?> setPlaylistLocalOnlyFromUi(
     return newId;
   } on Object catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('改不了：$e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('改不了：{error}', {'error': e}))));
     }
     return null;
   }
@@ -152,7 +154,7 @@ class PlaylistTile extends ConsumerWidget {
 
   Future<void> _rename(BuildContext context, WidgetRef ref) async {
     final name = await promptPlaylistName(context,
-        title: '重命名歌单', initial: playlist.name);
+        title: context.tr('重命名歌单'), initial: playlist.name);
     if (name == null || name.trim().isEmpty) return;
     try {
       await ref
@@ -161,8 +163,8 @@ class PlaylistTile extends ConsumerWidget {
       ref.invalidate(playlistsProvider);
     } on Object catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('改不了：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('改不了：{error}', {'error': e}))));
       }
     }
   }
@@ -173,15 +175,16 @@ class PlaylistTile extends ConsumerWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('删除歌单'),
-        content: Text('「${playlist.name}」会被删除，里面的曲目不受影响。'),
+        title: Text(context.tr('删除歌单')),
+        content: Text(
+            context.tr('「{name}」会被删除，里面的曲目不受影响。', {'name': playlist.name})),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消')),
+              child: Text(context.tr('取消'))),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('删除')),
+              child: Text(context.tr('删除'))),
         ],
       ),
     );
@@ -191,8 +194,8 @@ class PlaylistTile extends ConsumerWidget {
       ref.invalidate(playlistsProvider);
     } on Object catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('删不了：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('删不了：{error}', {'error': e}))));
       }
     }
   }
@@ -205,22 +208,25 @@ class PlaylistTile extends ConsumerWidget {
         ref.watch(playlistItemsProvider(playlist.id)).valueOrNull ?? const [];
     return ListTile(
       leading: playlist.localOnly
-          ? Tooltip(message: '仅本机，不同步', child: _cover(items))
+          ? Tooltip(message: context.tr('仅本机，不同步'), child: _cover(items))
           : _cover(items),
       title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: items.isEmpty ? null : Text('${items.length} 首'),
+      subtitle:
+          items.isEmpty ? null : Text(context.tr('{n} 首', {'n': items.length})),
       onTap: onOpen ??
           () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => PlaylistDetailPage(playlist: playlist),
               )),
       trailing: PopupMenuButton<String>(
         itemBuilder: (context) => [
-          const PopupMenuItem(value: 'rename', child: Text('重命名')),
+          PopupMenuItem(value: 'rename', child: Text(context.tr('重命名'))),
           if (syncOn)
             PopupMenuItem(
                 value: 'localOnly',
-                child: Text(playlist.localOnly ? '开始同步' : '设为仅本机')),
-          const PopupMenuItem(value: 'delete', child: Text('删除')),
+                child: Text(playlist.localOnly
+                    ? context.tr('开始同步')
+                    : context.tr('设为仅本机'))),
+          PopupMenuItem(value: 'delete', child: Text(context.tr('删除'))),
         ],
         onSelected: (action) {
           if (action == 'rename') {
@@ -263,10 +269,10 @@ class _NoPlaylistsView extends StatelessWidget {
         children: [
           Icon(Icons.queue_music, size: 56, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
-          Text('还没有歌单', style: theme.textTheme.titleMedium),
+          Text(context.tr('还没有歌单'), style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-            '把常听的歌组织起来，一个歌单就是一种心情。',
+            context.tr('把常听的歌组织起来，一个歌单就是一种心情。'),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
@@ -311,7 +317,7 @@ class _NewPlaylistDialogState extends State<_NewPlaylistDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('新建歌单'),
+      title: Text(context.tr('新建歌单')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -319,7 +325,7 @@ class _NewPlaylistDialogState extends State<_NewPlaylistDialog> {
           TextField(
             controller: _controller,
             autofocus: true,
-            decoration: const InputDecoration(hintText: '歌单名称'),
+            decoration: InputDecoration(hintText: context.tr('歌单名称')),
             onSubmitted: (_) => _submit(),
           ),
           if (widget.offerLocalOnly)
@@ -329,14 +335,15 @@ class _NewPlaylistDialogState extends State<_NewPlaylistDialog> {
               controlAffinity: ListTileControlAffinity.leading,
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: const Text('仅本机（不同步到其他设备）'),
+              title: Text(context.tr('仅本机（不同步到其他设备）')),
             ),
         ],
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('取消')),
-        FilledButton(onPressed: _submit, child: const Text('确定')),
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr('取消'))),
+        FilledButton(onPressed: _submit, child: Text(context.tr('确定'))),
       ],
     );
   }
@@ -356,15 +363,16 @@ Future<String?> promptPlaylistName(
       content: TextField(
         controller: controller,
         autofocus: true,
-        decoration: const InputDecoration(hintText: '歌单名称'),
+        decoration: InputDecoration(hintText: context.tr('歌单名称')),
         onSubmitted: (value) => Navigator.pop(context, value),
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('取消')),
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr('取消'))),
         FilledButton(
             onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('确定')),
+            child: Text(context.tr('确定'))),
       ],
     ),
   );

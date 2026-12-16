@@ -14,6 +14,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import 'pairing_code.dart';
@@ -163,7 +165,7 @@ class WebService {
     final stateChanging = request.method != 'GET' && request.method != 'HEAD';
     if (path.startsWith('/api/') && stateChanging && !_sameOrigin(request)) {
       sendEnvelopeError(response, HttpStatus.forbidden,
-          code: WebErrorCodes.forbidden, message: '请求来自别的网页');
+          code: WebErrorCodes.forbidden, message: yxTr('请求来自别的网页'));
       return await response.close();
     }
     if (path == '/api/pair') return _pair(request);
@@ -206,7 +208,8 @@ class WebService {
         return _serveTrackLyrics(request, id);
       }
       sendEnvelopeError(response, HttpStatus.notFound,
-          code: CoreErrorCodes.notFound, message: '没有这个接口：$path');
+          code: CoreErrorCodes.notFound,
+          message: yxTr('没有这个接口：{path}', {'path': path}));
       return await response.close();
     }
     if (await _static.serve(request)) return;
@@ -223,7 +226,7 @@ class WebService {
     response.headers.contentType = ContentType.json;
     response.write(jsonEncode(<String, dynamic>{
       'status': 'ok',
-      'name': '音匣',
+      'name': yxTr('音匣'),
       'version': appVersion,
     }));
     await response.close();
@@ -237,7 +240,7 @@ class WebService {
     final code = body['code'];
     if (code is! String) {
       sendEnvelopeError(response, HttpStatus.badRequest,
-          code: WebErrorCodes.badRequest, message: '缺 code');
+          code: WebErrorCodes.badRequest, message: yxTr('缺 code'));
       return await response.close();
     }
     final name = body['name'];
@@ -248,11 +251,12 @@ class WebService {
         nowMs: _now().millisecondsSinceEpoch)) {
       case PairingOutcome.blocked:
         sendEnvelopeError(response, HttpStatus.tooManyRequests,
-            code: WebErrorCodes.tooManyRequests, message: '配对码输错太多次，一分钟后再试');
+            code: WebErrorCodes.tooManyRequests,
+            message: yxTr('配对码输错太多次，一分钟后再试'));
         return await response.close();
       case PairingOutcome.rejected:
         sendEnvelopeError(response, HttpStatus.forbidden,
-            code: WebErrorCodes.pairingRejected, message: '配对码不对或已过期');
+            code: WebErrorCodes.pairingRejected, message: yxTr('配对码不对或已过期'));
         return await response.close();
       case PairingOutcome.ok:
         final client = await clients.add(name: name is String ? name : '');
@@ -273,7 +277,7 @@ class WebService {
     final client = token == null ? null : clients.find(token);
     if (client == null) {
       sendEnvelopeError(response, HttpStatus.unauthorized,
-          code: WebErrorCodes.unauthorized, message: '先配对');
+          code: WebErrorCodes.unauthorized, message: yxTr('先配对'));
       await response.close();
       return null;
     }
@@ -316,13 +320,14 @@ class WebService {
     if (method is! String || (args != null && args is! Map<String, dynamic>)) {
       sendEnvelopeError(response, HttpStatus.badRequest,
           code: WebErrorCodes.badRequest,
-          message: '请求体要是 {"method":"…","args":{…}}');
+          message: yxTr('请求体要是 {"method":"…","args":{…}}'));
       return await response.close();
     }
     final access = WebMethodPolicy.accessOf(method);
     if (access == WebMethodAccess.denied) {
       sendEnvelopeError(response, HttpStatus.forbidden,
-          code: CoreErrorCodes.methodNotAllowed, message: '网页上不能调 $method');
+          code: CoreErrorCodes.methodNotAllowed,
+          message: yxTr('网页上不能调 {method}', {'method': method}));
       return await response.close();
     }
     final methodArgs = args ?? const <String, dynamic>{};
@@ -440,7 +445,8 @@ class WebService {
     final coverId = query['coverId'];
     if ((trackId == null) == (coverId == null)) {
       sendEnvelopeError(response, HttpStatus.badRequest,
-          code: WebErrorCodes.badRequest, message: 'trackId 和 coverId 二选一');
+          code: WebErrorCodes.badRequest,
+          message: yxTr('trackId 和 coverId 二选一'));
       return await response.close();
     }
     final px = int.tryParse(query['px'] ?? '0');
@@ -465,7 +471,7 @@ class WebService {
     final file = path is String ? File(path) : null;
     if (file == null || !await file.exists()) {
       sendEnvelopeError(response, HttpStatus.notFound,
-          code: CoreErrorCodes.notFound, message: '没有封面');
+          code: CoreErrorCodes.notFound, message: yxTr('没有封面'));
       return await response.close();
     }
     final length = await file.length();
@@ -556,7 +562,7 @@ class WebService {
     if (builder.length > kMaxBodyBytes) {
       response.persistentConnection = false;
       sendEnvelopeError(response, HttpStatus.requestEntityTooLarge,
-          code: WebErrorCodes.tooLarge, message: '请求体太大');
+          code: WebErrorCodes.tooLarge, message: yxTr('请求体太大'));
       await response.close();
       return null;
     }
@@ -567,7 +573,7 @@ class WebService {
       // 下面统一回 400
     }
     sendEnvelopeError(response, HttpStatus.badRequest,
-        code: WebErrorCodes.badRequest, message: '请求体不是 JSON 对象');
+        code: WebErrorCodes.badRequest, message: yxTr('请求体不是 JSON 对象'));
     await response.close();
     return null;
   }
@@ -586,7 +592,8 @@ class WebService {
   static Future<void> _fail(HttpResponse response, Object error) async {
     try {
       sendEnvelopeError(response, HttpStatus.internalServerError,
-          code: WebErrorCodes.internal, message: '服务内部出错：$error');
+          code: WebErrorCodes.internal,
+          message: yxTr('服务内部出错：{error}', {'error': error}));
       await response.close();
     } on Object {
       await _abort(response);

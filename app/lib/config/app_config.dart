@@ -36,7 +36,8 @@ class AppConfig {
   AppConfig._(this._json, this._persist);
 
   /// 测试用：不落盘的空配置（fake_player.dart 用）。save() 是空操作。
-  AppConfig.forTesting() : this._({'version': 1}, null);
+  /// 测试默认锁定简体中文，避免 CI 英文系统环境破坏既有中文断言用例。
+  AppConfig.forTesting() : this._({'version': 1, 'locale': 'zh-Hans'}, null);
 
   final Map<String, dynamic> _json;
   final AppConfigPersist? _persist;
@@ -74,6 +75,20 @@ class AppConfig {
   }
 
   set theme(AppThemeMode value) => _json['theme'] = value.name;
+
+  // —— 界面语言（locale）：跟随系统 / 简体中文 / 繁體中文 / English / 日本語 / 한국어。
+  // 没存过时按跟随系统算（AppConfig.forTesting 显式写 zh-Hans 以保证单测稳定）。 ——
+
+  /// 界面语言设置。线上值：`system` / `zh-Hans` / `zh-Hant` / `en` / `ja` / `ko`。
+  AppLocaleMode get locale {
+    final v = _json['locale'];
+    if (v is String) {
+      return AppLocaleMode.fromCode(v);
+    }
+    return AppLocaleMode.system;
+  }
+
+  set locale(AppLocaleMode value) => _json['locale'] = value.code;
 
   // —— 音量（§6.3：保存 0..1 的滑块位置） ——
 
@@ -831,6 +846,33 @@ class AppConfig {
 
 /// 主题模式（§8.2 `theme`）。名字就是线上值。
 enum AppThemeMode { dark, light, system }
+
+/// 界面语言模式（`locale`）：跟随系统 + 五种内建语言。
+enum AppLocaleMode {
+  system('system'),
+  zhHans('zh-Hans'),
+  zhHant('zh-Hant'),
+  en('en'),
+  ja('ja'),
+  ko('ko');
+
+  const AppLocaleMode(this.code);
+
+  /// 落盘进 config.json / localStorage 的稳定标识。
+  final String code;
+
+  static AppLocaleMode fromCode(String raw) {
+    final norm = raw.trim().replaceAll('_', '-').toLowerCase();
+    return switch (norm) {
+      'zh' || 'zh-cn' || 'zh-sg' || 'zh-hans' => AppLocaleMode.zhHans,
+      'zh-tw' || 'zh-hk' || 'zh-mo' || 'zh-hant' => AppLocaleMode.zhHant,
+      'en' || 'en-us' || 'en-gb' => AppLocaleMode.en,
+      'ja' || 'ja-jp' => AppLocaleMode.ja,
+      'ko' || 'ko-kr' => AppLocaleMode.ko,
+      _ => AppLocaleMode.system,
+    };
+  }
+}
 
 /// 同步模式（design.md §19.2 #24）。名字就是 `sync.mode` 的线上值。
 enum SyncMode {

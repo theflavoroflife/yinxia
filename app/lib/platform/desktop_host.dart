@@ -87,6 +87,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import 'yx_platform.dart';
 
 /// 托盘菜单的一项。[separator] 为 true 时其余字段无意义。
@@ -450,14 +452,14 @@ class DesktopHost {
   // 「不支持」（show 回 false，其余调用被吞掉）。——
 
   /// 悬浮歌词窗口右键菜单的文字。原生那边不留任何用户可见的字符串。
-  static const floatingLyricsLabels = {
-    'lockLabel': '锁定歌词',
-    'dualLineLabel': '双行显示',
-    'smallLabel': '字号：小',
-    'mediumLabel': '字号：中',
-    'largeLabel': '字号：大',
-    'closeLabel': '关闭桌面歌词',
-  };
+  static Map<String, String> get floatingLyricsLabels => {
+        'lockLabel': yxTr('锁定歌词'),
+        'dualLineLabel': yxTr('双行显示'),
+        'smallLabel': yxTr('字号：小'),
+        'mediumLabel': yxTr('字号：中'),
+        'largeLabel': yxTr('字号：大'),
+        'closeLabel': yxTr('关闭桌面歌词'),
+      };
 
   /// 把悬浮歌词窗口显示出来。[x]、[y] 是它左上角的屏幕位置（物理像素），
   /// 小于 0 = 默认位置（水平居中、屏幕偏下）。返回原生端支持不支持。

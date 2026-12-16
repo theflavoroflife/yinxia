@@ -2,6 +2,7 @@
 // 第 5 步）——「下载中」的小圈原先是播放页自己的状态，现在归这个按钮。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/library.dart';
 import '../../core/models/track.dart';
@@ -37,7 +38,9 @@ class _PlayerDownloadButtonState extends ConsumerState<PlayerDownloadButton> {
         .firstOrNull;
     final busy = _downloading.contains(track.id);
     return IconButton(
-      tooltip: busy ? '正在下载' : (root?.isRemote == false ? '已在本机' : '下载'),
+      tooltip: busy
+          ? context.tr('正在下载')
+          : (root?.isRemote == false ? context.tr('已在本机') : context.tr('下载')),
       icon: busy
           ? const SizedBox.square(
               dimension: 18,
@@ -63,32 +66,35 @@ class _PlayerDownloadButtonState extends ConsumerState<PlayerDownloadButton> {
       final file =
           await ref.read(libraryTrackDownloadProvider).save(track, root);
       if (YxPlatform.isAndroid) {
-        message = '已下载：${file.uri.pathSegments.last}';
+        message = yxTr('已下载：{target}', {'target': file.uri.pathSegments.last});
         final saved = await ref.read(savedDownloadStoreProvider).find(track.id);
         if (saved != null) {
           action = SnackBarAction(
-            label: '导出',
+            label: yxTr('导出'),
             onPressed: () {
               if (!mounted) return;
               exportWithSnackBars(
                 messenger,
                 ref,
-                subject: '「${track.title}」',
+                subject: yxTr('「{title}」', {'title': track.title}),
                 run: (target) => exportSavedDownloads([saved], target),
-                emptyHint: '没有可导出的文件',
+                emptyHint: yxTr('没有可导出的文件'),
               );
             },
           );
         }
       } else if (YxPlatform.isIOS) {
         // iOS 的下载目录在「文件」App 里（design.md §20.2）；容器路径又长又没用。
-        message = '已下载：${file.uri.pathSegments.last}（在$iosMusicInFiles 里）';
+        message = yxTr('已下载：{name}（在{location} 里）', {
+          'name': file.uri.pathSegments.last,
+          'location': iosMusicInFiles,
+        });
       } else {
         // 桌面的下载目录用户够得着，给全路径。
-        message = '已下载：${file.path}';
+        message = yxTr('已下载：{target}', {'target': file.path});
       }
     } on Object catch (error) {
-      message = '下载失败：$error';
+      message = yxTr('下载失败：{error}', {'error': error});
     } finally {
       if (mounted) setState(() => _downloading.remove(track.id));
     }

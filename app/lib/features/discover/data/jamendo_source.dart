@@ -13,6 +13,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../../core/models/json.dart';
 import 'music_source.dart';
 import 'source_http.dart';
@@ -109,8 +111,7 @@ class JamendoSource implements MusicSource {
   Future<Uri> resolveStream(SourceTrack track) async {
     if (track.streamUrl.isEmpty) {
       // 搜索结果里就该有（audio 字段）；没有说明响应结构和契约对不上。
-      throw const SourceException(
-          SourceException.badResponse, '这条结果没有试听地址');
+      throw SourceException(SourceException.badResponse, yxTr('这条结果没有试听地址'));
     }
     return Uri.parse(track.streamUrl);
   }
@@ -119,8 +120,8 @@ class JamendoSource implements MusicSource {
   Future<DownloadSpec> resolveDownload(
       SourceTrack track, QualityTier tier) async {
     if (!track.canDownload) {
-      throw const SourceException(
-          SourceException.notDownloadable, '该曲目不提供下载，仅可试听');
+      throw SourceException(
+          SourceException.notDownloadable, yxTr('该曲目不提供下载，仅可试听'));
     }
     // Jamendo 的 audiodownload 只有 mp3 一档（audioformat 只影响试听流的
     // 码率），tier 在这儿只是给 UI 的标签；真有无损可选的源（P1 多源聚合）
@@ -153,8 +154,7 @@ class JamendoSource implements MusicSource {
       'fullcount': 'true',
     });
     final page = _parsePage(decoded, offset: offset, limit: limit);
-    _cache[key] =
-        _CacheEntry(page, _nowMs() + ttl.inMilliseconds);
+    _cache[key] = _CacheEntry(page, _nowMs() + ttl.inMilliseconds);
     return page;
   }
 
@@ -172,27 +172,26 @@ class JamendoSource implements MusicSource {
     try {
       response = await _http.get(uri, headers: {'User-Agent': _userAgent});
     } on SourceHttpException {
-      throw const SourceException(
-          SourceException.network, '网络错误，曲源暂不可用');
+      throw SourceException(SourceException.network, yxTr('网络错误，曲源暂不可用'));
     }
     if (response.status == 429) {
-      throw const SourceException(
-          SourceException.quota, 'Jamendo 限流/额度耗尽（429）');
+      throw SourceException(
+          SourceException.quota, yxTr('Jamendo 限流/额度耗尽（429）'));
     }
     if (response.status != 200) {
-      throw SourceException(
-          SourceException.network, 'Jamendo 返回 HTTP ${response.status}');
+      throw SourceException(SourceException.network,
+          yxTr('Jamendo 返回 HTTP {status}', {'status': response.status}));
     }
     final Object? decoded;
     try {
       decoded = jsonDecode(response.body);
     } on FormatException {
-      throw const SourceException(
-          SourceException.badResponse, 'Jamendo 响应不是合法 JSON');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Jamendo 响应不是合法 JSON'));
     }
     if (decoded is! Map<String, dynamic>) {
-      throw const SourceException(
-          SourceException.badResponse, 'Jamendo 响应不是 JSON 对象');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Jamendo 响应不是 JSON 对象'));
     }
     return decoded;
   }
@@ -200,8 +199,8 @@ class JamendoSource implements MusicSource {
   SearchPage _parsePage(Object? decoded,
       {required int offset, required int limit}) {
     if (decoded is! Map<String, dynamic>) {
-      throw const SourceException(
-          SourceException.badResponse, 'Jamendo 响应不是 JSON 对象');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Jamendo 响应不是 JSON 对象'));
     }
     // Jamendo 把状态放在 body 的 headers 里而不是 HTTP 状态码里：
     // {"headers":{"status":"success","results_count":N,
@@ -216,15 +215,15 @@ class JamendoSource implements MusicSource {
     if (headers is Map<String, dynamic>) {
       final status = asString(headers['status']);
       if (status.isNotEmpty && status != 'success') {
-        throw SourceException(
-            SourceException.badResponse, 'Jamendo API 状态: $status');
+        throw SourceException(SourceException.badResponse,
+            yxTr('Jamendo API 状态: {status}', {'status': status}));
       }
       totalCount = asIntOrNull(headers['results_fullcount']);
     }
     final results = decoded['results'];
     if (results is! List) {
-      throw const SourceException(
-          SourceException.badResponse, 'Jamendo 响应里没有 results 数组');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Jamendo 响应里没有 results 数组'));
     }
     return SearchPage(
       items: [
@@ -260,8 +259,8 @@ class JamendoSource implements MusicSource {
 
   void _requireConfigured() {
     if (!configured) {
-      throw const SourceException(
-          SourceException.unconfigured, '未配置 sources.jamendo.clientId');
+      throw SourceException(
+          SourceException.unconfigured, yxTr('未配置 sources.jamendo.clientId'));
     }
   }
 }

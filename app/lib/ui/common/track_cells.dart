@@ -5,6 +5,7 @@
 // 「键盘和多选」）；行尾的 ⋯ 和红心永远只管自己这一行。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/library.dart';
 import '../../core/models/track.dart';
@@ -38,11 +39,11 @@ import 'track_file_actions.dart';
       .valueOrNull;
   return (
     name: switch (root.kind) {
-      'local' => '本机',
+      'local' => yxTr('本机'),
       'gdrive' => 'Google Drive',
       'webdav' => 'WebDAV',
-      'baidu' => '百度网盘',
-      _ => '远程音乐源',
+      'baidu' => yxTr('百度网盘'),
+      _ => yxTr('远程音乐源'),
     },
     remote: root.isRemote,
     cached: cachedIds?.contains(track.id) ?? false,
@@ -53,7 +54,7 @@ import 'track_file_actions.dart';
 String trackSourceCaption(WidgetRef ref, Track track) {
   final (:name, :remote, :cached) = trackSource(ref, track, watch: true);
   if (name.isEmpty) return '';
-  return remote && cached ? '$name · 已缓存' : name;
+  return remote && cached ? yxTr('{name} · 已缓存', {'name': name}) : name;
 }
 
 /// 红心：点亮 = 收藏，再点取消。favorite.set 幂等，连点无害；这组 FFI 不发
@@ -99,7 +100,8 @@ class FavoriteButton extends ConsumerWidget {
         ref.watch(favoriteIdsProvider).valueOrNull?.contains(trackId) ?? false;
     final colors = YxColors.of(context);
     return IconButton(
-      tooltip: tooltip ? (favored ? '取消收藏' : '收藏') : null,
+      tooltip:
+          tooltip ? (favored ? context.tr('取消收藏') : context.tr('收藏')) : null,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 32, height: 32),
       iconSize: size,
@@ -133,6 +135,7 @@ class FavoriteButton extends ConsumerWidget {
 /// 移除」），隔一条线排在最后。这一首的来源（[remote] / [cached]）决定
 /// 缓存那一对和「编辑标签…」出不出现；多选时看 [batchTrackMenuItems]。
 List<PopupMenuEntry<String>> trackMenuItems({
+  BuildContext? context,
   required bool remote,
   bool cached = false,
   bool favored = false,
@@ -141,6 +144,7 @@ List<PopupMenuEntry<String>> trackMenuItems({
   List<PopupMenuEntry<String>> extra = const [],
 }) =>
     batchTrackMenuItems(
+      context: context,
       canCache: remote && !cached,
       canUncache: remote && cached,
       canEditTags: !remote,
@@ -155,6 +159,7 @@ List<PopupMenuEntry<String>> trackMenuItems({
 /// 点下去只对适用的那些生效（[runTrackMenuAction]）。「收藏」那一项的字看
 /// [favored]：选中的全都收藏了才是「取消收藏」。
 List<PopupMenuEntry<String>> batchTrackMenuItems({
+  BuildContext? context,
   required bool canCache,
   required bool canUncache,
   required bool canEditTags,
@@ -162,25 +167,29 @@ List<PopupMenuEntry<String>> batchTrackMenuItems({
   bool play = false,
   bool favorite = false,
   List<PopupMenuEntry<String>> extra = const [],
-}) =>
-    [
-      if (play) const PopupMenuItem(value: 'play', child: Text('播放')),
-      if (play || favorite) const PopupMenuDivider(),
-      if (favorite)
-        PopupMenuItem(value: 'favorite', child: Text(favored ? '取消收藏' : '收藏')),
-      const PopupMenuItem(value: 'playlist', child: Text('加入歌单…')),
-      // 缓存那一对只在原生上有（网页上不做缓存，design.md §23.4）。
-      if (trackCacheSupported && canCache)
-        const PopupMenuItem(value: 'cache', child: Text('缓存到本机')),
-      if (trackCacheSupported && canUncache)
-        const PopupMenuItem(value: 'uncache', child: Text('移除离线缓存')),
-      // 改标签、转换格式只在原生上有（网页上都不做，design.md §23.4）。
-      if (tagEditSupported && canEditTags)
-        const PopupMenuItem(value: 'tags', child: Text('编辑标签…')),
-      if (transcodeAvailable && canEditTags)
-        const PopupMenuItem(value: 'transcode', child: Text('转换格式…')),
-      if (extra.isNotEmpty) ...[const PopupMenuDivider(), ...extra],
-    ];
+}) {
+  final l10n = context != null ? YxL10n.of(context) : YxL10n.current;
+  return [
+    if (play) PopupMenuItem(value: 'play', child: Text(l10n.tr('播放'))),
+    if (play || favorite) const PopupMenuDivider(),
+    if (favorite)
+      PopupMenuItem(
+          value: 'favorite',
+          child: Text(favored ? l10n.tr('取消收藏') : l10n.tr('收藏'))),
+    PopupMenuItem(value: 'playlist', child: Text(l10n.tr('加入歌单…'))),
+    // 缓存那一对只在原生上有（网页上不做缓存，design.md §23.4）。
+    if (trackCacheSupported && canCache)
+      PopupMenuItem(value: 'cache', child: Text(l10n.tr('缓存到本机'))),
+    if (trackCacheSupported && canUncache)
+      PopupMenuItem(value: 'uncache', child: Text(l10n.tr('移除离线缓存'))),
+    // 改标签、转换格式只在原生上有（网页上都不做，design.md §23.4）。
+    if (tagEditSupported && canEditTags)
+      PopupMenuItem(value: 'tags', child: Text(l10n.tr('编辑标签…'))),
+    if (transcodeAvailable && canEditTags)
+      PopupMenuItem(value: 'transcode', child: Text(l10n.tr('转换格式…'))),
+    if (extra.isNotEmpty) ...[const PopupMenuDivider(), ...extra],
+  ];
+}
 
 /// 右键菜单里这一行（或这批选中的行）特有的项被选中。
 typedef TrackExtraMenuHandler = void Function(
@@ -216,7 +225,9 @@ Future<void> runTrackMenuAction(
         ref.read(libraryRootsProvider).valueOrNull ?? const <LibraryRoot>[];
     await showTranscodeDialog(context,
         inputs: [for (final track in local) absoluteTrackPath(track, roots)],
-        title: local.length == 1 ? local.first.title : '${local.length} 首');
+        title: local.length == 1
+            ? local.first.title
+            : context.tr('{count} 首', {'count': local.length}));
   }
 }
 
@@ -237,8 +248,9 @@ class TrackRowMenu extends ConsumerWidget {
     final (:remote, :cached) = trackLocation(ref, track, watch: true);
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_vert, size: 18),
-      tooltip: '更多',
-      itemBuilder: (context) => trackMenuItems(remote: remote, cached: cached),
+      tooltip: context.tr('更多'),
+      itemBuilder: (context) =>
+          trackMenuItems(context: context, remote: remote, cached: cached),
       onSelected: (action) => runTrackMenuAction(context, ref, [track], action),
     );
   }
@@ -285,6 +297,7 @@ Future<void> showTrackContextMenu(
           : overlay.localToGlobal(Offset.zero) & overlay.size,
     ),
     items: batchTrackMenuItems(
+      context: context,
       canCache: canCache,
       canUncache: canUncache,
       canEditTags: canEditTags,

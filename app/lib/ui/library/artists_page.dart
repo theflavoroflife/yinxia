@@ -2,6 +2,7 @@
 // 详情看全部曲目（artist_detail_page.dart，按专辑分组）。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../features/library/providers.dart';
 import '../common/views.dart';
@@ -21,7 +22,7 @@ class ArtistsPage extends ConsumerWidget {
         final page = artists.requireValue;
         if (page.isEmpty) {
           return Center(
-            child: Text('还没有艺术家',
+            child: Text(context.tr('还没有艺术家'),
                 style: TextStyle(color: YxColors.of(context).textSecondary)),
           );
         }
@@ -31,7 +32,7 @@ class ArtistsPage extends ConsumerWidget {
           itemCount: page.items.length,
           itemBuilder: (context, i) {
             final a = page.items[i];
-            final name = a.artist.isEmpty ? '未知艺术家' : a.artist;
+            final name = a.artist.isEmpty ? context.tr('未知艺术家') : a.artist;
             return ListTile(
               leading: CircleAvatar(
                 backgroundColor:
@@ -43,8 +44,14 @@ class ArtistsPage extends ConsumerWidget {
               ),
               title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(
-                '${a.albumCount} 张专辑 · ${a.trackCount} 首 · '
-                '共 ${formatDuration(a.durationMs)}',
+                context.tr(
+                  '{albums} 张专辑 · {tracks} 首 · 共 {duration}',
+                  {
+                    'albums': a.albumCount,
+                    'tracks': a.trackCount,
+                    'duration': formatDuration(a.durationMs),
+                  },
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: YxColors.of(context).textSecondary),

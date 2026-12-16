@@ -23,6 +23,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/download.dart';
 import '../../platform/android_storage.dart';
@@ -77,8 +78,8 @@ String safePathSegment(String name, String fallback) {
 
 /// `艺术家/专辑` 两级目录，名字经 [safePathSegment]，空的兜底。
 String _relativeDir(String artist, String album) =>
-    '${safePathSegment(artist, '未知艺术家')}/'
-    '${safePathSegment(album, '未知专辑')}';
+    '${safePathSegment(artist, yxTr('未知艺术家'))}/'
+    '${safePathSegment(album, yxTr('未知专辑'))}';
 
 /// 导出 [album] 里所有已完成的任务。逐首拷，一首失败不影响其他。
 Future<ExportResult> exportAlbum(
@@ -116,7 +117,7 @@ Future<ExportResult> _exportFiles(
     final name = source.uri.pathSegments.last;
     try {
       if (!source.existsSync()) {
-        throw FileSystemException('源文件不在了', path);
+        throw FileSystemException(yxTr('源文件不在了'), path);
       }
       if (await target.put(source, relativeDir, name)) {
         exported++;
@@ -175,8 +176,8 @@ final albumExportTargetProvider =
     final storage = ref.read(androidStorageProvider);
     return () async {
       if (!await storage.requestExportPermission()) {
-        throw const ExportTargetUnavailable(
-            '没有写入存储的权限，导不出去。可以到系统设置 → 应用 → 音匣 → 权限里打开。');
+        throw ExportTargetUnavailable(
+            yxTr('没有写入存储的权限，导不出去。可以到系统设置 → 应用 → 音匣 → 权限里打开。'));
       }
       return AndroidMusicExportTarget(storage);
     };
@@ -186,11 +187,12 @@ final albumExportTargetProvider =
     // 歌从那儿直接能拿走，没有「再拷一份到别处」这一步；下载页的导出按钮在
     // iOS 上不出（design.md §20.2）。分享面板（存到「文件」、发微信）是阶段 2 的事。
     // 走到这里说明有入口漏了藏：给一句说得清楚的话，别去弹 iOS 上没有的目录选择器。
-    return () async => throw const ExportTargetUnavailable(
-        'iPhone 上下载的歌在$iosMusicInFiles 里，从那里可以直接转发。');
+    return () async => throw ExportTargetUnavailable(
+          yxTr('iPhone 上下载的歌在{path} 里，从那里可以直接转发。', {'path': iosMusicInFiles}),
+        );
   }
   return () async {
-    final dir = await getDirectoryPath(confirmButtonText: '导出到这里');
+    final dir = await getDirectoryPath(confirmButtonText: yxTr('导出到这里'));
     return dir == null ? null : DirectoryExportTarget(dir);
   };
 });

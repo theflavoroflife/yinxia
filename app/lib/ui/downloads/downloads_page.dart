@@ -20,6 +20,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart' show appConfigProvider;
 import '../../core/models/download.dart';
@@ -126,22 +127,32 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('删除专辑「${group.name}」？'),
+        title: Text(dialogContext.tr('删除专辑「{name}」？', {'name': group.name})),
         content: Text(
-          '将移除 ${group.tasks.length} 条任务记录'
-          '${group.doneCount > 0 ? '，并删除 ${group.doneCount} 个已下载文件（约 ${formatSize(usage)}）' : ''}。'
-          '此操作不可恢复。',
+          group.doneCount > 0
+              ? dialogContext.tr(
+                  '将移除 {tasks} 条任务记录，并删除 {done} 个已下载文件（约 {size}）。此操作不可恢复。',
+                  {
+                    'tasks': group.tasks.length,
+                    'done': group.doneCount,
+                    'size': formatSize(usage),
+                  },
+                )
+              : dialogContext.tr(
+                  '将移除 {tasks} 条任务记录。此操作不可恢复。',
+                  {'tasks': group.tasks.length},
+                ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(dialogContext.tr('取消')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: YxColors.of(context).danger),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
+            child: Text(dialogContext.tr('删除')),
           ),
         ],
       ),
@@ -158,8 +169,11 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(
         result.filesDeleted > 0
-            ? '已删除 ${result.filesDeleted} 个文件，释放约 ${formatSize(result.bytesFreed)}。'
-            : '已移除 ${result.removed} 条任务记录。',
+            ? context.tr('已删除 {count} 个文件，释放约 {size}。', {
+                'count': result.filesDeleted,
+                'size': formatSize(result.bytesFreed),
+              })
+            : context.tr('已移除 {count} 条任务记录。', {'count': result.removed}),
       ),
     ));
   }
@@ -169,7 +183,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   Future<void> _exportAlbum(DownloadAlbum group) => exportWithSnackBars(
         ScaffoldMessenger.of(context),
         ref,
-        subject: '「${group.name}」',
+        subject: context.tr('「{name}」', {'name': group.name}),
         run: (target) => exportAlbum(group, target),
       );
 
@@ -178,9 +192,11 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       exportWithSnackBars(
         ScaffoldMessenger.of(context),
         ref,
-        subject: single == null ? ' ${items.length} 首' : '「$single」',
+        subject: single == null
+            ? context.tr(' {count} 首', {'count': items.length})
+            : context.tr('「{name}」', {'name': single}),
         run: (target) => exportSavedDownloads(items, target),
-        emptyHint: '没有可导出的文件',
+        emptyHint: context.tr('没有可导出的文件'),
       );
 
   /// 删一首已保存的曲目：连文件带账（和专辑组头那把扫帚同一个口径，只是
@@ -191,21 +207,25 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('删除「${item.title}」？'),
+        title: Text(dialogContext.tr('删除「{title}」？', {'title': item.title})),
         content: Text(
-          '${exists ? '将删除已下载的文件（约 ${formatSize(item.bytes)}）和这条记录' : '文件已不在，只移除这条记录'}。'
-          '此操作不可恢复。',
+          exists
+              ? dialogContext.tr(
+                  '将删除已下载的文件（约 {size}）和这条记录。此操作不可恢复。',
+                  {'size': formatSize(item.bytes)},
+                )
+              : dialogContext.tr('文件已不在，只移除这条记录。此操作不可恢复。'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(dialogContext.tr('取消')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: YxColors.of(context).danger),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
+            child: Text(dialogContext.tr('删除')),
           ),
         ],
       ),
@@ -213,16 +233,22 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     if (confirmed != true || !mounted) return;
 
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
     try {
       final file = File(item.path);
       if (file.existsSync()) file.deleteSync();
       await ref.read(savedDownloadStoreProvider).remove(item.trackId);
     } on Object catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('没删掉「${item.title}」：$e')));
+      messenger.showSnackBar(SnackBar(
+          content: Text(l10n.tr('没删掉「{title}」：{error}', {
+        'title': item.title,
+        'error': e,
+      }))));
       return;
     }
     ref.invalidate(savedDownloadsProvider);
-    messenger.showSnackBar(SnackBar(content: Text('已删除「${item.title}」')));
+    messenger.showSnackBar(SnackBar(
+        content: Text(l10n.tr('已删除「{title}」', {'title': item.title}))));
   }
 
   @override
@@ -245,9 +271,9 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 Expanded(
                   child: Text(
                     // iOS 的容器路径又长又没用（每次重装还变），说它在「文件」里的位置。
-                    YxPlatform.isIOS
-                        ? '下载到：$iosMusicInFiles'
-                        : '下载到：$downloadDir',
+                    context.tr('下载到：{path}', {
+                      'path': YxPlatform.isIOS ? iosMusicInFiles : downloadDir,
+                    }),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context)
@@ -261,7 +287,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                     onPressed: () =>
                         showQqMusicDownloaderDialog(context, downloadDir),
                     icon: const Icon(Icons.open_in_new, size: 16),
-                    label: const Text('QQ 音乐下载器'),
+                    label: Text(context.tr('QQ 音乐下载器')),
                   ),
               ],
             ),
@@ -306,10 +332,14 @@ class _OfflineCacheSummary extends ConsumerWidget {
       dense: true,
       leading:
           Icon(Icons.offline_pin_outlined, color: YxColors.of(context).primary),
-      title: const Text('离线缓存'),
+      title: Text(context.tr('离线缓存')),
       subtitle: Text(stats == null
-          ? '正在读取缓存占用…'
-          : '${stats.count} 首 · ${_cacheSize(stats.bytes)} / ${_cacheSize(maxBytes)}'),
+          ? context.tr('正在读取缓存占用…')
+          : context.tr('{count} 首 · {used} / {max}', {
+              'count': stats.count,
+              'used': _cacheSize(stats.bytes),
+              'max': _cacheSize(maxBytes),
+            })),
       trailing: TextButton(
         onPressed: stats == null || stats.count == 0
             ? null
@@ -319,7 +349,7 @@ class _OfflineCacheSummary extends ConsumerWidget {
                 ref.invalidate(cachedTrackIdsProvider);
                 ref.invalidate(offlineCacheStatsProvider);
               },
-        child: const Text('清除未钉住'),
+        child: Text(context.tr('清除未钉住')),
       ),
     );
   }
@@ -451,11 +481,15 @@ class _SavedHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('已保存的曲目',
+                Text(context.tr('已保存的曲目'),
                     style: theme.textTheme.titleSmall
                         ?.copyWith(fontWeight: FontWeight.w600)),
                 Text(
-                  ['唱盘页下载', '$count 首', formatSize(bytes)].join(' · '),
+                  [
+                    context.tr('唱盘页下载'),
+                    context.tr('{count} 首', {'count': count}),
+                    formatSize(bytes),
+                  ].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall
@@ -469,7 +503,7 @@ class _SavedHeader extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Text(
-                '在$iosMusicInFiles 里',
+                context.tr('在{path} 里', {'path': iosMusicInFiles}),
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: YxColors.of(context).textSecondary),
               ),
@@ -477,7 +511,9 @@ class _SavedHeader extends StatelessWidget {
           else
             IconButton(
               icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-              tooltip: YxPlatform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              tooltip: YxPlatform.isAndroid
+                  ? context.tr('导出到系统音乐目录')
+                  : context.tr('导出到…'),
               onPressed: onExport,
             ),
         ],
@@ -517,7 +553,7 @@ class _SavedTile extends StatelessWidget {
       subtitle: Text(
         [
           if (item.artist.isNotEmpty) item.artist,
-          if (exists) formatSize(item.bytes) else '文件不在了',
+          if (exists) formatSize(item.bytes) else context.tr('文件不在了'),
         ].join(' · '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -530,13 +566,15 @@ class _SavedTile extends StatelessWidget {
           if (!YxPlatform.isIOS)
             IconButton(
               icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-              tooltip: YxPlatform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              tooltip: YxPlatform.isAndroid
+                  ? context.tr('导出到系统音乐目录')
+                  : context.tr('导出到…'),
               onPressed: onExport,
             ),
           IconButton(
             icon: const Icon(Icons.delete_outline, size: 20),
             // 和任务行的「删除记录（文件保留）」区分开：这个连文件删。
-            tooltip: '删除文件和记录',
+            tooltip: context.tr('删除文件和记录'),
             onPressed: onDelete,
           ),
         ],
@@ -582,7 +620,7 @@ class _AlbumHeader extends StatelessWidget {
                 Text(
                   [
                     album.artistLabel,
-                    '${album.tasks.length} 首',
+                    context.tr('{count} 首', {'count': album.tasks.length}),
                     if (usage > 0) formatSize(usage),
                   ].join(' · '),
                   maxLines: 1,
@@ -597,14 +635,16 @@ class _AlbumHeader extends StatelessWidget {
           if (album.doneCount > 0 && !YxPlatform.isIOS)
             IconButton(
               icon: const Icon(Icons.drive_file_move_outlined, size: 20),
-              tooltip: YxPlatform.isAndroid ? '导出到系统音乐目录' : '导出到…',
+              tooltip: YxPlatform.isAndroid
+                  ? context.tr('导出到系统音乐目录')
+                  : context.tr('导出到…'),
               onPressed: onExport,
             ),
           IconButton(
             icon: const Icon(Icons.delete_sweep_outlined, size: 20),
             // 和单行的 delete_outline（删记录，文件保留）区分开：这把扫帚
             // 连文件一起扫。
-            tooltip: '删除整个专辑（连文件）',
+            tooltip: context.tr('删除整个专辑（连文件）'),
             onPressed: onDelete,
           ),
         ],
@@ -628,10 +668,10 @@ class _EmptyView extends ConsumerWidget {
           Icon(Icons.download_done_outlined,
               size: 72, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
-          Text('没有下载任务', style: theme.textTheme.titleLarge),
+          Text(context.tr('没有下载任务'), style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           Text(
-            '去发现页搜一首歌点下载，或在唱盘页下载远程曲目，都会出现在这里。',
+            context.tr('去发现页搜一首歌点下载，或在唱盘页下载远程曲目，都会出现在这里。'),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
@@ -672,16 +712,20 @@ class _TaskTile extends ConsumerWidget {
       else if (progress != null)
         formatSize(progress.bytes),
       if (progress != null && progress.bps > 0) '${formatSize(progress.bps)}/s',
-      if (etaMs != null && etaMs >= 10000) '剩余 ${formatDuration(etaMs)}',
+      if (etaMs != null && etaMs >= 10000)
+        context.tr('剩余 {duration}', {'duration': formatDuration(etaMs)}),
     ].join(' · ');
 
     final subtitle = switch (task.state) {
-      DownloadState.queued => '排队中',
+      DownloadState.queued => context.tr('排队中'),
       DownloadState.running => runningText,
-      DownloadState.paused => '已暂停 · ${formatSize(task.bytesDone)}',
-      DownloadState.done => '已完成',
-      DownloadState.failed => '失败：${failureText ?? task.errorCode ?? '未知原因'}',
-      DownloadState.cancelled => '已取消',
+      DownloadState.paused =>
+        context.tr('已暂停 · {size}', {'size': formatSize(task.bytesDone)}),
+      DownloadState.done => context.tr('已完成'),
+      DownloadState.failed => context.tr('失败：{reason}', {
+          'reason': failureText ?? task.errorCode ?? context.tr('未知原因'),
+        }),
+      DownloadState.cancelled => context.tr('已取消'),
     };
 
     return Column(
@@ -711,7 +755,7 @@ class _TaskTile extends ConsumerWidget {
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),
-          trailing: _actions(ref),
+          trailing: _actions(context, ref),
         ),
         // 进度条只在跑着时画：排队没有可量的进度（画不确定的那种会永远
         // 动下去，pumpAndSettle 系的用例直接挂），终态（含暂停）不占地方。
@@ -730,7 +774,7 @@ class _TaskTile extends ConsumerWidget {
 
   /// 操作排按状态给：跑着→暂停；暂停/失败/取消→继续（done 除外，要重下
   /// 得回发现页再点一次下载）；排队→可取消；任何状态都可移除记录。
-  Widget? _actions(WidgetRef ref) {
+  Widget? _actions(BuildContext context, WidgetRef ref) {
     // pause/resume/remove **不发事件**（download_repository 的文档头），
     // 操作完自己失效列表，别等一个永远不来的事件把行卡在旧状态上。
     Future<void> act(Future<bool> Function() op) async {
@@ -743,27 +787,29 @@ class _TaskTile extends ConsumerWidget {
       if (task.state == DownloadState.running)
         IconButton(
           icon: const Icon(Icons.pause, size: 20),
-          tooltip: '暂停',
+          tooltip: context.tr('暂停'),
           onPressed: () => act(() => repo.pause(task.id)),
         ),
       if (task.state.canResume)
         IconButton(
           icon: const Icon(Icons.play_arrow, size: 22),
-          tooltip: task.state == DownloadState.failed ? '重试' : '继续',
+          tooltip: task.state == DownloadState.failed
+              ? context.tr('重试')
+              : context.tr('继续'),
           onPressed: () => act(() => repo.resume(task.id)),
         ),
       if (task.state == DownloadState.queued ||
           task.state == DownloadState.running)
         IconButton(
           icon: const Icon(Icons.close, size: 20),
-          tooltip: '取消（半截文件会删掉）',
+          tooltip: context.tr('取消（半截文件会删掉）'),
           onPressed: () => act(() => repo.cancel(task.id)),
         ),
       IconButton(
         icon: const Icon(Icons.delete_outline, size: 20),
         // 已完成的也走这里：删的是任务记录，文件不删（download_repository
         // 的 remove 注释——清任务和删歌是两件事）。
-        tooltip: '删除记录（文件保留）',
+        tooltip: context.tr('删除记录（文件保留）'),
         onPressed: () => act(() => repo.remove(task.id)),
       ),
     ];

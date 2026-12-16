@@ -14,6 +14,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../config/app_config.dart';
 import '../../../config/providers.dart';
@@ -73,13 +74,15 @@ class PlaylistDetailPage extends ConsumerWidget {
         // 「仅本机」开关（§19.14）：同步关着时不显示。
         if (syncOn)
           PopupMenuButton<String>(
-            tooltip: '歌单操作',
+            tooltip: context.tr('歌单操作'),
             icon: const Icon(Icons.more_vert),
             onSelected: (_) => _toggleLocalOnly(context, ref),
             itemBuilder: (_) => [
               PopupMenuItem(
                   value: 'localOnly',
-                  child: Text(playlist.localOnly ? '开始同步' : '设为仅本机')),
+                  child: Text(playlist.localOnly
+                      ? context.tr('开始同步')
+                      : context.tr('设为仅本机'))),
             ],
           ),
       ],
@@ -119,8 +122,15 @@ class PlaylistDetailPage extends ConsumerWidget {
                 locked: playlist.localOnly,
               ),
               icon: headerIcon,
-              meta: '${playlist.localOnly ? '仅本机 · ' : ''}'
-                  '${rows.length} 首 · 共 ${formatDuration(totalMs)}',
+              meta: playlist.localOnly
+                  ? context.tr('仅本机 · {count} 首 · 共 {duration}', {
+                      'count': rows.length,
+                      'duration': formatDuration(totalMs),
+                    })
+                  : context.tr('{count} 首 · 共 {duration}', {
+                      'count': rows.length,
+                      'duration': formatDuration(totalMs),
+                    }),
               actions: [
                 PlayAllButton(
                   onPressed: playable.isEmpty
@@ -209,8 +219,8 @@ class PlaylistDetailPage extends ConsumerWidget {
           );
     } on Object catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('挪不动：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('挪不动：{error}', {'error': e}))));
       }
       return; // 失败保持原序，不 invalidate（核心没改）。
     }
@@ -271,7 +281,7 @@ class _PlaylistReorderList extends ConsumerWidget {
               ),
               IconButton(
                 icon: const Icon(Icons.close, size: 20),
-                tooltip: '从歌单移除',
+                tooltip: context.tr('从歌单移除'),
                 onPressed: () => _removeItems(context, ref, [track]),
               ),
             ],
@@ -279,8 +289,8 @@ class _PlaylistReorderList extends ConsumerWidget {
             onTap: () => onPlay(item.id),
             // 右键菜单（桌面）多一项，和行尾的 ✕ 做同一件事；多选时对
             // 选中的那几行一起做。
-            extraMenuItems: const [
-              PopupMenuItem(value: 'remove', child: Text('从歌单移除')),
+            extraMenuItems: [
+              PopupMenuItem(value: 'remove', child: Text(context.tr('从歌单移除'))),
             ],
             onExtraMenuSelected: (_, tracks) =>
                 _removeItems(context, ref, tracks),
@@ -308,7 +318,8 @@ class _PlaylistReorderList extends ConsumerWidget {
           .removeItems(playlistId, itemIds);
     } on Object catch (e) {
       if (context.mounted) {
-        scaffold.showSnackBar(SnackBar(content: Text('移除失败：$e')));
+        scaffold.showSnackBar(
+            SnackBar(content: Text(context.tr('移除失败：{error}', {'error': e}))));
       }
       return;
     }
@@ -352,8 +363,8 @@ class _OnlineRow extends StatelessWidget {
                   ?.copyWith(color: YxColors.of(context).textSecondary)),
         ),
       ),
-      title: const Text('在线曲目（下载后可播放）'),
-      subtitle: Text('来自在线曲源',
+      title: Text(context.tr('在线曲目（下载后可播放）')),
+      subtitle: Text(context.tr('来自在线曲源'),
           style: theme.textTheme.bodySmall
               ?.copyWith(color: YxColors.of(context).textSecondary)),
     );
@@ -372,10 +383,10 @@ class _EmptyPlaylistView extends StatelessWidget {
         children: [
           Icon(Icons.queue_music, size: 56, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
-          Text('歌单还是空的', style: theme.textTheme.titleMedium),
+          Text(context.tr('歌单还是空的'), style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-            '去歌曲列表点 ⋯ 选「加入歌单」。',
+            context.tr('去歌曲列表点 ⋯ 选「加入歌单」。'),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),

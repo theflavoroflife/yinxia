@@ -7,6 +7,7 @@
 //   · 空串 / 空的数字 = 清掉；手机上不写文件（文件多半不可写），只改库。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../core/core_client.dart';
 import '../../../core/models/track.dart';
@@ -124,8 +125,9 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
     if (_single) number('discNo', _f.discNo, t.discNo, errors);
     number('year', _f.year, t.year, errors);
     if (errors.isNotEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${errors.join(' / ')} 要填数字（留空 = 清掉）')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context
+              .tr('{fields} 要填数字（留空 = 清掉）', {'fields': errors.join(' / ')}))));
       return null;
     }
     return out;
@@ -150,23 +152,26 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
       );
       if (!mounted) return;
       final wrote = result.where((r) => r.fileWritten).length;
+      final message = wrote == result.length
+          ? context.tr('已保存，文件也更新了')
+          : wrote > 0
+              ? context.tr(
+                  '已保存（{wrote} 首文件更新，{dbOnly} 首只改了曲库）',
+                  {'wrote': wrote, 'dbOnly': result.length - wrote},
+                )
+              : context.tr('已保存到曲库（文件没改：手机上或文件不可写）');
       // 先拿 messenger 再 pop：pop 之后对话框的 context 就在拆了。
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context, true);
-      messenger.showSnackBar(SnackBar(
-          content: Text(
-        wrote == result.length
-            ? '已保存，文件也更新了'
-            : wrote > 0
-                ? '已保存（$wrote 首文件更新，${result.length - wrote} 首只改了曲库）'
-                : '已保存到曲库（文件没改：手机上或文件不可写）',
-      )));
+      messenger.showSnackBar(SnackBar(content: Text(message)));
     } on CoreException catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
-        e.code == 'io_error' ? '写文件失败，没有保存：${e.message}' : '保存失败：${e.message}',
+        e.code == 'io_error'
+            ? context.tr('写文件失败，没有保存：{message}', {'message': e.message})
+            : context.tr('保存失败：{message}', {'message': e.message}),
       )));
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -187,9 +192,11 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
   @override
   Widget build(BuildContext context) {
     final name = widget.title ??
-        (_single ? widget.tracks.first.title : '${widget.tracks.length} 首曲目');
+        (_single
+            ? widget.tracks.first.title
+            : context.tr('{count} 首曲目', {'count': widget.tracks.length}));
     return AlertDialog(
-      title: Text(_single ? '编辑标签' : '编辑专辑信息'),
+      title: Text(_single ? context.tr('编辑标签') : context.tr('编辑专辑信息')),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -203,39 +210,39 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
                   style: TextStyle(color: YxColors.of(context).textSecondary)),
               const SizedBox(height: 12),
               if (_single) ...[
-                _textField('标题', _f.title, autofocus: true),
+                _textField(context.tr('标题'), _f.title, autofocus: true),
                 const SizedBox(height: 8),
               ],
-              _textField('艺术家', _f.artist),
+              _textField(context.tr('艺术家'), _f.artist),
               const SizedBox(height: 8),
-              _textField('专辑', _f.album),
+              _textField(context.tr('专辑'), _f.album),
               const SizedBox(height: 8),
-              _textField('专辑艺术家', _f.albumArtist),
+              _textField(context.tr('专辑艺术家'), _f.albumArtist),
               const SizedBox(height: 8),
               if (_single) ...[
                 Row(children: [
                   Expanded(
-                      child: _textField('音轨号', _f.trackNo,
+                      child: _textField(context.tr('音轨号'), _f.trackNo,
                           keyboard: TextInputType.number)),
                   const SizedBox(width: 8),
                   Expanded(
-                      child: _textField('碟号', _f.discNo,
+                      child: _textField(context.tr('碟号'), _f.discNo,
                           keyboard: TextInputType.number)),
                 ]),
                 const SizedBox(height: 8),
               ],
               Row(children: [
                 Expanded(
-                    child: _textField('年份', _f.year,
+                    child: _textField(context.tr('年份'), _f.year,
                         keyboard: TextInputType.number)),
                 const SizedBox(width: 8),
-                Expanded(child: _textField('风格', _f.genre)),
+                Expanded(child: _textField(context.tr('风格'), _f.genre)),
               ]),
               const SizedBox(height: 8),
               Text(
                 _single
-                    ? '会写进文件本身，也会更新曲库；留空 = 清掉这一项。'
-                    : '只改填的和现在不一样的项，各首原本不同的值会保留。',
+                    ? context.tr('会写进文件本身，也会更新曲库；留空 = 清掉这一项。')
+                    : context.tr('只改填的和现在不一样的项，各首原本不同的值会保留。'),
                 style: TextStyle(
                     color: YxColors.of(context).textSecondary, fontSize: 12),
               ),
@@ -246,11 +253,11 @@ class _TagEditDialogState extends ConsumerState<_TagEditDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: Text(context.tr('取消')),
         ),
         FilledButton(
           onPressed: _saving ? null : _save,
-          child: const Text('保存'),
+          child: Text(context.tr('保存')),
         ),
       ],
     );

@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/atomic_file.dart' show renameOver;
 import '../../core/models/json.dart' show asString;
@@ -115,7 +116,7 @@ class LyricsEditStore {
   }
 
   Future<void> write(String trackId, String text) async {
-    if (!enabled) throw StateError('数据目录不可用，存不了改过的歌词');
+    if (!enabled) throw StateError(yxTr('数据目录不可用，存不了改过的歌词'));
     final file = _fileOf(trackId);
     await file.parent.create(recursive: true);
     // 临时文件 + 改名（core/atomic_file.dart）：断电不留半截文件。
@@ -204,16 +205,16 @@ Future<LyricsEditSaved> saveLyricsEdit({
   bool overwrite = false,
 }) async {
   final trimmed = text.trim();
-  if (trimmed.isEmpty) throw const LyricsEditRejected('歌词是空的，没有保存。');
+  if (trimmed.isEmpty) throw LyricsEditRejected(yxTr('歌词是空的，没有保存。'));
   if (utf8.encode(trimmed).length > kMaxLyricsTextBytes) {
-    throw const LyricsEditRejected('这份歌词太长了（超过 1 MB），没有保存。');
+    throw LyricsEditRejected(yxTr('这份歌词太长了（超过 1 MB），没有保存。'));
   }
   if ((await repo.parseLyrics(text: trimmed)).isEmpty) {
     // 解析器把纯文字行也算歌词（不同步），所以走到这里的是只有 [ti:] 之类
     // 标签、没有歌词内容的文本。
-    throw const LyricsEditRejected(
-      '这里面没有歌词内容（只有标题之类的标签）。每行写一句歌词，想跟着滚动'
-      '就在开头加上时间，例如 [01:23.45]这句歌词',
+    throw LyricsEditRejected(
+      yxTr('这里面没有歌词内容（只有标题之类的标签）。每行写一句歌词，想跟着滚动'
+          '就在开头加上时间，例如 [01:23.45]这句歌词'),
     );
   }
   if (target == LyricsEditTarget.beside) {

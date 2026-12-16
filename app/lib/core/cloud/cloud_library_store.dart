@@ -14,6 +14,8 @@ library;
 
 import 'dart:math';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../features/library/data/library_repository.dart'
     show dailyShuffleKey;
 import '../core_client.dart' show CoreErrorCodes, CoreException;
@@ -302,12 +304,12 @@ class CloudLibraryStore {
       browserLocalRootId,
       () => LibraryRoot(
         id: browserLocalRootId,
-        path: '本机浏览器音乐',
+        path: yxTr('本机浏览器音乐'),
         enabled: true,
         addedAt: now,
         trackCount: 0,
         kind: 'browser_local',
-        displayName: '本机音乐',
+        displayName: yxTr('本机音乐'),
         priority: 10,
         syncEnabled: false,
         state: 'ready',
@@ -822,7 +824,8 @@ class CloudLibraryStore {
   Map<String, dynamic> getTrack(String id) {
     final t = _tracks[id];
     if (t == null) {
-      throw CoreException(CoreErrorCodes.notFound, '曲目不存在：$id');
+      throw CoreException(
+          CoreErrorCodes.notFound, yxTr('曲目不存在：{id}', {'id': id}));
     }
     return {'track': _trackToJson(t)};
   }
@@ -968,7 +971,8 @@ class CloudLibraryStore {
   Map<String, dynamic> setFavorite(String trackId, bool value) {
     final track = _tracks[trackId];
     if (track == null) {
-      throw CoreException(CoreErrorCodes.notFound, '曲目不存在：$trackId');
+      throw CoreException(
+          CoreErrorCodes.notFound, yxTr('曲目不存在：{id}', {'id': trackId}));
     }
     final now = nextNowMs();
     final ref = _trackRefOf(track);
@@ -1039,7 +1043,7 @@ class CloudLibraryStore {
   Map<String, dynamic> createPlaylist(String name, {bool localOnly = false}) {
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
-      throw CoreException(CoreErrorCodes.invalidArg, '歌单名不能为空');
+      throw CoreException(CoreErrorCodes.invalidArg, yxTr('歌单名不能为空'));
     }
     final live = [
       for (final p in _playlists.values)
@@ -1080,7 +1084,7 @@ class CloudLibraryStore {
     final p = _requirePlaylist(id);
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
-      throw CoreException(CoreErrorCodes.invalidArg, '歌单名不能为空');
+      throw CoreException(CoreErrorCodes.invalidArg, yxTr('歌单名不能为空'));
     }
     final now = nextNowMs();
     p.name = trimmed;
@@ -1332,7 +1336,8 @@ class CloudLibraryStore {
     final p = _requirePlaylist(playlistId);
     final row = _items[itemId];
     if (row == null || row.playlistId != playlistId || row.deletedAt != null) {
-      throw CoreException(CoreErrorCodes.notFound, '歌单项不存在：$itemId');
+      throw CoreException(
+          CoreErrorCodes.notFound, yxTr('歌单项不存在：{id}', {'id': itemId}));
     }
     final others = [
       for (final i in _liveItemsOf(playlistId))
@@ -1388,7 +1393,8 @@ class CloudLibraryStore {
       {int? playedAt, int positionMs = 0}) {
     final t = _tracks[trackId];
     if (t == null) {
-      throw CoreException(CoreErrorCodes.notFound, '曲目不存在：$trackId');
+      throw CoreException(
+          CoreErrorCodes.notFound, yxTr('曲目不存在：{id}', {'id': trackId}));
     }
     final ts = playedAt ?? _now().millisecondsSinceEpoch;
     final ref = _trackRefOf(t);
@@ -1463,7 +1469,8 @@ class CloudLibraryStore {
   Map<String, dynamic> setPlayState(String trackId, int positionMs) {
     final t = _tracks[trackId];
     if (t == null) {
-      throw CoreException(CoreErrorCodes.notFound, '曲目不存在：$trackId');
+      throw CoreException(
+          CoreErrorCodes.notFound, yxTr('曲目不存在：{id}', {'id': trackId}));
     }
     final now = nextNowMs();
     _playStates[trackId] = _PlayStateRow(
@@ -1834,7 +1841,8 @@ class CloudLibraryStore {
   _PlaylistRow _requirePlaylist(String id) {
     final p = _playlists[id];
     if (p == null || p.deletedAt != null) {
-      throw CoreException(CoreErrorCodes.notFound, '歌单不存在：$id');
+      throw CoreException(
+          CoreErrorCodes.notFound, yxTr('歌单不存在：{id}', {'id': id}));
     }
     return p;
   }

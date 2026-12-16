@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/ffi/core_methods.dart';
 import '../../features/library/providers.dart';
@@ -37,7 +38,8 @@ void _say(ScaffoldMessengerState? messenger, String text) {
 
 /// 「添加音乐文件夹」在按钮上的说法。iOS 是从「文件」App 选文件夹、把歌复制
 /// 进来（design.md §20.5），按钮上直说「导入」，别让用户去找「添加文件夹」。
-String get addMusicFolderLabel => YxPlatform.isIOS ? '从「文件」导入音乐' : '添加音乐文件夹';
+String get addMusicFolderLabel =>
+    YxPlatform.isIOS ? yxTr('从「文件」导入音乐') : yxTr('添加音乐文件夹');
 
 /// 选一个目录加入音乐库并开扫。用户取消（没选目录）静默返回。
 /// 桌面走 file_selector，手机走 [addMobileMusicFolder]。
@@ -64,14 +66,14 @@ Future<void> addMusicFolder(BuildContext context, WidgetRef ref) async {
     return;
   }
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final path = await getDirectoryPath(confirmButtonText: '加入音乐库');
+  final path = await getDirectoryPath(confirmButtonText: context.tr('加入音乐库'));
   if (path == null) return;
   try {
     final library = ref.read(libraryRepositoryProvider);
     await library.addRoot(path);
     await library.startScan();
   } on Object catch (e) {
-    _say(messenger, '加不进来：$e');
+    _say(messenger, yxTr('加不进来：{error}', {'error': e}));
   }
 }
 
@@ -133,8 +135,8 @@ Future<void> addMobileMusicFolder(
     _say(
         messenger,
         e.code == 'import_failed'
-            ? '导入不了：${e.message ?? e.code}'
-            : '打不开文件夹选择器：${e.message ?? e.code}');
+            ? yxTr('导入不了：{error}', {'error': e.message ?? e.code})
+            : yxTr('打不开文件夹选择器：{error}', {'error': e.message ?? e.code}));
     return;
   }
   await hideProgress();
@@ -146,7 +148,7 @@ Future<void> addMobileMusicFolder(
         // iOS 是复制导入，报一下账；Android 只是登记了用户选的目录，没什么可报的。
         if (pick.isImport) _say(messenger, importSummaryMessage(pick));
       } on Object catch (e) {
-        _say(messenger, '加不进来：$e');
+        _say(messenger, yxTr('加不进来：{error}', {'error': e}));
       }
     case FolderPickRejected(:final message):
       _say(messenger, message);
@@ -162,18 +164,26 @@ String importSummaryMessage(FolderPicked pick) {
   final failed = pick.failed ?? 0;
   final encrypted = pick.encrypted ?? 0;
   final text = StringBuffer();
-  if (imported > 0) {
-    text.write('已导入 $imported 首');
-    if (skipped > 0) text.write('（另有 $skipped 首之前已经在音匣里）');
-    text.write('，正在扫描。');
+  if (imported > 0 && skipped > 0) {
+    text.write(yxTr(
+      '已导入 {imported} 首（另有 {skipped} 首之前已经在音匣里），正在扫描。',
+      {'imported': imported, 'skipped': skipped},
+    ));
+  } else if (imported > 0) {
+    text.write(yxTr('已导入 {imported} 首，正在扫描。', {'imported': imported}));
   } else if (skipped > 0) {
-    text.write('这 $skipped 首之前已经在音匣里了，没有新导入的歌。');
+    text.write(yxTr('这 {skipped} 首之前已经在音匣里了，没有新导入的歌。', {'skipped': skipped}));
   } else {
-    text.write('没有导入任何歌曲。');
+    text.write(yxTr('没有导入任何歌曲。'));
   }
-  if (failed > 0) text.write('有 $failed 个文件没拷成功，可以再导一次。');
+  if (failed > 0) {
+    text.write(yxTr('有 {failed} 个文件没拷成功，可以再导一次。', {'failed': failed}));
+  }
   if (encrypted > 0) {
-    text.write('另有 $encrypted 个加密文件（.ncm / .mflac 这类）导入不了。');
+    text.write(yxTr(
+      '另有 {encrypted} 个加密文件（.ncm / .mflac 这类）导入不了。',
+      {'encrypted': encrypted},
+    ));
   }
   return text.toString();
 }
@@ -188,7 +198,7 @@ class _ImportProgressDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('导入音乐'),
+      title: Text(context.tr('导入音乐')),
       content: ValueListenableBuilder<(int, int)>(
         valueListenable: progress,
         builder: (context, value, _) {
@@ -197,7 +207,7 @@ class _ImportProgressDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('正在把歌复制进音匣，请稍等。'),
+              Text(context.tr('正在把歌复制进音匣，请稍等。')),
               const SizedBox(height: 12),
               LinearProgressIndicator(value: total == 0 ? null : done / total),
               if (total > 0) ...[
@@ -228,7 +238,7 @@ Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
       share: AndroidStorage().shareFiles,
     );
   }
-  final dest = await getDirectoryPath(confirmButtonText: '导出到这里');
+  final dest = await getDirectoryPath(confirmButtonText: context.tr('导出到这里'));
   if (dest == null) return 0; // 用户取消。
   final sep = YxPlatform.pathSeparator;
   final files = await exportLogs(
@@ -238,8 +248,10 @@ Future<int> exportDiagnostics(BuildContext context, String dataDir) async {
   );
   if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(
-          files.isEmpty ? '还没有可导出的日志文件。' : '已导出 ${files.length} 个文件到「$dest」。'),
+      content: Text(files.isEmpty
+          ? context.tr('还没有可导出的日志文件。')
+          : context.tr('已导出 {count} 个文件到「{dest}」。',
+              {'count': files.length, 'dest': dest})),
     ));
   }
   return files.length;
@@ -274,7 +286,7 @@ Future<int> exportDiagnosticsToFiles(
       // exportLogs 给的名字在 Windows 上是 crash\名字，拼路径时统一成 `/`。
       await share(
           [for (final f in files) '$destDir/${f.replaceAll('\\', '/')}'],
-          title: '音匣日志');
+          title: yxTr('音匣日志'));
       shared = true;
     } on PlatformException {
       // 面板没弹出来：文件还在「文件」App 里，下面照这个说。
@@ -283,10 +295,11 @@ Future<int> exportDiagnosticsToFiles(
   if (messenger != null && messenger.mounted) {
     messenger.showSnackBar(SnackBar(
         content: Text(files.isEmpty
-            ? '还没有可导出的日志文件。'
+            ? yxTr('还没有可导出的日志文件。')
             : shared
-                ? '日志也存了一份在$iosLogsInFiles。'
-                : '分享不出去，日志已经存在$iosLogsInFiles。')));
+                ? yxTr('日志也存了一份在{location}。', {'location': iosLogsInFiles})
+                : yxTr(
+                    '分享不出去，日志已经存在{location}。', {'location': iosLogsInFiles}))));
   }
   return files.length;
 }
@@ -306,19 +319,20 @@ Future<int> _shareDiagnostics(BuildContext context, String dataDir) async {
   if (files.isEmpty) {
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('还没有可导出的日志文件。')));
+          .showSnackBar(SnackBar(content: Text(context.tr('还没有可导出的日志文件。'))));
     }
     return 0;
   }
   try {
     await AndroidStorage().shareFiles(
       [for (final f in files) '${staging.path}/$f'],
-      title: '音匣日志',
+      title: yxTr('音匣日志'),
     );
   } on PlatformException catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('分享不出去：${e.message ?? e.code}')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              context.tr('分享不出去：{error}', {'error': e.message ?? e.code}))));
     }
     return 0;
   }

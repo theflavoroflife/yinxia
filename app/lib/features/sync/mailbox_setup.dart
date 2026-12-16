@@ -8,6 +8,8 @@
 // 就不动（设置页据 libraryId 提示）。
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../app_version.dart';
 import '../../config/app_config.dart';
 import 'data/mailbox_key_store.dart';
@@ -84,7 +86,7 @@ class MailboxSetup implements MailboxSetupApi {
   @override
   Future<String> create(String passphrase, List<SyncLocation> locations) async {
     if (locations.isEmpty) {
-      throw const MailboxSetupException('至少选择一个同步位置');
+      throw MailboxSetupException(yxTr('至少选择一个同步位置'));
     }
     final created = await _repo.createLibrary(passphrase);
     final written = <SyncLocation>[];
@@ -102,8 +104,10 @@ class MailboxSetup implements MailboxSetupApi {
           // 尽力而为。
         }
       }
-      throw MailboxSetupException(
-          '同步库描述写不到「${_failedName(written, locations)}」：$e');
+      throw MailboxSetupException(yxTr(
+        '同步库描述写不到「{name}」：{error}',
+        {'name': _failedName(written, locations), 'error': e},
+      ));
     }
     await _install(StoredMailboxKey(
       libraryId: created.libraryId,
@@ -125,7 +129,7 @@ class MailboxSetup implements MailboxSetupApi {
   @override
   Future<bool> join(String passphrase, List<SyncLocation> locations) async {
     if (locations.isEmpty) {
-      throw const MailboxSetupException('至少选择一个同步位置');
+      throw MailboxSetupException(yxTr('至少选择一个同步位置'));
     }
     String? libraryJson;
     Object? firstError;
@@ -138,7 +142,10 @@ class MailboxSetup implements MailboxSetupApi {
     }
     if (libraryJson == null) {
       throw MailboxSetupException(
-          '所选位置上没有找到同步库${firstError == null ? '' : '（$firstError）'}');
+        firstError == null
+            ? yxTr('所选位置上没有找到同步库')
+            : yxTr('所选位置上没有找到同步库（{error}）', {'error': firstError}),
+      );
     }
     final unlocked = await _repo.unlockLibrary(libraryJson, passphrase);
     if (!unlocked.ok || unlocked.key == null) return false;

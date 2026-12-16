@@ -5,6 +5,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/library.dart';
 import '../../core/models/track.dart';
@@ -50,7 +51,7 @@ class LibraryTrackDownload {
       return File(saved.path);
     }
     final path = await directory();
-    if (path == null || path.isEmpty) throw StateError('下载目录不可用');
+    if (path == null || path.isEmpty) throw StateError(yxTr('下载目录不可用'));
     final destination = await Directory(path).create(recursive: true);
     final staging = await destination.createTemp('.yinxia-');
     final temp = File('${staging.path}${YxPlatform.pathSeparator}audio.part');
@@ -60,15 +61,15 @@ class LibraryTrackDownload {
         await cached.copy(temp.path);
       } else {
         if (await wifiOnlyBlocked()) {
-          throw const StorageException(
-              StorageErrorCode.offline, '当前为移动网络，已设置仅 Wi-Fi 下载');
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('当前为移动网络，已设置仅 Wi-Fi 下载'));
         }
         if (!root.isRemote || !root.enabled || root.state != 'ready') {
-          throw const StorageException(StorageErrorCode.offline, '曲目来源当前不可用');
+          throw StorageException(StorageErrorCode.offline, yxTr('曲目来源当前不可用'));
         }
         final remote = await remoteFile(track, root);
         if (remote == null) {
-          throw const StorageException(StorageErrorCode.notFound, '远程文件不存在');
+          throw StorageException(StorageErrorCode.notFound, yxTr('远程文件不存在'));
         }
         await remote.provider.ensureAuthorized();
         final body = await remote.provider.openRead(remote.file);
@@ -81,7 +82,7 @@ class LibraryTrackDownload {
         final expected =
             body.totalLength ?? body.contentLength ?? remote.file.size;
         if (expected > 0 && await temp.length() != expected) {
-          throw const StorageException(StorageErrorCode.protocol, '下载文件长度不符');
+          throw StorageException(StorageErrorCode.protocol, yxTr('下载文件长度不符'));
         }
       }
       final file = _publish(temp, destination, track.path.split('/').last);
@@ -115,7 +116,7 @@ class LibraryTrackDownload {
     var name = originalName
         .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_')
         .replaceFirst(RegExp(r'[. ]+$'), '');
-    if (name.isEmpty) name = '音频';
+    if (name.isEmpty) name = yxTr('音频');
     if (RegExp(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
             caseSensitive: false)
         .hasMatch(name)) {

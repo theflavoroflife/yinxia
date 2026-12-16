@@ -26,6 +26,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import 'yx_platform.dart';
 
 /// 选目录的结局。
@@ -104,8 +106,8 @@ class AndroidStorage {
     final granted =
         await _channel.invokeMethod<bool>('requestAudioPermission') ?? false;
     if (!granted) {
-      return const FolderPickRejected('没有读取音频的权限，音匣读不到这个文件夹里的歌。'
-          '可以到系统设置 → 应用 → 音匣 → 权限里打开「音乐和音频」。');
+      return FolderPickRejected(yxTr('没有读取音频的权限，音匣读不到这个文件夹里的歌。'
+          '可以到系统设置 → 应用 → 音匣 → 权限里打开「音乐和音频」。'));
     }
     final subscription = onProgress == null
         ? null
@@ -122,14 +124,15 @@ class AndroidStorage {
     if (picked == null) return const FolderPickCancelled();
     final path = picked['path'];
     if (path is! String || path.isEmpty) {
-      return const FolderPickRejected('暂时只支持手机自带存储和 SD 卡上的文件夹。');
+      return FolderPickRejected(yxTr('暂时只支持手机自带存储和 SD 卡上的文件夹。'));
     }
     // iOS：源文件夹里一首歌都没有就不算导入（原生已经把它顺手建出来的空目录收掉）。
     if (picked['total'] == 0) {
       final encrypted = picked['encrypted'] as int? ?? 0;
       return FolderPickRejected(encrypted > 0
-          ? '这个文件夹里有 $encrypted 个加密文件（.ncm / .mflac 这类），音匣导入不了。'
-          : '这个文件夹里没有能导入的歌。');
+          ? yxTr(
+              '这个文件夹里有 {n} 个加密文件（.ncm / .mflac 这类），音匣导入不了。', {'n': encrypted})
+          : yxTr('这个文件夹里没有能导入的歌。'));
     }
     // picked 是可空的局部变量，闭包里不保留提升，所以把表当参数传进去。
     int? count(Map<String, Object?> table, String key) {

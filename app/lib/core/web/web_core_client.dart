@@ -16,6 +16,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../core_client.dart';
 import '../ffi/core_envelope.dart' show unwrapEnvelope;
 import '../models/lyrics.dart';
@@ -75,7 +77,7 @@ class WebSessionException implements Exception {
   const WebSessionException();
 
   @override
-  String toString() => 'WebSessionException: 会话没了，要重新配对';
+  String toString() => 'WebSessionException: ${yxTr('会话没了，要重新配对')}';
 }
 
 /// 网页端按曲目取歌词的统一接口：电脑网页服务（[WebCoreClient]）和静态云端模式
@@ -135,8 +137,8 @@ class WebCoreClient implements CoreClient, WebLyricsClient {
       // 别的（502、服务挂了）没有，记成 network。
       final error = _envelopeError(response.body);
       if (error != null) throw CoreException(error.$1, error.$2);
-      throw CoreException(
-          CoreErrorCodes.network, '网页服务回了 HTTP ${response.status}');
+      throw CoreException(CoreErrorCodes.network,
+          yxTr('网页服务回了 HTTP {status}', {'status': response.status}));
     }
     return unwrapEnvelope(response.body);
   }
@@ -158,12 +160,12 @@ class WebCoreClient implements CoreClient, WebLyricsClient {
     if (response.status != 200) {
       final error = _envelopeError(response.body);
       if (error != null) throw CoreException(error.$1, error.$2);
-      throw CoreException(
-          CoreErrorCodes.network, '网页服务回了 HTTP ${response.status}');
+      throw CoreException(CoreErrorCodes.network,
+          yxTr('网页服务回了 HTTP {status}', {'status': response.status}));
     }
     final decoded = jsonDecode(response.body);
     if (decoded is! Map<String, dynamic>) {
-      throw CoreException(CoreErrorCodes.network, '网页服务回的歌词不是 JSON 对象');
+      throw CoreException(CoreErrorCodes.network, yxTr('网页服务回的歌词不是 JSON 对象'));
     }
     return Lyrics.fromJson(decoded);
   }

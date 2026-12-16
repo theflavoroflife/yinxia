@@ -10,6 +10,8 @@ library;
 
 import 'dart:async';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../config/app_config.dart';
 import '../core/models/track.dart';
 import '../playback/player_service.dart';
@@ -24,13 +26,12 @@ const trayTooltipMax = 127;
 /// 托盘提示文字。Dart 字符串的 length 就是 UTF-16 码元数，和 szTip 的
 /// 计量一致；超长截标题那段并补省略号，不切断代理对。
 String trayTooltip(Track? track) {
-  const app = '音匣';
+  final app = yxTr('音匣');
   if (track == null) return app;
-  const tail = '\n$app';
-  var head = track.artist.isEmpty
-      ? track.title
-      : '${track.title} - ${track.artist}';
-  const room = trayTooltipMax - tail.length;
+  final tail = '\n$app';
+  var head =
+      track.artist.isEmpty ? track.title : '${track.title} - ${track.artist}';
+  final room = trayTooltipMax - tail.length;
   if (head.length > room) {
     var cut = room - 1;
     final last = head.codeUnitAt(cut - 1);
@@ -89,7 +90,10 @@ class TrayController {
     if (!config.trayHintShown) {
       config.trayHintShown = true;
       await config.save();
-      await host.notify('音匣仍在运行', '关窗只是收进了托盘，播放不会中断。点托盘图标回到窗口，右键菜单里可以退出。');
+      await host.notify(
+        yxTr('音匣仍在运行'),
+        yxTr('关窗只是收进了托盘，播放不会中断。点托盘图标回到窗口，右键菜单里可以退出。'),
+      );
     }
     return true;
   }
@@ -120,13 +124,13 @@ class TrayController {
     final hasQueue = player.queueIds.isNotEmpty;
     _menuState = (playing, hasQueue);
     return host.setMenu([
-      TrayMenuItem(TrayAction.show.index, '显示音匣'),
-      TrayMenuItem(TrayAction.toggle.index, playing ? '暂停' : '播放',
+      TrayMenuItem(TrayAction.show.index, yxTr('显示音匣')),
+      TrayMenuItem(TrayAction.toggle.index, playing ? yxTr('暂停') : yxTr('播放'),
           enabled: hasQueue),
-      TrayMenuItem(TrayAction.previous.index, '上一首', enabled: hasQueue),
-      TrayMenuItem(TrayAction.next.index, '下一首', enabled: hasQueue),
+      TrayMenuItem(TrayAction.previous.index, yxTr('上一首'), enabled: hasQueue),
+      TrayMenuItem(TrayAction.next.index, yxTr('下一首'), enabled: hasQueue),
       const TrayMenuItem.separator(),
-      TrayMenuItem(TrayAction.quit.index, '退出'),
+      TrayMenuItem(TrayAction.quit.index, yxTr('退出')),
     ]);
   }
 

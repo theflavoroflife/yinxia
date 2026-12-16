@@ -8,6 +8,8 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/models/now_playing.dart';
 
 /// 还可以接力的记录最老多久（design.md §21.4）：再老的只是历史上的某一刻，没人
@@ -105,11 +107,11 @@ int relayStartPositionMs(NowPlaying item,
 String relayAgo(int capturedAt, int nowMs) {
   final minutes =
       math.max(0, nowMs - capturedAt) ~/ Duration.millisecondsPerMinute;
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return '$minutes 分钟前';
+  if (minutes < 1) return yxTr('刚刚');
+  if (minutes < 60) return yxTr('{n} 分钟前', {'n': minutes});
   final hours = minutes ~/ 60;
-  if (hours < 24) return '$hours 小时前';
-  return '${hours ~/ 24} 天前';
+  if (hours < 24) return yxTr('{n} 小时前', {'n': hours});
+  return yxTr('{n} 天前', {'n': hours ~/ 24});
 }
 
 /// 「03:12」。
@@ -122,15 +124,22 @@ String relayMmss(int positionMs) {
 /// 设备那一行的第二句话：「正在播放」或者「2 小时前播放到 03:12」。
 String relayStatusLine(NowPlaying item,
     {required int nowMs, required bool active}) {
-  if (active) return '正在播放';
-  return '${relayAgo(item.capturedAt, nowMs)}播放到 ${relayMmss(item.positionMs)}';
+  if (active) return yxTr('正在播放');
+  return yxTr('{ago}播放到 {time}', {
+    'ago': relayAgo(item.capturedAt, nowMs),
+    'time': relayMmss(item.positionMs),
+  });
 }
 
 /// 设备在设置里没起过名字、对方也没给时的叫法。
 String relayDeviceName(NowPlaying item) =>
-    item.name.trim().isEmpty ? '另一台设备' : item.name.trim();
+    item.name.trim().isEmpty ? yxTr('另一台设备') : item.name.trim();
 
 /// 本机没在播的时候，别的设备开始播了，提示用的那句话。
-String relayNotice(NowPlaying item) => '「${relayDeviceName(item)}」正在播放 '
-    '${item.trackTitle.isEmpty ? '一首曲目' : item.trackTitle}'
-    '——可以在播放栏里点接力，在这台设备上继续';
+String relayNotice(NowPlaying item) => yxTr(
+      '「{device}」正在播放 {title}——可以在播放栏里点接力，在这台设备上继续',
+      {
+        'device': relayDeviceName(item),
+        'title': item.trackTitle.isEmpty ? yxTr('一首曲目') : item.trackTitle,
+      },
+    );

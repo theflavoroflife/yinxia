@@ -13,7 +13,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../config/app_config.dart';
-import '../../config/providers.dart' show themeModeProvider;
+import '../../config/providers.dart' show localeModeProvider, themeModeProvider;
+import 'package:yinxia/l10n/yx_l10n.dart';
 import '../theme/theme.dart';
 import '../web/web_cloud_controls.dart';
 import 'section.dart';
@@ -71,10 +72,11 @@ class YxTopBar extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const WebCloudTopBarControls(),
+                  const _LanguageMenu(),
                   const _ThemeMenu(),
                   if (onSettings != null)
                     IconButton(
-                      tooltip: '设置',
+                      tooltip: context.tr('设置'),
                       icon: const Icon(Icons.settings_outlined),
                       onPressed: onSettings,
                     ),
@@ -152,7 +154,7 @@ class _SearchFieldState extends State<_SearchField> {
             // 默认的前缀图标占 48 高，框会被撑成一方块；收到 36，整框 36。
             prefixIconConstraints:
                 const BoxConstraints.tightFor(width: 40, height: 36),
-            hintText: '搜索音乐库',
+            hintText: context.tr('搜索音乐库'),
             // 药丸形（网易云的搜索框），比通用的 8 圆角更圆。
             border: const OutlineInputBorder(
               borderRadius: BorderRadius.all(Radius.circular(18)),
@@ -162,7 +164,7 @@ class _SearchFieldState extends State<_SearchField> {
             suffixIcon: widget.controller.text.isEmpty
                 ? null
                 : IconButton(
-                    tooltip: '清空',
+                    tooltip: context.tr('清空'),
                     iconSize: 16,
                     padding: EdgeInsets.zero,
                     constraints:
@@ -190,17 +192,18 @@ class _ThemeMenu extends ConsumerWidget {
     AppThemeMode.system: Icons.brightness_auto_outlined,
   };
 
-  static const _label = {
-    AppThemeMode.dark: '深色',
-    AppThemeMode.light: '浅色',
-    AppThemeMode.system: '跟随系统',
-  };
+  static String _modeLabel(BuildContext context, AppThemeMode mode) =>
+      switch (mode) {
+        AppThemeMode.dark => context.tr('深色'),
+        AppThemeMode.light => context.tr('浅色'),
+        AppThemeMode.system => context.tr('跟随系统'),
+      };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
     return PopupMenuButton<AppThemeMode>(
-      tooltip: '主题',
+      tooltip: context.tr('主题'),
       icon: Icon(_icon[mode]),
       onSelected: (m) => applyThemeMode(ref, m),
       itemBuilder: (context) => [
@@ -208,7 +211,30 @@ class _ThemeMenu extends ConsumerWidget {
           CheckedPopupMenuItem(
             value: m,
             checked: m == mode,
-            child: Text(_label[m]!),
+            child: Text(_modeLabel(context, m)),
+          ),
+      ],
+    );
+  }
+}
+
+/// 顶栏快捷语言切换：跟随系统 / 简体中文 / 繁體中文 / English / 日本語 / 한국어。
+class _LanguageMenu extends ConsumerWidget {
+  const _LanguageMenu();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(localeModeProvider);
+    return PopupMenuButton<AppLocaleMode>(
+      tooltip: context.tr('语言'),
+      icon: const Icon(Icons.language_outlined),
+      onSelected: (m) => applyLocaleMode(ref, m),
+      itemBuilder: (context) => [
+        for (final m in AppLocaleMode.values)
+          CheckedPopupMenuItem(
+            value: m,
+            checked: m == mode,
+            child: Text(YxL10n.modeLabel(m, context)),
           ),
       ],
     );

@@ -8,6 +8,7 @@
 // 播放按钮，封面带一圈阴影。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../core/models/library.dart';
 import '../../../features/library/providers.dart';
@@ -146,7 +147,7 @@ class _AlbumCardState extends ConsumerState<_AlbumCard> {
                   Text(
                     // 没专辑标签的散曲聚成一张空名专辑：和详情页一样叫
                     // 「未知专辑」，别留一行空白。
-                    album.album.isEmpty ? '未知专辑' : album.album,
+                    album.album.isEmpty ? context.tr('未知专辑') : album.album,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyLarge
@@ -154,8 +155,12 @@ class _AlbumCardState extends ConsumerState<_AlbumCard> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${album.albumArtist.isEmpty ? '未知艺术家' : album.albumArtist}'
-                    ' · ${album.trackCount} 首',
+                    context.tr('{artist} · {count} 首', {
+                      'artist': album.albumArtist.isEmpty
+                          ? context.tr('未知艺术家')
+                          : album.albumArtist,
+                      'count': album.trackCount,
+                    }),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall
@@ -209,7 +214,7 @@ class _NoAlbumsView extends StatelessWidget {
   const _NoAlbumsView();
 
   @override
-  Widget build(BuildContext context) => const _EmptyHint(text: '还没有专辑');
+  Widget build(BuildContext context) => _EmptyHint(text: context.tr('还没有专辑'));
 }
 
 class _EmptyHint extends StatelessWidget {

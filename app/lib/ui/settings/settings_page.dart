@@ -14,9 +14,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_version.dart';
 import '../../../config/providers.dart';
-import '../../config/app_config.dart' show AppThemeMode;
+import '../../config/app_config.dart' show AppLocaleMode, AppThemeMode;
 import '../../../core/core_client.dart';
 import '../../../core/models/library.dart';
+import '../../l10n/yx_l10n.dart';
+import '../shell/section.dart' show applyLocaleMode;
 import '../../features/backup/backup_repository.dart';
 import '../../features/backup/providers.dart';
 import '../../../features/discover/data/music_source.dart';
@@ -51,11 +53,9 @@ import 'web_access_card.dart' show WebAccessCard;
 /// 下载与缓存设置共用系统目录选择器，设置页用例可替换为固定路径。
 final settingsDirectoryPickerProvider =
     Provider<Future<String?> Function(String?)>(
-  (ref) => (initial) =>
-      getDirectoryPath(initialDirectory: initial, confirmButtonText: '使用此文件夹'),
+  (ref) => (initial) => getDirectoryPath(
+      initialDirectory: initial, confirmButtonText: yxTr('使用此文件夹')),
 );
-
-const _directoryConflict = '下载目录和离线缓存目录不能相同，请选择其他文件夹。';
 
 /// 两个目录字符串指的是不是同一个目录，比这个键：解析符号链接、规整 `..`
 /// 和结尾的分隔符，Windows 上再不分大小写。解析不了（目录还不存在）就按字面
@@ -88,8 +88,8 @@ bool _showDirectoryConflict(BuildContext context, String download,
           downloadKey ==
               _directoryKey(OfflineCache.customDirectory(cacheParent));
   if (conflicts) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text(_directoryConflict)));
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('下载目录和离线缓存目录不能相同，请选择其他文件夹。'))));
   }
   return conflicts;
 }
@@ -124,7 +124,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       key: const PageStorageKey('settings-overview'),
       padding: const EdgeInsets.all(24),
       children: [
-        const _SectionTitle('音乐目录'),
+        _SectionTitle(context.tr('音乐目录')),
         Card(
           child: Column(
             children: [
@@ -142,8 +142,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         child: Text(
                             // iOS 是从「文件」App 导入（design.md §20.5）。
                             YxPlatform.isIOS
-                                ? '还没有音乐。从「文件」App 导入一个文件夹，扫完就能听。'
-                                : '还没有音乐目录。加一个，扫完就能听。',
+                                ? context.tr('还没有音乐。从「文件」App 导入一个文件夹，扫完就能听。')
+                                : context.tr('还没有音乐目录。加一个，扫完就能听。'),
                             style: TextStyle(
                                 color: YxColors.of(context).textSecondary)),
                       ),
@@ -174,84 +174,92 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         Card(
           child: ListTile(
             leading: const Icon(Icons.cloud_outlined),
-            title: const Text('音乐源'),
-            subtitle: const Text('管理 Google Drive、WebDAV 账号和远程文件夹'),
+            title: Text(context.tr('音乐源')),
+            subtitle: Text(context.tr('管理 Google Drive、WebDAV 账号和远程文件夹')),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => setState(() => _showSources = true),
           ),
         ),
         const SizedBox(height: 24),
-        const _SectionTitle('在线曲源'),
+        _SectionTitle(context.tr('在线曲源')),
         const _SourceCard(),
         const SizedBox(height: 24),
-        const _SectionTitle('音质档位'),
+        _SectionTitle(context.tr('音质档位')),
         const _QualityTierCard(),
         const SizedBox(height: 24),
         if (YxPlatform.isWindows) ...[
-          const _SectionTitle('下载目录'),
+          _SectionTitle(context.tr('下载目录')),
           const Card(child: _DownloadDirectoryTile()),
           const SizedBox(height: 24),
         ],
-        const _SectionTitle('离线缓存'),
+        _SectionTitle(context.tr('离线缓存')),
         const _OfflineCacheSettingsCard(),
         const SizedBox(height: 24),
         // 仅 Wi-Fi 下载（§18.9）只在手机上有意义：桌面没有计费网络这回事。
         if (YxPlatform.isAndroid || YxPlatform.isIOS) ...[
-          const _SectionTitle('下载'),
+          _SectionTitle(context.tr('下载')),
           const Card(child: _WifiOnlyTile()),
           const SizedBox(height: 24),
         ],
         // 转码只在 PC（FR-3.11）；托盘只有桌面有。手机上整节不出。
         if (transcodeAvailable) ...[
-          const _SectionTitle('转码'),
+          _SectionTitle(context.tr('转码')),
           const _TranscodeCard(),
           const SizedBox(height: 24),
         ],
         if (!YxPlatform.isAndroid && !YxPlatform.isIOS) ...[
-          const _SectionTitle('桌面'),
+          _SectionTitle(context.tr('桌面')),
           const _DesktopCard(),
           const SizedBox(height: 24),
         ],
         // 网页访问（design.md §23.5）：电脑上开一个局域网里的网页服务，手机浏览器
         // 配对之后能在上面浏览和播放。只有 Windows 有。
         if (webAccessSupported) ...[
-          const _SectionTitle('网页访问'),
+          _SectionTitle(context.tr('网页访问')),
           const WebAccessCard(),
           const SizedBox(height: 24),
         ],
         // 多端同步（§6.7 / §19.14）：网盘投递箱或局域网里的 yinxiad。
-        const _SectionTitle('同步'),
+        _SectionTitle(context.tr('同步')),
         SyncSettingsCard(
           onOpenSources: () => setState(() => _showSources = true),
         ),
         const SizedBox(height: 24),
         // 播放（FR-5.7 无缝播放 / FR-5.8 均衡器）。
-        const _SectionTitle('播放'),
+        _SectionTitle(context.tr('播放')),
         const PlaybackSettingsCard(),
         const SizedBox(height: 24),
         // 歌词（design.md §6.2「在线歌词」）：本地没有带时间轴的歌词时去网上找。
-        const _SectionTitle('歌词'),
+        _SectionTitle(context.tr('歌词')),
         const LyricsSettingsCard(),
         const SizedBox(height: 24),
         // 外观（§8.2 theme）：深 / 浅 / 跟随系统。
-        const _SectionTitle('外观'),
+        _SectionTitle(context.tr('外观')),
         const Card(child: _AppearanceTile()),
         const SizedBox(height: 24),
         // 备份 / 恢复（FR-6.5）。
-        const _SectionTitle('备份与恢复'),
+        _SectionTitle(context.tr('备份与恢复')),
         const _BackupCard(),
         const SizedBox(height: 24),
-        const _SectionTitle('日志'),
+        _SectionTitle(context.tr('日志')),
         const _LogCard(),
         const SizedBox(height: 24),
-        const _SectionTitle('曲库统计'),
+        _SectionTitle(context.tr('曲库统计')),
         Card(
           child: stats.maybeWhen(
             data: (s) => Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                '${s.tracks} 首歌曲 · ${s.albums} 张专辑 · ${s.artists} 位艺术家 · '
-                '共 ${formatDuration(s.durationMs)} / ${formatSize(s.sizeBytes)}',
+                context.tr(
+                  '{tracks} 首歌曲 · {albums} 张专辑 · {artists} 位艺术家 · 共 {duration} / {size}',
+                  {
+                    'tracks': s.tracks,
+                    'albums': s.albums,
+                    'artists': s.artists,
+                    'duration': formatDuration(s.durationMs),
+                    'size': formatSize(s.sizeBytes),
+                  },
+                ),
               ),
             ),
             orElse: () => Padding(
@@ -262,7 +270,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ),
         const SizedBox(height: 24),
-        const _SectionTitle('关于'),
+        _SectionTitle(context.tr('关于')),
         const _AboutCard(),
       ],
     );
@@ -272,7 +280,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(28, 16, 20, 4),
-          child: Text('设置', style: Theme.of(context).textTheme.titleLarge),
+          child: Text(context.tr('设置'),
+              style: Theme.of(context).textTheme.titleLarge),
         ),
         Expanded(child: content),
       ],
@@ -318,8 +327,8 @@ class _DownloadDirectoryTileState
       }
     } on Object {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法更改下载目录，请检查目录写入权限')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('无法更改下载目录，请检查目录写入权限'))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -333,14 +342,14 @@ class _DownloadDirectoryTileState
     final chosen = config.downloadDir.isEmpty ? null : config.downloadDir;
     final pending = chosen != null && chosen != active;
     return ListTile(
-      title: const Text('普通下载的存放位置'),
+      title: Text(context.tr('普通下载的存放位置')),
       subtitle: Text([
-        chosen ?? active ?? '使用默认下载目录',
-        pending ? '重启音匣后生效' : '下载的歌直接进曲库；云端歌曲的离线缓存另存',
+        chosen ?? active ?? context.tr('使用默认下载目录'),
+        pending ? context.tr('重启音匣后生效') : context.tr('下载的歌直接进曲库；云端歌曲的离线缓存另存'),
       ].join('\n')),
       trailing: TextButton(
         onPressed: _busy ? null : () => _choose(chosen ?? active),
-        child: const Text('更改目录'),
+        child: Text(context.tr('更改目录')),
       ),
     );
   }
@@ -395,8 +404,8 @@ class _OfflineCacheSettingsCardState
       }
     } on Object {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法更改离线缓存目录，请检查写入权限')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('无法更改离线缓存目录，请检查写入权限'))));
       }
     } finally {
       if (mounted) setState(() => _changingDirectory = false);
@@ -438,20 +447,20 @@ class _OfflineCacheSettingsCardState
             ? defaultPath
             : OfflineCache.customDirectory(activeParent));
     final nextPath = chosenParent.isEmpty
-        ? defaultPath ?? '默认目录'
+        ? defaultPath ?? context.tr('默认目录')
         : OfflineCache.customDirectory(chosenParent);
     return Card(
       child: Column(
         children: [
           ListTile(
             dense: true,
-            title: const Text('离线缓存目录'),
+            title: Text(context.tr('离线缓存目录')),
             subtitle: SelectableText([
-              activePath ?? '使用默认离线缓存目录',
-              if (cache.hasError) '当前缓存目录不可用',
+              activePath ?? context.tr('使用默认离线缓存目录'),
+              if (cache.hasError) context.tr('当前缓存目录不可用'),
               if (chosenParent != activeParent) ...[
-                '重启后使用 $nextPath',
-                '已有缓存文件留在原目录。',
+                context.tr('重启后使用 {path}', {'path': nextPath}),
+                context.tr('已有缓存文件留在原目录。'),
               ],
             ].join('\n')),
             trailing: YxPlatform.isWindows
@@ -462,7 +471,7 @@ class _OfflineCacheSettingsCardState
                           onPressed: _changingDirectory
                               ? null
                               : () => _changeDirectory(null, reset: true),
-                          child: const Text('恢复默认'),
+                          child: Text(context.tr('恢复默认')),
                         ),
                       TextButton(
                         onPressed: _changingDirectory
@@ -470,15 +479,15 @@ class _OfflineCacheSettingsCardState
                             : () => _changeDirectory(chosenParent.isEmpty
                                 ? activePath
                                 : chosenParent),
-                        child: const Text('更改目录'),
+                        child: Text(context.tr('更改目录')),
                       ),
                     ],
                   )
                 : null,
           ),
           SwitchListTile(
-            title: const Text('播放时自动缓存远程歌曲'),
-            subtitle: const Text('播放期间在后台下载完整音频，之后可离线播放'),
+            title: Text(context.tr('播放时自动缓存远程歌曲')),
+            subtitle: Text(context.tr('播放期间在后台下载完整音频，之后可离线播放')),
             value: config.cacheAutoOnPlay,
             onChanged: (value) => _save(autoCache: value),
           ),
@@ -487,7 +496,7 @@ class _OfflineCacheSettingsCardState
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: Row(
               children: [
-                const Expanded(child: Text('缓存上限')),
+                Expanded(child: Text(context.tr('缓存上限'))),
                 Text('${current.toStringAsFixed(0)} GB'),
               ],
             ),
@@ -508,11 +517,11 @@ class _OfflineCacheSettingsCardState
               ),
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text('超出上限时优先清理较久未使用且未钉住的缓存。'),
+              child: Text(context.tr('超出上限时优先清理较久未使用且未钉住的缓存。')),
             ),
           ),
         ],
@@ -542,8 +551,8 @@ class _ScanOnStartTileState extends ConsumerState<_ScanOnStartTile> {
         // AppConfig 可变但 provider 是值注入，改完自己刷。
         if (mounted) setState(() {});
       },
-      title: const Text('启动时自动扫描'),
-      subtitle: const Text('追平 App 关着期间外部动过的文件（按修改时间增量）'),
+      title: Text(context.tr('启动时自动扫描')),
+      subtitle: Text(context.tr('追平 App 关着期间外部动过的文件（按修改时间增量）')),
     );
   }
 }
@@ -573,8 +582,8 @@ class _WatchFoldersTileState extends ConsumerState<_WatchFoldersTile> {
         ref.invalidate(folderWatcherProvider);
         if (mounted) setState(() {});
       },
-      title: const Text('监视音乐文件夹'),
-      subtitle: const Text('文件增删改后自动增量扫描（等 2 秒防抖）'),
+      title: Text(context.tr('监视音乐文件夹')),
+      subtitle: Text(context.tr('文件增删改后自动增量扫描（等 2 秒防抖）')),
     );
   }
 }
@@ -602,8 +611,8 @@ class _WifiOnlyTileState extends ConsumerState<_WifiOnlyTile> {
         if (cache != null) cache.wifiOnly = v;
         if (mounted) setState(() {});
       },
-      title: const Text('仅在 Wi-Fi 下下载'),
-      subtitle: const Text('用移动数据或热点时先问一句，免得一首无损吃掉几十 MB 流量'),
+      title: Text(context.tr('仅在 Wi-Fi 下下载')),
+      subtitle: Text(context.tr('用移动数据或热点时先问一句，免得一首无损吃掉几十 MB 流量')),
     );
   }
 }
@@ -623,7 +632,7 @@ class _DesktopCardState extends ConsumerState<_DesktopCard> {
     if (!ref.read(desktopHostProvider).supported) {
       return Padding(
         padding: const EdgeInsets.all(16),
-        child: Text('当前平台没有系统托盘。',
+        child: Text(context.tr('当前平台没有系统托盘。'),
             style: TextStyle(color: YxColors.of(context).textSecondary)),
       );
     }
@@ -639,8 +648,8 @@ class _DesktopCardState extends ConsumerState<_DesktopCard> {
               await config.save();
               if (mounted) setState(() {});
             },
-            title: const Text('关闭窗口时最小化到托盘'),
-            subtitle: const Text('关闭时继续播放；从托盘菜单或 Ctrl+Q 才真正退出'),
+            title: Text(context.tr('关闭窗口时最小化到托盘')),
+            subtitle: Text(context.tr('关闭时继续播放；从托盘菜单或 Ctrl+Q 才真正退出')),
           ),
           // 自绘标题栏（design.md §7.1 落地注）：窗口没有系统标题栏，顶栏由
           // App 自己画。拖动、缩放、贴边分屏这些要是出了问题，关掉它就回到
@@ -655,10 +664,9 @@ class _DesktopCardState extends ConsumerState<_DesktopCard> {
               ref.read(windowFrameProvider.notifier).state = on;
               setState(() {});
             },
-            title: const Text('自绘标题栏'),
+            title: Text(context.tr('自绘标题栏')),
             subtitle: Text(
-              '顶栏由音匣自己画：搜索框、主题、设置和窗口按钮在同一条上，'
-              '按住空白处拖动窗口。关掉回到系统标题栏',
+              context.tr('顶栏由音匣自己画：搜索框、主题、设置和窗口按钮在同一条上，按住空白处拖动窗口。关掉回到系统标题栏'),
               style: secondary,
             ),
           ),
@@ -695,13 +703,18 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
     ref.invalidate(jamendoClientIdProvider);
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('已保存。发现页可以用曲源了。')));
+        .showSnackBar(SnackBar(content: Text(context.tr('已保存。发现页可以用曲源了。'))));
   }
 
-  static const _names = {
-    'jamendo': ('Jamendo', '独立音乐人的 CC 授权曲库，需要 clientId'),
-    'archive': ('Internet Archive', '只取 CC 授权的音频，常有 FLAC；按专辑展示'),
-  };
+  (String, String)? _sourceInfo(BuildContext context, String id) =>
+      switch (id) {
+        'jamendo' => ('Jamendo', context.tr('独立音乐人的 CC 授权曲库，需要 clientId')),
+        'archive' => (
+            'Internet Archive',
+            context.tr('只取 CC 授权的音频，常有 FLAC；按专辑展示')
+          ),
+        _ => null,
+      };
 
   Future<void> _toggle(String id, bool value) async {
     final config = ref.read(appConfigProvider);
@@ -740,11 +753,11 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
               key: ValueKey('source-${order[i]}'),
               value: config.sourceEnabled(order[i]),
               onChanged: (v) => _toggle(order[i], v),
-              title: Text(_names[order[i]]?.$1 ?? order[i]),
-              subtitle: Text(_names[order[i]]?.$2 ?? ''),
+              title: Text(_sourceInfo(context, order[i])?.$1 ?? order[i]),
+              subtitle: Text(_sourceInfo(context, order[i])?.$2 ?? ''),
               secondary: IconButton(
                 icon: const Icon(Icons.arrow_upward, size: 18),
-                tooltip: '提高优先级',
+                tooltip: context.tr('提高优先级'),
                 onPressed: i == 0 ? null : () => _moveUp(order[i]),
               ),
             ),
@@ -758,7 +771,7 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
                     style: Theme.of(context).textTheme.bodyMedium),
                 const SizedBox(height: 4),
                 Text(
-                  '开放曲库的免费 key（jamendo.com/dev 注册就有）。不填就只用其他曲源。',
+                  context.tr('开放曲库的免费 key（jamendo.com/dev 注册就有）。不填就只用其他曲源。'),
                   style: TextStyle(color: YxColors.of(context).textSecondary),
                 ),
                 const SizedBox(height: 12),
@@ -776,7 +789,7 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
                     const SizedBox(width: 8),
                     FilledButton(
                       onPressed: _save,
-                      child: const Text('保存'),
+                      child: Text(context.tr('保存')),
                     ),
                   ],
                 ),
@@ -799,11 +812,21 @@ class _QualityTierCard extends ConsumerStatefulWidget {
 }
 
 class _QualityTierCardState extends ConsumerState<_QualityTierCard> {
-  static const _labels = {
-    QualityTier.losslessFirst: ('优先无损', 'FLAC 优先，没有无损的曲目退回有损'),
-    QualityTier.compact: ('紧凑', '有损小文件，省流量省磁盘'),
-    QualityTier.auto: ('跟随曲源', '曲源给哪档用哪档'),
-  };
+  (String, String) _tierLabel(BuildContext context, QualityTier tier) =>
+      switch (tier) {
+        QualityTier.losslessFirst => (
+            context.tr('优先无损'),
+            context.tr('FLAC 优先，没有无损的曲目退回有损'),
+          ),
+        QualityTier.compact => (
+            context.tr('紧凑'),
+            context.tr('有损小文件，省流量省磁盘'),
+          ),
+        QualityTier.auto => (
+            context.tr('跟随曲源'),
+            context.tr('曲源给哪档用哪档'),
+          ),
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -825,8 +848,8 @@ class _QualityTierCardState extends ConsumerState<_QualityTierCard> {
             for (final t in QualityTier.values)
               RadioListTile<QualityTier>(
                 value: t,
-                title: Text(_labels[t]!.$1),
-                subtitle: Text(_labels[t]!.$2),
+                title: Text(_tierLabel(context, t).$1),
+                subtitle: Text(_tierLabel(context, t).$2),
                 dense: true,
               ),
           ],
@@ -862,7 +885,7 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
     await config.save();
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('已保存')));
+        .showSnackBar(SnackBar(content: Text(context.tr('已保存'))));
   }
 
   @override
@@ -873,11 +896,12 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('ffmpeg 位置', style: Theme.of(context).textTheme.bodyMedium),
+            Text(context.tr('ffmpeg 位置'),
+                style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 4),
             Text(
-              '转码（「转换格式…」）靠 ffmpeg。装了但不在 PATH 里、或想指定版本时'
-              '填完整路径；留空 = 自动查找。',
+              context.tr(
+                  '转码（「转换格式…」）靠 ffmpeg。装了但不在 PATH 里、或想指定版本时填完整路径；留空 = 自动查找。'),
               style: TextStyle(color: YxColors.of(context).textSecondary),
             ),
             const SizedBox(height: 12),
@@ -886,8 +910,8 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
                 Expanded(
                   child: TextField(
                     controller: _ffmpeg,
-                    decoration: const InputDecoration(
-                      labelText: 'ffmpeg.exe 完整路径',
+                    decoration: InputDecoration(
+                      labelText: context.tr('ffmpeg.exe 完整路径'),
                       isDense: true,
                     ),
                   ),
@@ -895,7 +919,7 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _save,
-                  child: const Text('保存'),
+                  child: Text(context.tr('保存')),
                 ),
               ],
             ),
@@ -904,7 +928,7 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
               OutlinedButton.icon(
                 onPressed: () => showMflacImportDialog(context),
                 icon: const Icon(Icons.library_music_outlined),
-                label: const Text('导入 MFLAC…'),
+                label: Text(context.tr('导入 MFLAC…')),
               ),
             ],
           ],
@@ -932,12 +956,13 @@ class _LogCard extends ConsumerWidget {
           orElse: () => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('运行日志与崩溃记录', style: Theme.of(context).textTheme.bodyMedium),
+              Text(context.tr('运行日志与崩溃记录'),
+                  style: Theme.of(context).textTheme.bodyMedium),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: null,
                 icon: const Icon(Icons.save_alt_outlined),
-                label: const Text('导出日志…'),
+                label: Text(context.tr('导出日志…')),
               ),
             ],
           ),
@@ -950,11 +975,11 @@ class _LogCard extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('运行日志与崩溃记录', style: Theme.of(context).textTheme.bodyMedium),
+        Text(context.tr('运行日志与崩溃记录'),
+            style: Theme.of(context).textTheme.bodyMedium),
         const SizedBox(height: 4),
         Text(
-          '核心日志按大小轮转（最多 5×2MB），异常退出会留一份崩溃记录。'
-          '遇到问题时导出发回来。',
+          context.tr('核心日志按大小轮转（最多 5×2MB），异常退出会留一份崩溃记录。遇到问题时导出发回来。'),
           style: TextStyle(color: YxColors.of(context).textSecondary),
         ),
         const SizedBox(height: 12),
@@ -965,7 +990,7 @@ class _LogCard extends ConsumerWidget {
               ? null
               : () => exportDiagnostics(context, dataDir),
           icon: const Icon(Icons.save_alt_outlined),
-          label: const Text('导出日志…'),
+          label: Text(context.tr('导出日志…')),
         ),
       ],
     );
@@ -1006,11 +1031,12 @@ class _RootRow extends ConsumerWidget {
           maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [
-          if (isDownloadDir) '下载目录',
+          if (isDownloadDir) context.tr('下载目录'),
           // iOS 上的目录都是从「文件」App 复制进来的（design.md §20.5）。
-          if (YxPlatform.isIOS && !isDownloadDir) '导入的副本 · 在$iosMusicInFiles 里',
-          if (!root.enabled) '已停用',
-          '${root.trackCount} 首',
+          if (YxPlatform.isIOS && !isDownloadDir)
+            context.tr('导入的副本 · 在{location} 里', {'location': iosMusicInFiles}),
+          if (!root.enabled) context.tr('已停用'),
+          context.tr('{count} 首', {'count': root.trackCount}),
         ].join(' · '),
         style: TextStyle(color: YxColors.of(context).textSecondary),
       ),
@@ -1018,7 +1044,7 @@ class _RootRow extends ConsumerWidget {
           ? null
           : IconButton(
               icon: const Icon(Icons.delete_outline),
-              tooltip: '移除目录',
+              tooltip: context.tr('移除目录'),
               onPressed: () => _confirmRemove(context, ref),
             ),
     );
@@ -1043,32 +1069,40 @@ class _RootRow extends ConsumerWidget {
     // 行为对不上（2026-12-08 改）。
     final count = root.trackCount;
     final summary = count == 0
-        ? '这个目录下没有已入库的歌，移除后不会再扫描它。'
-        : '这个目录下的 $count 首歌会从这台设备的曲库里移除，'
-            '${YxPlatform.isIOS ? '导入时复制进$iosMusicInFiles 的文件不会被删除，不需要的话可以在「文件」App 里删掉' : '硬盘上的文件不会被删除'}。';
+        ? context.tr('这个目录下没有已入库的歌，移除后不会再扫描它。')
+        : YxPlatform.isIOS
+            ? context.tr(
+                '这个目录下的 {count} 首歌会从这台设备的曲库里移除，导入时复制进{location} 的文件不会被删除，不需要的话可以在「文件」App 里删掉。',
+                {
+                    'count': count,
+                    'location': iosMusicInFiles
+                  })
+            : context.tr(
+                '这个目录下的 {count} 首歌会从这台设备的曲库里移除，硬盘上的文件不会被删除。', {'count': count});
     final deleteTracks = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('移除音乐目录'),
+        title: Text(context.tr('移除音乐目录')),
         content: Text(
-          '「${_rootLabel(root.path)}」\n\n'
-          '$summary\n\n'
-          '仅本机移除：其他同步设备上的歌不受影响。\n'
-          '所有设备移除：其他同步设备上，这个目录里的歌也一并移除。',
+          context.tr(
+            '「{path}」\n\n{summary}\n\n仅本机移除：其他同步设备上的歌不受影响。\n所有设备移除：其他同步设备上，这个目录里的歌也一并移除。',
+            {'path': _rootLabel(root.path), 'summary': summary},
+          ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.tr('取消'))),
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('仅本机移除'),
+            child: Text(context.tr('仅本机移除')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: YxColors.of(context).danger,
             ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('所有设备移除'),
+            child: Text(context.tr('所有设备移除')),
           ),
         ],
       ),
@@ -1081,8 +1115,8 @@ class _RootRow extends ConsumerWidget {
       // removeRoot 会发 library.changed，列表自己刷新。
     } on Object catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('移除失败：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('移除失败：{error}', {'error': e}))));
       }
     }
   }
@@ -1105,7 +1139,7 @@ class _AboutCard extends ConsumerWidget {
         ),
         error: (e, _) => Padding(
           padding: const EdgeInsets.all(16),
-          child: Text('app.info 失败：$e',
+          child: Text(context.tr('app.info 失败：{error}', {'error': e}),
               style: TextStyle(color: theme.colorScheme.error)),
         ),
         data: (data) => Padding(
@@ -1114,11 +1148,14 @@ class _AboutCard extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final (label, value) in [
-                ('应用', '音匣 $appVersion'),
-                ('核心', data['name']?.toString() ?? '—'),
+                (
+                  context.tr('应用'),
+                  context.tr('音匣 {version}', {'version': appVersion})
+                ),
+                (context.tr('核心'), data['name']?.toString() ?? '—'),
                 ('ABI', data['abiVersion']?.toString() ?? '—'),
-                ('数据目录', data['dataDir']?.toString() ?? '—'),
-                ('数据库', data['dbPath']?.toString() ?? '—'),
+                (context.tr('数据目录'), data['dataDir']?.toString() ?? '—'),
+                (context.tr('数据库'), data['dbPath']?.toString() ?? '—'),
               ])
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1143,40 +1180,76 @@ class _AboutCard extends ConsumerWidget {
   }
 }
 
-/// 「外观」（§8.2 theme）：深色 / 浅色 / 跟随系统。改 StateProvider 让 MaterialApp
-/// 立刻重建，再写回 config.json。
+/// 「外观」（§8.2 theme + locale）：深色 / 浅色 / 跟随系统，以及多语言切换。
+/// 改 StateProvider 让 MaterialApp 立刻重建，再写回 config.json。
 class _AppearanceTile extends ConsumerWidget {
   const _AppearanceTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
+    final localeMode = ref.watch(localeModeProvider);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('主题'),
-          const SizedBox(width: 16),
-          SegmentedButton<AppThemeMode>(
-            segments: const [
-              ButtonSegment(
-                  value: AppThemeMode.dark,
-                  label: Text('深色'),
-                  icon: Icon(Icons.dark_mode_outlined, size: 18)),
-              ButtonSegment(
-                  value: AppThemeMode.light,
-                  label: Text('浅色'),
-                  icon: Icon(Icons.light_mode_outlined, size: 18)),
-              ButtonSegment(value: AppThemeMode.system, label: Text('跟随系统')),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              Text(context.tr('主题')),
+              SegmentedButton<AppThemeMode>(
+                segments: [
+                  ButtonSegment(
+                      value: AppThemeMode.dark,
+                      label: Text(context.tr('深色')),
+                      icon: const Icon(Icons.dark_mode_outlined, size: 18)),
+                  ButtonSegment(
+                      value: AppThemeMode.light,
+                      label: Text(context.tr('浅色')),
+                      icon: const Icon(Icons.light_mode_outlined, size: 18)),
+                  ButtonSegment(
+                      value: AppThemeMode.system,
+                      label: Text(context.tr('跟随系统'))),
+                ],
+                selected: {mode},
+                onSelectionChanged: (selection) async {
+                  final next = selection.first;
+                  ref.read(themeModeProvider.notifier).state = next;
+                  final config = ref.read(appConfigProvider);
+                  config.theme = next;
+                  await config.save();
+                },
+              ),
             ],
-            selected: {mode},
-            onSelectionChanged: (selection) async {
-              final next = selection.first;
-              ref.read(themeModeProvider.notifier).state = next;
-              final config = ref.read(appConfigProvider);
-              config.theme = next;
-              await config.save();
-            },
+          ),
+          const Divider(height: 24),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              Text(context.tr('语言')),
+              DropdownButton<AppLocaleMode>(
+                value: localeMode,
+                underline: const SizedBox.shrink(),
+                borderRadius: BorderRadius.circular(8),
+                items: [
+                  for (final m in AppLocaleMode.values)
+                    DropdownMenuItem(
+                      value: m,
+                      child: Text(YxL10n.modeLabel(m, context)),
+                    ),
+                ],
+                onChanged: (next) {
+                  if (next != null) {
+                    applyLocaleMode(ref, next);
+                  }
+                },
+              ),
+            ],
           ),
         ],
       ),
@@ -1202,11 +1275,12 @@ class _BackupCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('用户资料备份', style: Theme.of(context).textTheme.bodyMedium),
+            Text(context.tr('用户资料备份'),
+                style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 4),
             Text(
-              '备份收藏、歌单、播放历史和进度（不含音乐文件本身）。恢复是合并：'
-              '本机已有的不会被删，同一项两边都改过时以时间晚的为准。',
+              context.tr(
+                  '备份收藏、歌单、播放历史和进度（不含音乐文件本身）。恢复是合并：本机已有的不会被删，同一项两边都改过时以时间晚的为准。'),
               style: secondary,
             ),
             const SizedBox(height: 12),
@@ -1216,41 +1290,42 @@ class _BackupCard extends ConsumerWidget {
               children: [
                 OutlinedButton.icon(
                   icon: const Icon(Icons.upload_file_outlined, size: 18),
-                  label: const Text('导出备份…'),
+                  label: Text(context.tr('导出备份…')),
                   onPressed: () async {
                     try {
                       final path = await ref
                           .read(backupRepositoryProvider)
                           .exportToFile();
                       if (path != null) {
-                        messenger.showSnackBar(
-                            SnackBar(content: Text('已备份到 $path')));
+                        messenger.showSnackBar(SnackBar(
+                            content:
+                                Text(yxTr('已备份到 {path}', {'path': path}))));
                       }
                     } on Object catch (e) {
-                      messenger
-                          .showSnackBar(SnackBar(content: Text('导出失败：$e')));
+                      messenger.showSnackBar(SnackBar(
+                          content: Text(yxTr('导出失败：{error}', {'error': e}))));
                     }
                   },
                 ),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
-                  label: const Text('从备份恢复…'),
+                  label: Text(context.tr('从备份恢复…')),
                   onPressed: () async {
                     final ok = await showDialog<bool>(
                       context: context,
                       builder: (dialogContext) => AlertDialog(
-                        title: const Text('从备份恢复？'),
-                        content: const Text('把备份里的收藏、歌单、历史和进度合并进当前曲库。'
-                            '不会删除本机已有的任何东西。'),
+                        title: Text(dialogContext.tr('从备份恢复？')),
+                        content: Text(dialogContext
+                            .tr('把备份里的收藏、歌单、历史和进度合并进当前曲库。不会删除本机已有的任何东西。')),
                         actions: [
                           TextButton(
                               onPressed: () =>
                                   Navigator.pop(dialogContext, false),
-                              child: const Text('取消')),
+                              child: Text(dialogContext.tr('取消'))),
                           FilledButton(
                               onPressed: () =>
                                   Navigator.pop(dialogContext, true),
-                              child: const Text('选择文件…')),
+                              child: Text(dialogContext.tr('选择文件…'))),
                         ],
                       ),
                     );
@@ -1267,11 +1342,12 @@ class _BackupCard extends ConsumerWidget {
                       messenger
                           .showSnackBar(SnackBar(content: Text(e.message)));
                     } on CoreException catch (e) {
-                      messenger.showSnackBar(
-                          SnackBar(content: Text('这不是音匣的备份（${e.message}）')));
+                      messenger.showSnackBar(SnackBar(
+                          content: Text(yxTr(
+                              '这不是音匣的备份（{error}）', {'error': e.message}))));
                     } on Object catch (e) {
-                      messenger
-                          .showSnackBar(SnackBar(content: Text('恢复失败：$e')));
+                      messenger.showSnackBar(SnackBar(
+                          content: Text(yxTr('恢复失败：{error}', {'error': e}))));
                     }
                   },
                 ),

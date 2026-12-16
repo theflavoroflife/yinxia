@@ -12,6 +12,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'http_factory.dart';
 import 'storage_provider.dart';
@@ -116,11 +117,11 @@ abstract class GoogleTokenSource {
 /// uniformTypeIdentifiers（`file_selector_ios` 不拿扩展名去猜，只有 extensions 的组会
 /// 直接抛 ArgumentError——类型检查和 Windows 上的用例都发现不了），所以两个都写；
 /// Google Cloud 导出的「桌面应用」JSON 扩展名是 .json，对应的 UTI 是 public.json。
-const googleOAuthJsonType = XTypeGroup(
-  label: 'Google 桌面 OAuth JSON',
-  extensions: ['json'],
-  uniformTypeIdentifiers: ['public.json'],
-);
+XTypeGroup get googleOAuthJsonType => XTypeGroup(
+      label: yxTr('Google 桌面 OAuth JSON'),
+      extensions: const ['json'],
+      uniformTypeIdentifiers: const ['public.json'],
+    );
 
 GoogleClient googleDesktopClient(String json) {
   final document = jsonDecode(json);
@@ -131,7 +132,7 @@ GoogleClient googleDesktopClient(String json) {
       !id.endsWith('.apps.googleusercontent.com') ||
       secret is! String ||
       secret.isEmpty) {
-    throw const FormatException('请选择 Google Cloud 的桌面应用 OAuth JSON');
+    throw FormatException(yxTr('请选择 Google Cloud 的桌面应用 OAuth JSON'));
   }
   return (id: id, secret: secret);
 }
@@ -176,8 +177,8 @@ class GoogleDesktopAuth {
     try {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     } on SocketException {
-      throw const StorageException(
-          StorageErrorCode.offline, '无法打开本机 Google 授权回调端口');
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法打开本机 Google 授权回调端口'));
     }
     final redirect = Uri.parse('http://127.0.0.1:${server.port}/callback');
     final verifier = _random();
@@ -194,8 +195,8 @@ class GoogleDesktopAuth {
       }
       final code = uri.queryParameters['code'];
       if (code == null || code.isEmpty) {
-        result.completeError(const StorageException(
-            StorageErrorCode.authRequired, 'Google 授权未完成'));
+        result.completeError(StorageException(
+            StorageErrorCode.authRequired, yxTr('Google 授权未完成')));
       } else {
         result.complete(code);
       }
@@ -245,8 +246,8 @@ class GoogleDesktopAuth {
     try {
       final code = await result.future.timeout(const Duration(minutes: 3),
           onTimeout: () {
-        throw const StorageException(
-            StorageErrorCode.authRequired, 'Google 登录已超时');
+        throw StorageException(
+            StorageErrorCode.authRequired, yxTr('Google 登录已超时'));
       });
       return await _exchange({
         'grant_type': 'authorization_code',
@@ -309,7 +310,11 @@ class GoogleDesktopAuth {
             response.statusCode < 500
                 ? StorageErrorCode.authRequired
                 : StorageErrorCode.offline,
-            'Google 令牌请求失败（HTTP ${response.statusCode}${reason == null ? '' : '，$reason'}）');
+            reason == null
+                ? yxTr('Google 令牌请求失败（HTTP {status}）',
+                    {'status': response.statusCode})
+                : yxTr('Google 令牌请求失败（HTTP {status}，{reason}）',
+                    {'status': response.statusCode, 'reason': reason}));
       }
       final json = jsonDecode(body) as Map<String, dynamic>;
       final accessToken = json['access_token'] as String?;
@@ -322,8 +327,8 @@ class GoogleDesktopAuth {
           refreshToken.isEmpty ||
           expires == null ||
           expires <= 0) {
-        throw const StorageException(
-            StorageErrorCode.protocol, 'Google 返回的令牌不完整');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('Google 返回的令牌不完整'));
       }
       return (
         accessToken: accessToken,
@@ -331,20 +336,20 @@ class GoogleDesktopAuth {
         expires: DateTime.now().add(Duration(seconds: expires))
       );
     } on SocketException {
-      throw const StorageException(
-          StorageErrorCode.offline, '无法连接 Google 授权服务');
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法连接 Google 授权服务'));
     } on HandshakeException {
-      throw const StorageException(
-          StorageErrorCode.offline, '无法验证 Google 授权服务的 HTTPS 连接');
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法验证 Google 授权服务的 HTTPS 连接'));
     } on HttpException {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'Google 授权服务的 HTTP 连接中断');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google 授权服务的 HTTP 连接中断'));
     } on FormatException {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'Google 授权服务返回了无法读取的响应');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google 授权服务返回了无法读取的响应'));
     } on TimeoutException {
-      throw const StorageException(
-          StorageErrorCode.offline, '连接 Google 授权服务超时');
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('连接 Google 授权服务超时'));
     } finally {
       http.close(force: true);
     }
@@ -383,21 +388,24 @@ class GooglePlayAuth implements GoogleTokenSource {
             _ => StorageErrorCode.authRequired,
           },
           switch (e.code) {
-            'cancelled' => '已取消 Google 授权',
-            'network' => '无法连接 Google Play 服务，请检查网络后重试',
-            'update' => 'Google Play 服务版本太旧，请先更新再连接 Google Drive',
-            'unavailable' => '这台设备没有 Google Play 服务，无法连接 Google Drive',
-            'developer' => '此安装包的包名或签名没有在 Google Cloud 注册，无法连接 Google Drive',
-            _ => 'Google 授权失败${e.message == null ? '' : '（${e.message}）'}',
+            'cancelled' => yxTr('已取消 Google 授权'),
+            'network' => yxTr('无法连接 Google Play 服务，请检查网络后重试'),
+            'update' => yxTr('Google Play 服务版本太旧，请先更新再连接 Google Drive'),
+            'unavailable' => yxTr('这台设备没有 Google Play 服务，无法连接 Google Drive'),
+            'developer' =>
+              yxTr('此安装包的包名或签名没有在 Google Cloud 注册，无法连接 Google Drive'),
+            _ => e.message == null
+                ? yxTr('Google 授权失败')
+                : yxTr('Google 授权失败（{message}）', {'message': e.message}),
           });
     } on MissingPluginException {
-      throw const StorageException(
-          StorageErrorCode.authRequired, 'Google Play 服务接口不可用');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('Google Play 服务接口不可用'));
     }
     final accessToken = result?['accessToken'] as String?;
     if (accessToken == null || accessToken.isEmpty) {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'Google Play 服务没有返回访问令牌');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Play 服务没有返回访问令牌'));
     }
     return (
       accessToken: accessToken,
@@ -459,20 +467,22 @@ class SystemAuthorization {
             _ => StorageErrorCode.authRequired,
           },
           switch (e.code) {
-            'cancelled' => '已取消 Google 授权',
-            'unavailable' => '无法弹出 Google 授权窗口',
-            'busy' => 'Google 授权窗口已经开着',
-            _ => 'Google 授权失败${e.message == null ? '' : '（${e.message}）'}',
+            'cancelled' => yxTr('已取消 Google 授权'),
+            'unavailable' => yxTr('无法弹出 Google 授权窗口'),
+            'busy' => yxTr('Google 授权窗口已经开着'),
+            _ => e.message == null
+                ? yxTr('Google 授权失败')
+                : yxTr('Google 授权失败（{message}）', {'message': e.message}),
           });
     } on MissingPluginException {
-      throw const StorageException(
-          StorageErrorCode.authRequired, '系统授权窗口接口不可用');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('系统授权窗口接口不可用'));
     }
     final uri = callback == null ? null : Uri.tryParse(callback);
     if (uri == null) {
       // 窗口关掉了却没说为什么：当用户没完成授权。
-      throw const StorageException(
-          StorageErrorCode.authRequired, 'Google 授权未完成');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('Google 授权未完成'));
     }
     request.intercepted(uri);
   }

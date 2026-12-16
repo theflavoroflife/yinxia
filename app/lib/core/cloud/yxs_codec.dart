@@ -14,6 +14,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 const kYxsMagic = <int>[0x59, 0x58, 0x53, 0x31]; // "YXS1"
 const kYxsNonceLen = 12;
 const kYxsTagLen = 16;
@@ -99,28 +101,28 @@ YxsLibraryHeader parseLibraryJson(String text) {
   try {
     decoded = jsonDecode(text);
   } on Object {
-    throw const YxsCryptoException(
-        YxsCryptoReason.badFormat, 'library.json 不是合法 JSON');
+    throw YxsCryptoException(
+        YxsCryptoReason.badFormat, yxTr('library.json 不是合法 JSON'));
   }
   if (decoded is! Map<String, dynamic>) {
-    throw const YxsCryptoException(
-        YxsCryptoReason.badFormat, 'library.json 顶层必须是对象');
+    throw YxsCryptoException(
+        YxsCryptoReason.badFormat, yxTr('library.json 顶层必须是对象'));
   }
   if (decoded['format'] != kLibraryFormat) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '不是音匣的同步库描述文件');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('不是音匣的同步库描述文件'));
   }
   final version = decoded['version'];
   if (version is! int || version != kLibraryVersion) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '不支持的同步库版本');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('不支持的同步库版本'));
   }
   final libraryId = decoded['libraryId'];
   if (libraryId is! String || libraryId.isEmpty) {
-    throw const YxsCryptoException(
-        YxsCryptoReason.badFormat, 'library.json 缺少 libraryId');
+    throw YxsCryptoException(
+        YxsCryptoReason.badFormat, yxTr('library.json 缺少 libraryId'));
   }
   final kdf = decoded['kdf'];
   if (kdf is! Map<String, dynamic> || kdf['alg'] != kKdfAlg) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '不支持的密钥派生算法');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('不支持的密钥派生算法'));
   }
   final iterations = kdf['iterations'];
   final saltStr = kdf['salt'];
@@ -129,8 +131,8 @@ YxsLibraryHeader parseLibraryJson(String text) {
       iterations <= 0 ||
       saltStr is! String ||
       keyCheckStr is! String) {
-    throw const YxsCryptoException(
-        YxsCryptoReason.badFormat, 'library.json 缺少盐、轮数或校验块');
+    throw YxsCryptoException(
+        YxsCryptoReason.badFormat, yxTr('library.json 缺少盐、轮数或校验块'));
   }
   try {
     return YxsLibraryHeader(
@@ -143,8 +145,8 @@ YxsLibraryHeader parseLibraryJson(String text) {
       keyCheck: base64Decode(keyCheckStr),
     );
   } on FormatException {
-    throw const YxsCryptoException(
-        YxsCryptoReason.badFormat, 'library.json 里的 base64 损坏');
+    throw YxsCryptoException(
+        YxsCryptoReason.badFormat, yxTr('library.json 里的 base64 损坏'));
   }
 }
 
@@ -188,16 +190,16 @@ Future<Uint8List> openYxs(
     throw ArgumentError('AES-256 密钥必须是 32 字节');
   }
   if (blob.length < kYxsMinLen) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '.yxs 长度不足');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('.yxs 长度不足'));
   }
   for (var i = 0; i < 4; i++) {
     if (blob[i] != kYxsMagic[i]) {
-      throw const YxsCryptoException(YxsCryptoReason.badFormat, '.yxs 魔数不匹配');
+      throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('.yxs 魔数不匹配'));
     }
   }
   if (blob[4] != 0) {
-    throw const YxsCryptoException(
-        YxsCryptoReason.badFormat, '不支持的 .yxs flags');
+    throw YxsCryptoException(
+        YxsCryptoReason.badFormat, yxTr('不支持的 .yxs flags'));
   }
   final nonce = Uint8List.sublistView(blob, 5, kYxsHeaderLen);
   final ctAndTag = Uint8List.sublistView(blob, kYxsHeaderLen);
@@ -263,16 +265,16 @@ Future<Map<String, dynamic>> openMetaYxs(
   ));
   final nl = plain.indexOf('\n');
   if (nl < 0) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '元信息文件缺少正文');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('元信息文件缺少正文'));
   }
   final header = jsonDecode(plain.substring(0, nl));
   final body = jsonDecode(plain.substring(nl + 1));
   if (header is! Map<String, dynamic> || body is! Map<String, dynamic>) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '元信息文件格式错误');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('元信息文件格式错误'));
   }
   if (header['kind'] != expectedKind || header['author'] != author) {
-    throw const YxsCryptoException(
-        YxsCryptoReason.badFormat, '元信息头 kind 或 author 不匹配');
+    throw YxsCryptoException(
+        YxsCryptoReason.badFormat, yxTr('元信息头 kind 或 author 不匹配'));
   }
   return body;
 }
@@ -343,7 +345,7 @@ Future<DecodedMailboxFile> openMailboxFileYxs(
     if (line.isEmpty) continue;
     final parsed = jsonDecode(line);
     if (parsed is! Map<String, dynamic>) {
-      throw const YxsCryptoException(YxsCryptoReason.badFormat, 'NDJSON 行不是对象');
+      throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('NDJSON 行不是对象'));
     }
     if (header == null) {
       header = parsed;
@@ -352,18 +354,18 @@ Future<DecodedMailboxFile> openMailboxFileYxs(
     }
   }
   if (header == null) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '投递箱文件缺少头行');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('投递箱文件缺少头行'));
   }
   final kind = header['kind'];
   if (kind != 'segment' && kind != 'snapshot') {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '未知的投递箱文件类型');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('未知的投递箱文件类型'));
   }
   if (header['author'] != author) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '投递箱文件作者与目录不符');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('投递箱文件作者与目录不符'));
   }
   final schema = header['schema'];
   if (schema is! int || schema > kMailboxSchema) {
-    throw const YxsCryptoException(YxsCryptoReason.badFormat, '不支持的投递箱 schema');
+    throw YxsCryptoException(YxsCryptoReason.badFormat, yxTr('不支持的投递箱 schema'));
   }
   final isSnapshot = kind == 'snapshot';
   final from = isSnapshot ? 0 : (header['from'] as int? ?? 0);

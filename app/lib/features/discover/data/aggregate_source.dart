@@ -16,6 +16,8 @@
 // （按优先级，用户最关心的那个）。
 library;
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import 'music_source.dart';
 
 class AggregateSource implements MusicSource {
@@ -117,8 +119,8 @@ class AggregateSource implements MusicSource {
     for (final s in sources) {
       if (s.id == track.sourceId) return s;
     }
-    throw SourceException(
-        SourceException.unconfigured, '曲源 ${track.sourceId} 已在设置里关闭');
+    throw SourceException(SourceException.unconfigured,
+        yxTr('曲源 {id} 已在设置里关闭', {'id': track.sourceId}));
   }
 }
 

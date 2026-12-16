@@ -10,6 +10,8 @@
 // 先扫出来给用户看（[scanMailboxCleanup]），确认后再删（[runMailboxCleanup]）。
 // 三个真网盘的 `delete` 都是给一个目录整棵删；删完再查一遍，没删干净就从里往外
 // 逐个删。
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../sources/storage_provider.dart';
 import 'data/mailbox_repository.dart';
 import 'mailbox_files.dart';
@@ -58,7 +60,8 @@ class CleanupSkip {
   final String reason;
 
   /// 「「客厅NAS」这次没法检查：网盘离线」。
-  String get text => '「$displayName」$reason';
+  String get text =>
+      yxTr('「{name}」{reason}', {'name': displayName, 'reason': reason});
 }
 
 class CleanupPlan {
@@ -105,7 +108,8 @@ Future<CleanupPlan> scanMailboxCleanup({
     final unusable = _unusableReason(loc);
     if (unusable != null) {
       skipped.add(CleanupSkip(
-          displayName: loc.displayName, reason: '这次没法检查：$unusable'));
+          displayName: loc.displayName,
+          reason: yxTr('这次没法检查：{reason}', {'reason': unusable})));
       continue;
     }
     final provider = loc.provider!;
@@ -118,7 +122,8 @@ Future<CleanupPlan> scanMailboxCleanup({
       manifestId = manifest == null ? null : MailboxSetup.libraryIdOf(manifest);
     } on Object catch (e) {
       skipped.add(CleanupSkip(
-          displayName: loc.displayName, reason: '这次没法检查：${_describe(e)}'));
+          displayName: loc.displayName,
+          reason: yxTr('这次没法检查：{reason}', {'reason': _describe(e)})));
       continue;
     }
     for (final entry in entries) {
@@ -165,7 +170,8 @@ Future<CleanupPlan> scanMailboxCleanup({
       } on Object catch (e) {
         skipped.add(CleanupSkip(
             displayName: loc.displayName,
-            reason: '这次没法检查：读设备目录失败（${_describe(e)}）'));
+            reason:
+                yxTr('这次没法检查：读设备目录失败（{reason}）', {'reason': _describe(e)})));
         continue;
       }
       final mine = <String>[];
@@ -210,11 +216,12 @@ Future<CleanupReport> runMailboxCleanup(CleanupPlan plan) async {
           deleted++;
         } else {
           failed.add(CleanupSkip(
-              displayName: target.displayName, reason: '没删掉：删了之后还在'));
+              displayName: target.displayName, reason: yxTr('没删掉：删了之后还在')));
         }
       } on Object catch (e) {
         failed.add(CleanupSkip(
-            displayName: target.displayName, reason: '没删掉：${_describe(e)}'));
+            displayName: target.displayName,
+            reason: yxTr('没删掉：{reason}', {'reason': _describe(e)})));
       }
     }
   }
@@ -264,10 +271,10 @@ class MailboxCleanup implements MailboxCleanupApi {
 /// 这个位置现在用不了的原因（和引擎 `_publish` 的判断一致）；能用返回 null。
 String? _unusableReason(SyncLocation loc) {
   final provider = loc.provider;
-  if (provider == null) return '需要先在本机授权';
+  if (provider == null) return yxTr('需要先在本机授权');
   if (!provider.caps.canWrite) {
     final reason = provider.writeBlocked?.message ?? '';
-    return reason.isEmpty ? '这个网盘现在不能写入' : reason;
+    return reason.isEmpty ? yxTr('这个网盘现在不能写入') : reason;
   }
   return null;
 }

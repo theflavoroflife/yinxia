@@ -10,6 +10,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/atomic_file.dart';
 
 /// 一个配过对的浏览器。
@@ -94,7 +96,7 @@ class WebClientStore {
   Future<WebClient> add({required String name}) => _serialized(() async {
         final client = WebClient(
           token: newSessionToken(),
-          name: name.trim().isEmpty ? '浏览器' : name.trim(),
+          name: name.trim().isEmpty ? yxTr('浏览器') : name.trim(),
           pairedAt: _now(),
         );
         _clients.add(client);

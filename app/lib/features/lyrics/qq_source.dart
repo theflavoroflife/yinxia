@@ -14,6 +14,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../discover/data/source_http.dart';
 import 'lyric_match.dart';
 import 'online_lyrics.dart';
@@ -34,7 +36,7 @@ class QqLyricsSource implements OnlineLyricsProvider {
   String get id => 'qq';
 
   @override
-  String get name => 'QQ 音乐';
+  String get name => yxTr('QQ 音乐');
 
   Map<String, String> get _headers => {
         'User-Agent': _userAgent,

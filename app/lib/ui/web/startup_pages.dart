@@ -6,6 +6,7 @@
 // （test/ui/web/startup_pages_test.dart）。
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/web/web_session.dart';
 import '../theme/theme.dart';
@@ -83,11 +84,13 @@ class _PairingPageState extends State<PairingPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('和电脑上的音匣配对', style: theme.textTheme.titleLarge),
+          Text(context.tr('和电脑上的音匣配对'), style: theme.textTheme.titleLarge),
           const SizedBox(height: 12),
           Text(
-            '在电脑上的音匣里打开「设置 → 网页访问 → 配对新设备」，'
-            '把那里的 6 位数字填进来。配对码 5 分钟内有效。',
+            context.tr(
+              '在电脑上的音匣里打开「设置 → 网页访问 → 配对新设备」，'
+              '把那里的 6 位数字填进来。配对码 5 分钟内有效。',
+            ),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: colors.textSecondary),
           ),
@@ -103,17 +106,17 @@ class _PairingPageState extends State<PairingPage> {
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
             ],
-            decoration: const InputDecoration(hintText: '6 位配对码'),
+            decoration: InputDecoration(hintText: context.tr('6 位配对码')),
             onSubmitted: (_) => _submit(),
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _name,
-            decoration: const InputDecoration(
-              labelText: '这台设备的名字（可选）',
-              helperText: '显示在电脑上「已配对的浏览器」的名单里',
-              hintText: '浏览器',
+            decoration: InputDecoration(
+              labelText: context.tr('这台设备的名字（可选）'),
+              helperText: context.tr('显示在电脑上「已配对的浏览器」的名单里'),
+              hintText: context.tr('浏览器'),
             ),
             onSubmitted: (_) => _submit(),
           ),
@@ -128,14 +131,14 @@ class _PairingPageState extends State<PairingPage> {
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('配对'),
+                    : Text(context.tr('配对')),
               ),
               const SizedBox(width: 16),
               Expanded(child: _outcomeMessage(colors)),
             ],
           ),
           const SizedBox(height: 20),
-          Text('现在连的是：${widget.address}',
+          Text(context.tr('现在连的是：{address}', {'address': widget.address}),
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: colors.textTertiary)),
         ],
@@ -149,11 +152,14 @@ class _PairingPageState extends State<PairingPage> {
     if (outcome == null || _busy) return const SizedBox.shrink();
     final (String text, bool isBlast) = switch (outcome) {
       PairOutcome.rejected => (
-          '配对码不对，或者已经过期。在电脑上出一个新的再试。',
+          context.tr('配对码不对，或者已经过期。在电脑上出一个新的再试。'),
           true,
         ),
-      PairOutcome.blocked => ('输错的次数太多了，一分钟后再试。', true),
-      PairOutcome.failed || PairOutcome.ok => ('没配成：连不上电脑上的音匣。', false),
+      PairOutcome.blocked => (context.tr('输错的次数太多了，一分钟后再试。'), true),
+      PairOutcome.failed || PairOutcome.ok => (
+          context.tr('没配成：连不上电脑上的音匣。'),
+          false
+        ),
     };
     return Text(
       text,
@@ -193,16 +199,18 @@ class UnreachablePage extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('连不上电脑上的音匣', style: theme.textTheme.titleLarge),
+          Text(context.tr('连不上电脑上的音匣'), style: theme.textTheme.titleLarge),
           const SizedBox(height: 12),
           Text(
-            '确认这几件事：电脑上的音匣开着；它的设置里「网页访问」是打开的；'
-            '这台设备和电脑在同一个网络里。',
+            context.tr(
+              '确认这几件事：电脑上的音匣开着；它的设置里「网页访问」是打开的；'
+              '这台设备和电脑在同一个网络里。',
+            ),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: colors.textSecondary),
           ),
           const SizedBox(height: 8),
-          Text('现在连的是：$address',
+          Text(context.tr('现在连的是：{address}', {'address': address}),
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: colors.textTertiary)),
           const SizedBox(height: 20),
@@ -210,11 +218,11 @@ class UnreachablePage extends StatelessWidget {
             spacing: 12,
             runSpacing: 8,
             children: [
-              FilledButton(onPressed: onRetry, child: const Text('重试')),
+              FilledButton(onPressed: onRetry, child: Text(context.tr('重试'))),
               if (onUseGoogleDrive != null)
                 OutlinedButton(
                   onPressed: onUseGoogleDrive,
-                  child: const Text('直连 Google Drive 曲库'),
+                  child: Text(context.tr('直连 Google Drive 曲库')),
                 ),
             ],
           ),

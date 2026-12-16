@@ -28,6 +28,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/track.dart';
 import '../../features/library/data/library_repository.dart';
@@ -142,13 +143,13 @@ class TrackTableHeader extends StatelessWidget {
         child: Row(
           children: [
             const SizedBox(width: trackIndexWidth),
-            cell('标题', TrackSortField.title, flex: 3),
-            cell('艺术家', TrackSortField.artist, flex: 2),
-            cell('专辑', TrackSortField.album, flex: 2),
+            cell(context.tr('标题'), TrackSortField.title, flex: 3),
+            cell(context.tr('艺术家'), TrackSortField.artist, flex: 2),
+            cell(context.tr('专辑'), TrackSortField.album, flex: 2),
             tappable(
               SizedBox(
                 width: trackDurationWidth,
-                child: label('时长',
+                child: label(context.tr('时长'),
                     active: sort?.field == TrackSortField.durationMs,
                     arrow: arrowFor(TrackSortField.durationMs)),
               ),
@@ -364,7 +365,7 @@ class _TrackRowState extends ConsumerState<TrackRow> {
       final (:name, :remote, :cached) = trackSource(ref, track, watch: true);
       final tags = [
         if (remote && name.isNotEmpty) name,
-        if (remote && cached) '已缓存',
+        if (remote && cached) context.tr('已缓存'),
       ];
       final line2 = widget.subtitle ??
           [
@@ -557,11 +558,11 @@ class PlayAllButton extends StatelessWidget {
   const PlayAllButton({
     super.key,
     required this.onPressed,
-    this.label = '播放全部',
+    this.label,
   });
 
   final VoidCallback? onPressed;
-  final String label;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -584,7 +585,7 @@ class PlayAllButton extends StatelessWidget {
             theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600)),
       ),
       icon: const Icon(Icons.play_arrow, size: 20),
-      label: Text(label),
+      label: Text(label ?? context.tr('播放全部')),
     );
   }
 }

@@ -25,6 +25,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, debugPrint, listEquals;
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../app_version.dart';
 import '../../config/app_config.dart';
@@ -60,7 +61,7 @@ const kFirstPublishSnapshotRows = 2000;
 
 /// 还没创建 / 加入同步库（或密钥没存下来）。调度器、设置页按「同步没开」处理。
 class MailboxNotSetUp implements Exception {
-  const MailboxNotSetUp([this.message = '还没有创建或加入同步库']);
+  MailboxNotSetUp([String? message]) : message = message ?? yxTr('还没有创建或加入同步库');
 
   final String message;
 
@@ -158,11 +159,11 @@ class MailboxEngine implements SyncRunner {
     var status = await _repo.status();
     if (status.hasKey) return status;
     final saved = await _keys.read();
-    if (saved == null) throw const MailboxNotSetUp();
+    if (saved == null) throw MailboxNotSetUp();
     await _repo.setKey(
         key: saved.key, libraryId: saved.libraryId, appVersion: appVersion);
     status = await _repo.status();
-    if (!status.hasKey) throw const MailboxNotSetUp('密钥无效，请重新加入同步库');
+    if (!status.hasKey) throw MailboxNotSetUp(yxTr('密钥无效，请重新加入同步库'));
     return status;
   }
 
@@ -175,7 +176,7 @@ class MailboxEngine implements SyncRunner {
   /// 和 `SyncEngine` 一样：手动和定时重叠时共用同一轮。
   @override
   Future<SyncReport> syncOnce() {
-    if (_disposed) return Future.error(const MailboxNotSetUp('同步引擎已释放'));
+    if (_disposed) return Future.error(MailboxNotSetUp(yxTr('同步引擎已释放')));
     final running = _inFlight;
     if (running != null) return running;
     return _inFlight = _round().whenComplete(() => _inFlight = null);
@@ -273,14 +274,14 @@ class MailboxEngine implements SyncRunner {
       {required String deviceId, required List<String> exclude}) async {
     final provider = loc.provider;
     if (provider == null) {
-      throw const StorageException(
-          StorageErrorCode.authRequired, '这个账号需要先在本机授权');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('这个账号需要先在本机授权'));
     }
     if (!provider.caps.canWrite) {
       // 老账号的 Google Drive 会说明「要重新授权」；别的网盘是本来就不能写。
       throw provider.writeBlocked ??
-          const StorageException(
-              StorageErrorCode.unsupported, '这个网盘还不能写入，暂时不能当同步位置');
+          StorageException(
+              StorageErrorCode.unsupported, yxTr('这个网盘还不能写入，暂时不能当同步位置'));
     }
     var me = deviceId;
     String dirOf(String device) => MailboxLayout.deviceDir(

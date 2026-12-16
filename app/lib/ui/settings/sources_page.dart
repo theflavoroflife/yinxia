@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../config/providers.dart' show appConfigProvider;
 import '../../core/models/account.dart';
 import '../../core/models/library.dart';
@@ -91,31 +93,34 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       _googleBusy = true;
       _googleError = null;
     });
-    var step = '读取授权文件';
+    var step = context.tr('读取授权文件');
     Future<void> openBrowser(Uri uri) async {
       try {
         await const MethodChannel('yinxia/desktop')
             .invokeMethod<void>('openGoogleAuthorization', {'url': '$uri'});
       } on PlatformException catch (error) {
         final code = int.tryParse(error.message ?? '');
-        throw StorageException(StorageErrorCode.authRequired,
-            'Windows 无法打开默认浏览器${code == null ? '' : '（错误 $code）'}');
+        throw StorageException(
+            StorageErrorCode.authRequired,
+            code == null
+                ? yxTr('Windows 无法打开默认浏览器')
+                : yxTr('Windows 无法打开默认浏览器（错误 {code}）', {'code': code}));
       }
     }
 
     // 授权页在 App 里的那两个平台（Android 的 Google Play 服务、iOS 的系统授权窗口）
     // 提示一样；桌面开的是浏览器。
     final String notice = repo.onDeviceGoogle || repo.inAppGoogle
-        ? '请在弹出的 Google 窗口中完成授权'
-        : '请在浏览器中完成 Google 授权';
+        ? context.tr('请在弹出的 Google 窗口中完成授权')
+        : context.tr('请在浏览器中完成 Google 授权');
     try {
       if (repo.onDeviceGoogle) {
         // Android：Google Play 服务弹账号选择和授权页，不用选 JSON 文件。
-        step = account == null ? 'Google 授权' : '重新授权';
-        _notice('请在弹出的 Google 窗口中完成授权');
+        step = account == null ? context.tr('Google 授权') : context.tr('重新授权');
+        _notice(context.tr('请在弹出的 Google 窗口中完成授权'));
         await repo.connectGoogleOnDevice(reconnect: account);
       } else if (account != null) {
-        step = '重新授权';
+        step = context.tr('重新授权');
         await repo.reconnectGoogle(account, openBrowser);
       } else {
         final file = await openFile(acceptedTypeGroups: [
@@ -126,24 +131,25 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         try {
           client = googleDesktopClient(await file.readAsString());
         } on FormatException {
-          _notice('请选择 Google Cloud 导出的桌面应用 OAuth JSON');
+          _notice(yxTr('请选择 Google Cloud 导出的桌面应用 OAuth JSON'));
           return;
         }
-        step = 'Google 授权';
+        step = yxTr('Google 授权');
         _notice(notice);
         await repo.connectGoogle(client, openBrowser);
       }
       if (mounted) {
         ref.invalidate(storageAccountsProvider);
-        _notice('Google Drive 已连接，可以添加音乐文件夹');
+        _notice(context.tr('Google Drive 已连接，可以添加音乐文件夹'));
       }
     } on Object catch (error) {
       final message = switch (error) {
         StorageException() =>
           _describe(error, google: true, useProxy: account?.useProxy ?? true),
-        FileSystemException() => '无法读取授权文件，请检查文件是否可访问',
-        MissingPluginException() => '$step失败（系统接口不可用）',
-        _ => '$step失败（${error.runtimeType}）',
+        FileSystemException() => yxTr('无法读取授权文件，请检查文件是否可访问'),
+        MissingPluginException() => yxTr('{step}失败（系统接口不可用）', {'step': step}),
+        _ =>
+          yxTr('{step}失败（{type}）', {'step': step, 'type': error.runtimeType}),
       };
       if (mounted) setState(() => _googleError = message);
       _notice(message);
@@ -168,7 +174,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     setState(() => _baiduBusy = false);
     if (saved == true) {
       ref.invalidate(storageAccountsProvider);
-      _notice('百度网盘已连接，可以添加音乐文件夹');
+      _notice(context.tr('百度网盘已连接，可以添加音乐文件夹'));
     }
   }
 
@@ -207,8 +213,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       final message = e is StorageException &&
               e.code == StorageErrorCode.notFound &&
               account.kind == 'gdrive'
-          ? '此 Google 账号无法打开该文件夹，请确认链接指向文件夹且该账号有访问权限'
-          : '添加文件夹失败：${_describe(e, google: account.kind == 'gdrive', useProxy: account.useProxy)}';
+          ? yxTr('此 Google 账号无法打开该文件夹，请确认链接指向文件夹且该账号有访问权限')
+          : yxTr('添加文件夹失败：{error}', {
+              'error': _describe(e,
+                  google: account.kind == 'gdrive', useProxy: account.useProxy),
+            });
       if (mounted) setState(() => _scanMessage = message);
       _notice(message);
     }
@@ -228,24 +237,37 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       final result = await (await scanner).scan(root, provider);
       final name = root.displayName ?? root.path;
       final message = switch (result['state']) {
-        'cancelled' => '扫描已取消',
-        'done' when result['audioFiles'] == 0 =>
-          '「$name」扫描完成，浏览了 ${result['folders']} 个子目录、${result['files']} 个文件，没有找到支持的音频文件',
-        'done' =>
-          '「$name」扫描完成，找到 ${result['audioFiles']} 个音频文件，新增 ${result['added']} 首，更新 ${result['updated']} 首',
-        _ => '扫描未完成，可重新扫描',
+        'cancelled' => yxTr('扫描已取消'),
+        'done' when result['audioFiles'] == 0 => yxTr(
+            '「{name}」扫描完成，浏览了 {folders} 个子目录、{files} 个文件，没有找到支持的音频文件',
+            {
+              'name': name,
+              'folders': result['folders'],
+              'files': result['files'],
+            },
+          ),
+        'done' => yxTr(
+            '「{name}」扫描完成，找到 {audioFiles} 个音频文件，新增 {added} 首，更新 {updated} 首',
+            {
+              'name': name,
+              'audioFiles': result['audioFiles'],
+              'added': result['added'],
+              'updated': result['updated'],
+            },
+          ),
+        _ => yxTr('扫描未完成，可重新扫描'),
       };
       // 百度网盘的下载接口对非会员限速（design.md §19.5.3）：直接播放大概率
       // 卡，先说一声，让人走「缓存到本机」。
       final hint = root.kind == 'baidu' &&
               result['state'] == 'done' &&
               result['audioFiles'] != 0
-          ? '。百度网盘非会员下载限速，直接播放可能卡顿，建议先缓存到本机'
+          ? yxTr('。百度网盘非会员下载限速，直接播放可能卡顿，建议先缓存到本机')
           : '';
       if (mounted) setState(() => _scanMessage = '$message$hint');
       _notice('$message$hint');
     } on Object catch (e) {
-      final message = '扫描失败：${_describeRoot(e, root)}';
+      final message = yxTr('扫描失败：{error}', {'error': _describeRoot(e, root)});
       if (mounted) setState(() => _scanMessage = message);
       _notice(message);
     } finally {
@@ -260,14 +282,15 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('移除「${account.displayName}」？'),
-        content: const Text('已入库的曲目会保留。重新授权后可以恢复播放。'),
+        title: Text(context.tr('移除「{name}」？', {'name': account.displayName})),
+        content: Text(context.tr('已入库的曲目会保留。重新授权后可以恢复播放。')),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.tr('取消'))),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('移除')),
+              child: Text(context.tr('移除'))),
         ],
       ),
     );
@@ -275,7 +298,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     try {
       await ref.read(accountRepositoryProvider).remove(account.id);
     } on Object catch (e) {
-      _notice('移除失败：$e');
+      _notice(yxTr('移除失败：{error}', {'error': e}));
     } finally {
       if (mounted) {
         ref.invalidate(storageAccountsProvider);
@@ -290,7 +313,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     try {
       await ref.read(accountRepositoryProvider).setUseForSync(account, value);
     } on Object catch (e) {
-      _notice('设置失败：$e');
+      _notice(yxTr('设置失败：{error}', {'error': e}));
       return;
     }
     if (!mounted) return;
@@ -300,8 +323,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     ref.invalidate(syncSchedulerProvider);
     if (value) ref.read(syncTriggerProvider).bump();
     _notice(value
-        ? '「${account.displayName}」已设为同步位置'
-        : '「${account.displayName}」不再用作同步位置');
+        ? context.tr('「{name}」已设为同步位置', {'name': account.displayName})
+        : context.tr('「{name}」不再用作同步位置', {'name': account.displayName}));
   }
 
   /// 「走代理」开关（design.md §19.2 #23，FR-7.7）：这个账号的连接走不走全局
@@ -312,7 +335,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     try {
       await ref.read(accountRepositoryProvider).setUseProxy(account, value);
     } on Object catch (e) {
-      _notice('设置失败：$e');
+      _notice(yxTr('设置失败：{error}', {'error': e}));
       return;
     }
     if (!mounted) return;
@@ -321,23 +344,25 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     ref.invalidate(mailboxPeersProvider);
     ref.invalidate(syncSchedulerProvider);
     _notice(value
-        ? '「${account.displayName}」的连接将经过网络代理'
-        : '「${account.displayName}」的连接不再经过网络代理');
+        ? context.tr('「{name}」的连接将经过网络代理', {'name': account.displayName})
+        : context.tr('「{name}」的连接不再经过网络代理', {'name': account.displayName}));
   }
 
   Future<void> _removeFolder(LibraryRoot root) async {
-    final name = _folderName(root);
+    final name = _folderName(context, root);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('移除「$name」？'),
-        content: Text('将此文件夹及其中的 ${root.trackCount} 首曲目移出音乐库。云端文件仍会保留。'),
+        title: Text(context.tr('移除「{name}」？', {'name': name})),
+        content: Text(context.tr('将此文件夹及其中的 {count} 首曲目移出音乐库。云端文件仍会保留。',
+            {'count': root.trackCount})),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.tr('取消'))),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('移除文件夹')),
+              child: Text(context.tr('移除文件夹'))),
         ],
       ),
     );
@@ -348,7 +373,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           .removeRoot(root.id, deleteTracks: true);
       if (mounted) ref.invalidate(libraryRootsProvider);
     } on Object catch (error) {
-      _notice('移除文件夹失败：$error');
+      _notice(yxTr('移除文件夹失败：{error}', {'error': error}));
     }
   }
 
@@ -378,16 +403,18 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 Row(
                   children: [
                     IconButton(
-                      tooltip: '返回设置',
+                      tooltip: context.tr('返回设置'),
                       onPressed: widget.onBack,
                       icon: const Icon(Icons.arrow_back),
                     ),
                     const SizedBox(width: 8),
-                    Expanded(child: Text('音乐源', style: textTheme.titleLarge)),
+                    Expanded(
+                        child: Text(context.tr('音乐源'),
+                            style: textTheme.titleLarge)),
                   ],
                 ),
                 const SizedBox(height: 8),
-                Text('连接云盘或 NAS，把远程文件夹里的歌曲加入音乐库。',
+                Text(context.tr('连接云盘或 NAS，把远程文件夹里的歌曲加入音乐库。'),
                     style: textTheme.bodyMedium
                         ?.copyWith(color: colors.textSecondary)),
                 const SizedBox(height: 16),
@@ -399,39 +426,42 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                       FilledButton.icon(
                         onPressed: _googleBusy ? null : () => _connectGoogle(),
                         icon: const Icon(Icons.cloud_outlined, size: 18),
-                        label: Text(
-                            _googleBusy ? '等待 Google 授权…' : '连接 Google Drive'),
+                        label: Text(_googleBusy
+                            ? context.tr('等待 Google 授权…')
+                            : context.tr('连接 Google Drive')),
                       ),
                     OutlinedButton.icon(
                       onPressed: _connect,
                       icon: const Icon(Icons.dns_outlined, size: 18),
-                      label: const Text('连接 WebDAV'),
+                      label: Text(context.tr('连接 WebDAV')),
                     ),
                     OutlinedButton.icon(
                       onPressed: baiduConfigured && !_baiduBusy
                           ? () => _connectBaidu()
                           : null,
                       icon: const Icon(Icons.folder_special_outlined, size: 18),
-                      label: Text(_baiduBusy ? '等待百度网盘授权…' : '连接百度网盘'),
+                      label: Text(_baiduBusy
+                          ? context.tr('等待百度网盘授权…')
+                          : context.tr('连接百度网盘')),
                     ),
                   ],
                 ),
                 if (!baiduConfigured)
-                  const _SourceNotice(
-                      message: '此构建未配置百度网盘应用（AppKey / SecretKey），'
-                          '无法连接百度网盘。构建时请带上 dart_defines.local.json。'),
+                  _SourceNotice(
+                      message: context.tr(
+                          '此构建未配置百度网盘应用（AppKey / SecretKey），无法连接百度网盘。构建时请带上 dart_defines.local.json。')),
                 if (_googleError case final message?)
                   _SourceNotice(message: message, error: true),
                 const SizedBox(height: 24),
                 _SourceSection(
-                  title: '存储账号',
+                  title: context.tr('存储账号'),
                   child: AsyncSectionView(
                     async: accounts,
                     onRetry: () => ref.invalidate(storageAccountsProvider),
                     data: (_) => linked.isEmpty
-                        ? const _SourceEmpty(
+                        ? _SourceEmpty(
                             icon: Icons.cloud_outlined,
-                            message: '还没有连接存储账号。',
+                            message: context.tr('还没有连接存储账号。'),
                           )
                         : Column(children: [
                             for (var i = 0; i < linked.length; i++) ...[
@@ -443,14 +473,14 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 ),
                 const SizedBox(height: 20),
                 _SourceSection(
-                  title: '远程文件夹',
+                  title: context.tr('远程文件夹'),
                   child: AsyncSectionView(
                     async: roots,
                     onRetry: () => ref.invalidate(libraryRootsProvider),
                     data: (_) => remote.isEmpty
-                        ? const _SourceEmpty(
+                        ? _SourceEmpty(
                             icon: Icons.folder_outlined,
-                            message: '连接账号后，点「添加文件夹」选择要扫描的目录。',
+                            message: context.tr('连接账号后，点「添加文件夹」选择要扫描的目录。'),
                           )
                         : Column(children: [
                             for (var i = 0; i < remote.length; i++) ...[
@@ -464,9 +494,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 if (_scanMessage case final message?)
                   _SourceNotice(message: message),
                 const SizedBox(height: 20),
-                const _SourceSection(
-                    title: '网络代理',
-                    child: Padding(
+                _SourceSection(
+                    title: context.tr('网络代理'),
+                    child: const Padding(
                         padding: EdgeInsets.symmetric(vertical: 4),
                         child: _ProxySettings())),
               ],
@@ -499,8 +529,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         title: Text(account.displayName,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(
-            [_sourceLabel(account.kind), if (endpoint.isNotEmpty) endpoint]
-                .join(' · '),
+            [
+              _sourceLabel(context, account.kind),
+              if (endpoint.isNotEmpty) endpoint
+            ].join(' · '),
             maxLines: 2,
             overflow: TextOverflow.ellipsis),
         trailing: Row(
@@ -510,16 +542,16 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
               OutlinedButton.icon(
                 onPressed: add,
                 icon: const Icon(Icons.create_new_folder_outlined, size: 17),
-                label: const Text('添加文件夹'),
+                label: Text(context.tr('添加文件夹')),
               )
             else
               IconButton(
-                tooltip: '添加文件夹',
+                tooltip: context.tr('添加文件夹'),
                 onPressed: add,
                 icon: const Icon(Icons.create_new_folder_outlined),
               ),
             PopupMenuButton<String>(
-              tooltip: '账号操作',
+              tooltip: context.tr('账号操作'),
               enabled: enabled,
               onSelected: (value) {
                 if (value == 'reauth') {
@@ -536,23 +568,29 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   _setUseProxy(account, !account.useProxy);
                 }
               },
-              itemBuilder: (_) => [
+              itemBuilder: (menuContext) => [
                 if ((_googleSupported() && google) || baidu)
-                  const PopupMenuItem(value: 'reauth', child: Text('重新授权')),
+                  PopupMenuItem(
+                      value: 'reauth', child: Text(menuContext.tr('重新授权'))),
                 // 「走代理」（design.md §19.2 #23，FR-7.7）：走不走按全局的
                 // 「网络代理」设置；Google Drive 缺省走，其余缺省不走。
                 PopupMenuItem(
                   value: 'proxy',
-                  child: Text(account.useProxy ? '不经代理（直连）' : '走代理'),
+                  child: Text(account.useProxy
+                      ? menuContext.tr('不经代理（直连）')
+                      : menuContext.tr('走代理')),
                 ),
                 // 「用作同步位置」（design.md §19.14）。Google Drive 的同步数据
                 // 放在应用数据目录里，升级前连的账号要重新授权一次才有写权限
                 // ——向导里会说明。
                 PopupMenuItem(
                   value: 'sync',
-                  child: Text(account.useForSync ? '不再用作同步位置' : '用作同步位置'),
+                  child: Text(account.useForSync
+                      ? menuContext.tr('不再用作同步位置')
+                      : menuContext.tr('用作同步位置')),
                 ),
-                const PopupMenuItem(value: 'remove', child: Text('移除账号')),
+                PopupMenuItem(
+                    value: 'remove', child: Text(menuContext.tr('移除账号'))),
               ],
             ),
           ],
@@ -564,22 +602,22 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   Widget _folderRow(LibraryRoot root, StorageAccount? account) {
     final scanning = _scanning == root.id;
     final status = switch (root.state) {
-      'needs_auth' => '待授权',
-      'removed_elsewhere' => '来源已移除',
-      _ when !root.enabled => '已停用',
-      _ when scanning => '正在扫描',
-      _ when root.lastScanAt == 0 => '尚未扫描',
+      'needs_auth' => context.tr('待授权'),
+      'removed_elsewhere' => context.tr('来源已移除'),
+      _ when !root.enabled => context.tr('已停用'),
+      _ when scanning => context.tr('正在扫描'),
+      _ when root.lastScanAt == 0 => context.tr('尚未扫描'),
       _ => null,
     };
     return ListTile(
       leading: const _SourceIcon(icon: Icons.folder_outlined),
-      title:
-          Text(_folderName(root), maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(_folderName(context, root),
+          maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
           [
-            _sourceLabel(root.kind),
+            _sourceLabel(context, root.kind),
             if (account != null) account.displayName,
-            '${root.trackCount} 首',
+            context.tr('{count} 首', {'count': root.trackCount}),
             if (status != null) status,
           ].join(' · '),
           maxLines: 2,
@@ -588,7 +626,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: scanning ? '取消扫描' : '重新扫描',
+            tooltip: scanning ? context.tr('取消扫描') : context.tr('重新扫描'),
             icon: Icon(scanning ? Icons.stop_circle_outlined : Icons.refresh),
             onPressed: scanning
                 ? () => ref.read(libraryRepositoryProvider).cancelScan()
@@ -597,11 +635,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                     : null,
           ),
           PopupMenuButton<String>(
-            tooltip: '文件夹操作',
+            tooltip: context.tr('文件夹操作'),
             enabled: _scanning == null,
             onSelected: (_) => _removeFolder(root),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'remove', child: Text('移除文件夹')),
+            itemBuilder: (menuContext) => [
+              PopupMenuItem(
+                  value: 'remove', child: Text(menuContext.tr('移除文件夹'))),
             ],
           ),
         ],
@@ -610,20 +649,20 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   }
 }
 
-String _sourceLabel(String kind) => switch (kind) {
+String _sourceLabel(BuildContext context, String kind) => switch (kind) {
       'gdrive' => 'Google Drive',
       'webdav' => 'WebDAV',
-      'baidu' => '百度网盘',
-      _ => '远程音乐源',
+      'baidu' => context.tr('百度网盘'),
+      _ => context.tr('远程音乐源'),
     };
 
-String _folderName(LibraryRoot root) {
+String _folderName(BuildContext context, LibraryRoot root) {
   final name = root.displayName;
   if (name != null && name.isNotEmpty) return name;
   final locator = root.locator;
   return root.kind == 'webdav' && locator != null && locator.isNotEmpty
       ? locator.split('/').last
-      : _sourceLabel(root.kind);
+      : _sourceLabel(context, root.kind);
 }
 
 class _SourceSection extends StatelessWidget {
@@ -714,16 +753,23 @@ class _ProxySettings extends ConsumerStatefulWidget {
 
 class _ProxySettingsState extends ConsumerState<_ProxySettings> {
   /// 协议名 → （标题，说明）。「跟随系统」只有 Windows 上真读得到系统代理。
-  static final _labels = <ProxyMode, (String, String)>{
-    ProxyMode.system: (
-      '跟随系统',
-      YxPlatform.isWindows
-          ? '用 Windows「设置 → 网络和 Internet → 代理」里的那个；系统代理没打开时直连'
-          : '这台设备读不到系统代理，选它等于直连',
-    ),
-    ProxyMode.manual: ('手动填写', '填一个 HTTP 代理的主机和端口'),
-    ProxyMode.none: ('不使用代理', '所有音乐源都直连'),
-  };
+  (String, String) _modeLabel(BuildContext context, ProxyMode mode) =>
+      switch (mode) {
+        ProxyMode.system => (
+            context.tr('跟随系统'),
+            YxPlatform.isWindows
+                ? context.tr('用 Windows「设置 → 网络和 Internet → 代理」里的那个；系统代理没打开时直连')
+                : context.tr('这台设备读不到系统代理，选它等于直连'),
+          ),
+        ProxyMode.manual => (
+            context.tr('手动填写'),
+            context.tr('填一个 HTTP 代理的主机和端口'),
+          ),
+        ProxyMode.none => (
+            context.tr('不使用代理'),
+            context.tr('所有音乐源都直连'),
+          ),
+      };
 
   // 在 initState 里建好：dispose 一定要用到它，而 late 字段拖到第一次用时才
   // 初始化——卡片从没进过「手动填写」就被销毁时，dispose 里那次初始化会在
@@ -770,12 +816,12 @@ class _ProxySettingsState extends ConsumerState<_ProxySettings> {
     try {
       await ref.read(appConfigProvider).save();
     } on Object catch (e) {
-      _notice('保存失败：$e');
+      _notice(yxTr('保存失败：{error}', {'error': e}));
       return;
     }
     if (!mounted) return;
     setState(() => _addressError = null);
-    if (saved) _notice('已保存');
+    if (saved) _notice(context.tr('已保存'));
   }
 
   void _notice(String message) {
@@ -803,8 +849,8 @@ class _ProxySettingsState extends ConsumerState<_ProxySettings> {
               for (final mode in ProxyMode.values)
                 RadioListTile<ProxyMode>(
                   value: mode,
-                  title: Text(_labels[mode]!.$1),
-                  subtitle: Text(_labels[mode]!.$2),
+                  title: Text(_modeLabel(context, mode).$1),
+                  subtitle: Text(_modeLabel(context, mode).$2),
                   dense: true,
                 ),
             ],
@@ -822,10 +868,11 @@ class _ProxySettingsState extends ConsumerState<_ProxySettings> {
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     decoration: InputDecoration(
-                      labelText: '代理地址',
-                      hintText: '127.0.0.1:7890 或 http://127.0.0.1:7890',
-                      helperText: '只支持 HTTP 代理；可以带用户名密码'
-                          '（http://用户名:密码@主机:端口）',
+                      labelText: context.tr('代理地址'),
+                      hintText:
+                          context.tr('127.0.0.1:7890 或 http://127.0.0.1:7890'),
+                      helperText: context
+                          .tr('只支持 HTTP 代理；可以带用户名密码（http://用户名:密码@主机:端口）'),
                       helperMaxLines: 3,
                       errorText: _addressError,
                       errorMaxLines: 3,
@@ -837,7 +884,7 @@ class _ProxySettingsState extends ConsumerState<_ProxySettings> {
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: FilledButton(
-                      onPressed: _saveAddress, child: const Text('保存')),
+                      onPressed: _saveAddress, child: Text(context.tr('保存'))),
                 ),
               ],
             ),
@@ -845,9 +892,9 @@ class _ProxySettingsState extends ConsumerState<_ProxySettings> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: _SourceNotice(
-              message: '$status\n只对 Google 登录、Google Drive 和在账号的「⋯」菜单里'
-                  '打开了「走代理」的账号生效；在线歌词、发现页的音乐源和设备间同步'
-                  '不经过这里。'),
+              message: context.tr(
+                  '{status}\n只对 Google 登录、Google Drive 和在账号的「⋯」菜单里打开了「走代理」的账号生效；在线歌词、发现页的音乐源和设备间同步不经过这里。',
+                  {'status': status})),
         ),
       ],
     );
@@ -894,7 +941,7 @@ class _ConnectDialogState extends State<_ConnectDialog> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '连接失败：$e';
+          _error = context.tr('连接失败：{error}', {'error': e});
         });
       }
     }
@@ -904,7 +951,7 @@ class _ConnectDialogState extends State<_ConnectDialog> {
   Widget build(BuildContext context) => PopScope(
         canPop: !_busy,
         child: AlertDialog(
-          title: const Text('连接 WebDAV'),
+          title: Text(context.tr('连接 WebDAV')),
           content: SizedBox(
               width: 420,
               child: SingleChildScrollView(
@@ -915,20 +962,23 @@ class _ConnectDialogState extends State<_ConnectDialog> {
                       controller: _address,
                       enabled: !_busy,
                       keyboardType: TextInputType.url,
-                      decoration: const InputDecoration(labelText: '服务器地址')),
+                      decoration:
+                          InputDecoration(labelText: context.tr('服务器地址'))),
                   TextField(
                       controller: _name,
                       enabled: !_busy,
-                      decoration: const InputDecoration(labelText: '名称（可选）')),
+                      decoration:
+                          InputDecoration(labelText: context.tr('名称（可选）'))),
                   TextField(
                       controller: _username,
                       enabled: !_busy,
-                      decoration: const InputDecoration(labelText: '用户名')),
+                      decoration:
+                          InputDecoration(labelText: context.tr('用户名'))),
                   TextField(
                       controller: _password,
                       enabled: !_busy,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: '密码')),
+                      decoration: InputDecoration(labelText: context.tr('密码'))),
                   CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       value: _cleartext,
@@ -936,17 +986,17 @@ class _ConnectDialogState extends State<_ConnectDialog> {
                           ? null
                           : (value) =>
                               setState(() => _cleartext = value ?? false),
-                      title: const Text('允许明文 HTTP（仅在可信网络使用）')),
+                      title: Text(context.tr('允许明文 HTTP（仅在可信网络使用）'))),
                   if (_error != null) Text(_error!),
                 ],
               ))),
           actions: [
             TextButton(
                 onPressed: _busy ? null : () => Navigator.pop(context),
-                child: const Text('取消')),
+                child: Text(context.tr('取消'))),
             FilledButton(
                 onPressed: _busy ? null : _save,
-                child: Text(_busy ? '正在连接…' : '连接')),
+                child: Text(_busy ? context.tr('正在连接…') : context.tr('连接'))),
           ],
         ),
       );
@@ -970,9 +1020,10 @@ class _FolderDialogState extends State<_FolderDialog> {
 
   /// 路径栏最前面那一段：Drive 是「My Drive」，百度是「我的应用数据/<应用名>」
   /// （开放平台只让看这一层），WebDAV 是服务器根。
-  String get _origin => switch (widget.provider.kind) {
+  String _origin(BuildContext context) => switch (widget.provider.kind) {
         'gdrive' => 'My Drive',
-        'baidu' => '我的应用数据/${widget.appName ?? ''}',
+        'baidu' =>
+          context.tr('我的应用数据/{appName}', {'appName': widget.appName ?? ''}),
         _ => '',
       };
 
@@ -991,20 +1042,22 @@ class _FolderDialogState extends State<_FolderDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('选择远程文件夹'),
+        title: Text(context.tr('选择远程文件夹')),
         content: SizedBox(
             width: 420,
             height: 320,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('$_origin/${_trail.map((dir) => dir.name).join('/')}',
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
+                Text(
+                    '${_origin(context)}/${_trail.map((dir) => dir.name).join('/')}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
                 if (_trail.isNotEmpty)
                   TextButton.icon(
                       onPressed: () => _browse(_trail.removeLast),
                       icon: const Icon(Icons.arrow_upward),
-                      label: const Text('上一级')),
+                      label: Text(context.tr('上一级'))),
                 Expanded(
                     child: FutureBuilder(
                   future: _entries,
@@ -1015,7 +1068,7 @@ class _FolderDialogState extends State<_FolderDialog> {
                     if (snapshot.hasError) {
                       return TextButton(
                           onPressed: () => _browse(() {}),
-                          child: const Text('打不开文件夹，重试'));
+                          child: Text(context.tr('打不开文件夹，重试')));
                     }
                     final dirs =
                         snapshot.requireData.where((e) => e.isDir).toList();
@@ -1034,18 +1087,19 @@ class _FolderDialogState extends State<_FolderDialog> {
             )),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.tr('取消'))),
           if (widget.provider.kind == 'gdrive')
             TextButton(
                 onPressed: _pasteDriveLink,
-                child: const Text('粘贴 Drive 文件夹链接')),
+                child: Text(context.tr('粘贴 Drive 文件夹链接'))),
           FilledButton(
               onPressed: () =>
                   Navigator.pop(context, (path: _path, locator: _locator)),
               child: Text(switch (widget.provider.kind) {
-                'gdrive' when _trail.isEmpty => '添加整个 My Drive',
-                'baidu' when _trail.isEmpty => '添加整个应用目录',
-                _ => '添加当前文件夹',
+                'gdrive' when _trail.isEmpty => context.tr('添加整个 My Drive'),
+                'baidu' when _trail.isEmpty => context.tr('添加整个应用目录'),
+                _ => context.tr('添加当前文件夹'),
               })),
         ],
       );
@@ -1106,7 +1160,9 @@ class _BaiduCodeDialogState extends State<_BaiduCodeDialog> {
       if (!mounted) return;
       setState(() {
         _running = false;
-        _error = e is StorageException ? e.message : '连接失败：$e';
+        _error = e is StorageException
+            ? e.message
+            : context.tr('连接失败：{error}', {'error': e});
       });
     }
   }
@@ -1120,7 +1176,9 @@ class _BaiduCodeDialogState extends State<_BaiduCodeDialog> {
     final colors = YxColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     return AlertDialog(
-      title: Text(widget.reconnect == null ? '连接百度网盘' : '重新授权百度网盘'),
+      title: Text(widget.reconnect == null
+          ? context.tr('连接百度网盘')
+          : context.tr('重新授权百度网盘')),
       content: SizedBox(
           width: 420,
           child: Column(
@@ -1128,7 +1186,7 @@ class _BaiduCodeDialogState extends State<_BaiduCodeDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (_code case final code?) ...[
-                const Text('在打开的网页里登录百度网盘，输入下面的码并确认授权：'),
+                Text(context.tr('在打开的网页里登录百度网盘，输入下面的码并确认授权：')),
                 const SizedBox(height: 12),
                 Center(
                   child: SelectableText(code,
@@ -1136,17 +1194,19 @@ class _BaiduCodeDialogState extends State<_BaiduCodeDialog> {
                           fontWeight: FontWeight.bold, letterSpacing: 4)),
                 ),
                 const SizedBox(height: 4),
-                Text('授权码 5 分钟内有效',
+                Text(context.tr('授权码 5 分钟内有效'),
                     style: textTheme.bodySmall
                         ?.copyWith(color: colors.textSecondary)),
                 if (_browserFailed)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text('没能自动打开浏览器，请手动打开 $_devicePage',
+                    child: Text(
+                        context
+                            .tr('没能自动打开浏览器，请手动打开 {url}', {'url': _devicePage}),
                         style: TextStyle(color: colors.danger)),
                   ),
               ] else
-                const Text('正在向百度网盘申请授权码…'),
+                Text(context.tr('正在向百度网盘申请授权码…')),
               if (_error case final message?)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -1159,9 +1219,9 @@ class _BaiduCodeDialogState extends State<_BaiduCodeDialog> {
       actions: [
         TextButton(
             onPressed: _running ? _close : () => Navigator.pop(context),
-            child: Text(_running ? '取消' : '关闭')),
+            child: Text(_running ? context.tr('取消') : context.tr('关闭'))),
         if (!_running && _error != null)
-          FilledButton(onPressed: _start, child: const Text('重试')),
+          FilledButton(onPressed: _start, child: Text(context.tr('重试'))),
       ],
     );
   }
@@ -1188,7 +1248,7 @@ class _DriveFolderLinkDialogState extends State<_DriveFolderLinkDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('从链接添加 Google Drive 文件夹'),
+        title: Text(context.tr('从链接添加 Google Drive 文件夹')),
         content: SizedBox(
           width: 420,
           child: TextField(
@@ -1200,7 +1260,7 @@ class _DriveFolderLinkDialogState extends State<_DriveFolderLinkDialog> {
             }),
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
-              labelText: '文件夹链接',
+              labelText: context.tr('文件夹链接'),
               hintText: 'https://drive.google.com/drive/folders/…',
               errorText: _error,
             ),
@@ -1208,10 +1268,11 @@ class _DriveFolderLinkDialogState extends State<_DriveFolderLinkDialog> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.tr('取消'))),
           FilledButton(
               onPressed: _link.trim().isEmpty ? null : _submit,
-              child: const Text('添加并扫描')),
+              child: Text(context.tr('添加并扫描'))),
         ],
       );
 }

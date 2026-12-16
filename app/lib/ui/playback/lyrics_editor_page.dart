@@ -10,6 +10,7 @@ library;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/library.dart';
 import '../../core/models/lyrics.dart';
@@ -21,8 +22,6 @@ import '../../features/lyrics/lyrics_edits.dart';
 import '../../features/lyrics/lyrics_sidecar.dart';
 import '../../playback/player_providers.dart';
 import '../theme/theme.dart';
-
-const _formatHint = '每行开头写时间，例如 [01:23.45]这句歌词；不带时间的行不会跟着滚动。';
 
 class LyricsEditorPage extends StatefulWidget {
   const LyricsEditorPage({
@@ -93,7 +92,7 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
   Widget get _saveButton => FilledButton.icon(
         onPressed: _busy || !_modified ? null : _save,
         icon: const Icon(Icons.check),
-        label: const Text('保存'),
+        label: Text(context.tr('保存')),
       );
 
   Future<void> _save() async {
@@ -118,7 +117,7 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '没保存成功，稍后再试';
+          _error = context.tr('没保存成功，稍后再试');
         });
       }
       return;
@@ -136,7 +135,9 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
     if (action == null) return;
     final confirm = widget.secondaryConfirm;
     if (confirm != null) {
-      final ok = await _ask(confirm, '取消', widget.secondaryLabel!) ?? false;
+      final ok =
+          await _ask(confirm, context.tr('取消'), widget.secondaryLabel!) ??
+              false;
       if (!ok || !mounted) return;
     }
     setState(() {
@@ -150,7 +151,7 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '没做成，稍后再试';
+          _error = context.tr('没做成，稍后再试');
         });
       }
       return;
@@ -163,7 +164,11 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
   Future<void> _close() async {
     if (_busy) return;
     if (_modified) {
-      final discard = await _ask('还有没保存的改动，关闭之后就没有了。', '继续编辑', '放弃');
+      final discard = await _ask(
+        context.tr('还有没保存的改动，关闭之后就没有了。'),
+        context.tr('继续编辑'),
+        context.tr('放弃'),
+      );
       if (discard != true || !mounted) return;
     }
     Navigator.of(context).pop();
@@ -210,7 +215,7 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
         },
         child: Scaffold(
           appBar: AppBar(
-            title: const Text('编辑歌词'),
+            title: Text(context.tr('编辑歌词')),
             actions: [
               if (secondary != null)
                 TextButton(
@@ -222,7 +227,7 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
                 // 手机上没有键盘快捷键，不提。
                 child: canSaveLyricsBeside
                     ? Tooltip(
-                        message: '保存（Ctrl+S）',
+                        message: context.tr('保存（Ctrl+S）'),
                         child: _saveButton,
                       )
                     : _saveButton,
@@ -254,7 +259,10 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
                         style: muted,
                       ),
                       const SizedBox(height: 2),
-                      Text(_formatHint, style: muted),
+                      Text(
+                        context.tr('每行开头写时间，例如 [01:23.45]这句歌词；不带时间的行不会跟着滚动。'),
+                        style: muted,
+                      ),
                     ],
                   ),
                 ),
@@ -272,10 +280,10 @@ class _LyricsEditorPageState extends State<LyricsEditorPage> {
                       style: theme.textTheme.bodyLarge?.copyWith(
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      decoration: const InputDecoration(
-                        hintText: '把歌词写在这里',
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.all(12),
+                      decoration: InputDecoration(
+                        hintText: context.tr('把歌词写在这里'),
+                        border: const OutlineInputBorder(),
+                        contentPadding: const EdgeInsets.all(12),
                       ),
                     ),
                   ),
@@ -328,14 +336,14 @@ Future<void> showLyricsEditor(
     if (!context.mounted) return;
     final message = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
-        builder: (_) => LyricsEditorPage(
+        builder: (pageContext) => LyricsEditorPage(
           title: track.title,
           subtitle: track.artist,
           where: switch (target) {
-            LyricsEditTarget.beside => '保存后写回歌曲旁边的 .lrc',
+            LyricsEditTarget.beside => pageContext.tr('保存后写回歌曲旁边的 .lrc'),
             LyricsEditTarget.inAppData => remote
-                ? '这首歌在远程音乐源上：改过的歌词只保存在这台设备的音匣里'
-                : '改过的歌词保存在这台设备的音匣里，不往歌曲所在的目录写文件',
+                ? pageContext.tr('这首歌在远程音乐源上：改过的歌词只保存在这台设备的音匣里')
+                : pageContext.tr('改过的歌词保存在这台设备的音匣里，不往歌曲所在的目录写文件'),
           },
           initialText: start.text,
           onSave: (text) async {
@@ -359,29 +367,30 @@ Future<void> showLyricsEditor(
               overwrite: overwrite,
             );
             return switch (saved) {
-              LyricsEditSaved.beside => '已保存到歌曲旁边',
+              LyricsEditSaved.beside => yxTr('已保存到歌曲旁边'),
               LyricsEditSaved.inAppData => target == LyricsEditTarget.beside
-                  ? '歌曲所在的目录写不进去，这份歌词改存进了音匣里'
-                  : '已保存',
+                  ? yxTr('歌曲所在的目录写不进去，这份歌词改存进了音匣里')
+                  : yxTr('已保存'),
             };
           },
           onSecondary: start.hasOverlay
               ? () async {
                   await revertLyricsEdit(store, trackId);
-                  return '已恢复原来的歌词';
+                  return yxTr('已恢复原来的歌词');
                 }
               : start.hasFile
                   ? () async {
                       await deleteLyricsBesideTrack(track: track, roots: roots);
-                      return '已删除歌曲旁边的歌词文件';
+                      return yxTr('已删除歌曲旁边的歌词文件');
                     }
                   : null,
-          secondaryLabel: start.hasOverlay ? '恢复原歌词' : '删除歌词文件',
+          secondaryLabel: start.hasOverlay
+              ? pageContext.tr('恢复原歌词')
+              : pageContext.tr('删除歌词文件'),
           secondaryConfirm: start.hasOverlay
-              ? '丢掉在音匣里改过的这份，回到原来的歌词？'
+              ? pageContext.tr('丢掉在音匣里改过的这份，回到原来的歌词？')
               : start.hasFile
-                  ? '删除歌曲旁边的 .lrc？删了之后这首歌回到没有这份歌词'
-                      '的样子，音匣不能把它找回来。'
+                  ? pageContext.tr('删除歌曲旁边的 .lrc？删了之后这首歌回到没有这份歌词的样子，音匣不能把它找回来。')
                   : null,
         ),
       ),
@@ -396,7 +405,7 @@ Future<void> showLyricsEditor(
     // 曲目刚被移出库、数据目录读不到……播放页不该因此报错。
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: Text('没能打开歌词编辑，稍后再试')));
+          ?.showSnackBar(SnackBar(content: Text(context.tr('没能打开歌词编辑，稍后再试'))));
     }
   }
 }
@@ -428,19 +437,21 @@ Future<bool?> _confirmOverwrite(
     showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('覆盖已有的歌词？'),
+        title: Text(dialogContext.tr('覆盖已有的歌词？')),
         content: Text(
-          '歌曲旁边已经有一份 .lrc 了。要用现在编辑的这份替换它吗？原来'
-          '的那份找不回来。\n\n${sidecarPathFor(absoluteTrackPath(track, roots))}',
+          dialogContext.tr(
+            '歌曲旁边已经有一份 .lrc 了。要用现在编辑的这份替换它吗？原来的那份找不回来。\n\n{path}',
+            {'path': sidecarPathFor(absoluteTrackPath(track, roots))},
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('不替换'),
+            child: Text(dialogContext.tr('不替换')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('替换'),
+            child: Text(dialogContext.tr('替换')),
           ),
         ],
       ),

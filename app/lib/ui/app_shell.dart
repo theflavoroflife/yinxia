@@ -33,6 +33,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../config/providers.dart';
 import '../core/models/track.dart';
@@ -198,7 +199,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           action: notice.canTakeover
               // 按下去的时候再取一次控制器：提示挂着的那几秒里它可能已经换了。
               ? SnackBarAction(
-                  label: '接力',
+                  label: context.tr('接力'),
                   onPressed: () => ref
                       .read(relayControllerProvider)
                       ?.takeover(notice.deviceId),
@@ -504,11 +505,13 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(28, 10, 20, 0),
           child: Row(
             children: [
-              Text(kSectionTitles[YxSection.songs]!,
+              Text(sectionTitle(context, YxSection.songs),
                   style: theme.textTheme.titleLarge),
               const SizedBox(width: 12),
               Text(
-                stats == null ? '' : '${stats.tracks} 首',
+                stats == null
+                    ? ''
+                    : context.tr('{count} 首', {'count': stats.tracks}),
                 style: theme.textTheme.bodyMedium
                     ?.copyWith(color: colors.textSecondary),
               ),
@@ -521,7 +524,9 @@ class _AppShellState extends ConsumerState<AppShell> {
               for (final s in kLocalTabs)
                 if (!kHiddenSections.contains(s))
                   _LocalTab(
-                    label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
+                    label: s == YxSection.songs
+                        ? context.tr('歌曲')
+                        : sectionTitle(context, s),
                     selected: _librarySub == s,
                     onTap: () => _selectLibrarySub(s),
                   ),
@@ -565,7 +570,9 @@ class _AppShellState extends ConsumerState<AppShell> {
             YxSection.artists,
           ])
             _LocalTab(
-              label: s == YxSection.songs ? '歌曲' : kSectionTitles[s]!,
+              label: s == YxSection.songs
+                  ? context.tr('歌曲')
+                  : sectionTitle(context, s),
               selected: _librarySub == s,
               height: _mobileTabHeight,
               onTap: () => _selectLibrarySub(s),
@@ -585,11 +592,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
       child: Row(
         children: [
-          Text(kSectionTitles[YxSection.songs]!,
+          Text(sectionTitle(context, YxSection.songs),
               style: theme.textTheme.titleLarge),
           const SizedBox(width: 8),
           Text(
-            stats == null ? '' : '${stats.tracks} 首',
+            stats == null
+                ? ''
+                : context.tr('{count} 首', {'count': stats.tracks}),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: colors.textSecondary),
           ),
@@ -604,7 +613,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 内容在 MinePage；四个入口点的二级页还是这里推路由（[_pushSection]）。
   Widget _minePage() => Column(
         children: [
-          _heading('我的'),
+          _heading(context.tr('我的')),
           Expanded(child: MinePage(onOpenSection: _pushSection)),
         ],
       );
@@ -618,8 +627,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 推到内容区自己的 Navigator 上：壳的 context 在它外面，用
     // Navigator.of(context) 会推到整窗那层去。
     _mobileNavKey.currentState?.push(MaterialPageRoute(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: hasHeader ? null : Text(kSectionTitles[s]!)),
+      builder: (context) => Scaffold(
+        appBar:
+            AppBar(title: hasHeader ? null : Text(sectionTitle(context, s))),
         body: _page(s),
       ),
     ));
@@ -629,7 +639,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _titled(YxSection s, {Widget? page}) {
     return Column(
       children: [
-        _heading(kSectionTitles[s]!),
+        _heading(sectionTitle(context, s)),
         Expanded(child: page ?? _page(s)),
       ],
     );
@@ -856,18 +866,18 @@ class _AppShellState extends ConsumerState<AppShell> {
       destinations: [
         for (final tab in _mobileTabs)
           switch (tab) {
-            _MobileTab.discover => const NavigationDestination(
-                icon: Icon(Icons.travel_explore_outlined),
-                selectedIcon: Icon(Icons.travel_explore),
-                label: '发现'),
-            _MobileTab.library => const NavigationDestination(
-                icon: Icon(Icons.library_music_outlined),
-                selectedIcon: Icon(Icons.library_music),
-                label: '音乐库'),
-            _MobileTab.mine => const NavigationDestination(
-                icon: Icon(Icons.person_outline),
-                selectedIcon: Icon(Icons.person),
-                label: '我的'),
+            _MobileTab.discover => NavigationDestination(
+                icon: const Icon(Icons.travel_explore_outlined),
+                selectedIcon: const Icon(Icons.travel_explore),
+                label: context.tr('发现')),
+            _MobileTab.library => NavigationDestination(
+                icon: const Icon(Icons.library_music_outlined),
+                selectedIcon: const Icon(Icons.library_music),
+                label: context.tr('音乐库')),
+            _MobileTab.mine => NavigationDestination(
+                icon: const Icon(Icons.person_outline),
+                selectedIcon: const Icon(Icons.person),
+                label: context.tr('我的')),
           },
       ],
     );

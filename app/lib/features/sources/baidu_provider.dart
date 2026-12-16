@@ -26,6 +26,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import 'http_factory.dart';
 import 'rate_limiter.dart';
 import 'storage_provider.dart';
@@ -101,10 +103,15 @@ class BaiduProvider extends StorageProvider {
             ? uk
             : null;
     if (id == null) {
-      throw const StorageException(StorageErrorCode.protocol, '百度网盘没有返回账号信息');
+      throw StorageException(StorageErrorCode.protocol, yxTr('百度网盘没有返回账号信息'));
     }
     final name = json['netdisk_name'] ?? json['baidu_name'];
-    return (uk: id, name: name is String && name.isNotEmpty ? name : '百度用户$id');
+    return (
+      uk: id,
+      name: name is String && name.isNotEmpty
+          ? name
+          : yxTr('百度用户{id}', {'id': id}),
+    );
   }
 
   String _absolute(String path) => path.isEmpty ? _app : '$_app/$path';
@@ -175,7 +182,7 @@ class BaiduProvider extends StorageProvider {
       if (data['has_more'] != 1) return;
       final cursor = '${data['cursor'] ?? ''}';
       if (cursor.isEmpty || cursor == 'null' || !cursors.add(cursor)) {
-        throw const StorageException(StorageErrorCode.protocol, '百度网盘目录分页重复');
+        throw StorageException(StorageErrorCode.protocol, yxTr('百度网盘目录分页重复'));
       }
       start = cursor;
       if (listAllGap > Duration.zero) await Future<void>.delayed(listAllGap);
@@ -219,7 +226,7 @@ class BaiduProvider extends StorageProvider {
         ? null
         : (items.first as Map<String, dynamic>)['dlink'];
     if (link is! String || link.isEmpty) {
-      throw const StorageException(StorageErrorCode.notFound, '找不到百度网盘文件');
+      throw StorageException(StorageErrorCode.notFound, yxTr('找不到百度网盘文件'));
     }
     if (id != null && id.isNotEmpty) _dlinks[id] = link;
     return link;
@@ -262,8 +269,8 @@ class BaiduProvider extends StorageProvider {
           (!range && response.statusCode != 200) ||
           (response.contentLength >= 0 && response.contentLength != expected)) {
         await response.listen(null).cancel();
-        throw const StorageException(
-            StorageErrorCode.protocol, '百度网盘返回的音频区间与曲库不符，请重扫');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('百度网盘返回的音频区间与曲库不符，请重扫'));
       }
       return RemoteBody(response.timeout(_timeout),
           totalLength: file.size,
@@ -303,8 +310,8 @@ class BaiduProvider extends StorageProvider {
   @override
   Future<void> writeFile(String path, Uint8List data) async {
     if (data.length > _maxUpload) {
-      throw const StorageException(
-          StorageErrorCode.unsupported, '百度网盘单步上传最大 2 GB');
+      throw StorageException(
+          StorageErrorCode.unsupported, yxTr('百度网盘单步上传最大 2 GB'));
     }
     final slash = path.lastIndexOf('/');
     await mkdirs(slash < 0 ? '' : path.substring(0, slash));
@@ -358,7 +365,7 @@ class BaiduProvider extends StorageProvider {
         return uri;
       }
     }
-    throw const StorageException(StorageErrorCode.protocol, '百度网盘没有给出可用的上传域名');
+    throw StorageException(StorageErrorCode.protocol, yxTr('百度网盘没有给出可用的上传域名'));
   }
 
   static bool _loopback(String host) =>
@@ -449,16 +456,16 @@ class BaiduProvider extends StorageProvider {
           }
           return await request.close().timeout(_timeout, onTimeout: () {
             request.abort();
-            throw const StorageException(StorageErrorCode.offline, '连接百度网盘超时');
+            throw StorageException(StorageErrorCode.offline, yxTr('连接百度网盘超时'));
           });
         } on SocketException {
-          throw const StorageException(StorageErrorCode.offline, '无法连接百度网盘');
+          throw StorageException(StorageErrorCode.offline, yxTr('无法连接百度网盘'));
         } on HandshakeException {
-          throw const StorageException(
-              StorageErrorCode.offline, '无法验证百度网盘的 HTTPS 连接');
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('无法验证百度网盘的 HTTPS 连接'));
         } on HttpException {
-          throw const StorageException(
-              StorageErrorCode.protocol, '百度网盘的 HTTP 连接中断');
+          throw StorageException(
+              StorageErrorCode.protocol, yxTr('百度网盘的 HTTP 连接中断'));
         }
       });
 
@@ -480,16 +487,16 @@ class BaiduProvider extends StorageProvider {
           }
           return await request.close().timeout(_timeout, onTimeout: () {
             request.abort();
-            throw const StorageException(StorageErrorCode.offline, '连接百度网盘超时');
+            throw StorageException(StorageErrorCode.offline, yxTr('连接百度网盘超时'));
           });
         } on SocketException {
-          throw const StorageException(StorageErrorCode.offline, '无法连接百度网盘');
+          throw StorageException(StorageErrorCode.offline, yxTr('无法连接百度网盘'));
         } on HandshakeException {
-          throw const StorageException(
-              StorageErrorCode.offline, '无法验证百度网盘的 HTTPS 连接');
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('无法验证百度网盘的 HTTPS 连接'));
         } on HttpException {
-          throw const StorageException(
-              StorageErrorCode.protocol, '百度网盘的 HTTP 连接中断');
+          throw StorageException(
+              StorageErrorCode.protocol, yxTr('百度网盘的 HTTP 连接中断'));
         }
       });
 
@@ -504,9 +511,9 @@ class BaiduProvider extends StorageProvider {
       return json.cast<String, dynamic>();
     } on FormatException {
       if (status != 200) throw _httpFailure(status);
-      throw const StorageException(StorageErrorCode.protocol, '百度网盘返回了无法读取的响应');
+      throw StorageException(StorageErrorCode.protocol, yxTr('百度网盘返回了无法读取的响应'));
     } on TimeoutException {
-      throw const StorageException(StorageErrorCode.offline, '连接百度网盘超时');
+      throw StorageException(StorageErrorCode.offline, yxTr('连接百度网盘超时'));
     }
   }
 
@@ -523,45 +530,59 @@ class BaiduProvider extends StorageProvider {
         >= 500 => StorageErrorCode.offline,
         _ => StorageErrorCode.protocol,
       },
-      '百度网盘请求失败（HTTP $status）');
+      yxTr('百度网盘请求失败（HTTP {status}）', {'status': status}));
 
   /// errno → 异常。开放平台的错误码须知说同一个数字未必对应同一个接口，这里
   /// 按公共错误码表 + 各接口页的说明归类，拿不准的一律 protocol、把数字带出去。
   static StorageException _failure(int errno, String? message) {
-    final detail = message is String && message.isNotEmpty ? '，$message' : '';
     final (code, text, wait) = switch (errno) {
       -6 || 20016 || 20017 || 31045 => (
           StorageErrorCode.authRequired,
-          '百度网盘登录已失效，请重新授权',
+          yxTr('百度网盘登录已失效，请重新授权'),
           null
         ),
-      -3 || -9 || 31066 => (StorageErrorCode.notFound, '百度网盘上没有这个文件或目录', null),
-      -8 || 31061 => (StorageErrorCode.conflict, '百度网盘上已经有同名的文件或目录', null),
-      -10 => (StorageErrorCode.quota, '百度网盘空间已满', null),
+      -3 || -9 || 31066 => (
+          StorageErrorCode.notFound,
+          yxTr('百度网盘上没有这个文件或目录'),
+          null
+        ),
+      -8 || 31061 => (
+          StorageErrorCode.conflict,
+          yxTr('百度网盘上已经有同名的文件或目录'),
+          null
+        ),
+      -10 => (StorageErrorCode.quota, yxTr('百度网盘空间已满'), null),
       31034 || 20012 => (
           StorageErrorCode.rateLimited,
-          '百度网盘请求太频繁，稍后再试',
+          yxTr('百度网盘请求太频繁，稍后再试'),
           const Duration(seconds: 10)
         ),
       111 => (
           StorageErrorCode.rateLimited,
-          '百度网盘正在处理别的操作，稍后再试',
+          yxTr('百度网盘正在处理别的操作，稍后再试'),
           const Duration(seconds: 5)
         ),
       // 6：不允许接入用户数据，官方建议 10 分钟后再试。
       6 => (
           StorageErrorCode.rateLimited,
-          '百度网盘暂时不允许访问，请稍后再试',
+          yxTr('百度网盘暂时不允许访问，请稍后再试'),
           const Duration(minutes: 10)
         ),
       20013 || 20020 || 31024 || 42213 => (
           StorageErrorCode.unsupported,
-          '此百度网盘应用没有这个权限（errno $errno）',
+          yxTr('此百度网盘应用没有这个权限（errno {errno}）', {'errno': errno}),
           null
         ),
-      _ => (StorageErrorCode.protocol, '百度网盘请求失败（errno $errno）', null),
+      _ => (
+          StorageErrorCode.protocol,
+          yxTr('百度网盘请求失败（errno {errno}）', {'errno': errno}),
+          null
+        ),
     };
-    return StorageException(code, '$text$detail', retryAfter: wait);
+    final full = message is String && message.isNotEmpty
+        ? yxTr('{text}，{detail}', {'text': text, 'detail': message})
+        : text;
+    return StorageException(code, full, retryAfter: wait);
   }
 
   @override

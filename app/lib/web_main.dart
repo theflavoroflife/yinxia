@@ -25,6 +25,7 @@ import 'package:web/web.dart' show console, window;
 import 'config/app_config.dart';
 import 'config/app_config_store.dart';
 import 'config/providers.dart';
+import 'l10n/yx_l10n.dart';
 import 'core/cloud/browser_audio_cache.dart';
 import 'core/cloud/browser_cloud_crypto.dart';
 import 'core/cloud/browser_cloud_http.dart';
@@ -72,6 +73,10 @@ Future<void> main() async {
   };
   final base = Uri.base;
   final config = await loadAppConfig('');
+  YxL10n.syncMode(
+    config.locale,
+    platformLocale: PlatformDispatcher.instance.locale,
+  );
   const storage = BrowserCloudStorage();
 
   if (shouldStartCloudMode(base, savedMode: storage.savedMode)) {
@@ -79,7 +84,11 @@ Future<void> main() async {
     return;
   }
 
-  runApp(_gateway(page: const _ConnectingPage(), mode: config.theme));
+  runApp(_gateway(
+    page: const _ConnectingPage(),
+    mode: config.theme,
+    localeMode: config.locale,
+  ));
   final transport = BrowserWebTransport();
   final start = await checkSession(transport, base)
       .timeout(kStartTimeout, onTimeout: () => WebStart.unreachable);
@@ -91,6 +100,7 @@ Future<void> main() async {
     case WebStart.unpaired:
       runApp(_gateway(
         mode: config.theme,
+        localeMode: config.locale,
         page: PairingPage(
           address: address,
           onSubmit: (code, name) =>
@@ -101,6 +111,7 @@ Future<void> main() async {
     case WebStart.unreachable:
       runApp(_gateway(
         mode: config.theme,
+        localeMode: config.locale,
         page: UnreachablePage(
           address: address,
           onRetry: reloadPage,
@@ -364,9 +375,9 @@ Future<void> _startCloudMode(
       },
       onUnlock: (passphrase, rememberKey) async {
         final header = loadedHeader;
-        if (header == null) return '同步库信息还没加载完，请重新登录 Google Drive';
+        if (header == null) return yxTr('同步库信息还没加载完，请重新登录 Google Drive');
         final key = await unlockLibraryYxs(crypto, header, passphrase);
-        if (key == null) return '同步口令不对，请重试';
+        if (key == null) return yxTr('同步口令不对，请重试');
         if (rememberKey) {
           storage.saveSyncKey(libraryId: header.libraryId, key: key);
         } else {
@@ -379,10 +390,11 @@ Future<void> _startCloudMode(
   }
 
   Future<String?> scanDriveFoldersInteractive(BuildContext context) async {
+    final l10n = context.l10n;
     if (!client.isCloudConnected) {
       final ok = await openSignInDialog(
         context,
-        reason: '请先登录 Google Drive 以扫描网盘里的新歌。',
+        reason: l10n.tr('请先登录 Google Drive 以扫描网盘里的新歌。'),
       );
       if (!ok) return null;
     } else if (!auth.hasValidToken) {
@@ -400,17 +412,21 @@ Future<void> _startCloudMode(
             clearError: true,
           ));
       if (res.rootsScanned == 0) {
-        return '还没有关联的 Google Drive 音乐目录，请先在电脑或手机端添加一次 Drive 音乐文件夹。';
+        return l10n.tr('还没有关联的 Google Drive 音乐目录，请先在电脑或手机端添加一次 Drive 音乐文件夹。');
       }
       if (!res.hasChanges) {
-        return 'Google Drive 音乐文件夹已是最新（共 ${res.total} 首，无新增歌曲）';
+        return l10n.tr(
+            'Google Drive 音乐文件夹已是最新（共 {total} 首，无新增歌曲）', {'total': res.total});
       }
       final parts = <String>[
-        if (res.added > 0) '新增 ${res.added} 首',
-        if (res.updated > 0) '更新 ${res.updated} 首',
-        if (res.removed > 0) '移除 ${res.removed} 首',
+        if (res.added > 0) l10n.tr('新增 {count} 首', {'count': res.added}),
+        if (res.updated > 0) l10n.tr('更新 {count} 首', {'count': res.updated}),
+        if (res.removed > 0) l10n.tr('移除 {count} 首', {'count': res.removed}),
       ];
-      return '扫描完成：${parts.join('，')}（共 ${res.total} 首）';
+      return l10n.tr('扫描完成：{summary}（共 {total} 首）', {
+        'summary': parts.join(l10n.tr('，')),
+        'total': res.total,
+      });
     } on Object catch (e) {
       session.update((s) => s.copyWith(scanningDrive: false, lastError: '$e'));
       rethrow;
@@ -475,7 +491,7 @@ Future<void> _startCloudMode(
       if (ctx == null || !ctx.mounted) return false;
       return openSignInDialog(
         ctx,
-        reason: '播放 Google Drive 云端曲目需要先登录 Google Drive。',
+        reason: ctx.tr('播放 Google Drive 云端曲目需要先登录 Google Drive。'),
       );
     }()
         .whenComplete(() => playbackAuthInFlight = null);
@@ -582,7 +598,7 @@ Future<void> _startCloudMode(
       if (!client.isCloudConnected) {
         final ok = await openSignInDialog(
           context,
-          reason: '请先登录 Google Drive 以同步云端曲库与歌单。',
+          reason: context.tr('请先登录 Google Drive 以同步云端曲库与歌单。'),
         );
         if (!ok) return;
       } else if (!auth.hasValidToken) {
@@ -665,8 +681,10 @@ Future<void> _startCloudMode(
         } else {
           session.update((s) => s.copyWith(
                 status: WebCloudStatus.signedOut,
-                lastError: 'Google Drive 里还没有音匣同步库。'
-                    '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。',
+                lastError: yxTr(
+                  'Google Drive 里还没有音匣同步库。'
+                  '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。',
+                ),
               ));
         }
       } on Object catch (e) {
@@ -674,7 +692,8 @@ Future<void> _startCloudMode(
         auth.clearCachedToken();
         session.update((s) => s.copyWith(
               status: WebCloudStatus.signedOut,
-              lastError: e is TimeoutException ? '自动恢复登录超时，可随时手动点击登录' : '$e',
+              lastError:
+                  e is TimeoutException ? yxTr('自动恢复登录超时，可随时手动点击登录') : '$e',
             ));
       } finally {
         inAutoRestore = false;
@@ -774,6 +793,7 @@ Widget _pairedApp(Uri base, BrowserWebTransport transport, AppConfig config) {
       }),
       appConfigProvider.overrideWithValue(config),
       themeModeProvider.overrideWith((_) => config.theme),
+      localeModeProvider.overrideWith((_) => config.locale),
       unpairProvider.overrideWithValue(() async {
         await unpairBrowser(transport, base);
         reloadPage();
@@ -806,6 +826,7 @@ Widget _cloudApp({
       }),
       appConfigProvider.overrideWithValue(config),
       themeModeProvider.overrideWith((_) => config.theme),
+      localeModeProvider.overrideWith((_) => config.locale),
       webCloudSessionProvider.overrideWith((ref) => session),
       webCloudActionsProvider.overrideWithValue(actions),
       trackPathResolverProvider.overrideWithValue((trackId) async {
@@ -837,8 +858,8 @@ Widget _cloudApp({
         if (!client.isCloudConnected || !auth.hasValidToken) {
           final ready = await ensureCloudReadyForPlayback();
           if (!ready) {
-            throw const PlaybackAuthRequiredException(
-              '请先登录 Google Drive 以播放云端曲目',
+            throw PlaybackAuthRequiredException(
+              yxTr('请先登录 Google Drive 以播放云端曲目'),
             );
           }
         }
@@ -860,10 +881,21 @@ Widget _cloudApp({
   );
 }
 
-Widget _gateway({required Widget page, required AppThemeMode mode}) {
+Widget _gateway({
+  required Widget page,
+  required AppThemeMode mode,
+  AppLocaleMode localeMode = AppLocaleMode.system,
+}) {
   return MaterialApp(
     key: ValueKey<Type>(page.runtimeType),
-    title: '音匣',
+    onGenerateTitle: (context) => context.tr('音匣'),
+    locale: YxL10n.toFlutterLocale(localeMode),
+    supportedLocales: YxL10n.supportedLocales,
+    localeResolutionCallback: YxL10n.resolveSystemLocale,
+    localizationsDelegates: const [
+      YxL10n.delegate,
+      ...GlobalMaterialLocalizations.delegates,
+    ],
     theme: buildYxLightTheme(),
     darkTheme: buildYxDarkTheme(),
     themeMode: switch (mode) {

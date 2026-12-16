@@ -17,6 +17,7 @@ import 'config/app_config.dart';
 import 'config/app_config_store.dart';
 import 'config/ios_rebase.dart';
 import 'config/providers.dart';
+import 'l10n/yx_l10n.dart';
 import 'core/core_client.dart';
 import 'core/ffi/core_client.dart';
 import 'core/ffi/core_methods.dart';
@@ -147,6 +148,12 @@ Future<void> main() async {
   // 限速闸，共用一个连接池。App 活多久它活多久，不用关。超时比曲源短
   // （默认 15 秒）：歌词就几 KB，某家接口在当前网络下连不通（比如人在国外、
   // QQ 音乐不通）时，拖满 15 秒才换下一家太久了。
+  if (configOrNull != null) {
+    YxL10n.syncMode(
+      configOrNull.locale,
+      platformLocale: WidgetsBinding.instance.platformDispatcher.locale,
+    );
+  }
   final lyricsIo = createSourceHttpClient(timeout: const Duration(seconds: 8));
   runApp(ProviderScope(
     overrides: [
@@ -168,9 +175,11 @@ Future<void> main() async {
         // 闭包捕获不做 null 提升，外面的 if 它看不见，得自己补 !。
         downloadSettingsProvider.overrideWith((ref) async => downloadSettings!),
       if (appConfig != null) appConfigProvider.overrideWithValue(appConfig),
-      // 主题模式从 config 起步（§8.2 theme），之后由设置页改 StateProvider。
+      // 主题与语言模式从 config 起步（§8.2 theme / locale），之后由设置页改 StateProvider。
       if (configOrNull != null)
         themeModeProvider.overrideWith((_) => configOrNull.theme),
+      if (configOrNull != null)
+        localeModeProvider.overrideWith((_) => configOrNull.locale),
     ],
     child: YinxiaApp(startupError: startupError),
   ));

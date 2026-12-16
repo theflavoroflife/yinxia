@@ -12,6 +12,8 @@ library;
 
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/models/download.dart';
 
 /// 下载页的一组同专辑任务。
@@ -30,10 +32,10 @@ class DownloadAlbum {
   List<DownloadTask> get tasks => List.unmodifiable(_tasks);
 
   /// 展示名：空专辑归到「未知专辑」（和核心落盘规则的兜底一致）。
-  String get name => album.isEmpty ? '未知专辑' : album;
+  String get name => album.isEmpty ? yxTr('未知专辑') : album;
 
   /// 展示用艺术家名，兜底同上。
-  String get artistLabel => artist.isEmpty ? '未知艺术家' : artist;
+  String get artistLabel => artist.isEmpty ? yxTr('未知艺术家') : artist;
 
   /// 已完成的任务数——「删除 X 个文件」那个 X。
   int get doneCount =>

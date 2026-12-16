@@ -12,6 +12,7 @@
 // （playlists_page.dart）只剩桌面侧栏在用。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/playlist/providers.dart';
 import '../common/views.dart';
@@ -81,7 +82,7 @@ class _EntryRow extends StatelessWidget {
           child: _Entry(
             icon: icon,
             tint: tint,
-            label: kSectionTitles[section]!,
+            label: sectionTitle(context, section),
             onTap: () => onOpen(section),
           ),
         );
@@ -165,14 +166,14 @@ class _PlaylistHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 4, 8, 0),
       child: Row(
         children: [
-          Text('创建的歌单', style: theme.textTheme.titleMedium),
+          Text(context.tr('创建的歌单'), style: theme.textTheme.titleMedium),
           const SizedBox(width: 6),
           Text('($count)',
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: YxColors.of(context).textSecondary)),
           const Spacer(),
           IconButton(
-            tooltip: '新建歌单',
+            tooltip: context.tr('新建歌单'),
             icon: const Icon(Icons.add),
             onPressed: onCreate,
           ),
@@ -194,8 +195,8 @@ class _EmptyPlaylists extends StatelessWidget {
     return ListTile(
       leading:
           Icon(Icons.queue_music, color: YxColors.of(context).textTertiary),
-      title: Text('还没有歌单', style: theme.textTheme.bodyLarge),
-      subtitle: Text('点右边的 + 新建一个',
+      title: Text(context.tr('还没有歌单'), style: theme.textTheme.bodyLarge),
+      subtitle: Text(context.tr('点右边的 + 新建一个'),
           style: theme.textTheme.bodySmall
               ?.copyWith(color: YxColors.of(context).textSecondary)),
       onTap: onCreate,

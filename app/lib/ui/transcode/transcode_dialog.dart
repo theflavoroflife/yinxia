@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart';
 import '../../core/models/transcode.dart';
@@ -154,7 +155,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   }
 
   Future<void> _pickOutDir() async {
-    final path = await getDirectoryPath(confirmButtonText: '选这里');
+    final path = await getDirectoryPath(confirmButtonText: context.tr('选这里'));
     if (path != null) setState(() => _outDir = path);
   }
 
@@ -176,7 +177,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
     final theme = Theme.of(context);
     final run = _run;
     return AlertDialog(
-      title: Text(run == null ? '转换格式' : '正在转换'),
+      title: Text(run == null ? context.tr('转换格式') : context.tr('正在转换')),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
         child: run == null ? _buildForm(theme) : _RunView(run: run),
@@ -185,13 +186,13 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
         if (run == null) ...[
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(context.tr('取消')),
           ),
           FilledButton(
             // Walkman 没有「自动推导」的输出目录：导到源目录旁边毫无意义。
             onPressed:
                 _starting || (_walkman && _outDir == null) ? null : _start,
-            child: const Text('开始转换'),
+            child: Text(context.tr('开始转换')),
           ),
         ],
       ],
@@ -199,8 +200,9 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
   }
 
   Widget _buildForm(ThemeData theme) {
-    final inputsLabel =
-        widget.inputs.length == 1 ? '1 个文件' : '${widget.inputs.length} 项';
+    final inputsLabel = widget.inputs.length == 1
+        ? context.tr('1 个文件')
+        : context.tr('{count} 项', {'count': widget.inputs.length});
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -215,8 +217,9 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
           onChanged: _setWalkman,
           contentPadding: EdgeInsets.zero,
           dense: true,
-          title: const Text('导出到 Walkman'),
-          subtitle: const Text('16bit FLAC · JPEG 封面 · 艺术家/专辑目录 · 单文件 < 4 GB'),
+          title: Text(context.tr('导出到 Walkman')),
+          subtitle:
+              Text(context.tr('16bit FLAC · JPEG 封面 · 艺术家/专辑目录 · 单文件 < 4 GB')),
         ),
         const SizedBox(height: 8),
         if (!_walkman) ...[
@@ -241,7 +244,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
         if (_walkman || _format == TranscodeFormat.flac)
           Row(
             children: [
-              Text('压缩级别', style: theme.textTheme.bodyMedium),
+              Text(context.tr('压缩级别'), style: theme.textTheme.bodyMedium),
               const SizedBox(width: 16),
               DropdownButton<int>(
                 value: _flacLevel,
@@ -256,7 +259,7 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
         else
           Row(
             children: [
-              Text('质量', style: theme.textTheme.bodyMedium),
+              Text(context.tr('质量'), style: theme.textTheme.bodyMedium),
               const SizedBox(width: 16),
               DropdownButton<TranscodeQuality>(
                 value: _quality,
@@ -273,7 +276,10 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
           children: [
             Expanded(
               child: Text(
-                _outDir ?? (_walkman ? '选 Walkman 上的 MUSIC 文件夹' : '输出目录：自动推导'),
+                _outDir ??
+                    (_walkman
+                        ? context.tr('选 Walkman 上的 MUSIC 文件夹')
+                        : context.tr('输出目录：自动推导')),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -285,14 +291,15 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             TextButton.icon(
               onPressed: _pickOutDir,
               icon: const Icon(Icons.folder_open, size: 18),
-              label: Text(_outDir == null ? '选择…' : '换一个'),
+              label:
+                  Text(_outDir == null ? context.tr('选择…') : context.tr('换一个')),
             ),
           ],
         ),
         if (_walkman)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('同名文件会被覆盖——重导一张专辑，设备上留的是新的那份。',
+            child: Text(context.tr('同名文件会被覆盖——重导一张专辑，设备上留的是新的那份。'),
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: YxColors.of(context).textSecondary)),
           )
@@ -303,8 +310,8 @@ class _TranscodeDialogState extends ConsumerState<_TranscodeDialog> {
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: EdgeInsets.zero,
             dense: true,
-            title: const Text('覆盖已存在的输出'),
-            subtitle: const Text('不勾时同名文件直接跳过'),
+            title: Text(context.tr('覆盖已存在的输出')),
+            subtitle: Text(context.tr('不勾时同名文件直接跳过')),
           ),
         if (_startError != null) ...[
           const SizedBox(height: 8),
@@ -363,12 +370,15 @@ class _ProgressView extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         Text(
-          total > 0 ? '已处理 $processed / $total 首' : '正在排队 / 扫描输入…',
+          total > 0
+              ? context.tr(
+                  '已处理 {done} / {total} 首', {'done': processed, 'total': total})
+              : context.tr('正在排队 / 扫描输入…'),
           style: theme.textTheme.bodyMedium,
         ),
         if (current.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text('正在转换：$current',
+          Text(context.tr('正在转换：{file}', {'file': current}),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall
@@ -379,7 +389,7 @@ class _ProgressView extends StatelessWidget {
           alignment: Alignment.centerRight,
           child: TextButton(
             onPressed: () => run.cancel(),
-            child: const Text('取消（正在写的文件会写完）'),
+            child: Text(context.tr('取消（正在写的文件会写完）')),
           ),
         ),
       ],
@@ -407,10 +417,10 @@ class _SummaryView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final heading = switch (done.state) {
-      TranscodeJobState.done when done.allSucceeded => '完成',
-      TranscodeJobState.done => '完成（部分文件失败）',
-      TranscodeJobState.cancelled => '已取消',
-      _ => '失败',
+      TranscodeJobState.done when done.allSucceeded => context.tr('完成'),
+      TranscodeJobState.done => context.tr('完成（部分文件失败）'),
+      TranscodeJobState.cancelled => context.tr('已取消'),
+      _ => context.tr('失败'),
     };
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -419,8 +429,15 @@ class _SummaryView extends StatelessWidget {
         Text(heading, style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
         Text(
-          '成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}'
-          ' · 用时 ${_formatElapsed(done.elapsedMs)}',
+          context.tr(
+            '成功 {done} · 跳过 {skipped} · 失败 {failed} · 用时 {elapsed}',
+            {
+              'done': done.done,
+              'skipped': done.skipped,
+              'failed': done.failed,
+              'elapsed': _formatElapsed(context, done.elapsedMs),
+            },
+          ),
           style: theme.textTheme.bodySmall
               ?.copyWith(color: YxColors.of(context).textSecondary),
         ),
@@ -442,7 +459,9 @@ class _SummaryView extends StatelessWidget {
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: YxColors.of(context).danger)),
           if (done.errors.length > 3)
-            Text('…还有 ${done.errors.length - 3} 个失败没列出来',
+            Text(
+                context.tr(
+                    '…还有 {count} 个失败没列出来', {'count': done.errors.length - 3}),
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: YxColors.of(context).textSecondary)),
         ],
@@ -454,12 +473,12 @@ class _SummaryView extends StatelessWidget {
               FilledButton.tonalIcon(
                 onPressed: () => _openOutDir(done.outDir),
                 icon: const Icon(Icons.folder_open, size: 18),
-                label: const Text('打开输出目录'),
+                label: Text(context.tr('打开输出目录')),
               ),
             const SizedBox(width: 8),
             FilledButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('关闭'),
+              child: Text(context.tr('关闭')),
             ),
           ],
         ),
@@ -468,10 +487,13 @@ class _SummaryView extends StatelessWidget {
   }
 }
 
-String _formatElapsed(int ms) {
+String _formatElapsed(BuildContext context, int ms) {
   final s = ms ~/ 1000;
-  if (s < 60) return '$s 秒';
-  return '${s ~/ 60} 分 ${s % 60} 秒';
+  if (s < 60) return context.tr('{seconds} 秒', {'seconds': s});
+  return context.tr('{minutes} 分 {seconds} 秒', {
+    'minutes': s ~/ 60,
+    'seconds': s % 60,
+  });
 }
 
 /// config.json 里的线上值 → 枚举（initState 的默认值用）。拼不上给

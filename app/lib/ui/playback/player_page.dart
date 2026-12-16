@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/track.dart';
 import '../../features/library/providers.dart';
@@ -148,7 +149,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         children: [
                           Padding(
                             padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-                            child: Text('歌词',
+                            child: Text(context.tr('歌词'),
                                 style: Theme.of(context).textTheme.titleMedium),
                           ),
                           const Divider(height: 1),
@@ -201,7 +202,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 : Center(
                     child: Semantics(
                       button: true,
-                      label: '点按唱片显示歌词',
+                      label: context.tr('点按唱片显示歌词'),
                       child: GestureDetector(
                         onTap: () => setState(() => _showLyrics = true),
                         child: SizedBox(width: coverSize, child: deck()),
@@ -220,11 +221,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: YxShell.topBarHeight,
-        title: const Text('正在播放'),
+        title: Text(context.tr('正在播放')),
         leading: Navigator.canPop(context)
             ? controlsInCaption(
                 IconButton(
-                  tooltip: '收起播放页',
+                  tooltip: context.tr('收起播放页'),
                   icon: const Icon(Icons.keyboard_arrow_down),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
@@ -237,7 +238,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             // 试听、没在播）时没有可改的对象；网页上没有改歌词（§23.4）。
             if (track != null && lyricsEditorSupported)
               IconButton(
-                tooltip: '编辑歌词',
+                tooltip: context.tr('编辑歌词'),
                 icon: const Icon(Icons.edit_outlined),
                 onPressed: () => showLyricsEditor(context, ref, track.id),
               ),
@@ -251,7 +252,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      tooltip: '桌面歌词',
+                      tooltip: context.tr('桌面歌词'),
                       icon:
                           Icon(on ? Icons.subtitles : Icons.subtitles_outlined),
                       onPressed: () => toggleFloatingLyrics(context, ref),
@@ -264,7 +265,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             .watch(floatingLyricsControllerProvider)
                             .optionsListenable,
                         builder: (context, options, _) => IconButton(
-                          tooltip: options.locked ? '解锁桌面歌词' : '锁定桌面歌词',
+                          tooltip: options.locked
+                              ? context.tr('解锁桌面歌词')
+                              : context.tr('锁定桌面歌词'),
                           icon: Icon(
                               options.locked ? Icons.lock : Icons.lock_open),
                           onPressed: () =>
@@ -310,7 +313,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return Column(
       children: [
         Text(
-          track?.title ?? service.currentId ?? '没有在播的曲目',
+          track?.title ?? service.currentId ?? context.tr('没有在播的曲目'),
           style: theme.textTheme.headlineSmall,
           textAlign: TextAlign.center,
           maxLines: 2,
@@ -374,13 +377,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             children: [
               PlayerModeButton(mode: service.mode),
               IconButton(
-                tooltip: '上一首',
+                tooltip: context.tr('上一首'),
                 iconSize: 36,
                 icon: const Icon(Icons.skip_previous),
                 onPressed: service.currentId == null ? null : service.previous,
               ),
               IconButton.filled(
-                tooltip: service.status == PlayerStatus.playing ? '暂停' : '播放',
+                tooltip: service.status == PlayerStatus.playing
+                    ? context.tr('暂停')
+                    : context.tr('播放'),
                 iconSize: 36,
                 icon: Icon(service.status == PlayerStatus.playing
                     ? Icons.pause
@@ -388,7 +393,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 onPressed: service.currentId == null ? null : service.toggle,
               ),
               IconButton(
-                tooltip: '下一首',
+                tooltip: context.tr('下一首'),
                 iconSize: 36,
                 icon: const Icon(Icons.skip_next),
                 onPressed: service.currentId == null ? null : service.next,
@@ -403,7 +408,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 PlayerDownloadButton(track: track),
               ],
               IconButton(
-                tooltip: '播放队列',
+                tooltip: context.tr('播放队列'),
                 icon: const Icon(Icons.queue_music),
                 onPressed: service.queueIds.isEmpty
                     ? null
@@ -411,7 +416,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               ),
               if (lyricsToggle)
                 IconButton(
-                  tooltip: _showLyrics ? '显示封面' : '显示歌词',
+                  tooltip:
+                      _showLyrics ? context.tr('显示封面') : context.tr('显示歌词'),
                   icon: Icon(_showLyrics ? Icons.album : Icons.lyrics),
                   onPressed: () => setState(() => _showLyrics = !_showLyrics),
                 ),

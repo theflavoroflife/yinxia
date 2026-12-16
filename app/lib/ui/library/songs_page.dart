@@ -16,6 +16,7 @@ import 'dart:async';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../core/models/track.dart';
 import '../../../features/library/data/library_repository.dart';
@@ -96,7 +97,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
           TrackTableHeader(
             sort: query.sort,
             onSort: (f) => ref.read(trackQueryProvider.notifier).setSort(f),
-            tailLabel: '格式',
+            tailLabel: context.tr('格式'),
             tailWidth: _formatWidth,
             actionsWidth: trackActionWidth * 2,
           ),
@@ -157,9 +158,9 @@ class _SearchBar extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodyMedium,
                 // 核心的 LIKE 不转义 % 和 _（LibraryFilter 注释），搜索框
                 // 这里也不拦：把它们当通配符用本来就是合理的搜索姿势。
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search, size: 18),
-                  hintText: '搜索标题 / 艺术家 / 专辑',
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  hintText: context.tr('搜索标题 / 艺术家 / 专辑'),
                 ),
               ),
             ),
@@ -185,13 +186,13 @@ class DailyRandomToggleButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final active = ref.watch(trackQueryProvider.select((s) => s.sort.isRandom));
     final colors = YxColors.of(context);
-    const tip = '按每天 0 点作为随机种子排列歌曲（明天自动换一套顺序）';
+    final tip = context.tr('按每天 0 点作为随机种子排列歌曲（明天自动换一套顺序）');
     void onTap() =>
         unawaited(ref.read(trackQueryProvider.notifier).toggleDailyRandom());
 
     if (compact) {
       return IconButton(
-        tooltip: active ? '退出每日随机（恢复默认顺序）' : tip,
+        tooltip: active ? context.tr('退出每日随机（恢复默认顺序）') : tip,
         icon: Icon(
           Icons.shuffle,
           size: 20,
@@ -202,7 +203,7 @@ class DailyRandomToggleButton extends ConsumerWidget {
     }
 
     return Tooltip(
-      message: active ? '当前为今日随机顺序，点击恢复默认顺序' : tip,
+      message: active ? context.tr('当前为今日随机顺序，点击恢复默认顺序') : tip,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(14),
@@ -230,7 +231,7 @@ class DailyRandomToggleButton extends ConsumerWidget {
               ),
               const SizedBox(width: 4),
               Text(
-                '每日随机',
+                context.tr('每日随机'),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,
@@ -251,31 +252,41 @@ class _SortMenu extends ConsumerWidget {
 
   final TrackSort sort;
 
-  static const _labels = {
-    TrackSortField.random: '每日随机',
-    TrackSortField.title: '标题',
-    TrackSortField.artist: '艺术家',
-    TrackSortField.album: '专辑',
-    TrackSortField.durationMs: '时长',
-  };
+  static const _fields = [
+    TrackSortField.random,
+    TrackSortField.title,
+    TrackSortField.artist,
+    TrackSortField.album,
+    TrackSortField.durationMs,
+  ];
+
+  static String _label(BuildContext context, TrackSortField field) =>
+      switch (field) {
+        TrackSortField.random => context.tr('每日随机'),
+        TrackSortField.title => context.tr('标题'),
+        TrackSortField.artist => context.tr('艺术家'),
+        TrackSortField.album => context.tr('专辑'),
+        TrackSortField.durationMs => context.tr('时长'),
+        TrackSortField.addedAt => '',
+      };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final primary = Theme.of(context).colorScheme.primary;
     return PopupMenuButton<TrackSortField>(
-      tooltip: '排序',
+      tooltip: context.tr('排序'),
       icon: const Icon(Icons.sort),
       onSelected: (f) => ref.read(trackQueryProvider.notifier).setSort(f),
-      itemBuilder: (_) => [
-        for (final e in _labels.entries)
+      itemBuilder: (context) => [
+        for (final field in _fields)
           PopupMenuItem(
-            value: e.key,
+            value: field,
             child: Row(
               children: [
-                Expanded(child: Text(e.value)),
-                if (sort.field == e.key)
+                Expanded(child: Text(_label(context, field))),
+                if (sort.field == field)
                   Icon(
-                      e.key == TrackSortField.random
+                      field == TrackSortField.random
                           ? Icons.shuffle
                           : (sort.descending
                               ? Icons.arrow_downward
@@ -399,13 +410,15 @@ class _AddFirstFolderView extends ConsumerWidget {
                 Icon(Icons.library_music_outlined,
                     size: 72, color: theme.colorScheme.primary),
                 const SizedBox(height: 16),
-                Text('先听本机音乐，或连接 Google Drive',
+                Text(context.tr('先听本机音乐，或连接 Google Drive'),
                     textAlign: TextAlign.center,
                     style: theme.textTheme.titleLarge),
                 const SizedBox(height: 8),
                 Text(
-                  '不需要登录也能直接打开电脑 / 手机里的音频播放（文件不会上传）；'
-                  '登录 Google Drive 后即可同步你的云端曲库、收藏和歌单。',
+                  context.tr(
+                    '不需要登录也能直接打开电脑 / 手机里的音频播放（文件不会上传）；'
+                    '登录 Google Drive 后即可同步你的云端曲库、收藏和歌单。',
+                  ),
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium
                       ?.copyWith(color: YxColors.of(context).textSecondary),
@@ -434,8 +447,10 @@ class _AddFirstFolderView extends ConsumerWidget {
                             ),
                       label: Text(
                         webSession.status == WebCloudStatus.connecting
-                            ? '正在连接 Google Drive…'
-                            : (needsPass ? '输入同步口令' : '登录 Google Drive'),
+                            ? context.tr('正在连接 Google Drive…')
+                            : (needsPass
+                                ? context.tr('输入同步口令')
+                                : context.tr('登录 Google Drive')),
                       ),
                     ),
                     OutlinedButton.icon(
@@ -447,12 +462,14 @@ class _AddFirstFolderView extends ConsumerWidget {
                               final added = await webCloud.pickLocalFolder();
                               if (added > 0) {
                                 messenger?.showSnackBar(
-                                  SnackBar(content: Text('已导入 $added 首本地音乐')),
+                                  SnackBar(
+                                      content: Text(yxTr('已导入 {count} 首本地音乐',
+                                          {'count': added}))),
                                 );
                               }
                             },
                       icon: const Icon(Icons.folder_open_outlined, size: 18),
-                      label: const Text('打开本地文件夹'),
+                      label: Text(context.tr('打开本地文件夹')),
                     ),
                     OutlinedButton.icon(
                       onPressed: busy
@@ -463,12 +480,14 @@ class _AddFirstFolderView extends ConsumerWidget {
                               final added = await webCloud.pickLocalFiles();
                               if (added > 0) {
                                 messenger?.showSnackBar(
-                                  SnackBar(content: Text('已导入 $added 首本地音乐')),
+                                  SnackBar(
+                                      content: Text(yxTr('已导入 {count} 首本地音乐',
+                                          {'count': added}))),
                                 );
                               }
                             },
                       icon: const Icon(Icons.audio_file_outlined, size: 18),
-                      label: const Text('选择音频文件'),
+                      label: Text(context.tr('选择音频文件')),
                     ),
                   ],
                 ),
@@ -486,16 +505,17 @@ class _AddFirstFolderView extends ConsumerWidget {
           Icon(Icons.library_music_outlined,
               size: 72, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
-          Text('曲库还是空的', style: theme.textTheme.titleLarge),
+          Text(context.tr('曲库还是空的'), style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
           Text(
             // iOS 是从「文件」App 选文件夹、复制进来（design.md §20.5）；电脑网页服务
             // 模式没有添加文件夹这回事（design.md §23.4），歌在电脑上加。
             YxPlatform.isIOS
-                ? '从「文件」App 选一个装音乐的文件夹，音匣会把里面的歌复制进来；扫描之后这里就有内容了。'
+                ? context.tr('从「文件」App 选一个装音乐的文件夹，音匣会把里面的歌复制进来；扫描之后这里就有内容了。')
                 : musicFolderAddingSupported
-                    ? '把装音乐的文件夹加进来，扫描之后这里就有内容了。'
-                    : '电脑上的音匣里还没有歌曲。在电脑上的音匣里把装音乐的文件夹加进来，扫描之后这里就有内容了。',
+                    ? context.tr('把装音乐的文件夹加进来，扫描之后这里就有内容了。')
+                    : context
+                        .tr('电脑上的音匣里还没有歌曲。在电脑上的音匣里把装音乐的文件夹加进来，扫描之后这里就有内容了。'),
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
@@ -526,7 +546,7 @@ class _NoMatchView extends StatelessWidget {
     final theme = Theme.of(context);
     return Center(
       child: Text(
-        '没有匹配的曲目',
+        context.tr('没有匹配的曲目'),
         style: theme.textTheme.bodyMedium
             ?.copyWith(color: YxColors.of(context).textSecondary),
       ),

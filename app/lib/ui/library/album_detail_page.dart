@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
@@ -53,7 +54,7 @@ class AlbumDetailPage extends ConsumerWidget {
           ref.read(libraryRootsProvider).valueOrNull ?? const <LibraryRoot>[];
       await showTranscodeDialog(context,
           inputs: [for (final t in items) absoluteTrackPath(t, roots)],
-          title: album.album.isEmpty ? '未知专辑' : album.album);
+          title: album.album.isEmpty ? context.tr('未知专辑') : album.album);
     }
 
     // 窄屏的页头是共用的列表头（名字就在封面旁边），AppBar 不再重复写标题
@@ -62,26 +63,29 @@ class AlbumDetailPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: narrow ? null : Text(album.album.isEmpty ? '未知专辑' : album.album),
+        title: narrow
+            ? null
+            : Text(album.album.isEmpty ? context.tr('未知专辑') : album.album),
         actions: [
           // FR-1.9：整张专辑的专辑级字段一起改（各首原本不同的值会保留）。
           // 改标签、转换格式只在原生上有（网页上都不做，design.md §23.4）。
           if (tagEditSupported && !remoteAlbum)
             IconButton(
               icon: const Icon(Icons.edit_outlined),
-              tooltip: '编辑专辑信息…',
+              tooltip: context.tr('编辑专辑信息…'),
               onPressed: () async {
                 final items = tracks.valueOrNull?.items ?? const <Track>[];
                 if (items.isEmpty) return;
                 await showTagEditDialog(context, ref,
                     tracks: items,
-                    title: album.album.isEmpty ? '未知专辑' : album.album);
+                    title:
+                        album.album.isEmpty ? context.tr('未知专辑') : album.album);
               },
             ),
           if (transcodeAvailable && !remoteAlbum)
             IconButton(
               icon: const Icon(Icons.output),
-              tooltip: '转换格式…',
+              tooltip: context.tr('转换格式…'),
               onPressed: transcodeAll,
             ),
         ],
@@ -131,12 +135,13 @@ class _Header extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
-    final name = album.album.isEmpty ? '未知专辑' : album.album;
-    final artist = album.albumArtist.isEmpty ? '未知艺术家' : album.albumArtist;
+    final name = album.album.isEmpty ? context.tr('未知专辑') : album.album;
+    final artist =
+        album.albumArtist.isEmpty ? context.tr('未知艺术家') : album.albumArtist;
 
     final meta = [
       if (album.year != null) '${album.year}',
-      '${album.trackCount} 首',
+      context.tr('{count} 首', {'count': album.trackCount}),
       formatDuration(album.durationMs),
     ].join(' · ');
 

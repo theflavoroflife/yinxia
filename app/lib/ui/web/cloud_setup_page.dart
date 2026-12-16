@@ -3,6 +3,7 @@
 // （长期静默续期，刷新 / 跨天均免重登）两种模式。
 // 纯 Flutter，不依赖 package:web，可在 VM 上写 widget 单测。
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/cloud/cloud_mode.dart';
 import '../theme/theme.dart';
@@ -114,8 +115,8 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
     if (workerRaw.isNotEmpty && widget.onSignInWithWorker != null) {
       final normalized = normalizeWorkerBaseUri(workerRaw);
       if (normalized == null) {
-        setState(() => _error =
-            'Cloudflare Worker 地址格式不正确，请填写以 https:// 开头的地址（如 https://yinxia-oauth.xxx.workers.dev）');
+        setState(() => _error = context.tr(
+            'Cloudflare Worker 地址格式不正确，请填写以 https:// 开头的地址（如 https://yinxia-oauth.xxx.workers.dev）'));
         return;
       }
       setState(() {
@@ -136,8 +137,8 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
 
     final cid = _clientId.text.trim();
     if (cid.isEmpty) {
-      setState(
-          () => _error = '请填写 Google Web Client ID，或填写 Cloudflare Worker 地址');
+      setState(() => _error =
+          context.tr('请填写 Google Web Client ID，或填写 Cloudflare Worker 地址'));
       return;
     }
     setState(() {
@@ -158,8 +159,10 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
       if (!res.libraryFound) {
         setState(() {
           _busy = false;
-          _error = 'Google Drive 里还没有音匣同步库。'
-              '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。';
+          _error = context.tr(
+            'Google Drive 里还没有音匣同步库。'
+            '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。',
+          );
         });
         return;
       }
@@ -220,12 +223,14 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('音匣 · Google Drive 网页播放',
+                    Text(context.tr('音匣 · Google Drive 网页播放'),
                         style: theme.textTheme.titleLarge),
                     const SizedBox(height: 8),
                     Text(
-                      '不需要后台服务器，也不用开着电脑。登录后浏览器直接解密你的 Google Drive '
-                      '同步库并流式播放音乐，收藏与歌单修改会同步回电脑和手机。',
+                      context.tr(
+                        '不需要后台服务器，也不用开着电脑。登录后浏览器直接解密你的 Google Drive '
+                        '同步库并流式播放音乐，收藏与歌单修改会同步回电脑和手机。',
+                      ),
                       style: theme.textTheme.bodyMedium
                           ?.copyWith(color: colors.textSecondary),
                     ),
@@ -236,10 +241,11 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                           TextField(
                             controller: _clientId,
                             enabled: !_busy,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'Google Web Client ID',
                               hintText: 'xxxx.apps.googleusercontent.com',
-                              helperText: '未配置 Worker 时必填；刷新后 1 小时内自动保持登录',
+                              helperText:
+                                  context.tr('未配置 Worker 时必填；刷新后 1 小时内自动保持登录'),
                             ),
                             onSubmitted: (_) => _signIn(),
                           ),
@@ -250,11 +256,12 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                             controller: _workerUrl,
                             enabled: !_busy,
                             onChanged: (_) => setState(() {}),
-                            decoration: const InputDecoration(
-                              labelText: 'Cloudflare Worker 地址（可选，长期免重复登录）',
+                            decoration: InputDecoration(
+                              labelText: context
+                                  .tr('Cloudflare Worker 地址（可选，长期免重复登录）'),
                               hintText: 'https://yinxia-oauth.xxx.workers.dev',
-                              helperText:
-                                  '填写后由 Worker 静默续期 Google 令牌，刷新和跨天均无需重登（不需要填 Client ID）',
+                              helperText: context.tr(
+                                  '填写后由 Worker 静默续期 Google 令牌，刷新和跨天均无需重登（不需要填 Client ID）'),
                             ),
                             onSubmitted: (_) => _signIn(),
                           ),
@@ -267,7 +274,7 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                             onPressed: _busy
                                 ? null
                                 : () => setState(() => _showConfig = true),
-                            child: const Text('修改登录配置'),
+                            child: Text(context.tr('修改登录配置')),
                           ),
                         ),
                       ],
@@ -282,13 +289,13 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                               )
                             : const Icon(Icons.cloud_outlined, size: 18),
                         label: Text(_busy
-                            ? '正在连接…'
+                            ? context.tr('正在连接…')
                             : (usingWorker
-                                ? '登录 Google Drive（自动续期）'
-                                : '登录 Google Drive')),
+                                ? context.tr('登录 Google Drive（自动续期）')
+                                : context.tr('登录 Google Drive'))),
                       ),
                     ] else ...[
-                      Text('已登录 Google Drive，请输入同步口令解锁曲库：',
+                      Text(context.tr('已登录 Google Drive，请输入同步口令解锁曲库：'),
                           style: theme.textTheme.bodyMedium),
                       const SizedBox(height: 12),
                       TextField(
@@ -296,9 +303,9 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                         enabled: !_busy,
                         obscureText: true,
                         autofocus: true,
-                        decoration: const InputDecoration(
-                          labelText: '同步口令',
-                          hintText: '与电脑 / 手机端一致的同步口令',
+                        decoration: InputDecoration(
+                          labelText: context.tr('同步口令'),
+                          hintText: context.tr('与电脑 / 手机端一致的同步口令'),
                         ),
                         onSubmitted: (_) => _unlock(),
                       ),
@@ -310,7 +317,7 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                             : (v) => setState(() => _rememberKey = v ?? true),
                         contentPadding: EdgeInsets.zero,
                         controlAffinity: ListTileControlAffinity.leading,
-                        title: const Text('在这台浏览器记住密钥（下次免输口令）'),
+                        title: Text(context.tr('在这台浏览器记住密钥（下次免输口令）')),
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -324,7 +331,7 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                                     child: CircularProgressIndicator(
                                         strokeWidth: 2),
                                   )
-                                : const Text('解锁并进入音匣'),
+                                : Text(context.tr('解锁并进入音匣')),
                           ),
                           const SizedBox(width: 12),
                           TextButton(
@@ -334,7 +341,7 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                                       _signedIn = false;
                                       _error = null;
                                     }),
-                            child: const Text('返回'),
+                            child: Text(context.tr('返回')),
                           ),
                         ],
                       ),
@@ -354,7 +361,7 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
                         alignment: Alignment.centerLeft,
                         child: TextButton(
                           onPressed: _busy ? null : widget.onSwitchToLocal,
-                          child: const Text('改连电脑上的音匣（局域网配对）'),
+                          child: Text(context.tr('改连电脑上的音匣（局域网配对）')),
                         ),
                       ),
                     ],

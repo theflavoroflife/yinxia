@@ -11,6 +11,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 class CloudHttpResponse {
   const CloudHttpResponse({
     required this.status,
@@ -215,7 +217,7 @@ class DriveWebApi {
   Future<void> writeAppDataBytes(String path, Uint8List bytes) async {
     final parts = _appDataParts(path);
     if (parts.isEmpty) {
-      throw const DriveApiException(400, 'appDataFolder 路径不能为空');
+      throw DriveApiException(400, yxTr('appDataFolder 路径不能为空'));
     }
     final dirId = (await _resolveAppDataFolder(
       parts.sublist(0, parts.length - 1),
@@ -463,7 +465,7 @@ class DriveWebApi {
     if (decoded is Map<String, dynamic> && decoded['id'] is String) {
       return decoded['id'] as String;
     }
-    throw const DriveApiException(500, '创建 appDataFolder 目录失败');
+    throw DriveApiException(500, yxTr('创建 appDataFolder 目录失败'));
   }
 
   Future<CloudHttpResponse> _authorizedRequest(
@@ -489,7 +491,8 @@ class DriveWebApi {
       );
     }
     if (res.status < 200 || res.status >= 300) {
-      throw DriveApiException(res.status, 'Google Drive 返回 HTTP ${res.status}');
+      throw DriveApiException(res.status,
+          yxTr('Google Drive 返回 HTTP {status}', {'status': res.status}));
     }
     return res;
   }

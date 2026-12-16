@@ -15,6 +15,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../app_version.dart';
 import '../../features/sync/mailbox_catalog.dart' show encodeDriveCatalog;
 import '../../features/sync/mailbox_layout.dart';
@@ -58,7 +60,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     Uint8List? syncKey,
     String libraryId = '',
     required String deviceId,
-    String deviceName = '网页浏览器',
+    String? deviceName,
     Duration flushDebounce = const Duration(seconds: 5),
     Duration playstateFlushDebounce = const Duration(seconds: 60),
     int compactSegmentThreshold = 6,
@@ -69,7 +71,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
         _syncKey = syncKey,
         _libraryId = libraryId,
         _deviceId = deviceId,
-        _deviceName = deviceName,
+        _deviceName = deviceName ?? yxTr('网页浏览器'),
         _flushDebounce = flushDebounce,
         _playstateFlushDebounce = playstateFlushDebounce,
         _compactSegmentThreshold = compactSegmentThreshold,
@@ -1049,7 +1051,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     switch (method) {
       case CoreMethods.appInfo:
         return {
-          'name': isCloudConnected ? '音匣云端（Google Drive）' : '音匣网页端（本地 / 离线缓存）',
+          'name': isCloudConnected
+              ? yxTr('音匣云端（Google Drive）')
+              : yxTr('音匣网页端（本地 / 离线缓存）'),
           'abiVersion': 'cloud-web-1',
           'version': appVersion,
           'coreVersion': 'cloud-web',
@@ -1190,7 +1194,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       default:
         throw CoreException(
           CoreErrorCodes.methodNotAllowed,
-          '静态网页端不支持方法：$method',
+          yxTr('静态网页端不支持方法：{method}', {'method': method}),
         );
     }
   }

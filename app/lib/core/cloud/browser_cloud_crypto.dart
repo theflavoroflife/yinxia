@@ -7,6 +7,7 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:web/web.dart' hide WebTransport;
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'yxs_codec.dart';
 
@@ -69,8 +70,8 @@ class BrowserCloudCrypto implements CloudCrypto {
           .toDart;
       return (result as JSArrayBuffer).toDart.asUint8List();
     } on Object {
-      throw const YxsCryptoException(
-          YxsCryptoReason.tampered, 'AES-GCM 认证失败或密钥不匹配');
+      throw YxsCryptoException(
+          YxsCryptoReason.tampered, yxTr('AES-GCM 认证失败或密钥不匹配'));
     }
   }
 

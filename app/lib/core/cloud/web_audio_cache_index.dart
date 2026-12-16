@@ -9,6 +9,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 const int kMiB = 1024 * 1024;
 const int kGiB = 1024 * 1024 * 1024;
 
@@ -73,15 +75,17 @@ String detectWebDeviceName({
   int maxTouchPoints = 0,
 }) {
   final ua = userAgent.toLowerCase();
-  if (ua.contains('iphone')) return 'iPhone 网页';
+  if (ua.contains('iphone')) return yxTr('iPhone 网页');
   if (ua.contains('ipad') || (ua.contains('macintosh') && maxTouchPoints > 1)) {
-    return 'iPad 网页';
+    return yxTr('iPad 网页');
   }
-  if (ua.contains('android')) return 'Android 网页';
-  if (uaDataMobile == true || ua.contains('mobile')) return '手机网页';
-  if (ua.contains('windows')) return 'Windows 网页';
-  if (ua.contains('macintosh') || ua.contains('mac os')) return 'macOS 网页';
-  return '桌面网页';
+  if (ua.contains('android')) return yxTr('Android 网页');
+  if (uaDataMobile == true || ua.contains('mobile')) return yxTr('手机网页');
+  if (ua.contains('windows')) return yxTr('Windows 网页');
+  if (ua.contains('macintosh') || ua.contains('mac os')) {
+    return yxTr('macOS 网页');
+  }
+  return yxTr('桌面网页');
 }
 
 /// 把字节数格式化成人类可读文本（如 `500 MB`、`2 GB`、`12.4 MB`）。
@@ -103,7 +107,7 @@ String formatCacheBytes(int bytes) {
 
 /// 档位按钮展示标签。
 String formatCacheLimitLabel(int limitBytes) {
-  if (limitBytes <= 0) return '关闭';
+  if (limitBytes <= 0) return yxTr('关闭');
   return formatCacheBytes(limitBytes);
 }
 

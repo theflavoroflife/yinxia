@@ -12,6 +12,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../config/app_config.dart';
 import '../../config/providers.dart';
 import '../../core/models/sync.dart' show SyncPeer;
@@ -112,7 +114,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     } on SyncServerException catch (e) {
       _toast(e.message);
     } on Object catch (e) {
-      _toast('同步失败：$e');
+      _toast(yxTr('同步失败：{error}', {'error': e}));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -145,7 +147,11 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       children: [
         Row(
           children: [
-            Text(_discovering ? '正在局域网里找服务器…' : '发现的同步服务器', style: secondary),
+            Text(
+                _discovering
+                    ? context.tr('正在局域网里找服务器…')
+                    : context.tr('发现的同步服务器'),
+                style: secondary),
             const Spacer(),
             IconButton(
               icon: _discovering
@@ -154,13 +160,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.refresh, size: 18),
-              tooltip: '重新找',
+              tooltip: context.tr('重新找'),
               onPressed: _discovering ? null : _discover,
             ),
           ],
         ),
         if (found != null && found.isEmpty)
-          Text('没找到。确认 NAS 上的 yinxiad 在跑（没加 --no-mdns），或者手填地址。',
+          Text(context.tr('没找到。确认 NAS 上的 yinxiad 在跑（没加 --no-mdns），或者手填地址。'),
               style: secondary),
         for (final s in found ?? const <DiscoveredServer>[])
           ListTile(
@@ -172,10 +178,11 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             subtitle: Text(
               [
                 s.version.isEmpty ? '' : 'v${s.version}',
-                s.tls ? 'HTTPS' : 'HTTP（明文）',
+                s.tls ? 'HTTPS' : context.tr('HTTP（明文）'),
                 if (s.fingerprint.isNotEmpty)
                   // 指纹只露前三组，够和 NAS 终端上的对一眼。
-                  '指纹 ${s.fingerprint.split(':').take(3).join(':')}…',
+                  context.tr('指纹 {fp}…',
+                      {'fp': s.fingerprint.split(':').take(3).join(':')}),
               ].where((e) => e.isNotEmpty).join(' · '),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -225,14 +232,14 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       config.syncDeviceName = _deviceName.text.trim();
       await config.save();
       _refreshConnection();
-      _toast('已保存');
+      _toast(yxTr('已保存'));
     });
   }
 
   Future<void> _pair() async {
     final code = _code.text.trim();
     if (code.isEmpty) {
-      _toast('先填 NAS 上显示的 6 位配对码');
+      _toast(context.tr('先填 NAS 上显示的 6 位配对码'));
       return;
     }
     final config = _config;
@@ -260,7 +267,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       if (!mounted) return;
       _code.clear();
       setState(() {});
-      _toast('已配对。点「立即同步」把收藏和歌单同步过来。');
+      _toast(context.tr('已配对。点「立即同步」把收藏和歌单同步过来。'));
     });
   }
 
@@ -285,7 +292,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       _refreshConnection();
       if (!mounted) return;
       setState(() {});
-      _toast('已解除配对。本机的收藏和歌单保留。');
+      _toast(context.tr('已解除配对。本机的收藏和歌单保留。'));
     });
   }
 
@@ -309,9 +316,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     setState(() {});
     _toast(result.note ??
         (recreate
-            ? '已重新创建同步库。以前那个同步库的数据还留在同步位置上，要删就用'
-                '「清理旧同步数据」。'
-            : '同步已启用，5 秒后做第一轮同步。'));
+            ? context.tr('已重新创建同步库。以前那个同步库的数据还留在同步位置上，要删就用「清理旧同步数据」。')
+            : context.tr('同步已启用，5 秒后做第一轮同步。')));
   }
 
   // —— 清理旧同步数据（design.md §19.10.3 / §19.14）——
@@ -326,7 +332,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     try {
       plan = await ref.read(mailboxCleanupProvider).scan();
     } on Object catch (e) {
-      _toast('清理失败：$e');
+      _toast(yxTr('清理失败：{error}', {'error': e}));
       return;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -340,8 +346,10 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
           _refreshConnection();
         }
         _toast(plan.skipped.isEmpty
-            ? '没有找到可以清理的旧同步数据'
-            : '没有找到可以清理的旧同步数据；${plan.skipped.map((s) => s.text).join('，')}');
+            ? yxTr('没有找到可以清理的旧同步数据')
+            : yxTr('没有找到可以清理的旧同步数据；{skipped}', {
+                'skipped': plan.skipped.map((s) => s.text).join(yxTr('，')),
+              }));
       });
       return;
     }
@@ -381,23 +389,34 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       final own = targets
           .where((t) => t.kind == CleanupTargetKind.ownDeviceDirs)
           .length;
-      return '「$name」：${[
+      final devices = old.fold(0, (n, t) => n + t.deviceCount);
+      final parts = [
         if (old.isNotEmpty)
-          '以前的同步库${old.length > 1 ? ' ${old.length} 个' : ''}'
-              '（${old.fold(0, (n, t) => n + t.deviceCount)} 台设备的数据）',
-        if (own > 0) '本机自己的目录${own > 1 ? ' $own 个' : ''}',
-      ].join('，')}';
+          old.length > 1
+              ? dialogContext.tr('以前的同步库 {count} 个（{devices} 台设备的数据）',
+                  {'count': old.length, 'devices': devices})
+              : dialogContext
+                  .tr('以前的同步库（{devices} 台设备的数据）', {'devices': devices}),
+        if (own > 0)
+          own > 1
+              ? dialogContext.tr('本机自己的目录 {count} 个', {'count': own})
+              : dialogContext.tr('本机自己的目录'),
+      ];
+      return dialogContext.tr('「{name}」：{detail}', {
+        'name': name,
+        'detail': parts.join(dialogContext.tr('，')),
+      });
     }
 
     return AlertDialog(
-      title: const Text('清理旧同步数据？'),
+      title: Text(dialogContext.tr('清理旧同步数据？')),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('下面这些会从同步位置上删掉，删了没法恢复。'),
+              Text(dialogContext.tr('下面这些会从同步位置上删掉，删了没法恢复。')),
               const SizedBox(height: 8),
               for (final e in byLocation.entries)
                 Padding(
@@ -408,7 +427,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               if (plan.targets
                   .any((t) => t.kind == CleanupTargetKind.oldLibrary)) ...[
                 const SizedBox(height: 8),
-                Text('还在用以前那个同步库的设备要重新加入现在的同步库。',
+                Text(dialogContext.tr('还在用以前那个同步库的设备要重新加入现在的同步库。'),
                     style: TextStyle(color: colors.danger)),
               ],
             ],
@@ -418,21 +437,23 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(dialogContext.tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('清理'),
+          child: Text(dialogContext.tr('清理')),
         ),
       ],
     );
   }
 
   String _cleanupSummary(CleanupReport report, CleanupPlan plan) => [
-        report.deleted > 0 ? '已删掉 ${report.deleted} 个目录' : '没有删掉任何目录',
+        report.deleted > 0
+            ? context.tr('已删掉 {count} 个目录', {'count': report.deleted})
+            : context.tr('没有删掉任何目录'),
         for (final f in report.failed) f.text,
         for (final s in plan.skipped) s.text,
-      ].join('；');
+      ].join(context.tr('；'));
 
   Future<void> _mailboxSyncNow() async {
     final engine = ref.read(mailboxEngineProvider);
@@ -465,17 +486,17 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('退出同步？'),
-        content: const Text('本机不再和这个同步库交换数据。收藏、歌单和播放记录都留在'
-            '本机；同步位置上的文件不动，其他设备照常用。'),
+        title: Text(dialogContext.tr('退出同步？')),
+        content: Text(dialogContext
+            .tr('本机不再和这个同步库交换数据。收藏、歌单和播放记录都留在本机；同步位置上的文件不动，其他设备照常用。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(dialogContext.tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('退出'),
+            child: Text(dialogContext.tr('退出')),
           ),
         ],
       ),
@@ -486,7 +507,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       _refreshConnection();
       if (!mounted) return;
       setState(() {});
-      _toast('已退出同步');
+      _toast(context.tr('已退出同步'));
     });
   }
 
@@ -539,23 +560,26 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
   }
 
   String _lastSyncText(int ms) {
-    if (ms == 0) return '从未同步';
+    if (ms == 0) return context.tr('从未同步');
     final t = DateTime.fromMillisecondsSinceEpoch(ms);
     final now = DateTime.now();
     final sameDay =
         t.year == now.year && t.month == now.month && t.day == now.day;
     final hh = t.hour.toString().padLeft(2, '0');
     final mm = t.minute.toString().padLeft(2, '0');
-    return sameDay ? '今天 $hh:$mm' : '${t.year}-${t.month}-${t.day} $hh:$mm';
+    return sameDay
+        ? context.tr('今天 {time}', {'time': '$hh:$mm'})
+        : '${t.year}-${t.month}-${t.day} $hh:$mm';
   }
 
-  static String _platformLabel(String platform) => switch (platform) {
+  static String _platformLabel(BuildContext context, String platform) =>
+      switch (platform) {
         'windows' => 'Windows',
         'android' => 'Android',
         'linux' => 'Linux',
         'macos' => 'macOS',
         'ios' => 'iOS',
-        '' => '未知平台',
+        '' => context.tr('未知平台'),
         _ => platform,
       };
 
@@ -584,15 +608,17 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('多端同步', style: Theme.of(context).textTheme.bodyMedium),
+            Text(context.tr('多端同步'),
+                style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 4),
             Text(
               switch (mode) {
-                SyncMode.off => '收藏、歌单和播放记录可以在各设备间保持一致。用「网盘同步」放在自己的 NAS / 网盘上，'
-                    '不经过第三方服务器；自建了 yinxiad 的在「高级」里配对。',
-                SyncMode.mailbox => '加密的同步数据放在你勾选的网盘 / NAS 上，各设备经它交换。',
+                SyncMode.off => context.tr(
+                    '收藏、歌单和播放记录可以在各设备间保持一致。用「网盘同步」放在自己的 NAS / 网盘上，不经过第三方服务器；自建了 yinxiad 的在「高级」里配对。'),
+                SyncMode.mailbox =>
+                  context.tr('加密的同步数据放在你勾选的网盘 / NAS 上，各设备经它交换。'),
                 SyncMode.yinxiad =>
-                  '正在经自建的 yinxiad 服务器同步。地址、配对和「立即同步」都在下面「高级」里。',
+                  context.tr('正在经自建的 yinxiad 服务器同步。地址、配对和「立即同步」都在下面「高级」里。'),
               },
               style: secondary,
             ),
@@ -600,12 +626,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             SegmentedButton<SyncMode>(
               // 只有「关闭」和「网盘同步」两档：自建的 yinxiad 服务器收在下面的
               // 「高级」里，配对上了就是它，这时两档都不选中。
-              segments: const [
-                ButtonSegment(value: SyncMode.off, label: Text('关闭')),
+              segments: [
+                ButtonSegment(
+                    value: SyncMode.off, label: Text(context.tr('关闭'))),
                 ButtonSegment(
                     value: SyncMode.mailbox,
-                    label: Text('网盘同步'),
-                    icon: Icon(Icons.cloud_outlined, size: 18)),
+                    label: Text(context.tr('网盘同步')),
+                    icon: const Icon(Icons.cloud_outlined, size: 18)),
               ],
               selected: mode == SyncMode.yinxiad ? const <SyncMode>{} : {mode},
               emptySelectionAllowed: true,
@@ -644,7 +671,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('本机在同步位置上还留着自己的同步数据，其他设备的列表里还会显示本机。', style: secondary),
+          Text(context.tr('本机在同步位置上还留着自己的同步数据，其他设备的列表里还会显示本机。'),
+              style: secondary),
           TextButton.icon(
             style: TextButton.styleFrom(
                 padding: EdgeInsets.zero,
@@ -652,7 +680,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap),
             onPressed: _busy ? null : _cleanupOld,
             icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-            label: const Text('清理本机留下的同步数据'),
+            label: Text(context.tr('清理本机留下的同步数据')),
           ),
         ],
       ),
@@ -667,12 +695,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('选一处或几处网盘 / NAS 放同步数据；每台设备用同一个口令加入。', style: secondary),
+          Text(context.tr('选一处或几处网盘 / NAS 放同步数据；每台设备用同一个口令加入。'),
+              style: secondary),
           const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: _busy ? null : () => _startWizard(),
             icon: const Icon(Icons.cloud_sync_outlined, size: 18),
-            label: const Text('启用同步'),
+            label: Text(context.tr('启用同步')),
           ),
         ],
       );
@@ -691,8 +720,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               child: TextField(
                 controller: _mailboxName,
                 enabled: !_busy,
-                decoration:
-                    const InputDecoration(labelText: '本机名称', isDense: true),
+                decoration: InputDecoration(
+                    labelText: context.tr('本机名称'), isDense: true),
                 onSubmitted: (_) {
                   if (nameDirty) _saveMailboxName();
                 },
@@ -702,11 +731,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               const SizedBox(width: 8),
               TextButton(
                 onPressed: _saveMailboxName,
-                child: const Text('保存'),
+                child: Text(context.tr('保存')),
               ),
             ],
             const Spacer(),
-            Text('上次同步：${_lastSyncText(config.syncLastSyncAt)}',
+            Text(
+                context.tr('上次同步：{time}',
+                    {'time': _lastSyncText(config.syncLastSyncAt)}),
                 style: secondary),
             const SizedBox(width: 8),
             FilledButton.icon(
@@ -717,7 +748,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.sync, size: 18),
-              label: const Text('立即同步'),
+              label: Text(context.tr('立即同步')),
             ),
           ],
         ),
@@ -725,13 +756,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         if (engine?.unreachable == true)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text('所有同步位置都连不上好几轮了。检查网络，或到「音乐源」里看看账号是否需要重新授权。',
+            child: Text(context.tr('所有同步位置都连不上好几轮了。检查网络，或到「音乐源」里看看账号是否需要重新授权。'),
                 style: TextStyle(color: colors.danger)),
           ),
         if (report == null)
-          Text('还没同步过。开着自动同步的话，启动后 5 秒跑第一轮。', style: secondary)
+          Text(context.tr('还没同步过。开着自动同步的话，启动后 5 秒跑第一轮。'), style: secondary)
         else if (report.locations.isEmpty)
-          Text('还没有同步位置。到「音乐源」里把一个账号设为「用作同步位置」。', style: secondary)
+          Text(context.tr('还没有同步位置。到「音乐源」里把一个账号设为「用作同步位置」。'), style: secondary)
         else
           for (final loc in report.locations)
             Row(
@@ -741,7 +772,10 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                 const SizedBox(width: 6),
                 Text(loc.displayName),
                 const SizedBox(width: 6),
-                Text(loc.ok ? '正常' : '连不上：${loc.error ?? ''}',
+                Text(
+                    loc.ok
+                        ? context.tr('正常')
+                        : context.tr('连不上：{error}', {'error': loc.error ?? ''}),
                     style: secondary),
               ],
             ),
@@ -750,8 +784,9 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          title: const Text('本机播放记录不上传'),
-          subtitle: Text('关着时播放历史和进度也会同步到其他设备；本机照常记。', style: secondary),
+          title: Text(context.tr('本机播放记录不上传')),
+          subtitle:
+              Text(context.tr('关着时播放历史和进度也会同步到其他设备；本机照常记。'), style: secondary),
           value: !config.syncShareHistory,
           onChanged: _setShareHistory,
         ),
@@ -762,19 +797,19 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
           children: [
             OutlinedButton(
               onPressed: _busy ? null : () => _startWizard(),
-              child: const Text('同步位置…'),
+              child: Text(context.tr('同步位置…')),
             ),
             TextButton(
               onPressed: _busy ? null : () => _startWizard(recreate: true),
-              child: const Text('重新创建同步库'),
+              child: Text(context.tr('重新创建同步库')),
             ),
             TextButton(
               onPressed: _busy ? null : _cleanupOld,
-              child: const Text('清理旧同步数据'),
+              child: Text(context.tr('清理旧同步数据')),
             ),
             TextButton(
               onPressed: _busy ? null : _leave,
-              child: const Text('退出同步'),
+              child: Text(context.tr('退出同步')),
             ),
           ],
         ),
@@ -807,11 +842,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('其他设备', style: Theme.of(context).textTheme.bodySmall),
+                Text(context.tr('其他设备'),
+                    style: Theme.of(context).textTheme.bodySmall),
                 if (peers.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text('还没有看到其他设备。在另一台设备上用同一个同步库启用同步后，这里会列出来。',
+                    child: Text(
+                        context.tr('还没有看到其他设备。在另一台设备上用同一个同步库启用同步后，这里会列出来。'),
                         style: secondary),
                   ),
                 if (split != null)
@@ -825,13 +862,26 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(_platformIcon(p.platform),
                         size: 18, color: colors.textSecondary),
-                    title: Text(p.name.isEmpty ? '未命名设备' : p.name),
+                    title: Text(p.name.isEmpty ? context.tr('未命名设备') : p.name),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${_platformLabel(p.platform)} · 上次出现 ${p.lastSeenAt == 0 ? '还没出现过' : _lastSyncText(p.lastSeenAt)}'
-                          '${p.hidden ? ' · 已隐藏' : ''}',
+                          p.hidden
+                              ? context.tr('{platform} · 上次出现 {seen} · 已隐藏', {
+                                  'platform':
+                                      _platformLabel(context, p.platform),
+                                  'seen': p.lastSeenAt == 0
+                                      ? context.tr('还没出现过')
+                                      : _lastSyncText(p.lastSeenAt),
+                                })
+                              : context.tr('{platform} · 上次出现 {seen}', {
+                                  'platform':
+                                      _platformLabel(context, p.platform),
+                                  'seen': p.lastSeenAt == 0
+                                      ? context.tr('还没出现过')
+                                      : _lastSyncText(p.lastSeenAt),
+                                }),
                           style: secondary,
                         ),
                         if (peerLocationHint(p,
@@ -843,7 +893,9 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                       ],
                     ),
                     trailing: IconButton(
-                      tooltip: p.hidden ? '取消隐藏' : '不再显示这台设备',
+                      tooltip: p.hidden
+                          ? context.tr('取消隐藏')
+                          : context.tr('不再显示这台设备'),
                       icon: Icon(
                           p.hidden
                               ? Icons.visibility_outlined
@@ -861,15 +913,16 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                     onPressed: () =>
                         setState(() => _showHiddenPeers = !_showHiddenPeers),
                     child: Text(_showHiddenPeers
-                        ? '收起已隐藏的设备'
-                        : '显示已隐藏的设备（${hidden.length}）'),
+                        ? context.tr('收起已隐藏的设备')
+                        : context
+                            .tr('显示已隐藏的设备（{count}）', {'count': hidden.length})),
                   ),
               ],
             );
           },
           loading: () => const SizedBox.shrink(),
-          error: (_, __) =>
-              Text('设备列表读取失败', style: TextStyle(color: colors.danger)),
+          error: (_, __) => Text(context.tr('设备列表读取失败'),
+              style: TextStyle(color: colors.danger)),
         );
   }
 
@@ -883,14 +936,16 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       ..sort();
     return Row(
       children: [
-        const Text('自动同步'),
+        Text(context.tr('自动同步')),
         const Spacer(),
         DropdownButton<int>(
           value: config.syncAutoSyncMinutes,
           onChanged: _busy ? null : _setAutoSyncMinutes,
           items: [
             for (final m in items)
-              DropdownMenuItem(value: m, child: Text('每 $m 分钟')),
+              DropdownMenuItem(
+                  value: m,
+                  child: Text(context.tr('每 {minutes} 分钟', {'minutes': m}))),
           ],
         ),
         const SizedBox(width: 8),
@@ -913,8 +968,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             child: TextField(
               controller: _server,
               enabled: !paired && !_busy,
-              decoration: const InputDecoration(
-                labelText: '服务器地址（如 http://nas:8720）',
+              decoration: InputDecoration(
+                labelText: context.tr('服务器地址（如 http://nas:8720）'),
                 isDense: true,
               ),
             ),
@@ -923,7 +978,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             const SizedBox(width: 8),
             FilledButton(
               onPressed: _busy ? null : _saveServer,
-              child: const Text('保存'),
+              child: Text(context.tr('保存')),
             ),
           ],
         ],
@@ -940,8 +995,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                 controller: _code,
                 enabled: !_busy,
                 keyboardType: TextInputType.number,
-                decoration:
-                    const InputDecoration(labelText: '配对码', isDense: true),
+                decoration: InputDecoration(
+                    labelText: context.tr('配对码'), isDense: true),
               ),
             ),
             const SizedBox(width: 8),
@@ -949,15 +1004,15 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               child: TextField(
                 controller: _deviceName,
                 enabled: !_busy,
-                decoration:
-                    const InputDecoration(labelText: '本机名称', isDense: true),
+                decoration: InputDecoration(
+                    labelText: context.tr('本机名称'), isDense: true),
               ),
             ),
             const SizedBox(width: 8),
             FilledButton.icon(
               onPressed: _busy ? null : _pair,
               icon: const Icon(Icons.link, size: 18),
-              label: const Text('配对'),
+              label: Text(context.tr('配对')),
             ),
           ],
         ),
@@ -966,13 +1021,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         // 配对还在、但模式不是 yinxiad（在两档里选了别的）：说明现状，给一个改回来的
         // 入口——不然只能解除配对再配一次。
         if (config.syncMode != SyncMode.yinxiad) ...[
-          Text('已经和这台服务器配对，但现在没有经它同步。', style: secondary),
+          Text(context.tr('已经和这台服务器配对，但现在没有经它同步。'), style: secondary),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
             child: OutlinedButton(
               onPressed: _busy ? null : _useServer,
-              child: const Text('改用这台服务器同步'),
+              child: Text(context.tr('改用这台服务器同步')),
             ),
           ),
           const SizedBox(height: 12),
@@ -987,12 +1042,12 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.sync, size: 18),
-              label: const Text('立即同步'),
+              label: Text(context.tr('立即同步')),
             ),
             const SizedBox(width: 8),
             OutlinedButton(
               onPressed: _busy ? null : _unpair,
-              child: const Text('解除配对'),
+              child: Text(context.tr('解除配对')),
             ),
           ],
         ),
@@ -1017,14 +1072,21 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         // 展开时没配对就找一轮服务器。
         if (open && _found == null && !paired) _discover();
       },
-      title: Text('高级（自建 yinxiad 服务器）',
+      title: Text(context.tr('高级（自建 yinxiad 服务器）'),
           style: Theme.of(context).textTheme.bodyMedium),
       subtitle: paired
-          ? Text(
-              '${config.syncMode == SyncMode.yinxiad ? '已配对' : '已配对，当前没有经它同步'}'
-              ' · 上次同步：${_lastSyncText(config.syncLastSyncAt)}'
-              '${config.syncFingerprint.isEmpty ? '' : '\n证书指纹 ${_shortFingerprint(config.syncFingerprint)}（和 NAS 终端打的对得上就对）'}')
-          : Text('自己搭了 yinxiad 的在这里配对；没有服务器用上面的「网盘同步」。', style: secondary),
+          ? Text([
+              config.syncMode == SyncMode.yinxiad
+                  ? context.tr('已配对 · 上次同步：{time}',
+                      {'time': _lastSyncText(config.syncLastSyncAt)})
+                  : context.tr('已配对，当前没有经它同步 · 上次同步：{time}',
+                      {'time': _lastSyncText(config.syncLastSyncAt)}),
+              if (config.syncFingerprint.isNotEmpty)
+                context.tr('证书指纹 {fp}（和 NAS 终端打的对得上就对）',
+                    {'fp': _shortFingerprint(config.syncFingerprint)}),
+            ].join('\n'))
+          : Text(context.tr('自己搭了 yinxiad 的在这里配对；没有服务器用上面的「网盘同步」。'),
+              style: secondary),
       children: [
         PageStorage(
           bucket: _advancedBodyStorage,

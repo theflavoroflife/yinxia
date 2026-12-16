@@ -17,3 +17,10 @@ final appConfigProvider = Provider<AppConfig>((ref) {
 /// 这里自己的缺省和 `AppConfig.theme` 的回退值保持一致（没存过 = 浅色）。
 final themeModeProvider =
     StateProvider<AppThemeMode>((ref) => AppThemeMode.light);
+
+/// 界面语言模式（`locale`）。与 `themeModeProvider` 同样走 StateProvider：
+/// 设置页或顶栏切换语言时 MaterialApp 立刻重建并写回 AppConfig。
+/// 默认 zhHans 以保住裸 ProviderScope 单测的中文断言；真实入口（main.dart /
+/// web_main.dart）在启动时用 `config.locale`（缺省 system）override。
+final localeModeProvider =
+    StateProvider<AppLocaleMode>((ref) => AppLocaleMode.zhHans);

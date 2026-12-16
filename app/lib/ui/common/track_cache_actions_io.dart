@@ -1,6 +1,7 @@
 // 缓存动作的原生那一支：原来 track_cells.dart 里的 _cacheTracks，原样搬过来的。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/track.dart';
 import '../../features/sources/cached_ids.dart';
@@ -45,15 +46,16 @@ Future<void> cacheTracks(
     ref.invalidate(offlineCacheStatsProvider);
     if (failed > 0 && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(
-            targets.length == 1 ? '缓存操作失败：$firstError' : '$failed 首缓存操作失败'),
+        content: Text(targets.length == 1
+            ? context.tr('缓存操作失败：{error}', {'error': firstError})
+            : context.tr('{count} 首缓存操作失败', {'count': failed})),
       ));
     }
   } on Object catch (error) {
     // 拿不到缓存服务本身。
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('缓存操作失败：$error')),
+        SnackBar(content: Text(context.tr('缓存操作失败：{error}', {'error': error}))),
       );
     }
   }

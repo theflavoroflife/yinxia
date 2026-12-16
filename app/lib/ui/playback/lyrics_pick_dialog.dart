@@ -8,6 +8,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/lyrics/online_lyrics.dart';
 import '../common/views.dart' show formatDuration;
@@ -55,11 +56,11 @@ class _CandidateDialogState extends State<_CandidateDialog> {
   Widget build(BuildContext context) {
     final currentRef = widget.currentRef;
     return AlertDialog(
-      title: const Text('选择歌词'),
+      title: Text(context.tr('选择歌词')),
       content: FutureBuilder<List<LyricsCandidateHit>>(
         future: _hits,
         builder: (context, snapshot) {
-          if (snapshot.hasError) return const _Note('没搜到歌词，稍后再试');
+          if (snapshot.hasError) return _Note(context.tr('没搜到歌词，稍后再试'));
           final list = snapshot.data;
           if (list == null) {
             return const SizedBox(
@@ -68,7 +69,7 @@ class _CandidateDialogState extends State<_CandidateDialog> {
               child: Center(child: CircularProgressIndicator()),
             );
           }
-          if (list.isEmpty) return const _Note('没有搜到歌词');
+          if (list.isEmpty) return _Note(context.tr('没有搜到歌词'));
           // 一行两行字，大约 60 高；多了在框里滚。
           return SizedBox(
             width: 440,
@@ -79,7 +80,7 @@ class _CandidateDialogState extends State<_CandidateDialog> {
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
                       child: Text(
-                        '按匹配程度排列。选中的会一直用到你点「重新搜索」为止。',
+                        context.tr('按匹配程度排列。选中的会一直用到你点「重新搜索」为止。'),
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: YxColors.of(context).textSecondary),
                       ),
@@ -95,7 +96,7 @@ class _CandidateDialogState extends State<_CandidateDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(context.tr('取消')),
         ),
       ],
     );
@@ -122,7 +123,7 @@ class _CandidateTile extends StatelessWidget {
       if (candidate.album.isNotEmpty) candidate.album,
       if (candidate.durationMs > 0) formatDuration(candidate.durationMs),
       // 搜的时候就看得出没有时间轴的（LRCLIB）说一声；看不出的（QQ）不说。
-      if (candidate.synced == false) '纯文本',
+      if (candidate.synced == false) context.tr('纯文本'),
     ].join(' · ');
     return ListTile(
       key: ValueKey('lyrics-candidate-${candidate.refKey}'),
@@ -137,7 +138,7 @@ class _CandidateTile extends StatelessWidget {
           Text(candidate.providerName, style: caption),
           if (isCurrent) ...[
             const SizedBox(width: 6),
-            Text('当前',
+            Text(context.tr('当前'),
                 style: caption?.copyWith(color: theme.colorScheme.primary)),
           ],
         ],

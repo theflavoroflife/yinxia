@@ -2,6 +2,8 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 class RemoteEntry {
   const RemoteEntry(this.path,
       {required this.size,
@@ -107,7 +109,7 @@ abstract class StorageProvider {
       if (bytes.length > length) break;
     }
     if (bytes.length != length) {
-      throw const StorageException(StorageErrorCode.protocol, '远程文件的区间长度不符');
+      throw StorageException(StorageErrorCode.protocol, yxTr('远程文件的区间长度不符'));
     }
     return bytes.takeBytes();
   }

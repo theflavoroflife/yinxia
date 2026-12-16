@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../core/models/library.dart';
 import '../../../core/models/track.dart';
@@ -34,7 +35,8 @@ class ArtistDetailPage extends ConsumerWidget {
       appBar: AppBar(
           title: narrow
               ? null
-              : Text(artist.artist.isEmpty ? '未知艺术家' : artist.artist)),
+              : Text(
+                  artist.artist.isEmpty ? context.tr('未知艺术家') : artist.artist)),
       body: AsyncSectionView(
         async: tracks,
         onRetry: () => ref.invalidate(artistTracksProvider(artist.artist)),
@@ -80,9 +82,15 @@ class _Header extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
-    final name = artist.artist.isEmpty ? '未知艺术家' : artist.artist;
-    final meta = '${artist.albumCount} 张专辑 · ${artist.trackCount} 首 · '
-        '共 ${formatDuration(artist.durationMs)}';
+    final name = artist.artist.isEmpty ? context.tr('未知艺术家') : artist.artist;
+    final meta = context.tr(
+      '{albums} 张专辑 · {tracks} 首 · 共 {duration}',
+      {
+        'albums': artist.albumCount,
+        'tracks': artist.trackCount,
+        'duration': formatDuration(artist.durationMs),
+      },
+    );
     final playAll = PlayAllButton(
       // 这位艺术家的曲目按页面上的顺序（专辑序）整体入队（§6.3）。
       onPressed: tracks.isEmpty

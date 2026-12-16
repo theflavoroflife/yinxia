@@ -16,6 +16,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart';
 import '../../core/models/track.dart';
@@ -91,7 +92,7 @@ class PlayerBar extends ConsumerWidget {
                       child: Text(
                         track?.title ??
                             (service.currentId == null
-                                ? '没有在播的曲目'
+                                ? context.tr('没有在播的曲目')
                                 : service.currentId!),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -137,12 +138,14 @@ class PlayerBar extends ConsumerWidget {
               const SizedBox(width: 8),
               PlayerModeButton(mode: service.mode),
               IconButton(
-                tooltip: '上一首',
+                tooltip: context.tr('上一首'),
                 icon: const Icon(Icons.skip_previous, size: 22),
                 onPressed: service.currentId == null ? null : service.previous,
               ),
               IconButton(
-                tooltip: service.status == PlayerStatus.playing ? '暂停' : '播放',
+                tooltip: service.status == PlayerStatus.playing
+                    ? context.tr('暂停')
+                    : context.tr('播放'),
                 iconSize: 32,
                 icon: Icon(service.status == PlayerStatus.playing
                     ? Icons.pause
@@ -150,7 +153,7 @@ class PlayerBar extends ConsumerWidget {
                 onPressed: service.currentId == null ? null : service.toggle,
               ),
               IconButton(
-                tooltip: '下一首',
+                tooltip: context.tr('下一首'),
                 icon: const Icon(Icons.skip_next, size: 22),
                 onPressed: service.currentId == null ? null : service.next,
               ),
@@ -161,7 +164,7 @@ class PlayerBar extends ConsumerWidget {
               PlayerRateButton(rate: service.rate),
               const RelayButton(),
               IconButton(
-                tooltip: '播放队列',
+                tooltip: context.tr('播放队列'),
                 icon: const Icon(Icons.queue_music),
                 onPressed: service.queueIds.isEmpty
                     ? null
@@ -224,7 +227,7 @@ class _PlayerCoverButton extends StatelessWidget {
     final cover = TrackCover(trackId: trackId, size: size, radius: radius);
     if (!enabled) return cover;
     return Tooltip(
-      message: '展开播放页',
+      message: context.tr('展开播放页'),
       child: InkWell(
         borderRadius: BorderRadius.all(radius),
         onTap: () => openPlayerPage(context),
@@ -314,7 +317,9 @@ class _WidePlayerBar extends ConsumerWidget {
                                 children: [
                                   Text(
                                     track?.title ??
-                                        (idle ? '没有在播的曲目' : service.currentId!),
+                                        (idle
+                                            ? context.tr('没有在播的曲目')
+                                            : service.currentId!),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.bodyLarge?.copyWith(
@@ -359,7 +364,7 @@ class _WidePlayerBar extends ConsumerWidget {
                       if (relayOffered) const SizedBox(width: 48),
                       PlayerModeButton(mode: service.mode),
                       IconButton(
-                        tooltip: '上一首',
+                        tooltip: context.tr('上一首'),
                         iconSize: 24,
                         icon: const Icon(Icons.skip_previous),
                         onPressed: idle ? null : service.previous,
@@ -370,7 +375,7 @@ class _WidePlayerBar extends ConsumerWidget {
                         onPressed: service.toggle,
                       ),
                       IconButton(
-                        tooltip: '下一首',
+                        tooltip: context.tr('下一首'),
                         iconSize: 24,
                         icon: const Icon(Icons.skip_next),
                         onPressed: idle ? null : service.next,
@@ -384,14 +389,16 @@ class _WidePlayerBar extends ConsumerWidget {
                               .watch(floatingLyricsControllerProvider)
                               .enabled,
                           builder: (context, desktopLyrics, _) => IconButton(
-                            tooltip: desktopLyrics ? '关闭桌面歌词' : '桌面歌词',
+                            tooltip: desktopLyrics
+                                ? context.tr('关闭桌面歌词')
+                                : context.tr('桌面歌词'),
                             onPressed: () => toggleFloatingLyrics(context, ref),
                             icon: _LyricsGlyph(active: desktopLyrics),
                           ),
                         )
                       else
                         IconButton(
-                          tooltip: '歌词',
+                          tooltip: context.tr('歌词'),
                           onPressed:
                               idle ? null : () => openPlayerPage(context),
                           icon: const _LyricsGlyph(),
@@ -446,7 +453,7 @@ class _WidePlayerBar extends ConsumerWidget {
                     PlayerRateButton(rate: service.rate),
                     _VolumeControl(volume: service.volume),
                     IconButton(
-                      tooltip: '播放队列',
+                      tooltip: context.tr('播放队列'),
                       icon: const Icon(Icons.queue_music),
                       onPressed: service.queueIds.isEmpty
                           ? null
@@ -479,7 +486,7 @@ class _PlayButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = YxColors.of(context);
     return IconButton(
-      tooltip: playing ? '暂停' : '播放',
+      tooltip: playing ? context.tr('暂停') : context.tr('播放'),
       iconSize: 22,
       style: ButtonStyle(
         foregroundColor: WidgetStateProperty.resolveWith(
@@ -524,7 +531,8 @@ class _CompactPlayerBar extends ConsumerWidget {
     final progress = service.durationMs > 0
         ? (service.positionMs / service.durationMs).clamp(0.0, 1.0)
         : 0.0;
-    final title = track?.title ?? (idle ? '没有在播的曲目' : service.currentId!);
+    final title =
+        track?.title ?? (idle ? context.tr('没有在播的曲目') : service.currentId!);
     final artist = track?.displayArtist ?? '';
     final labelSize = VinylDisc.labelSizeOf(discSize);
     return _BarSurface(
@@ -577,8 +585,9 @@ class _CompactPlayerBar extends ConsumerWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip:
-                        service.status == PlayerStatus.playing ? '暂停' : '播放',
+                    tooltip: service.status == PlayerStatus.playing
+                        ? context.tr('暂停')
+                        : context.tr('播放'),
                     iconSize: 32,
                     icon: Icon(service.status == PlayerStatus.playing
                         ? Icons.pause
@@ -586,14 +595,14 @@ class _CompactPlayerBar extends ConsumerWidget {
                     onPressed: idle ? null : service.toggle,
                   ),
                   IconButton(
-                    tooltip: '下一首',
+                    tooltip: context.tr('下一首'),
                     iconSize: 24,
                     icon: const Icon(Icons.skip_next),
                     onPressed: idle ? null : service.next,
                   ),
                   const RelayButton(),
                   IconButton(
-                    tooltip: '播放队列',
+                    tooltip: context.tr('播放队列'),
                     icon: const Icon(Icons.queue_music),
                     onPressed: service.queueIds.isEmpty
                         ? null
@@ -679,17 +688,17 @@ class PlayerModeButton extends ConsumerWidget {
     PlayMode.shuffle: Icons.shuffle,
   };
 
-  static const _label = {
-    PlayMode.sequential: '顺序播放',
-    PlayMode.repeatAll: '列表循环',
-    PlayMode.repeatOne: '单曲循环',
-    PlayMode.shuffle: '随机播放',
-  };
+  String _label(BuildContext context) => switch (mode) {
+        PlayMode.sequential => context.tr('顺序播放'),
+        PlayMode.repeatAll => context.tr('列表循环'),
+        PlayMode.repeatOne => context.tr('单曲循环'),
+        PlayMode.shuffle => context.tr('随机播放'),
+      };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return IconButton(
-      tooltip: _label[mode],
+      tooltip: _label(context),
       isSelected: mode != PlayMode.sequential,
       iconSize: 18,
       icon: Icon(_icon[mode]),
@@ -718,7 +727,7 @@ class PlayerRateButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = YxColors.of(context);
     return PopupMenuButton<double>(
-      tooltip: '播放速度',
+      tooltip: context.tr('播放速度'),
       initialValue: rate,
       onSelected: (r) async {
         await ref.read(playerServiceProvider).setRate(r);
@@ -809,13 +818,15 @@ class _VolumeControlState extends ConsumerState<_VolumeControl> {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: volume <= 0 ? '取消静音' : '静音（$pct%）',
+            tooltip: volume <= 0
+                ? context.tr('取消静音')
+                : context.tr('静音（{pct}%）', {'pct': pct}),
             iconSize: 18,
             icon: Icon(_iconFor(volume), size: 18),
             onPressed: () => _setAndSave(volume <= 0 ? _lastNonZero : 0.0),
           ),
           Tooltip(
-            message: '音量 $pct%',
+            message: context.tr('音量 {pct}%', {'pct': pct}),
             child: SizedBox(
               width: 88,
               child: IsolatedSemantics(
@@ -867,7 +878,7 @@ class _LyricsGlyph extends StatelessWidget {
         border: Border.all(color: color, width: active ? 1.6 : 1.2),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text('词',
+      child: Text(context.tr('词'),
           style:
               theme.textTheme.labelSmall?.copyWith(color: color, fontSize: 11)),
     );

@@ -3,6 +3,7 @@
 // 下载后的「导出」动作共用；拷贝规则本身在 features/downloads/album_export.dart。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/downloads/album_export.dart';
 
@@ -14,7 +15,7 @@ Future<bool> exportWithSnackBars(
   WidgetRef ref, {
   required String subject,
   required Future<ExportResult> Function(AlbumExportTarget target) run,
-  String emptyHint = '这个专辑还没有下好的文件',
+  String? emptyHint,
 }) async {
   final AlbumExportTarget? target;
   try {
@@ -29,14 +30,16 @@ Future<bool> exportWithSnackBars(
   // SnackBar 是排队播的：上一次的报账还挂着时，这次的过程提示得排到它
   // 超时之后。先清场，这次的提示立刻上屏。
   messenger.clearSnackBars();
-  messenger.showSnackBar(SnackBar(content: Text('正在导出$subject…')));
+  messenger.showSnackBar(
+      SnackBar(content: Text(yxTr('正在导出{subject}…', {'subject': subject}))));
   final result = await run(target);
   if (!messenger.mounted) return true;
   // 同理用 clearSnackBars 而不是 hideCurrentSnackBar：导出很快结束时过程
   // 提示可能还在队列里（上一条报账在退场），hide 掉的是上一条，结果会被
   // 过程提示挡着等它超时。
   messenger.clearSnackBars();
-  final where = target is DirectoryExportTarget ? target.root : '系统「音乐/Yinxia」';
+  final where =
+      target is DirectoryExportTarget ? target.root : yxTr('系统「音乐/Yinxia」');
   messenger.showSnackBar(SnackBar(
       content: Text(exportResultText(result, where, emptyHint: emptyHint))));
   return true;
@@ -45,11 +48,18 @@ Future<bool> exportWithSnackBars(
 /// 导出结果的一句话：导出几首、几首已在目标里、几首失败及首条原因。
 /// [emptyHint] 是一个文件都没轮到时的话（专辑组里没有已下好的任务）。
 String exportResultText(ExportResult result, String where,
-        {String emptyHint = '这个专辑还没有下好的文件'}) =>
-    [
-      if (result.exported > 0) '已导出 ${result.exported} 首到 $where',
-      if (result.skipped > 0) '${result.skipped} 首已在目标里',
-      if (result.failed > 0)
-        '${result.failed} 首失败（${result.firstError ?? '未知原因'}）',
-      if (result.exported + result.skipped + result.failed == 0) emptyHint,
-    ].join('，');
+    {String? emptyHint}) {
+  final hint = emptyHint ?? yxTr('这个专辑还没有下好的文件');
+  return [
+    if (result.exported > 0)
+      yxTr(
+          '已导出 {count} 首到 {where}', {'count': result.exported, 'where': where}),
+    if (result.skipped > 0) yxTr('{count} 首已在目标里', {'count': result.skipped}),
+    if (result.failed > 0)
+      yxTr('{count} 首失败（{reason}）', {
+        'count': result.failed,
+        'reason': result.firstError ?? yxTr('未知原因'),
+      }),
+    if (result.exported + result.skipped + result.failed == 0) hint,
+  ].join(yxTr('，'));
+}

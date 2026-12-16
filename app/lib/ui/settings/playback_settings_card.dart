@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../config/app_config.dart';
 import '../../config/providers.dart';
 import '../../platform/yx_platform.dart';
@@ -13,14 +15,14 @@ import '../common/isolated_semantics.dart';
 import '../theme/theme.dart';
 
 const _eqPresets = <String, List<double>>{
-  '平直': [0, 0, 0, 0, 0, 0, 0],
-  '流行': [4, 3, 1, 0, -1, -1, 1],
-  '摇滚': [5, 4, 0, -2, -3, -2, 3],
-  '爵士': [3, 2, 0, 1, -1, -1, 0],
-  '古典': [3, 2, 0, -1, -1, -1, -2],
-  '低音增强': [6, 4, 2, 0, 0, 0, 0],
-  '高音增强': [0, 0, 0, 0, 1, 3, 5],
-  '人声': [-2, -1, 0, 2, 3, 2, 0],
+  'flat': [0, 0, 0, 0, 0, 0, 0],
+  'pop': [4, 3, 1, 0, -1, -1, 1],
+  'rock': [5, 4, 0, -2, -3, -2, 3],
+  'jazz': [3, 2, 0, 1, -1, -1, 0],
+  'classical': [3, 2, 0, -1, -1, -1, -2],
+  'bass': [6, 4, 2, 0, 0, 0, 0],
+  'treble': [0, 0, 0, 0, 1, 3, 5],
+  'vocal': [-2, -1, 0, 2, 3, 2, 0],
 };
 
 /// 「播放」（FR-5.7 无缝播放 / 淡入淡出 / 交叉淡化，FR-5.8 均衡器）：开关 +
@@ -66,6 +68,18 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
     await config.save();
   }
 
+  String _presetLabel(BuildContext context, String key) => switch (key) {
+        'flat' => context.tr('平直'),
+        'pop' => context.tr('流行'),
+        'rock' => context.tr('摇滚'),
+        'jazz' => context.tr('爵士'),
+        'classical' => context.tr('古典'),
+        'bass' => context.tr('低音增强'),
+        'treble' => context.tr('高音增强'),
+        'vocal' => context.tr('人声'),
+        _ => key,
+      };
+
   @override
   Widget build(BuildContext context) {
     final config = _config;
@@ -79,8 +93,9 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
           children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('无缝播放'),
-              subtitle: Text('切歌时不留静音间隙（同一首歌分开录的音轨连着放）', style: secondary),
+              title: Text(context.tr('无缝播放')),
+              subtitle: Text(context.tr('切歌时不留静音间隙（同一首歌分开录的音轨连着放）'),
+                  style: secondary),
               value: config.playbackGapless,
               onChanged: (v) async {
                 config.playbackGapless = v;
@@ -92,8 +107,9 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
             // 交叉淡化各管各的。
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('淡入淡出'),
-              subtitle: Text('开始和继续时渐强，暂停、切歌和退出时渐弱', style: secondary),
+              title: Text(context.tr('淡入淡出')),
+              subtitle:
+                  Text(context.tr('开始和继续时渐强，暂停、切歌和退出时渐弱'), style: secondary),
               value: config.playbackFade,
               onChanged: (v) async {
                 config.playbackFade = v;
@@ -105,12 +121,14 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
             // 每首歌快完会提前把下一首在另一个后端上备好（player_service.dart）。
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('交叉淡化'),
-              subtitle: Text('上一首快结束时下一首渐起、上一首渐弱，中间不留停顿', style: secondary),
+              title: Text(context.tr('交叉淡化')),
+              subtitle: Text(context.tr('上一首快结束时下一首渐起、上一首渐弱，中间不留停顿'),
+                  style: secondary),
               trailing: Text(
                 config.playbackCrossfade == 0
-                    ? '关'
-                    : '${config.playbackCrossfade} 秒',
+                    ? context.tr('关')
+                    : context.tr(
+                        '{seconds} 秒', {'seconds': config.playbackCrossfade}),
                 style: secondary,
               ),
             ),
@@ -122,8 +140,9 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                 divisions: kMaxCrossfadeSeconds,
                 value: config.playbackCrossfade.toDouble(),
                 label: config.playbackCrossfade == 0
-                    ? '关'
-                    : '${config.playbackCrossfade} 秒',
+                    ? context.tr('关')
+                    : context.tr(
+                        '{seconds} 秒', {'seconds': config.playbackCrossfade}),
                 // 拖动中只改内存里的值并打到播放器；松手再落盘。
                 onChanged: (v) {
                   config.playbackCrossfade = v.round();
@@ -141,8 +160,9 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
             if (YxPlatform.isWindows)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('拔耳机时暂停'),
-                subtitle: Text('默认音频输出设备断开或切换时暂停播放', style: secondary),
+                title: Text(context.tr('拔耳机时暂停')),
+                subtitle:
+                    Text(context.tr('默认音频输出设备断开或切换时暂停播放'), style: secondary),
                 value: config.playbackPauseOnUnplug,
                 onChanged: (v) async {
                   config.playbackPauseOnUnplug = v;
@@ -152,9 +172,11 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
               ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('均衡器'),
+              title: Text(context.tr('均衡器')),
               subtitle: Text(
-                _eqSupported ? '7 段，松手后生效；关掉就是原声' : '这个版本的解码库配不出均衡器滤镜，开了也不起作用',
+                _eqSupported
+                    ? context.tr('7 段，松手后生效；关掉就是原声')
+                    : context.tr('这个版本的解码库配不出均衡器滤镜，开了也不起作用'),
                 style: secondary,
               ),
               value: config.eqEnabled,
@@ -171,7 +193,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                   children: [
                     for (final e in _eqPresets.entries)
                       ChoiceChip(
-                        label: Text(e.key),
+                        label: Text(_presetLabel(context, e.key)),
                         // 当前增益正好等于这个预设时选中。
                         selected: List.generate(
                                 gains.length, (i) => gains[i] == e.value[i])

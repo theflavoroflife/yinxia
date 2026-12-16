@@ -18,6 +18,8 @@
 // 在 proxy_settings.dart（纯文件，design.md §23.4），这里转出去。
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../platform/yx_platform.dart';
 import 'proxy_settings.dart';
 
@@ -63,7 +65,7 @@ class ProxyAddress {
 ProxyAddress parseProxyAddress(String text) {
   var value = text.trim();
   if (value.isEmpty) {
-    throw const FormatException('请填写代理地址，例如 127.0.0.1:7890');
+    throw FormatException(yxTr('请填写代理地址，例如 127.0.0.1:7890'));
   }
   final schemeEnd = value.indexOf('://');
   if (schemeEnd > 0) {
@@ -71,33 +73,33 @@ ProxyAddress parseProxyAddress(String text) {
     if (scheme != 'http') {
       throw FormatException(
         scheme.startsWith('socks')
-            ? '音匣只支持 HTTP 代理，不支持 SOCKS。代理软件一般同时提供 HTTP 代理端口，请填那一个'
-            : '代理地址的开头只能是 http://，也可以不写（例如 127.0.0.1:7890）',
+            ? yxTr('音匣只支持 HTTP 代理，不支持 SOCKS。代理软件一般同时提供 HTTP 代理端口，请填那一个')
+            : yxTr('代理地址的开头只能是 http://，也可以不写（例如 127.0.0.1:7890）'),
       );
     }
     value = value.substring(schemeEnd + 3);
   } else if (value.startsWith('//')) {
-    throw const FormatException(
-        '代理地址请写成 127.0.0.1:7890 或 http://127.0.0.1:7890');
+    throw FormatException(
+        yxTr('代理地址请写成 127.0.0.1:7890 或 http://127.0.0.1:7890'));
   }
   if (value.endsWith('/')) value = value.substring(0, value.length - 1);
   if (value.contains(RegExp(r'[/?#\s]'))) {
-    throw const FormatException('代理地址只写「主机:端口」，不要带路径');
+    throw FormatException(yxTr('代理地址只写「主机:端口」，不要带路径'));
   }
   // `@` 只能有一个：前面是用户名和密码，后面是主机。多出来的一般是密码里带了 `@`。
   if ('@'.allMatches(value).length > 1) {
-    throw const FormatException(
-        '代理地址里只能有一个 @（用户名和密码之后那个）：密码里的 @ 请写成 %40，用户名里不能有 @');
+    throw FormatException(
+        yxTr('代理地址里只能有一个 @（用户名和密码之后那个）：密码里的 @ 请写成 %40，用户名里不能有 @'));
   }
   final uri = Uri.tryParse('http://$value');
   if (uri == null || uri.host.isEmpty) {
-    throw const FormatException('看不懂这个地址：请写成「主机:端口」，例如 127.0.0.1:7890');
+    throw FormatException(yxTr('看不懂这个地址：请写成「主机:端口」，例如 127.0.0.1:7890'));
   }
   if (!uri.hasPort) {
-    throw const FormatException('代理地址缺少端口，例如 127.0.0.1:7890');
+    throw FormatException(yxTr('代理地址缺少端口，例如 127.0.0.1:7890'));
   }
   if (uri.port < 1 || uri.port > 65535) {
-    throw const FormatException('代理端口要在 1 到 65535 之间');
+    throw FormatException(yxTr('代理端口要在 1 到 65535 之间'));
   }
   final userInfo = uri.userInfo;
   if (userInfo.isEmpty) return ProxyAddress(host: uri.host, port: uri.port);
@@ -108,16 +110,16 @@ ProxyAddress parseProxyAddress(String text) {
   final password =
       separator < 0 ? '' : _decodeCredential(userInfo.substring(separator + 1));
   if (username.isEmpty || password.isEmpty) {
-    throw const FormatException('代理的用户名和密码要一起填');
+    throw FormatException(yxTr('代理的用户名和密码要一起填'));
   }
   if (username.contains(':') ||
       username.contains('@') ||
       RegExp(r'\s').hasMatch('$username$password')) {
-    throw const FormatException('代理的用户名里不能有 : 或 @，用户名和密码里不能有空格');
+    throw FormatException(yxTr('代理的用户名里不能有 : 或 @，用户名和密码里不能有空格'));
   }
   // HttpClient 用分号分隔多条代理指令，密码里的分号会把这一条拆坏。
   if (password.contains(';')) {
-    throw const FormatException('代理的密码里不能有分号（;）');
+    throw FormatException(yxTr('代理的密码里不能有分号（;）'));
   }
   return ProxyAddress(
       host: uri.host, port: uri.port, username: username, password: password);
@@ -129,8 +131,8 @@ String _decodeCredential(String encoded) {
   try {
     return Uri.decodeComponent(encoded);
   } on FormatException {
-    throw const FormatException(
-        '代理的用户名或密码里的 % 编码不对：特殊字符写成「% 加两位十六进制数」，% 本身写成 %25');
+    throw FormatException(
+        yxTr('代理的用户名或密码里的 % 编码不对：特殊字符写成「% 加两位十六进制数」，% 本身写成 %25'));
   }
 }
 
@@ -290,9 +292,9 @@ class SystemProxy {
   /// PAC 只在系统代理没开时算问题（开着的话按开着的那个走）。
   String? get problem {
     if (!enabled) {
-      return hasAutoConfig ? '系统用的是「自动配置脚本」（PAC），音匣不支持' : null;
+      return hasAutoConfig ? yxTr('系统用的是「自动配置脚本」（PAC），音匣不支持') : null;
     }
-    if (socksOnly) return '系统代理只配了 SOCKS，音匣只支持 HTTP 代理';
+    if (socksOnly) return yxTr('系统代理只配了 SOCKS，音匣只支持 HTTP 代理');
     return null;
   }
 }
@@ -316,11 +318,15 @@ class ProxyDecision {
 /// 设置判一次（AccountRepository.proxyStatus），把结果说成人话。
 String proxyStatusLine(ProxyDecision decision) {
   final address = decision.address;
-  if (address != null) return 'Google Drive 的连接将经过代理 ${address.display}。';
-  final reason = decision.reason ?? '代理没有生效';
+  if (address != null) {
+    return yxTr('Google Drive 的连接将经过代理 {proxy}。', {'proxy': address.display});
+  }
+  final reason = decision.reason ?? yxTr('代理没有生效');
   return decision.fallThrough
-      ? 'Google Drive 目前直连（$reason；设置了 http_proxy / https_proxy 环境变量时按它走）。'
-      : 'Google Drive 目前直连：$reason。';
+      ? yxTr(
+          'Google Drive 目前直连（{reason}；设置了 http_proxy / https_proxy 环境变量时按它走）。',
+          {'reason': reason})
+      : yxTr('Google Drive 目前直连：{reason}。', {'reason': reason});
 }
 
 /// 把「全局设置 + 系统代理」套到一个地址上。[settings] 每次现读，配置改了立刻生效。
@@ -336,20 +342,21 @@ class ProxyRules {
 
   ProxyDecision decide(Uri url) {
     if (isLoopbackHost(url.host)) {
-      return const ProxyDecision(reason: '本机地址一律直连');
+      return ProxyDecision(reason: yxTr('本机地址一律直连'));
     }
     final settings = _settings();
     switch (settings.mode) {
       case ProxyMode.none:
-        return const ProxyDecision(reason: '网络代理设成了「不使用代理」');
+        return ProxyDecision(reason: yxTr('网络代理设成了「不使用代理」'));
       case ProxyMode.manual:
         if (settings.url.trim().isEmpty) {
-          return const ProxyDecision(reason: '还没有填写代理地址');
+          return ProxyDecision(reason: yxTr('还没有填写代理地址'));
         }
         try {
           return ProxyDecision(address: parseProxyAddress(settings.url));
         } on FormatException catch (e) {
-          return ProxyDecision(reason: '代理地址没法使用（${e.message}）');
+          return ProxyDecision(
+              reason: yxTr('代理地址没法使用（{error}）', {'error': e.message}));
         }
       case ProxyMode.system:
         final system = _system();
@@ -357,20 +364,24 @@ class ProxyRules {
         if (problem != null) return ProxyDecision(reason: problem);
         if (!system.enabled) {
           return ProxyDecision(
-            reason: YxPlatform.isWindows ? '系统代理没有打开' : '这台设备上没有可读的系统代理',
+            reason: YxPlatform.isWindows
+                ? yxTr('系统代理没有打开')
+                : yxTr('这台设备上没有可读的系统代理'),
             fallThrough: true,
           );
         }
         if (system.shouldBypass(url)) {
-          return const ProxyDecision(reason: '系统代理的例外名单里有这个地址');
+          return ProxyDecision(reason: yxTr('系统代理的例外名单里有这个地址'));
         }
         final entry = system.entryFor(url.scheme);
         if (entry == null) {
-          return ProxyDecision(reason: '系统代理没有覆盖 ${url.scheme}（只配了别的协议）');
+          return ProxyDecision(
+              reason:
+                  yxTr('系统代理没有覆盖 {scheme}（只配了别的协议）', {'scheme': url.scheme}));
         }
         final address = SystemProxy._address(entry);
         if (address == null) {
-          return const ProxyDecision(reason: '系统代理的设置音匣看不懂');
+          return ProxyDecision(reason: yxTr('系统代理的设置音匣看不懂'));
         }
         return ProxyDecision(address: address);
     }
@@ -391,31 +402,39 @@ class ProxyRules {
   /// 音乐源别拿它拼提示。
   String? offlineHint({required bool useProxy, required Uri target}) {
     if (!useProxy) {
-      const howTo = '在「设置 → 音乐源 → 网络代理」里改成「跟随系统」或「手动填写」，'
-          '再在账号的「⋯」菜单里打开「走代理」。';
       if (_settings().mode == ProxyMode.none) {
-        return '这个账号没有开「走代理」，网络代理也设成了「不使用代理」，所以是直连。'
-            'Google Drive 在国内通常需要代理：$howTo';
+        return yxTr('这个账号没有开「走代理」，网络代理也设成了「不使用代理」，所以是直连。'
+            'Google Drive 在国内通常需要代理：在「设置 → 音乐源 → 网络代理」里改成「跟随系统」或「手动填写」，'
+            '再在账号的「⋯」菜单里打开「走代理」。');
       }
-      return '这个账号没有开「走代理」，所以是直连。Google Drive 在国内通常需要代理：'
-          '$howTo';
+      return yxTr('这个账号没有开「走代理」，所以是直连。Google Drive 在国内通常需要代理：'
+          '在「设置 → 音乐源 → 网络代理」里改成「跟随系统」或「手动填写」，'
+          '再在账号的「⋯」菜单里打开「走代理」。');
     }
     final decision = decide(target);
     if (!decision.direct) {
-      return '已经经过代理 ${decision.address!.display} 连接，仍然连不上：'
-          '请确认代理软件在运行、当前节点可用。';
+      return yxTr(
+        '已经经过代理 {proxy} 连接，仍然连不上：请确认代理软件在运行、当前节点可用。',
+        {'proxy': decision.address!.display},
+      );
     }
     if (findProxy(target) != 'DIRECT') {
-      return '已经经过环境变量指定的代理连接，仍然连不上：'
-          '请确认代理软件在运行、当前节点可用。';
+      return yxTr('已经经过环境变量指定的代理连接，仍然连不上：请确认代理软件在运行、当前节点可用。');
     }
-    final reason = decision.reason ?? '代理没有生效';
+    final reason = decision.reason ?? yxTr('代理没有生效');
     return switch (_settings().mode) {
-      ProxyMode.manual => '$reason。请检查「设置 → 音乐源 → 网络代理」里的地址和端口。',
-      ProxyMode.system =>
-        '$reason。可以打开代理软件的「系统代理」开关，或者在「设置 → 音乐源 → 网络代理」里选「手动填写」。',
-      ProxyMode.none =>
-        '$reason。Google Drive 在国内通常需要代理：在「设置 → 音乐源 → 网络代理」里改成「跟随系统」或「手动填写」。',
+      ProxyMode.manual => yxTr(
+          '{reason}。请检查「设置 → 音乐源 → 网络代理」里的地址和端口。',
+          {'reason': reason},
+        ),
+      ProxyMode.system => yxTr(
+          '{reason}。可以打开代理软件的「系统代理」开关，或者在「设置 → 音乐源 → 网络代理」里选「手动填写」。',
+          {'reason': reason},
+        ),
+      ProxyMode.none => yxTr(
+          '{reason}。Google Drive 在国内通常需要代理：在「设置 → 音乐源 → 网络代理」里改成「跟随系统」或「手动填写」。',
+          {'reason': reason},
+        ),
     };
   }
 }

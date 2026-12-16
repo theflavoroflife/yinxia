@@ -3,6 +3,7 @@
 import 'dart:io' show exit;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/settings/diagnostics.dart';
 import '../../platform/yx_platform.dart';
@@ -37,10 +38,13 @@ void _showCrashPrompt(
   showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('上次似乎异常退出了'),
+      title: Text(dialogContext.tr('上次似乎异常退出了')),
       content: Text(
-        '留有 ${names.length} 份崩溃记录。遇到问题的话，导出发回来能帮着排障；'
-        '不需要就忽略。',
+        dialogContext.tr(
+          '留有 {count} 份崩溃记录。遇到问题的话，导出发回来能帮着排障；'
+          '不需要就忽略。',
+          {'count': names.length},
+        ),
       ),
       actions: [
         TextButton(
@@ -48,7 +52,7 @@ void _showCrashPrompt(
             acknowledgeCrashes(crashDir, names);
             Navigator.pop(dialogContext);
           },
-          child: const Text('知道了'),
+          child: Text(dialogContext.tr('知道了')),
         ),
         FilledButton.tonal(
           onPressed: () async {
@@ -58,7 +62,7 @@ void _showCrashPrompt(
             // （dialog 的 context 关了就 unmounted）。
             await exportDiagnostics(context, dataDir);
           },
-          child: const Text('导出日志…'),
+          child: Text(dialogContext.tr('导出日志…')),
         ),
       ],
     ),

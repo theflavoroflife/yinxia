@@ -3,6 +3,7 @@
 // SnackBar），数据动作都借 playlistRepositoryProvider。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/playlist/providers.dart';
 
@@ -16,7 +17,8 @@ Future<bool> showAddToPlaylistDialog(
   try {
     playlists = await repo.list();
   } on Object catch (e) {
-    scaffold.showSnackBar(SnackBar(content: Text('歌单读不出来：$e')));
+    scaffold.showSnackBar(
+        SnackBar(content: Text(yxTr('歌单读不出来：{error}', {'error': e}))));
     return false;
   }
   if (!context.mounted) return false;
@@ -24,7 +26,7 @@ Future<bool> showAddToPlaylistDialog(
   final choice = await showDialog<_PlaylistChoice>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('加入歌单'),
+      title: Text(context.tr('加入歌单')),
       children: [
         for (final p in playlists)
           SimpleDialogOption(
@@ -37,7 +39,7 @@ Future<bool> showAddToPlaylistDialog(
         SimpleDialogOption(
           onPressed: () =>
               Navigator.pop(context, const _PlaylistChoice.newOne()),
-          child: Text('新建歌单…',
+          child: Text(context.tr('新建歌单…'),
               style: TextStyle(color: Theme.of(context).colorScheme.primary)),
         ),
       ],
@@ -53,7 +55,8 @@ Future<bool> showAddToPlaylistDialog(
     try {
       playlistId = await repo.create(name.trim());
     } on Object catch (e) {
-      scaffold.showSnackBar(SnackBar(content: Text('建不了：$e')));
+      scaffold.showSnackBar(
+          SnackBar(content: Text(yxTr('建不了：{error}', {'error': e}))));
       return false;
     }
   } else {
@@ -68,7 +71,8 @@ Future<bool> showAddToPlaylistDialog(
     ref.invalidate(playlistsProvider);
     return true;
   } on Object catch (e) {
-    scaffold.showSnackBar(SnackBar(content: Text('加不进去：$e')));
+    scaffold.showSnackBar(
+        SnackBar(content: Text(yxTr('加不进去：{error}', {'error': e}))));
     return false;
   }
 }
@@ -87,19 +91,20 @@ Future<String?> _promptPlaylistName(BuildContext context) {
   return showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('新建歌单'),
+      title: Text(context.tr('新建歌单')),
       content: TextField(
         controller: controller,
         autofocus: true,
-        decoration: const InputDecoration(hintText: '歌单名称'),
+        decoration: InputDecoration(hintText: context.tr('歌单名称')),
         onSubmitted: (value) => Navigator.pop(context, value),
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('取消')),
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr('取消'))),
         FilledButton(
             onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('确定')),
+            child: Text(context.tr('确定'))),
       ],
     ),
   );

@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'dart:ffi' as ffi;
 
 import 'package:ffi/ffi.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../core_client.dart';
 import 'bindings.dart';
@@ -60,8 +61,10 @@ class FfiCoreClient implements CoreClient {
     if (abi != kExpectedAbiVersion) {
       throw CoreException(
         CoreErrorCodes.unsupported,
-        '核心库 ABI 版本是 $abi，本 App 需要 $kExpectedAbiVersion。'
-        '多半是 dll/so 和 Dart 代码来自不同的构建。',
+        yxTr(
+          '核心库 ABI 版本是 {abi}，本 App 需要 {expected}。多半是 dll/so 和 Dart 代码来自不同的构建。',
+          {'abi': abi, 'expected': kExpectedAbiVersion},
+        ),
       );
     }
 

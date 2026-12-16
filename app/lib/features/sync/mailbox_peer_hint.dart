@@ -8,6 +8,8 @@
 //   2. 两台还在出现的设备，记着的位置没有交集。
 // 两种判断都是纯函数，写在这里；引擎（mailbox_engine.dart）负责把「在哪些
 // 位置上见过」记进台账，设置页负责把账号的现状和上一轮的账喂进来。
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/models/sync.dart';
 import 'mailbox_locations.dart';
 import 'sync_engine.dart' show SyncLocationStatus, SyncReport;
@@ -81,10 +83,13 @@ String? peerLocationHint(
   }
   final (why, name) = first ?? (LocationUnreadable.removed, '');
   return switch (why) {
-    LocationUnreadable.removed => '本机已经移除了这台设备所在的同步位置，收不到它的更新。',
-    LocationUnreadable.unauthorized => '本机还没授权「$name」，收不到这台设备的更新。',
-    LocationUnreadable.notUsed => '本机没有把「$name」用作同步位置，收不到这台设备的更新。',
-    LocationUnreadable.unreachable => '本机这次连不上「$name」，收不到这台设备的更新。',
+    LocationUnreadable.removed => yxTr('本机已经移除了这台设备所在的同步位置，收不到它的更新。'),
+    LocationUnreadable.unauthorized =>
+      yxTr('本机还没授权「{name}」，收不到这台设备的更新。', {'name': name}),
+    LocationUnreadable.notUsed =>
+      yxTr('本机没有把「{name}」用作同步位置，收不到这台设备的更新。', {'name': name}),
+    LocationUnreadable.unreachable =>
+      yxTr('本机这次连不上「{name}」，收不到这台设备的更新。', {'name': name}),
   };
 }
 
@@ -108,8 +113,9 @@ String? splitLocationsHint(
     return null;
   }
 
-  String listed(SyncPeer p) =>
-      [for (final id in p.locations) '「${nameOf(id)}」'].join('、');
+  String listed(SyncPeer p) => [
+        for (final id in p.locations) yxTr('「{name}」', {'name': nameOf(id)})
+      ].join(yxTr('、'));
   for (var i = 0; i < active.length; i++) {
     for (var j = i + 1; j < active.length; j++) {
       final a = active[i];
@@ -118,9 +124,15 @@ String? splitLocationsHint(
       if ([...a.locations, ...b.locations].any((id) => nameOf(id) == null)) {
         continue;
       }
-      return '按本机看得到的位置：「${_peerName(a)}」只出现在${listed(a)}，'
-          '「${_peerName(b)}」只出现在${listed(b)}。它们没有共同的同步位置，'
-          '互相看不到对方的改动。';
+      return yxTr(
+        '按本机看得到的位置：「{a}」只出现在{aLocs}，「{b}」只出现在{bLocs}。它们没有共同的同步位置，互相看不到对方的改动。',
+        {
+          'a': _peerName(a),
+          'aLocs': listed(a),
+          'b': _peerName(b),
+          'bLocs': listed(b),
+        },
+      );
     }
   }
   return null;
@@ -130,4 +142,5 @@ bool _active(SyncPeer peer, int nowMs) =>
     peer.lastSeenAt > 0 &&
     peer.lastSeenAt >= nowMs - kPeerActiveWindow.inMilliseconds;
 
-String _peerName(SyncPeer peer) => peer.name.isEmpty ? '未命名设备' : peer.name;
+String _peerName(SyncPeer peer) =>
+    peer.name.isEmpty ? yxTr('未命名设备') : peer.name;

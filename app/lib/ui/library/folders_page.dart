@@ -3,6 +3,7 @@
 // 只挂本层的那个数字用户会当成 bug。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../core/models/library.dart';
 import '../../../features/library/providers.dart';
@@ -31,7 +32,7 @@ class _FoldersPageState extends ConsumerState<FoldersPage> {
         final list = roots.requireValue;
         if (list.isEmpty) {
           return Center(
-            child: Text('还没有音乐目录',
+            child: Text(context.tr('还没有音乐目录'),
                 style: TextStyle(color: YxColors.of(context).textSecondary)),
           );
         }
@@ -110,7 +111,7 @@ class _FolderTreeView extends StatelessWidget {
   Widget build(BuildContext context) {
     if (root.children.isEmpty) {
       return Center(
-        child: Text('这个目录下没有子目录',
+        child: Text(context.tr('这个目录下没有子目录'),
             style: TextStyle(color: YxColors.of(context).textSecondary)),
       );
     }
@@ -167,7 +168,7 @@ class _FolderNodeState extends State<_FolderNode> {
                         _expanded ? Icons.expand_more : Icons.chevron_right,
                         size: 20),
                     onPressed: () => setState(() => _expanded = !_expanded),
-                    tooltip: _expanded ? '收起' : '展开',
+                    tooltip: _expanded ? context.tr('收起') : context.tr('展开'),
                   )
                 else
                   const SizedBox(width: 40),
@@ -182,7 +183,8 @@ class _FolderNodeState extends State<_FolderNode> {
                   ),
                 ),
                 Text(
-                  '${widget.node.totalTrackCount} 首',
+                  context
+                      .tr('{count} 首', {'count': widget.node.totalTrackCount}),
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: YxColors.of(context).textSecondary),
                 ),
@@ -190,7 +192,7 @@ class _FolderNodeState extends State<_FolderNode> {
                 if (transcodeAvailable && widget.rootPath != null)
                   IconButton(
                     icon: const Icon(Icons.output, size: 18),
-                    tooltip: '转换这个文件夹…',
+                    tooltip: context.tr('转换这个文件夹…'),
                     onPressed: () => showTranscodeDialog(
                       context,
                       inputs: ['${widget.rootPath}/${widget.node.path}'],

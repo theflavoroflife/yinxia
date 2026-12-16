@@ -13,6 +13,8 @@
 // 说默认关）。仅 Wi-Fi 沿用 download.wifiOnly：计费网络下这一轮不入队，下一轮再说。
 library;
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../config/app_config.dart';
 import '../../core/models/download.dart';
 import '../../core/models/playlist.dart';
@@ -53,15 +55,15 @@ class L2Report {
   bool get changed => queued > 0;
 
   String summary() {
-    if (wanted == 0) return '没有标记随身携带的歌单。';
+    if (wanted == 0) return yxTr('没有标记随身携带的歌单。');
     return [
-      '随身携带 $wanted 首',
-      if (queued > 0) '新拉取 $queued 首',
-      if (alreadyQueued > 0) '$alreadyQueued 首在队列里',
-      if (alreadyLocal > 0) '$alreadyLocal 首本机已有',
-      if (deferredMetered > 0) '$deferredMetered 首等 Wi-Fi',
-      if (notOnServer > 0) '$notOnServer 首服务器上没有',
-    ].join('，');
+      yxTr('随身携带 {n} 首', {'n': wanted}),
+      if (queued > 0) yxTr('新拉取 {n} 首', {'n': queued}),
+      if (alreadyQueued > 0) yxTr('{n} 首在队列里', {'n': alreadyQueued}),
+      if (alreadyLocal > 0) yxTr('{n} 首本机已有', {'n': alreadyLocal}),
+      if (deferredMetered > 0) yxTr('{n} 首等 Wi-Fi', {'n': deferredMetered}),
+      if (notOnServer > 0) yxTr('{n} 首服务器上没有', {'n': notOnServer}),
+    ].join(yxTr('，'));
   }
 }
 

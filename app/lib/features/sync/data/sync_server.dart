@@ -18,6 +18,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../../core/models/sync.dart';
 import '../../../core/net/cert_pin.dart';
 export '../../../core/net/cert_pin.dart'
@@ -125,17 +127,21 @@ class HttpSyncServer implements SyncServer {
     } on HandshakeException catch (e) {
       if (_lastPinMismatch) {
         _lastPinMismatch = false;
-        throw const SyncServerException(
-          '服务器证书和配对时固定的指纹不一致（NAS 重装或数据目录丢了？）。'
-          '解除配对后重新配对。',
+        throw SyncServerException(
+          yxTr('服务器证书和配对时固定的指纹不一致（NAS 重装或数据目录丢了？）。'
+              '解除配对后重新配对。'),
           code: 0,
         );
       }
-      throw SyncServerException('TLS 握手失败：${e.message}', code: 0);
+      throw SyncServerException(
+          yxTr('TLS 握手失败：{message}', {'message': e.message}),
+          code: 0);
     } on SocketException catch (e) {
-      throw SyncServerException('连不上服务器：${e.message}', code: 0);
+      throw SyncServerException(
+          yxTr('连不上服务器：{message}', {'message': e.message}),
+          code: 0);
     } on TimeoutException {
-      throw const SyncServerException('连不上服务器：超时', code: 0);
+      throw SyncServerException(yxTr('连不上服务器：超时'), code: 0);
     }
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (authenticated && token.isNotEmpty) {
@@ -155,14 +161,16 @@ class HttpSyncServer implements SyncServer {
           .timeout(const Duration(seconds: 30))
           .join();
     } on SocketException catch (e) {
-      throw SyncServerException('连接中断：${e.message}', code: 0);
+      throw SyncServerException(yxTr('连接中断：{message}', {'message': e.message}),
+          code: 0);
     } on HttpException catch (e) {
-      throw SyncServerException('连接中断：${e.message}', code: 0);
+      throw SyncServerException(yxTr('连接中断：{message}', {'message': e.message}),
+          code: 0);
     } on TimeoutException {
       req.abort();
-      throw const SyncServerException('服务器没有响应', code: 0);
+      throw SyncServerException(yxTr('服务器没有响应'), code: 0);
     } on FormatException {
-      throw const SyncServerException('服务器返回的文本编码无效。');
+      throw SyncServerException(yxTr('服务器返回的文本编码无效。'));
     }
     Map<String, dynamic>? parsed;
     if (text.isNotEmpty) {
@@ -176,12 +184,14 @@ class HttpSyncServer implements SyncServer {
     if (res.statusCode >= 300) {
       final error = parsed?['error'];
       throw SyncServerException(
-        error is String ? error : '服务器返回 ${res.statusCode}',
+        error is String
+            ? error
+            : yxTr('服务器返回 {status}', {'status': res.statusCode}),
         code: res.statusCode,
       );
     }
     if (parsed == null) {
-      throw const SyncServerException('服务器返回的同步响应不是 JSON 对象。');
+      throw SyncServerException(yxTr('服务器返回的同步响应不是 JSON 对象。'));
     }
     return parsed;
   }
@@ -191,13 +201,13 @@ class HttpSyncServer implements SyncServer {
     final j =
         await _request('GET', _uri('/api/v1/health'), authenticated: false);
     if (j['status'] != 'ok') {
-      throw const SyncServerException('这个地址不是音匣同步服务', code: 0);
+      throw SyncServerException(yxTr('这个地址不是音匣同步服务'), code: 0);
     }
     // 服务器报的指纹要和我们握手里看到的对得上——对不上说明中间有人。
     final claimed = normalizeFingerprint(j['fingerprint'] as String? ?? '');
     final seen = normalizeFingerprint(lastSeenFingerprint);
     if (claimed.isNotEmpty && seen.isNotEmpty && claimed != seen) {
-      throw const SyncServerException('服务器声称的证书指纹和它实际用的不一致，拒绝继续。', code: 0);
+      throw SyncServerException(yxTr('服务器声称的证书指纹和它实际用的不一致，拒绝继续。'), code: 0);
     }
   }
 
@@ -211,7 +221,7 @@ class HttpSyncServer implements SyncServer {
     );
     final token = j['token'];
     if (token is! String || token.isEmpty) {
-      throw SyncServerException(j['error'] as String? ?? '配对失败', code: 0);
+      throw SyncServerException(j['error'] as String? ?? yxTr('配对失败'), code: 0);
     }
     // 优先信握手里看到的那张；明文 HTTP 两边都是空串。
     var fp = lastSeenFingerprint;
@@ -236,7 +246,7 @@ class HttpSyncServer implements SyncServer {
         changes.any((entry) => entry is! Map<String, dynamic>) ||
         !_nonNegativeInt(json['nextSeq']) ||
         !_nonNegativeInt(json['latestSeq'])) {
-      throw const SyncServerException('服务器返回的同步页格式无效。');
+      throw SyncServerException(yxTr('服务器返回的同步页格式无效。'));
     }
     return SyncChanges.fromJson(json);
   }
@@ -250,7 +260,7 @@ class HttpSyncServer implements SyncServer {
     );
     const counters = ['applied', 'stale', 'duplicate', 'unresolved', 'failed'];
     if (counters.any((key) => !_nonNegativeInt(json[key]))) {
-      throw const SyncServerException('服务器返回的同步确认格式无效。');
+      throw SyncServerException(yxTr('服务器返回的同步确认格式无效。'));
     }
     return SyncApplyReport.fromJson(json);
   }

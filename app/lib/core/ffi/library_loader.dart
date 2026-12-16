@@ -4,6 +4,8 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../platform/yx_platform.dart';
 
 /// 找不到核心库时抛这个，而不是让 `DynamicLibrary.open` 原始的
@@ -25,12 +27,28 @@ class CoreLibraryNotFound implements Exception {
   final List<String> errors;
 
   @override
-  String toString() => '找不到音匣核心库（yinxia_core）。已尝试：\n'
-      '${attempted.map((p) => '  - $p').join('\n')}\n'
-      '${errors.isEmpty ? '' : '逐个失败原因：\n${errors.map((e) => '  - $e').join('\n')}\n'}'
-      '最后一次失败：$cause\n'
-      '开发时可以用环境变量 $kCoreLibraryEnvVar 指定绝对路径，'
-      '例如 $kCoreLibraryEnvVar=G:/EvolMusic/build/core/libyinxia_core.dll';
+  String toString() {
+    final attemptedText = attempted.map((p) => '  - $p').join('\n');
+    final errorsBlock = errors.isEmpty
+        ? ''
+        : yxTr('逐个失败原因：\n{errors}\n', {
+            'errors': errors.map((e) => '  - $e').join('\n'),
+          });
+    return yxTr(
+      '找不到音匣核心库（yinxia_core）。已尝试：\n'
+      '{attempted}\n'
+      '{errors}'
+      '最后一次失败：{cause}\n'
+      '开发时可以用环境变量 {envVar} 指定绝对路径，'
+      '例如 {envVar}=G:/EvolMusic/build/core/libyinxia_core.dll',
+      {
+        'attempted': attemptedText,
+        'errors': errorsBlock,
+        'cause': cause,
+        'envVar': kCoreLibraryEnvVar,
+      },
+    );
+  }
 }
 
 /// 覆盖库路径的环境变量。测试和 `flutter run` 都靠它指向 CMake 的构建产物，

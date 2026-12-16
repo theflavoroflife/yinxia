@@ -4,6 +4,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../sources/storage_provider.dart';
 
 /// 列一个目录。目录还不存在当空的；别的错误照抛。
@@ -25,7 +27,7 @@ Future<Uint8List> readRemoteFile(StorageProvider provider, RemoteEntry file,
   await for (final chunk in body.stream) {
     bytes.add(chunk);
     if (bytes.length > maxBytes) {
-      throw const StorageException(StorageErrorCode.protocol, '同步文件过大');
+      throw StorageException(StorageErrorCode.protocol, yxTr('同步文件过大'));
     }
   }
   return bytes.takeBytes();

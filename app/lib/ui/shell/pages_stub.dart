@@ -5,6 +5,7 @@
 // 设置页网页上有一份小的（web_settings_page.dart：外观、解除配对、关于），所以
 // settings 不在 [kHiddenSections] 里。
 import 'package:flutter/widgets.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'section.dart';
 
@@ -42,5 +43,6 @@ class _MissingPage extends StatelessWidget {
   const _MissingPage();
 
   @override
-  Widget build(BuildContext context) => const Center(child: Text('网页上没有这一页'));
+  Widget build(BuildContext context) =>
+      Center(child: Text(context.tr('网页上没有这一页')));
 }

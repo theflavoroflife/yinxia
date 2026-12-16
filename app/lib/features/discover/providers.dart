@@ -12,6 +12,7 @@
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart';
 import 'data/aggregate_source.dart';
@@ -107,16 +108,16 @@ final musicSourceProvider = Provider<MusicSource>((ref) {
 /// 发现页的风格标签（§7.2「风格标签」）。Jamendo 的 tag 是英文小写，中文
 /// 只做展示；列表不追求全——八个够把「按风格逛」这个动作立起来，做成
 /// 可配置列表是 P1 的事。null 表示不带 tag（源的默认推荐流）。
-const kDiscoverTags = <(String, String)>[
-  ('electronic', '电子'),
-  ('rock', '摇滚'),
-  ('pop', '流行'),
-  ('jazz', '爵士'),
-  ('classical', '古典'),
-  ('hiphop', '嘻哈'),
-  ('folk', '民谣'),
-  ('soundtrack', '原声'),
-];
+List<(String, String)> get kDiscoverTags => <(String, String)>[
+      ('electronic', yxTr('电子')),
+      ('rock', yxTr('摇滚')),
+      ('pop', yxTr('流行')),
+      ('jazz', yxTr('爵士')),
+      ('classical', yxTr('古典')),
+      ('hiphop', yxTr('嘻哈')),
+      ('folk', yxTr('民谣')),
+      ('soundtrack', yxTr('原声')),
+    ];
 
 // —— 搜索 + 浏览的状态机（歌曲页 TrackQueryController 的同款骨架） ——
 

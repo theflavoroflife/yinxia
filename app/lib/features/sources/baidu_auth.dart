@@ -20,6 +20,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import 'build_secrets.dart';
 import 'http_factory.dart';
 import 'storage_provider.dart';
@@ -103,7 +105,7 @@ class BaiduAuth {
         expiresIn <= 0 ||
         interval is! int ||
         interval < 0) {
-      throw const StorageException(StorageErrorCode.protocol, '百度网盘返回的授权码不完整');
+      throw StorageException(StorageErrorCode.protocol, yxTr('百度网盘返回的授权码不完整'));
     }
     return BaiduDeviceCode(
         deviceCode: deviceCode,
@@ -123,8 +125,8 @@ class BaiduAuth {
     while (true) {
       await _delay(Duration(seconds: interval));
       if (cancelled?.call() ?? false) {
-        throw const StorageException(
-            StorageErrorCode.authRequired, '已取消百度网盘授权');
+        throw StorageException(
+            StorageErrorCode.authRequired, yxTr('已取消百度网盘授权'));
       }
       final json = await _get('token', {
         'grant_type': 'device_token',
@@ -137,23 +139,23 @@ class BaiduAuth {
       switch (json['error']) {
         case 'authorization_pending':
           if (DateTime.now().isAfter(deadline)) {
-            throw const StorageException(
-                StorageErrorCode.authRequired, '百度网盘授权已超时，请重试');
+            throw StorageException(
+                StorageErrorCode.authRequired, yxTr('百度网盘授权已超时，请重试'));
           }
         case 'slow_down':
           interval += 5;
         case 'expired_token':
-          throw const StorageException(
-              StorageErrorCode.authRequired, '百度网盘授权已超时，请重试');
+          throw StorageException(
+              StorageErrorCode.authRequired, yxTr('百度网盘授权已超时，请重试'));
         case 'authorization_declined':
-          throw const StorageException(
-              StorageErrorCode.authRequired, '已拒绝百度网盘授权');
+          throw StorageException(
+              StorageErrorCode.authRequired, yxTr('已拒绝百度网盘授权'));
         case 'invalid_client':
         case 'unauthorized_client':
-          throw const StorageException(StorageErrorCode.unsupported,
-              '此构建配置的百度网盘应用（AppKey / SecretKey）不对');
+          throw StorageException(StorageErrorCode.unsupported,
+              yxTr('此构建配置的百度网盘应用（AppKey / SecretKey）不对'));
         default:
-          throw const StorageException(StorageErrorCode.protocol, '百度网盘授权请求失败');
+          throw StorageException(StorageErrorCode.protocol, yxTr('百度网盘授权请求失败'));
       }
     }
   }
@@ -170,10 +172,13 @@ class BaiduAuth {
     });
     final session = _session(json, fallbackRefresh: refreshToken);
     if (session == null) {
+      final err = json['error'];
       throw StorageException(
-          StorageErrorCode.authRequired,
-          '百度网盘授权已失效，请重新授权'
-          '${json['error'] is String ? '（${json['error']}）' : ''}');
+        StorageErrorCode.authRequired,
+        err is String
+            ? yxTr('百度网盘授权已失效，请重新授权（{error}）', {'error': err})
+            : yxTr('百度网盘授权已失效，请重新授权'),
+      );
     }
     return session;
   }
@@ -209,8 +214,8 @@ class BaiduAuth {
           await response.transform(utf8.decoder).join().timeout(_timeout);
       final json = jsonDecode(text);
       if (json is! Map) {
-        throw const StorageException(
-            StorageErrorCode.protocol, '百度网盘授权服务返回了无法读取的响应');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('百度网盘授权服务返回了无法读取的响应'));
       }
       // 令牌没到时错误也走 JSON（HTTP 400/200 都见过），交给调用方看 error 字段；
       // 只有既没有令牌也没有 error 的非 200 才按状态码报。
@@ -221,22 +226,22 @@ class BaiduAuth {
             response.statusCode < 500
                 ? StorageErrorCode.authRequired
                 : StorageErrorCode.offline,
-            '百度网盘授权请求失败（HTTP ${response.statusCode}）');
+            yxTr('百度网盘授权请求失败（HTTP {status}）', {'status': response.statusCode}));
       }
       return json.cast<String, dynamic>();
     } on SocketException {
-      throw const StorageException(StorageErrorCode.offline, '无法连接百度网盘授权服务');
+      throw StorageException(StorageErrorCode.offline, yxTr('无法连接百度网盘授权服务'));
     } on HandshakeException {
-      throw const StorageException(
-          StorageErrorCode.offline, '无法验证百度网盘授权服务的 HTTPS 连接');
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法验证百度网盘授权服务的 HTTPS 连接'));
     } on HttpException {
-      throw const StorageException(
-          StorageErrorCode.protocol, '百度网盘授权服务的 HTTP 连接中断');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('百度网盘授权服务的 HTTP 连接中断'));
     } on FormatException {
-      throw const StorageException(
-          StorageErrorCode.protocol, '百度网盘授权服务返回了无法读取的响应');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('百度网盘授权服务返回了无法读取的响应'));
     } on TimeoutException {
-      throw const StorageException(StorageErrorCode.offline, '连接百度网盘授权服务超时');
+      throw StorageException(StorageErrorCode.offline, yxTr('连接百度网盘授权服务超时'));
     }
   }
 }

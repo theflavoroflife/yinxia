@@ -7,6 +7,7 @@
 //   4. 挂起队列重试一次。
 // 手动和定时调用共用同一轮。只有整页确认后才推进游标。
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/app_config.dart';
 import '../../core/models/sync.dart';
@@ -14,7 +15,7 @@ import 'data/sync_repository.dart';
 import 'data/sync_server.dart';
 
 class SyncCancelled extends SyncServerException {
-  const SyncCancelled() : super('同步连接已变更，本轮同步已停止。');
+  SyncCancelled() : super(yxTr('同步连接已变更，本轮同步已停止。'));
 }
 
 /// 一轮同步的账，给设置页的 SnackBar 用。
@@ -51,17 +52,18 @@ class SyncReport {
   String summary() {
     final unreachable = locations.where((l) => !l.ok).length;
     if (pulled == 0 && pushed == 0 && unreachable == 0) {
-      return '已是最新，没有需要同步的变更。';
+      return yxTr('已是最新，没有需要同步的变更。');
     }
     return [
-      if (pulled > 0) '收到 $pulled 条',
-      if (pushed > 0) '发送 $pushed 条',
-      if (unresolved > 0) '$unresolved 条等本机曲库出现对应曲目后再补',
-      if (failed > 0) '$failed 条失败',
+      if (pulled > 0) yxTr('收到 {n} 条', {'n': pulled}),
+      if (pushed > 0) yxTr('发送 {n} 条', {'n': pushed}),
+      if (unresolved > 0) yxTr('{n} 条等本机曲库出现对应曲目后再补', {'n': unresolved}),
+      if (failed > 0) yxTr('{n} 条失败', {'n': failed}),
       if (unreachable == 1)
-        '「${locations.firstWhere((l) => !l.ok).displayName}」连不上',
-      if (unreachable > 1) '$unreachable 个同步位置连不上',
-    ].join('，');
+        yxTr('「{name}」连不上',
+            {'name': locations.firstWhere((l) => !l.ok).displayName}),
+      if (unreachable > 1) yxTr('{n} 个同步位置连不上', {'n': unreachable}),
+    ].join(yxTr('，'));
   }
 }
 
@@ -105,7 +107,7 @@ class SyncEngine implements SyncRunner {
 
   /// 配对：拿配对码换设备 token，存进 config。
   Future<void> pair(String code) async {
-    if (_disposed || _unpairing != null) throw const SyncCancelled();
+    if (_disposed || _unpairing != null) throw SyncCancelled();
     final generation = _generation;
     final r = await _server.pair(code.trim(), _config.syncDeviceName);
     _checkCurrent(generation);
@@ -118,7 +120,7 @@ class SyncEngine implements SyncRunner {
   /// 解除配对：清 token、游标归零、挂起队列清空。业务表不动——收藏和歌单
   /// 是本机资料，不该因为换了个服务器就没了。
   Future<void> unpair() {
-    if (_disposed) return Future.error(const SyncCancelled());
+    if (_disposed) return Future.error(SyncCancelled());
     final pending = _unpairing;
     if (pending != null) return pending;
     _invalidateRound();
@@ -157,7 +159,7 @@ class SyncEngine implements SyncRunner {
   @override
   Future<SyncReport> syncOnce() {
     if (_disposed || _unpaired || _unpairing != null) {
-      return Future.error(const SyncCancelled());
+      return Future.error(SyncCancelled());
     }
     final running = _inFlight;
     if (running != null) return running;
@@ -168,7 +170,7 @@ class SyncEngine implements SyncRunner {
   }
 
   void _checkCurrent(int generation) {
-    if (generation != _generation) throw const SyncCancelled();
+    if (generation != _generation) throw SyncCancelled();
   }
 
   Future<SyncReport> _syncOnce(int generation) async {
@@ -199,7 +201,8 @@ class SyncEngine implements SyncRunner {
       );
       _checkCurrent(generation);
       if (rep.failed > 0) {
-        throw SyncServerException('收到的变更有 ${rep.failed} 条无法合并，本页留待重试。');
+        throw SyncServerException(
+            yxTr('收到的变更有 {n} 条无法合并，本页留待重试。', {'n': rep.failed}));
       }
       pulled += page.changes.length;
       applied += rep.applied;
@@ -242,12 +245,12 @@ class SyncEngine implements SyncRunner {
     for (final change in page.changes) {
       final seq = change['seq'];
       if (seq is! int || seq <= previous) {
-        throw const SyncServerException('服务器返回的同步页序号无效。');
+        throw SyncServerException(yxTr('服务器返回的同步页序号无效。'));
       }
       previous = seq;
     }
     if (page.nextSeq != previous || page.latestSeq < previous) {
-      throw const SyncServerException('服务器返回的同步游标无效或已回退。');
+      throw SyncServerException(yxTr('服务器返回的同步游标无效或已回退。'));
     }
   }
 
@@ -260,10 +263,11 @@ class SyncEngine implements SyncRunner {
       final ack = await _server.push(local.changes);
       _checkCurrent(generation);
       if (ack.total != local.changes.length) {
-        throw const SyncServerException('服务器返回的同步确认数量不符，本页留待重试。');
+        throw SyncServerException(yxTr('服务器返回的同步确认数量不符，本页留待重试。'));
       }
       if (ack.failed > 0) {
-        throw SyncServerException('服务器有 ${ack.failed} 条变更未接收，本页留待重试。');
+        throw SyncServerException(
+            yxTr('服务器有 {n} 条变更未接收，本页留待重试。', {'n': ack.failed}));
       }
       await _repo.markPushed(local.nextSeq);
       _checkCurrent(generation);

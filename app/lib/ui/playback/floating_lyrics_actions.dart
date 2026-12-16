@@ -4,6 +4,7 @@
 // 但现在没歌可显示」分不清。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../playback/floating_lyrics.dart';
 import '../../playback/player_providers.dart';
@@ -16,9 +17,9 @@ Future<void> toggleFloatingLyrics(BuildContext context, WidgetRef ref) async {
   final on = await setFloatingLyrics(ref, turningOn);
   if (!context.mounted) return;
   if (turningOn && !on) {
-    _toast(context, '这台设备上用不了桌面歌词');
+    _toast(context, context.tr('这台设备上用不了桌面歌词'));
   } else if (turningOn && ref.read(playerServiceProvider).currentId == null) {
-    _toast(context, '桌面歌词已打开：播放带歌词的歌曲时，会显示在屏幕下方');
+    _toast(context, context.tr('桌面歌词已打开：播放带歌词的歌曲时，会显示在屏幕下方'));
   }
 }
 

@@ -2,6 +2,7 @@
 // 用例 override backupFilesProvider 换成临时文件。
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../library/providers.dart' show coreClientProvider;
 import 'backup_repository.dart';
@@ -16,11 +17,11 @@ final backupRepositoryProvider = Provider<BackupRepository>(
 
 /// 系统的保存 / 打开对话框。只认 .json。
 class FileSelectorBackupFiles implements BackupFiles {
-  static const _json = XTypeGroup(
-    label: '音匣备份（JSON）',
-    extensions: ['json'],
-    mimeTypes: ['application/json'],
-  );
+  static XTypeGroup get _json => XTypeGroup(
+        label: yxTr('音匣备份（JSON）'),
+        extensions: const ['json'],
+        mimeTypes: const ['application/json'],
+      );
 
   @override
   Future<String?> pickSavePath() async {
@@ -29,8 +30,8 @@ class FileSelectorBackupFiles implements BackupFiles {
         '${now.year}${_twoDigits(now.month)}${_twoDigits(now.day)}-${_twoDigits(now.hour)}${_twoDigits(now.minute)}';
     final loc = await getSaveLocation(
       suggestedName: 'yinxia-backup-$stamp.json',
-      acceptedTypeGroups: const [_json],
-      confirmButtonText: '备份到这里',
+      acceptedTypeGroups: [_json],
+      confirmButtonText: yxTr('备份到这里'),
     );
     return loc?.path;
   }
@@ -39,8 +40,8 @@ class FileSelectorBackupFiles implements BackupFiles {
   Future<String?> pickOpenPath() async {
     // file_selector 1.x 的 openFile 返回 XFile?（单个文件）。
     final file = await openFile(
-      acceptedTypeGroups: const [_json],
-      confirmButtonText: '从这份备份恢复',
+      acceptedTypeGroups: [_json],
+      confirmButtonText: yxTr('从这份备份恢复'),
     );
     return file?.path;
   }

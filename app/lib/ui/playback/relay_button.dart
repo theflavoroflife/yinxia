@@ -8,6 +8,7 @@
 // 按钮前面。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/relay/relay_controller_provider.dart';
 import '../../features/relay/relay_controller.dart';
@@ -26,7 +27,7 @@ class RelayButton extends ConsumerWidget {
     if (offers.isEmpty) return const SizedBox.shrink();
     final active = offers.any((o) => o.active);
     return IconButton(
-      tooltip: active ? '别的设备正在播放，可以接力' : '接力',
+      tooltip: active ? context.tr('别的设备正在播放，可以接力') : context.tr('接力'),
       icon: _RelayGlyph(active: active),
       onPressed: () => showRelaySheet(context, ref),
     );
@@ -97,10 +98,10 @@ class RelaySheet extends StatelessWidget {
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
-          Text('接力', style: theme.textTheme.titleMedium),
+          Text(context.tr('接力'), style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
-            '点一台设备，它正在听的歌就在这台设备上接着放；对面不会停。',
+            context.tr('点一台设备，它正在听的歌就在这台设备上接着放；对面不会停。'),
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: colors.textSecondary),
           ),

@@ -10,6 +10,8 @@ import 'package:flutter/services.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../features/webservice/web_access_controller.dart';
 import '../../features/webservice/web_access_io.dart'
     show webAccessControllerProvider;
@@ -39,8 +41,8 @@ class _WebAccessPane extends StatelessWidget {
       await op();
     } on Object catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('网页访问：$e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('网页访问：{error}', {'error': e}))));
     }
   }
 
@@ -55,9 +57,9 @@ class _WebAccessPane extends StatelessWidget {
             // 的开关决定开不开（design.md §23.5「什么时候开」）。
             onChanged: (value) =>
                 _run(context, () => controller.setEnabled(value)),
-            title: const Text('网页访问'),
-            subtitle: const Text('在同一个局域网里的手机、平板上用浏览器打开音匣：浏览曲库、播放。'
-                '电脑上的音匣开着时才可用'),
+            title: Text(context.tr('网页访问')),
+            subtitle: Text(
+                context.tr('在同一个局域网里的手机、平板上用浏览器打开音匣：浏览曲库、播放。电脑上的音匣开着时才可用')),
           ),
           if (controller.enabled) ...[
             const Divider(height: 1),
@@ -69,7 +71,7 @@ class _WebAccessPane extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: Text(
-                '只在家庭局域网里使用，不要把这个端口开放到互联网（没有 HTTPS）。',
+                context.tr('只在家庭局域网里使用，不要把这个端口开放到互联网（没有 HTTPS）。'),
                 style: TextStyle(color: YxColors.of(context).textSecondary),
               ),
             ),
@@ -89,7 +91,7 @@ class _WebAccessPane extends StatelessWidget {
             width: 24,
             height: 24,
             child: CircularProgressIndicator(strokeWidth: 2)),
-        title: Text('正在启动…', style: secondary),
+        title: Text(context.tr('正在启动…'), style: secondary),
       );
     }
     final problem = controller.problem;
@@ -98,7 +100,7 @@ class _WebAccessPane extends StatelessWidget {
         dense: true,
         leading: Icon(Icons.error_outline, color: colors.danger),
         title: Text(problem, style: TextStyle(color: colors.danger)),
-        subtitle: Text('换一个端口，或者把开关关掉再打开。', style: secondary),
+        subtitle: Text(context.tr('换一个端口，或者把开关关掉再打开。'), style: secondary),
       );
     }
     final port = controller.port;
@@ -106,7 +108,7 @@ class _WebAccessPane extends StatelessWidget {
       return ListTile(
         dense: true,
         leading: Icon(Icons.info_outline, color: colors.textSecondary),
-        title: Text('没有在运行。把开关关掉再打开试一次。', style: secondary),
+        title: Text(context.tr('没有在运行。把开关关掉再打开试一次。'), style: secondary),
       );
     }
     final addresses = controller.addresses;
@@ -114,8 +116,8 @@ class _WebAccessPane extends StatelessWidget {
       dense: true,
       leading: Icon(Icons.check_circle_outline, color: colors.primary),
       title: Text(addresses.isEmpty
-          ? '已启动（端口 $port），但没有找到局域网地址'
-          : '已启动（端口 $port）。在手机浏览器里打开：'),
+          ? context.tr('已启动（端口 {port}），但没有找到局域网地址', {'port': port})
+          : context.tr('已启动（端口 {port}）。在手机浏览器里打开：', {'port': port})),
       subtitle: addresses.isEmpty
           ? null
           : SelectableText(
@@ -129,9 +131,11 @@ class _WebAccessPane extends StatelessWidget {
     final port = controller.configuredPort;
     return ListTile(
       dense: true,
-      title: const Text('端口'),
+      title: Text(context.tr('端口')),
       subtitle: Text(
-        controller.isRunning ? '改了之后服务换到新端口上重开。' : '1024–65535。',
+        controller.isRunning
+            ? context.tr('改了之后服务换到新端口上重开。')
+            : context.tr('1024–65535。'),
         style: TextStyle(color: YxColors.of(context).textSecondary),
       ),
       trailing: SizedBox(
@@ -168,18 +172,20 @@ class _WebAccessPane extends StatelessWidget {
     return [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-        child: Text('已配对的浏览器', style: secondary),
+        child: Text(context.tr('已配对的浏览器'), style: secondary),
       ),
       for (final client in clients)
         ListTile(
           dense: true,
           leading: const Icon(Icons.devices),
           title: Text(client.name),
-          subtitle: Text('配对于 ${_when(client.pairedAt)}', style: secondary),
+          subtitle: Text(
+              context.tr('配对于 {time}', {'time': _when(client.pairedAt)}),
+              style: secondary),
           trailing: TextButton(
             onPressed: () =>
                 _run(context, () => controller.revoke(client.token)),
-            child: const Text('解除'),
+            child: Text(context.tr('解除')),
           ),
         ),
     ];
@@ -255,9 +261,11 @@ class _PairingTileState extends State<_PairingTile> {
       return ListTile(
         dense: true,
         leading: const Icon(Icons.phonelink_setup_outlined),
-        title: const Text('配对新设备'),
+        title: Text(context.tr('配对新设备')),
         subtitle: Text(
-          controller.isRunning ? '手机浏览器打开上面的地址之后，要输入电脑上出的配对码' : '服务开着才能出配对码',
+          controller.isRunning
+              ? context.tr('手机浏览器打开上面的地址之后，要输入电脑上出的配对码')
+              : context.tr('服务开着才能出配对码'),
           style: secondary,
         ),
         trailing: TextButton(
@@ -266,7 +274,7 @@ class _PairingTileState extends State<_PairingTile> {
                     controller.issuePairingCode();
                   })
               : null,
-          child: const Text('出配对码'),
+          child: Text(context.tr('出配对码')),
         ),
       );
     }
@@ -280,14 +288,16 @@ class _PairingTileState extends State<_PairingTile> {
           style: const TextStyle(
               fontSize: 22, fontWeight: FontWeight.w600, letterSpacing: 2)),
       subtitle: Text(
-          '在手机上输入这个配对码 · '
-          '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')} 后失效',
+          context.tr('在手机上输入这个配对码 · {time} 后失效', {
+            'time':
+                '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
+          }),
           style: secondary),
       trailing: TextButton(
         onPressed: () => widget.onAction(() async {
           controller.issuePairingCode();
         }),
-        child: const Text('换一个'),
+        child: Text(context.tr('换一个')),
       ),
     );
   }

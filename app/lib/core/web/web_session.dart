@@ -6,6 +6,8 @@
 // 分支能在原生端对着真服务测（test/core/web/web_session_test.dart）。
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../features/webservice/web_error_codes.dart' show WebErrorCodes;
 import 'web_core_client.dart';
 
@@ -60,9 +62,10 @@ Future<PairOutcome> pairWithCode(
   WebTransport transport,
   Uri base,
   String code, {
-  String name = '浏览器',
+  String? name,
 }) async {
-  final label = name.trim().isEmpty ? '浏览器' : name.trim();
+  final trimmed = name?.trim() ?? '';
+  final label = trimmed.isEmpty ? yxTr('浏览器') : trimmed;
   try {
     final response = await transport.request(
       'POST',

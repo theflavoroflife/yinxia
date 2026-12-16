@@ -11,6 +11,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/models/library.dart';
 import '../../core/models/lyrics.dart';
 import '../../core/models/track.dart';
@@ -97,8 +99,8 @@ Future<void> deleteLyricsBesideTrack({
 /// 回的是相对路径，拿它去写 / 删就落到了进程的当前目录里——宁可不写。
 String _sidecarOf(Track track, List<LibraryRoot> roots) {
   final root = roots.where((root) => root.id == track.rootId).firstOrNull;
-  if (root == null) throw UnsupportedError('找不到这首歌所在的音乐目录');
-  if (root.isRemote) throw UnsupportedError('远程歌词只读');
+  if (root == null) throw UnsupportedError(yxTr('找不到这首歌所在的音乐目录'));
+  if (root.isRemote) throw UnsupportedError(yxTr('远程歌词只读'));
   return sidecarPathFor(absoluteTrackPath(track, roots));
 }
 

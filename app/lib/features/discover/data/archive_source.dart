@@ -23,6 +23,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../../core/models/json.dart';
 import 'music_source.dart';
 import 'source_http.dart';
@@ -101,8 +103,7 @@ class InternetArchiveSource implements MusicSource {
   @override
   Future<Uri> resolveStream(SourceTrack track) async {
     if (track.streamUrl.isEmpty) {
-      throw const SourceException(
-          SourceException.badResponse, '这条结果没有试听地址');
+      throw SourceException(SourceException.badResponse, yxTr('这条结果没有试听地址'));
     }
     return Uri.parse(track.streamUrl);
   }
@@ -112,8 +113,8 @@ class InternetArchiveSource implements MusicSource {
       SourceTrack track, QualityTier tier) async {
     final pick = pickDownloadOption(track.downloadOptions, tier);
     if (pick == null) {
-      throw const SourceException(
-          SourceException.notDownloadable, '该曲目不提供下载，仅可试听');
+      throw SourceException(
+          SourceException.notDownloadable, yxTr('该曲目不提供下载，仅可试听'));
     }
     return pick;
   }
@@ -124,8 +125,7 @@ class InternetArchiveSource implements MusicSource {
     final identifier = track.remoteId;
     final cached = _itemCache[identifier];
     if (cached != null && cached.expiresMs > _nowMs()) return cached.value;
-    final decoded =
-        await _getJson(Uri.https(_host, '/metadata/$identifier'));
+    final decoded = await _getJson(Uri.https(_host, '/metadata/$identifier'));
     final tracks = _parseItem(identifier, decoded, fallback: track);
     _itemCache[identifier] =
         _Cached(tracks, _nowMs() + itemCacheTtl.inMilliseconds);
@@ -162,13 +162,14 @@ class InternetArchiveSource implements MusicSource {
     final decoded = await _getJson(uri);
     final response = decoded['response'];
     if (response is! Map<String, dynamic> || response['docs'] is! List) {
-      throw const SourceException(
-          SourceException.badResponse, 'Internet Archive 响应里没有 docs 数组');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Internet Archive 响应里没有 docs 数组'));
     }
     final result = SearchPage(
       items: [
         for (final doc in response['docs'] as List)
-          if (doc is Map<String, dynamic> && asString(doc['identifier']).isNotEmpty)
+          if (doc is Map<String, dynamic> &&
+              asString(doc['identifier']).isNotEmpty)
             _parseDoc(doc),
       ],
       offset: offset,
@@ -206,15 +207,14 @@ class InternetArchiveSource implements MusicSource {
     final files = decoded['files'];
     if (files is! List) {
       // 不存在的 identifier IA 回 `{}`（HTTP 200）。
-      throw const SourceException(
-          SourceException.badResponse, 'Internet Archive 的 item 没有文件清单');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Internet Archive 的 item 没有文件清单'));
     }
     final meta = decoded['metadata'] is Map<String, dynamic>
         ? decoded['metadata'] as Map<String, dynamic>
         : const <String, dynamic>{};
-    final itemTitle = _text(meta['title']).isEmpty
-        ? fallback.title
-        : _text(meta['title']);
+    final itemTitle =
+        _text(meta['title']).isEmpty ? fallback.title : _text(meta['title']);
     final itemCreator = _text(meta['creator']).isEmpty
         ? fallback.artist
         : _text(meta['creator']);
@@ -247,8 +247,8 @@ class InternetArchiveSource implements MusicSource {
           ),
       ]..sort((a, b) => _rank(b).compareTo(_rank(a)));
       // 试听：最好的有损档（流量友好、mpv 都能放）；全是无损就放原件。
-      final stream = options.firstWhere((o) => !o.isLossless,
-          orElse: () => options.first);
+      final stream =
+          options.firstWhere((o) => !o.isLossless, orElse: () => options.first);
       final title = _text(f['title']).isNotEmpty
           ? _text(f['title'])
           : _stripExt(name.split('/').last);
@@ -292,26 +292,28 @@ class InternetArchiveSource implements MusicSource {
     try {
       response = await _http.get(uri, headers: {'User-Agent': _userAgent});
     } on SourceHttpException {
-      throw const SourceException(SourceException.network, '网络错误，曲源暂不可用');
+      throw SourceException(SourceException.network, yxTr('网络错误，曲源暂不可用'));
     }
     if (response.status == 429) {
-      throw const SourceException(
-          SourceException.quota, 'Internet Archive 限流（429）');
+      throw SourceException(
+          SourceException.quota, yxTr('Internet Archive 限流（429）'));
     }
     if (response.status != 200) {
-      throw SourceException(SourceException.network,
-          'Internet Archive 返回 HTTP ${response.status}');
+      throw SourceException(
+          SourceException.network,
+          yxTr('Internet Archive 返回 HTTP {status}',
+              {'status': response.status}));
     }
     final Object? decoded;
     try {
       decoded = jsonDecode(response.body);
     } on FormatException {
-      throw const SourceException(
-          SourceException.badResponse, 'Internet Archive 响应不是合法 JSON');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Internet Archive 响应不是合法 JSON'));
     }
     if (decoded is! Map<String, dynamic>) {
-      throw const SourceException(
-          SourceException.badResponse, 'Internet Archive 响应不是 JSON 对象');
+      throw SourceException(
+          SourceException.badResponse, yxTr('Internet Archive 响应不是 JSON 对象'));
     }
     return decoded;
   }
@@ -379,7 +381,11 @@ String? _licenseOf(Object? v) {
 String _text(Object? v) {
   if (v is String) return v.trim();
   if (v is List) {
-    return v.whereType<String>().map((s) => s.trim()).where((s) => s.isNotEmpty).join(' / ');
+    return v
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .join(' / ');
   }
   return '';
 }

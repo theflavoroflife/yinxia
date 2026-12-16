@@ -95,6 +95,7 @@ const _webOkPackages = <String>{
   'crypto',
   'file_selector', // 网页实现在 file_selector_web，已经跟着解析进来了
   'flutter',
+  'flutter_localizations',
   'flutter_riverpod',
   'material_ui',
   'path_provider',

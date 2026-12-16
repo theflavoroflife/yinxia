@@ -10,6 +10,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:web/web.dart' hide WebTransport;
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'cloud_mode.dart';
 import 'drive_web_api.dart';
@@ -291,7 +292,10 @@ class BrowserGoogleAuth {
     if (expectedState == null ||
         expectedState.isEmpty ||
         parsed.state != expectedState) {
-      return (signedIn: false, error: '登录状态校验失败，请重新点击登录 Google Drive');
+      return (
+        signedIn: false,
+        error: yxTr('登录状态校验失败，请重新点击登录 Google Drive'),
+      );
     }
 
     _setToken(parsed.accessToken!, parsed.expiresInSec);
@@ -307,7 +311,7 @@ class BrowserGoogleAuth {
   void startWorkerLogin() {
     final base = workerBaseUri;
     if (base == null) {
-      throw StateError('Cloudflare Worker 地址格式不正确（需以 https:// 开头）');
+      throw StateError(yxTr('Cloudflare Worker 地址格式不正确（需以 https:// 开头）'));
     }
     final state = _randomHex(24);
     _storage.pendingOAuthState = state;
@@ -450,13 +454,13 @@ class BrowserGoogleAuth {
     }
     if (!allowGisPopup) {
       clearCachedToken();
-      throw StateError('登录状态已过期，请点击重新登录 Google Drive');
+      throw StateError(yxTr('登录状态已过期，请点击重新登录 Google Drive'));
     }
     if (_clientId.isEmpty) {
       throw StateError(
         hasWorker
-            ? '登录状态已失效，请重新点击登录 Google Drive'
-            : '请先填写 Google OAuth Web Client ID',
+            ? yxTr('登录状态已失效，请重新点击登录 Google Drive')
+            : yxTr('请先填写 Google OAuth Web Client ID'),
       );
     }
     await _waitForGis();
@@ -465,7 +469,7 @@ class BrowserGoogleAuth {
       prompt: interactive ? 'select_account' : '',
     ).timeout(
       const Duration(seconds: 90),
-      onTimeout: () => throw StateError('Google 登录超时或弹窗被拦截，请重试'),
+      onTimeout: () => throw StateError(yxTr('Google 登录超时或弹窗被拦截，请重试')),
     );
     _setToken(result.token, result.expiresInSec);
     await _pushTokenToSw(result.token);
@@ -483,7 +487,7 @@ class BrowserGoogleAuth {
     final base = workerBaseUri;
     final ticket = _refreshTicket;
     if (base == null || ticket == null || ticket.isEmpty) {
-      throw StateError('缺少 Worker 续期票据，请重新登录');
+      throw StateError(yxTr('缺少 Worker 续期票据，请重新登录'));
     }
     final uri = base.replace(path: '${base.path}/oauth/refresh');
     final jsHeaders = JSObject()..['Content-Type'] = 'application/json'.toJS;
@@ -496,7 +500,7 @@ class BrowserGoogleAuth {
         await window.fetch(uri.toString().toJS, init).toDart.timeout(
               const Duration(seconds: 12),
               onTimeout: () => throw StateError(
-                  '连接 Cloudflare Worker 超时，请检查网络或清空 Worker 地址改用直连登录'),
+                  yxTr('连接 Cloudflare Worker 超时，请检查网络或清空 Worker 地址改用直连登录')),
             );
     final text = (await response.text().toDart).toDart;
     Map<String, dynamic>? decoded;
@@ -513,17 +517,18 @@ class BrowserGoogleAuth {
       _expiresAtMs = 0;
       _storage.savedRefreshTicket = null;
       _storage.clearCachedToken();
-      final msg = decoded?['message'] as String? ?? 'Google 长期登录已过期，请重新登录';
+      final msg =
+          decoded?['message'] as String? ?? yxTr('Google 长期登录已过期，请重新登录');
       throw StateError(msg);
     }
     if (response.status < 200 || response.status >= 300) {
-      final msg =
-          decoded?['message'] as String? ?? '续期服务返回 HTTP ${response.status}';
+      final msg = decoded?['message'] as String? ??
+          yxTr('续期服务返回 HTTP {status}', {'status': response.status});
       throw StateError(msg);
     }
     final token = decoded?['access_token'] as String? ?? '';
     if (token.isEmpty) {
-      throw StateError('续期服务未返回有效访问令牌');
+      throw StateError(yxTr('续期服务未返回有效访问令牌'));
     }
     final expRaw = decoded?['expires_in'];
     final expSec = expRaw is num ? expRaw.toInt() : 3600;
@@ -779,7 +784,7 @@ class BrowserGoogleAuth {
       await Future<void>.delayed(const Duration(milliseconds: 150));
     }
     throw StateError(
-      '没加载出 Google 登录脚本（accounts.google.com）。请确认网络代理已开启后刷新页面。',
+      yxTr('没加载出 Google 登录脚本（accounts.google.com）。请确认网络代理已开启后刷新页面。'),
     );
   }
 
@@ -789,14 +794,14 @@ class BrowserGoogleAuth {
   }) {
     final oauth2 = _gisOAuth2();
     if (oauth2 == null) {
-      return Future.error(StateError('Google 登录组件未就绪'));
+      return Future.error(StateError(yxTr('Google 登录组件未就绪')));
     }
     final completer = Completer<({String token, int expiresInSec})>();
 
     void onToken(JSAny? raw) {
       if (completer.isCompleted) return;
       if (raw == null || !raw.typeofEquals('object')) {
-        completer.completeError(StateError('Google 登录返回为空'));
+        completer.completeError(StateError(yxTr('Google 登录返回为空')));
         return;
       }
       final obj = raw as JSObject;
@@ -804,12 +809,13 @@ class BrowserGoogleAuth {
       if (err != null && !err.isUndefinedOrNull) {
         final desc = obj['error_description']?.dartify()?.toString() ??
             err.dartify().toString();
-        completer.completeError(StateError('Google 授权失败：$desc'));
+        completer.completeError(
+            StateError(yxTr('Google 授权失败：{desc}', {'desc': desc})));
         return;
       }
       final tok = obj['access_token']?.dartify()?.toString() ?? '';
       if (tok.isEmpty) {
-        completer.completeError(StateError('Google 未返回访问令牌'));
+        completer.completeError(StateError(yxTr('Google 未返回访问令牌')));
         return;
       }
       final expRaw = obj['expires_in']?.dartify();
@@ -822,8 +828,9 @@ class BrowserGoogleAuth {
 
     void onError(JSAny? raw) {
       if (completer.isCompleted) return;
-      final msg = raw?.dartify()?.toString() ?? '弹窗被拦截或用户取消';
-      completer.completeError(StateError('Google 授权未完成：$msg'));
+      final msg = raw?.dartify()?.toString() ?? yxTr('弹窗被拦截或用户取消');
+      completer
+          .completeError(StateError(yxTr('Google 授权未完成：{msg}', {'msg': msg})));
     }
 
     final cfg = JSObject()

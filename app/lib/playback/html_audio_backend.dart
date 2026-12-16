@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:web/web.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'audio_backend.dart';
 import 'html_media_errors.dart';
@@ -166,7 +167,7 @@ class HtmlAudioBackend implements AudioBackend {
       }
       // 走到这儿多半是浏览器不让出声：页面上还一次都没点过。报出去，让界面别停在
       // 「加载中」（design.md §23.9）。
-      _errors.add('浏览器不让出声：在页面上点一下再按播放');
+      _errors.add(yxTr('浏览器不让出声：在页面上点一下再按播放'));
       return null;
     }));
   }

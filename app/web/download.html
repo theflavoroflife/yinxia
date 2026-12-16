@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="description" content="音匣（Yinxia）客户端下载：Android APK、iPhone/iPad IPA、Windows 安装包与静态网页播放器">
+  <meta name="description" content="Yinxia / 音匣 — Android APK, iOS IPA, Windows Installer & Static Web Player">
   <meta name="theme-color" content="#ec4141">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="icons/Icon-maskable-192.png">
@@ -20,8 +20,6 @@
       --primary: #ec4141;
       --primary-hover: #d83636;
       --primary-soft: rgba(236, 65, 65, 0.10);
-      --green: #16a34a;
-      --green-soft: rgba(22, 163, 74, 0.10);
       --amber: #b45309;
       --amber-soft: rgba(217, 119, 6, 0.12);
       --shadow: 0 2px 10px rgba(17, 24, 39, 0.05);
@@ -39,8 +37,6 @@
         --primary: #f05252;
         --primary-hover: #e03e3e;
         --primary-soft: rgba(240, 82, 82, 0.16);
-        --green: #4ade80;
-        --green-soft: rgba(74, 222, 128, 0.14);
         --amber: #fbbf24;
         --amber-soft: rgba(251, 191, 36, 0.14);
         --shadow: 0 2px 12px rgba(0, 0, 0, 0.30);
@@ -75,8 +71,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 16px;
+      gap: 8px;
+      margin-bottom: 14px;
     }
     .brand {
       display: flex;
@@ -85,9 +81,7 @@
       flex: 1;
       min-width: 0;
     }
-    .brand > div {
-      min-width: 0;
-    }
+    .brand > div { min-width: 0; }
     .brand img {
       width: 42px;
       height: 42px;
@@ -123,20 +117,44 @@
       background: var(--primary-soft);
       color: var(--primary);
     }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .lang-select {
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 7px 22px 7px 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: var(--shadow);
+      background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+        linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+      background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+      background-size: 4px 4px, 4px 4px;
+      background-repeat: no-repeat;
+    }
     .web-btn {
       flex-shrink: 0;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
       text-decoration: none;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       color: var(--text);
       background: var(--surface);
       border: 1px solid var(--border);
-      padding: 8px 12px;
+      padding: 7px 11px;
       border-radius: 999px;
       box-shadow: var(--shadow);
+      white-space: nowrap;
     }
     .web-btn:active { opacity: 0.78; }
 
@@ -239,6 +257,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
+      text-align: center;
       gap: 6px;
       width: 100%;
       min-height: 42px;
@@ -377,13 +396,14 @@
       padding: 2px 0;
     }
     details.notes summary::-webkit-details-marker { display: none; }
-    details.notes summary::after {
-      content: "展开";
+    .notes-toggle {
       font-size: 12px;
       font-weight: 500;
       color: var(--text-2);
     }
-    details.notes[open] summary::after { content: "收起"; }
+    details.notes .txt-collapse { display: none; }
+    details.notes[open] .txt-expand { display: none; }
+    details.notes[open] .txt-collapse { display: inline; }
     .notes-body {
       margin-top: 12px;
       padding-top: 12px;
@@ -449,22 +469,31 @@
   <div class="wrap">
     <header class="header">
       <div class="brand">
-        <img src="icons/Icon-192.png" alt="音匣图标">
+        <img src="icons/Icon-192.png" alt="Yinxia">
         <div>
           <h1 class="brand-title">
-            音匣下载
+            <span id="brand-name">音匣下载</span>
             <span id="latest-badge" class="ver-badge" hidden></span>
           </h1>
           <div class="brand-sub">Android · iOS · Windows · Linux</div>
         </div>
       </div>
-      <a class="web-btn" href="./">网页版</a>
+      <div class="header-actions">
+        <select id="lang-select" class="lang-select" aria-label="Language">
+          <option value="zh-Hans">简体中文</option>
+          <option value="zh-Hant">繁體中文</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+        </select>
+        <a id="web-btn" class="web-btn" href="./">网页版</a>
+      </div>
     </header>
 
     <div id="toolbar" class="toolbar" hidden>
       <div class="ver-select-wrap">
-        <label for="version-select">选择版本</label>
-        <select id="version-select" aria-label="选择发布版本"></select>
+        <label id="ver-label" for="version-select">选择版本</label>
+        <select id="version-select" aria-label="Release version"></select>
       </div>
       <span id="pub-date" class="pub-date"></span>
     </div>
@@ -472,16 +501,16 @@
     <main id="app">
       <div class="card state-box">
         <div class="spinner"></div>
-        <div>正在加载最新版本信息…</div>
+        <div id="loading-text">正在加载最新版本信息…</div>
       </div>
     </main>
 
     <footer class="footer">
-      <div>安装包直连 GitHub Release 官方存储，页面自动同步最新版本。</div>
+      <div id="footer-desc">安装包直连 GitHub Release 官方存储，页面自动同步最新版本。</div>
       <div>
         <a id="gh-release-link" href="https://github.com/theflavoroflife/yinxia/releases" target="_blank" rel="noopener">查看 GitHub 原始发布页</a>
         ·
-        <a href="./">打开音匣网页播放器</a>
+        <a id="footer-web-link" href="./">打开音匣网页播放器</a>
       </div>
     </footer>
   </div>
@@ -493,16 +522,390 @@
       const REPO = 'theflavoroflife/yinxia';
       const API_URL = 'https://api.github.com/repos/' + REPO + '/releases?per_page=10';
       const FALLBACK_JSON = 'releases.json';
+      const LANG_KEY = 'yinxia.download.lang';
+
+      const I18N = {
+        'zh-Hans': {
+          htmlLang: 'zh-CN',
+          pageTitle: '音匣 · 客户端下载',
+          brandName: '音匣下载',
+          webBtn: '网页版',
+          verLabel: '选择版本',
+          latestTag: '最新',
+          publishedOn: '发布于 {date}',
+          loading: '正在加载最新版本信息…',
+          footerDesc: '安装包直连 GitHub Release 官方存储，页面自动同步最新版本。',
+          ghLink: '查看 GitHub 原始发布页',
+          footerWebLink: '打开音匣网页播放器',
+          download: '下载',
+          downloadNow: '立即下载',
+          downloadsCount: '已下载 {n} 次',
+          recommended: '推荐',
+          unsigned: '未签名',
+          recommendedForDevice: '{label} · 推荐下载',
+          noAssetTitle: '{tag} 暂未包含当前设备安装包',
+          noAssetDesc: '可以在下方查看其他平台安装包，或切换到较早版本，也可以直接使用网页播放器。',
+          openWebPlayer: '直接打开网页播放器',
+          iosWebAlt: '不想折腾签名？直接用网页播放器',
+          noAssetsCardTitle: '该版本暂无附件',
+          noAssetsCardDesc: '安装包可能仍在 CI 构建上传中，请稍后刷新或切换其他版本。',
+          releaseNotesTitle: '{name} 更新说明',
+          noReleaseNotes: '暂无发布说明。',
+          expand: '展开',
+          collapse: '收起',
+          loadFailTitle: '暂时无法读取版本列表',
+          loadFailDesc: '当前网络可能触发了 GitHub 接口频率限制，你可以直接前往 GitHub 最新版页面下载，或先使用网页播放器。',
+          goGithubLatest: '前往 GitHub 最新版页面',
+          detect: {
+            android: '检测到你正在使用 Android 手机',
+            ios: '检测到你正在使用 iPhone / iPad',
+            windows: '检测到你正在使用 Windows 电脑',
+            linux: '检测到你正在使用 Linux',
+          },
+          tip: {
+            android: '下载完成后直接点击 APK 文件即可安装（若提示未知来源，请允许浏览器安装应用）。',
+            ios: 'iOS 的 IPA 为未签名包，无法直接在系统里点开安装：请下载后用 SideStore / AltStore 或电脑端 Sideloadly 用自己的 Apple ID 签名安装；也可直接点上方按钮用网页版听歌。',
+            windows: '首次安装若弹出 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。',
+            linux: '可下载 yinxiad 服务端，或直接使用静态网页播放器。',
+          },
+          groups: {
+            android: ['Android 手机 / 平板', 'APK 安装包'],
+            ios: ['iPhone / iPad', '未签名 IPA'],
+            windows: ['Windows 桌面版', 'x64'],
+            linux: ['Linux 同步服务端', 'yinxiad'],
+            other: ['其他文件', ''],
+          },
+          assets: {
+            apkArm64: ['Android 安装包（arm64）', '适用于绝大多数现代安卓手机'],
+            apkV7a: ['Android 安装包（32 位）', '适用于老旧 32 位安卓设备'],
+            apkX86: ['Android 安装包（x86_64）', '适用于安卓模拟器或 x86 平板'],
+            apkGeneric: ['Android 通用安装包（APK）', '安卓手机安装包'],
+            ipa: ['iPhone / iPad 安装包（IPA）', '需用 SideStore / Sideloadly / AltStore 重签安装'],
+            winExe: ['Windows 安装程序（EXE）', '一键安装，含开始菜单与桌面快捷方式'],
+            winZip: ['Windows 绿色便携版（ZIP）', '解压即用，不写注册表'],
+            linuxServer: ['Linux 同步服务端（yinxiad）', '适用于 NAS / Linux 服务器局域网同步中枢'],
+            otherDesc: '其他发行附件',
+          },
+        },
+        'zh-Hant': {
+          htmlLang: 'zh-TW',
+          pageTitle: '音匣 · 用戶端下載',
+          brandName: '音匣下載',
+          webBtn: '網頁版',
+          verLabel: '選擇版本',
+          latestTag: '最新',
+          publishedOn: '發佈於 {date}',
+          loading: '正在載入最新版本資訊…',
+          footerDesc: '安裝包直連 GitHub Release 官方儲存，頁面自動同步最新版本。',
+          ghLink: '檢視 GitHub 原始發佈頁',
+          footerWebLink: '開啟音匣網頁播放器',
+          download: '下載',
+          downloadNow: '立即下載',
+          downloadsCount: '已下載 {n} 次',
+          recommended: '推薦',
+          unsigned: '未簽章',
+          recommendedForDevice: '{label} · 推薦下載',
+          noAssetTitle: '{tag} 暫未包含目前裝置安裝包',
+          noAssetDesc: '可在下方檢視其他平台安裝包、切換較早版本，或直接使用網頁播放器。',
+          openWebPlayer: '直接開啟網頁播放器',
+          iosWebAlt: '不想折騰簽章？直接用網頁播放器',
+          noAssetsCardTitle: '此版本暫無附件',
+          noAssetsCardDesc: '安裝包可能仍在 CI 建置上傳中，請稍後重新整理或切換其他版本。',
+          releaseNotesTitle: '{name} 更新說明',
+          noReleaseNotes: '暫無發佈說明。',
+          expand: '展開',
+          collapse: '收合',
+          loadFailTitle: '暫時無法讀取版本清單',
+          loadFailDesc: '目前網路可能觸發了 GitHub API 頻率限制，你可以直接前往 GitHub 最新版頁面下載，或先使用網頁播放器。',
+          goGithubLatest: '前往 GitHub 最新版頁面',
+          detect: {
+            android: '偵測到你正在使用 Android 手機',
+            ios: '偵測到你正在使用 iPhone / iPad',
+            windows: '偵測到你正在使用 Windows 電腦',
+            linux: '偵測到你正在使用 Linux',
+          },
+          tip: {
+            android: '下載完成後直接點擊 APK 檔案即可安裝（若提示未知來源，請允許瀏覽器安裝應用程式）。',
+            ios: 'iOS 的 IPA 為未簽章套件，無法直接在系統裡點開安裝：請下載後透過 SideStore / AltStore 或電腦端 Sideloadly 以個人 Apple ID 簽章安裝；也可直接點上方按鈕用網頁版聽歌。',
+            windows: '首次安裝若跳出 SmartScreen 提示，點選「其他資訊 → 仍要執行」即可。',
+            linux: '可下載 yinxiad 伺服器端，或直接使用靜態網頁播放器。',
+          },
+          groups: {
+            android: ['Android 手機 / 平板', 'APK 安裝包'],
+            ios: ['iPhone / iPad', '未簽章 IPA'],
+            windows: ['Windows 桌面版', 'x64'],
+            linux: ['Linux 同步伺服器端', 'yinxiad'],
+            other: ['其他檔案', ''],
+          },
+          assets: {
+            apkArm64: ['Android 安裝包（arm64）', '適用於絕大多數現代 Android 手機'],
+            apkV7a: ['Android 安裝包（32 位元）', '適用於較舊的 32 位元 Android 裝置'],
+            apkX86: ['Android 安裝包（x86_64）', '適用於模擬器或 x86 平板'],
+            apkGeneric: ['Android 通用安裝包（APK）', 'Android 手機安裝包'],
+            ipa: ['iPhone / iPad 安裝包（IPA）', '需以 SideStore / Sideloadly / AltStore 重簽安裝'],
+            winExe: ['Windows 安裝程式（EXE）', '一鍵安裝，含開始功能表與桌面捷徑'],
+            winZip: ['Windows 免安裝版（ZIP）', '解壓即用，不寫入登錄檔'],
+            linuxServer: ['Linux 同步伺服器端（yinxiad）', '適用於 NAS / Linux 區域網路同步中樞'],
+            otherDesc: '其他發行附件',
+          },
+        },
+        en: {
+          htmlLang: 'en',
+          pageTitle: 'Yinxia · Downloads',
+          brandName: 'Yinxia Downloads',
+          webBtn: 'Web App',
+          verLabel: 'Version',
+          latestTag: 'Latest',
+          publishedOn: 'Published {date}',
+          loading: 'Loading latest releases…',
+          footerDesc: 'Packages are served directly from official GitHub Releases and stay automatically in sync.',
+          ghLink: 'View on GitHub Releases',
+          footerWebLink: 'Open Yinxia Web Player',
+          download: 'Download',
+          downloadNow: 'Download Now',
+          downloadsCount: '{n} downloads',
+          recommended: 'Recommended',
+          unsigned: 'Unsigned',
+          recommendedForDevice: '{label} · Recommended',
+          noAssetTitle: '{tag} has no package for this device yet',
+          noAssetDesc: 'Check other platforms below, pick an earlier release, or launch the Web Player directly.',
+          openWebPlayer: 'Open Web Player',
+          iosWebAlt: 'Skip sideloading? Use the Web Player',
+          noAssetsCardTitle: 'No files in this release yet',
+          noAssetsCardDesc: 'CI builds may still be uploading. Refresh in a few minutes or select another version.',
+          releaseNotesTitle: '{name} Release Notes',
+          noReleaseNotes: 'No release notes provided.',
+          expand: 'Show',
+          collapse: 'Hide',
+          loadFailTitle: 'Could not load release list',
+          loadFailDesc: 'GitHub API may be rate-limited on this network. You can open GitHub Releases directly or use the Web Player.',
+          goGithubLatest: 'Open Latest GitHub Release',
+          detect: {
+            android: 'Detected Android device',
+            ios: 'Detected iPhone / iPad',
+            windows: 'Detected Windows PC',
+            linux: 'Detected Linux',
+          },
+          tip: {
+            android: 'Tap the downloaded APK file to install (allow "Install unknown apps" for your browser if prompted).',
+            ios: 'The iOS IPA is unsigned and cannot be installed directly from Safari. Install it via SideStore / AltStore or Sideloadly on desktop using your Apple ID, or use the Web Player button above.',
+            windows: 'If Windows SmartScreen appears on first run, click "More info → Run anyway".',
+            linux: 'Download the yinxiad sync server, or use the static Web Player directly.',
+          },
+          groups: {
+            android: ['Android Phone / Tablet', 'APK'],
+            ios: ['iPhone / iPad', 'Unsigned IPA'],
+            windows: ['Windows Desktop', 'x64'],
+            linux: ['Linux Sync Server', 'yinxiad'],
+            other: ['Other Files', ''],
+          },
+          assets: {
+            apkArm64: ['Android APK (arm64)', 'Best for modern Android phones'],
+            apkV7a: ['Android APK (32-bit)', 'For older 32-bit Android devices'],
+            apkX86: ['Android APK (x86_64)', 'For emulators or x86 tablets'],
+            apkGeneric: ['Android Universal APK', 'Android package'],
+            ipa: ['iPhone / iPad IPA', 'Sign with SideStore / Sideloadly / AltStore'],
+            winExe: ['Windows Installer (EXE)', 'One-click setup with Start Menu & desktop shortcuts'],
+            winZip: ['Windows Portable (ZIP)', 'Extract and run, no registry changes'],
+            linuxServer: ['Linux Sync Server (yinxiad)', 'LAN sync hub for NAS / Linux servers'],
+            otherDesc: 'Release attachment',
+          },
+        },
+        ja: {
+          htmlLang: 'ja',
+          pageTitle: 'Yinxia · ダウンロード',
+          brandName: 'Yinxia ダウンロード',
+          webBtn: 'Web 版',
+          verLabel: 'バージョン',
+          latestTag: '最新',
+          publishedOn: '{date} 公開',
+          loading: '最新リリースを読み込み中…',
+          footerDesc: 'インストーラーは GitHub Releases から直接配信され、最新バージョンと自動同期されます。',
+          ghLink: 'GitHub Releases ページを開く',
+          footerWebLink: 'Yinxia Web プレーヤーを開く',
+          download: '取得',
+          downloadNow: '今すぐダウンロード',
+          downloadsCount: '{n} 回ダウンロード',
+          recommended: 'おすすめ',
+          unsigned: '未署名',
+          recommendedForDevice: '{label} · おすすめ',
+          noAssetTitle: '{tag} にはこの端末向けのパッケージがまだありません',
+          noAssetDesc: '下の他プラットフォーム一覧や旧バージョンを確認するか、Web プレーヤーをご利用ください。',
+          openWebPlayer: 'Web プレーヤーを開く',
+          iosWebAlt: '署名が面倒な場合は Web プレーヤーを使う',
+          noAssetsCardTitle: '添付ファイルがまだありません',
+          noAssetsCardDesc: 'CI でビルド・アップロード中の可能性があります。しばらくしてから更新してください。',
+          releaseNotesTitle: '{name} 更新内容',
+          noReleaseNotes: 'リリースノートはありません。',
+          expand: '開く',
+          collapse: '閉じる',
+          loadFailTitle: 'バージョン一覧を取得できませんでした',
+          loadFailDesc: 'GitHub API のレート制限にかかっている可能性があります。GitHub の最新リリースページから直接ダウンロードするか、Web プレーヤーをご利用ください。',
+          goGithubLatest: 'GitHub 最新リリースを開く',
+          detect: {
+            android: 'Android 端末を検出しました',
+            ios: 'iPhone / iPad を検出しました',
+            windows: 'Windows PC を検出しました',
+            linux: 'Linux 環境を検出しました',
+          },
+          tip: {
+            android: 'ダウンロードした APK をタップしてインストールしてください（不明なアプリのインストール許可が必要な場合があります）。',
+            ios: 'iOS 用 IPA は未署名のため直接インストールできません。SideStore / AltStore や PC の Sideloadly でご自身の Apple ID 署名後にインストールするか、上のボタンから Web プレーヤーをご利用ください。',
+            windows: '初回起動時に SmartScreen が表示された場合は「詳細情報 → 実行」を選択してください。',
+            linux: 'yinxiad 同期サーバーをダウンロードするか、Web プレーヤーをご利用ください。',
+          },
+          groups: {
+            android: ['Android スマホ / タブレット', 'APK'],
+            ios: ['iPhone / iPad', '未署名 IPA'],
+            windows: ['Windows デスクトップ', 'x64'],
+            linux: ['Linux 同期サーバー', 'yinxiad'],
+            other: ['その他のファイル', ''],
+          },
+          assets: {
+            apkArm64: ['Android パッケージ (arm64)', 'ほとんどの最新 Android 端末向け'],
+            apkV7a: ['Android パッケージ (32-bit)', '古い 32-bit Android 端末向け'],
+            apkX86: ['Android パッケージ (x86_64)', 'エミュレーターや x86 タブレット向け'],
+            apkGeneric: ['Android 汎用パッケージ (APK)', 'Android 向けインストーラー'],
+            ipa: ['iPhone / iPad パッケージ (IPA)', 'SideStore / Sideloadly / AltStore で署名が必要'],
+            winExe: ['Windows インストーラー (EXE)', 'ワンクリック導入（ショートカット作成）'],
+            winZip: ['Windows ポータブル版 (ZIP)', '解凍してそのまま実行可能'],
+            linuxServer: ['Linux 同期サーバー (yinxiad)', 'NAS / Linux 向け LAN 同期ハブ'],
+            otherDesc: 'その他の添付ファイル',
+          },
+        },
+        ko: {
+          htmlLang: 'ko',
+          pageTitle: 'Yinxia · 다운로드',
+          brandName: 'Yinxia 다운로드',
+          webBtn: '웹 버전',
+          verLabel: '버전 선택',
+          latestTag: '최신',
+          publishedOn: '{date} 출시',
+          loading: '최신 릴리스 정보를 불러오는 중…',
+          footerDesc: '설치 파일은 GitHub Releases 공식 저장소에서 직접 다운로드되며 최신 버전과 자동 동기화됩니다.',
+          ghLink: 'GitHub 원본 릴리스 보기',
+          footerWebLink: 'Yinxia 웹 플레이어 열기',
+          download: '다운로드',
+          downloadNow: '지금 다운로드',
+          downloadsCount: '{n}회 다운로드',
+          recommended: '추천',
+          unsigned: '미서명',
+          recommendedForDevice: '{label} · 추천',
+          noAssetTitle: '{tag}에는 현재 기기용 설치 파일이 아직 없습니다',
+          noAssetDesc: '아래에서 다른 플랫폼 파일을 확인하거나 이전 버전을 선택하거나 웹 플레이어를 바로 사용하세요.',
+          openWebPlayer: '웹 플레이어 바로 열기',
+          iosWebAlt: '서명이 번거로우신가요? 웹 플레이어 사용하기',
+          noAssetsCardTitle: '첨부 파일이 아직 없습니다',
+          noAssetsCardDesc: 'CI 빌드 업로드가 진행 중일 수 있습니다. 잠시 후 새로고침하거나 다른 버전을 선택하세요.',
+          releaseNotesTitle: '{name} 업데이트 내역',
+          noReleaseNotes: '출시 노트가 없습니다.',
+          expand: '펼치기',
+          collapse: '접기',
+          loadFailTitle: '버전 목록을 불러올 수 없습니다',
+          loadFailDesc: '현재 네트워크에서 GitHub API 요청 제한이 발생했을 수 있습니다. GitHub 최신 릴리스 페이지로 직접 이동하거나 웹 플레이어를 이용해 보세요.',
+          goGithubLatest: 'GitHub 최신 릴리스로 이동',
+          detect: {
+            android: 'Android 기기가 감지되었습니다',
+            ios: 'iPhone / iPad가 감지되었습니다',
+            windows: 'Windows PC가 감지되었습니다',
+            linux: 'Linux 환경이 감지되었습니다',
+          },
+          tip: {
+            android: '다운로드가 끝나면 APK 파일을 눌러 설치하세요(출처를 알 수 없는 앱 허용이 필요할 수 있습니다).',
+            ios: 'iOS IPA는 미서명 파일이라 바로 설치할 수 없습니다. 다운로드 후 SideStore / AltStore 또는 PC용 Sideloadly로 본인 Apple ID 서명 후 설치하거나 위 버튼으로 웹 플레이어를 이용하세요.',
+            windows: '처음 실행 시 SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 눌러 주세요.',
+            linux: 'yinxiad 동기화 서버를 다운로드하거나 웹 플레이어를 바로 사용하세요.',
+          },
+          groups: {
+            android: ['Android 스마트폰 / 태블릿', 'APK'],
+            ios: ['iPhone / iPad', '미서명 IPA'],
+            windows: ['Windows 데스크톱', 'x64'],
+            linux: ['Linux 동기화 서버', 'yinxiad'],
+            other: ['기타 파일', ''],
+          },
+          assets: {
+            apkArm64: ['Android 설치 파일 (arm64)', '대부분의 최신 안드로이드 스마트폰용'],
+            apkV7a: ['Android 설치 파일 (32비트)', '구형 32비트 안드로이드 기기용'],
+            apkX86: ['Android 설치 파일 (x86_64)', '에뮬레이터 또는 x86 태블릿용'],
+            apkGeneric: ['Android 공용 설치 파일 (APK)', '안드로이드 기기용 설치 파일'],
+            ipa: ['iPhone / iPad 설치 파일 (IPA)', 'SideStore / Sideloadly / AltStore로 서명 후 설치'],
+            winExe: ['Windows 설치 프로그램 (EXE)', '간편 설치 및 바로가기 생성'],
+            winZip: ['Windows 무설치 포터블 (ZIP)', '압축 해제 후 바로 실행'],
+            linuxServer: ['Linux 동기화 서버 (yinxiad)', 'NAS / Linux 서버용 LAN 동기화 허브'],
+            otherDesc: '기타 릴리스 첨부 파일',
+          },
+        },
+      };
+
+      function detectInitialLang() {
+        try {
+          const saved = localStorage.getItem(LANG_KEY);
+          if (saved && I18N[saved]) return saved;
+        } catch (_) {}
+        const nav = (navigator.language || 'en').toLowerCase();
+        if (nav.startsWith('zh')) {
+          if (nav.includes('tw') || nav.includes('hk') || nav.includes('mo') || nav.includes('hant')) {
+            return 'zh-Hant';
+          }
+          return 'zh-Hans';
+        }
+        if (nav.startsWith('ja')) return 'ja';
+        if (nav.startsWith('ko')) return 'ko';
+        return 'en';
+      }
+
+      let currentLang = detectInitialLang();
+      let releases = [];
+      let currentIndex = 0;
+      let loadFailed = false;
 
       const appEl = document.getElementById('app');
       const toolbarEl = document.getElementById('toolbar');
       const selectEl = document.getElementById('version-select');
+      const langSelectEl = document.getElementById('lang-select');
       const pubDateEl = document.getElementById('pub-date');
       const latestBadgeEl = document.getElementById('latest-badge');
       const ghLinkEl = document.getElementById('gh-release-link');
 
-      let releases = [];
-      let currentIndex = 0;
+      function t() {
+        return I18N[currentLang] || I18N.en;
+      }
+
+      function fmt(template, vars) {
+        return String(template).replace(/\{(\w+)\}/g, (_, k) =>
+          vars && vars[k] !== undefined ? String(vars[k]) : ''
+        );
+      }
+
+      function applyStaticLabels() {
+        const s = t();
+        document.documentElement.lang = s.htmlLang;
+        document.title = s.pageTitle;
+        document.getElementById('brand-name').textContent = s.brandName;
+        document.getElementById('web-btn').textContent = s.webBtn;
+        document.getElementById('ver-label').textContent = s.verLabel;
+        document.getElementById('footer-desc').textContent = s.footerDesc;
+        document.getElementById('gh-release-link').textContent = s.ghLink;
+        document.getElementById('footer-web-link').textContent = s.footerWebLink;
+        const loadingEl = document.getElementById('loading-text');
+        if (loadingEl) loadingEl.textContent = s.loading;
+      }
+
+      langSelectEl.value = currentLang;
+      applyStaticLabels();
+
+      langSelectEl.addEventListener('change', function () {
+        if (!I18N[langSelectEl.value]) return;
+        currentLang = langSelectEl.value;
+        try { localStorage.setItem(LANG_KEY, currentLang); } catch (_) {}
+        applyStaticLabels();
+        if (releases.length > 0) {
+          rebuildVersionSelect();
+          renderCurrentRelease();
+        } else if (loadFailed) {
+          renderFallbackError();
+        }
+      });
 
       function detectPlatform() {
         const ua = navigator.userAgent || '';
@@ -540,111 +943,48 @@
         const y = d.getFullYear();
         const m = String(d.getMonth() + 1).padStart(2, '0');
         const day = String(d.getDate()).padStart(2, '0');
-        return '发布于 ' + y + '-' + m + '-' + day;
+        return fmt(t().publishedOn, { date: y + '-' + m + '-' + day });
       }
 
       function classifyAsset(asset) {
+        const s = t();
         const name = asset.name || '';
         const lower = name.toLowerCase();
 
         if (lower.endsWith('.apk')) {
           if (lower.includes('arm64-v8a') || lower.includes('arm64')) {
-            return {
-              group: 'android',
-              order: 1,
-              title: 'Android 安装包（arm64）',
-              badge: '推荐',
-              desc: '适用于绝大多数现代安卓手机',
-              recommended: true,
-            };
+            return { group: 'android', order: 1, title: s.assets.apkArm64[0], badge: s.recommended, desc: s.assets.apkArm64[1], recommended: true };
           }
           if (lower.includes('armeabi-v7a')) {
-            return {
-              group: 'android',
-              order: 2,
-              title: 'Android 安装包（32 位）',
-              badge: '',
-              desc: '适用于老旧 32 位安卓设备',
-              recommended: false,
-            };
+            return { group: 'android', order: 2, title: s.assets.apkV7a[0], badge: '', desc: s.assets.apkV7a[1], recommended: false };
           }
           if (lower.includes('x86_64') || lower.includes('x86')) {
-            return {
-              group: 'android',
-              order: 3,
-              title: 'Android 安装包（x86_64）',
-              badge: '',
-              desc: '适用于安卓模拟器或 x86 平板',
-              recommended: false,
-            };
+            return { group: 'android', order: 3, title: s.assets.apkX86[0], badge: '', desc: s.assets.apkX86[1], recommended: false };
           }
-          return {
-            group: 'android',
-            order: 4,
-            title: 'Android 通用安装包（APK）',
-            badge: '推荐',
-            desc: '安卓手机安装包',
-            recommended: true,
-          };
+          return { group: 'android', order: 4, title: s.assets.apkGeneric[0], badge: s.recommended, desc: s.assets.apkGeneric[1], recommended: true };
         }
 
         if (lower.endsWith('.ipa')) {
-          return {
-            group: 'ios',
-            order: 1,
-            title: 'iPhone / iPad 安装包（IPA）',
-            badge: '未签名',
-            desc: '需用 SideStore / Sideloadly / AltStore 重签安装',
-            recommended: true,
-          };
+          return { group: 'ios', order: 1, title: s.assets.ipa[0], badge: s.unsigned, desc: s.assets.ipa[1], recommended: true };
         }
 
         if (lower.endsWith('.exe') || (lower.includes('windows') && lower.endsWith('.zip'))) {
           if (lower.endsWith('.exe')) {
-            return {
-              group: 'windows',
-              order: 1,
-              title: 'Windows 安装程序（EXE）',
-              badge: '推荐',
-              desc: '一键安装，含开始菜单与桌面快捷方式',
-              recommended: true,
-            };
+            return { group: 'windows', order: 1, title: s.assets.winExe[0], badge: s.recommended, desc: s.assets.winExe[1], recommended: true };
           }
-          return {
-            group: 'windows',
-            order: 2,
-            title: 'Windows 绿色便携版（ZIP）',
-            badge: '',
-            desc: '解压即用，不写注册表',
-            recommended: false,
-          };
+          return { group: 'windows', order: 2, title: s.assets.winZip[0], badge: '', desc: s.assets.winZip[1], recommended: false };
         }
 
         if (lower.includes('yinxiad') || lower.endsWith('.tar.gz')) {
-          return {
-            group: 'linux',
-            order: 1,
-            title: 'Linux 同步服务端（yinxiad）',
-            badge: '',
-            desc: '适用于 NAS / Linux 服务器局域网同步中枢',
-            recommended: false,
-          };
+          return { group: 'linux', order: 1, title: s.assets.linuxServer[0], badge: '', desc: s.assets.linuxServer[1], recommended: false };
         }
 
-        return {
-          group: 'other',
-          order: 99,
-          title: name,
-          badge: '',
-          desc: '其他发行附件',
-          recommended: false,
-        };
+        return { group: 'other', order: 99, title: name, badge: '', desc: s.assets.otherDesc, recommended: false };
       }
 
       function renderMarkdownLite(md) {
-        if (!md || !md.trim()) {
-          return '<p>暂无发布说明。</p>';
-        }
+        const s = t();
+        if (!md || !md.trim()) return '<p>' + escapeHtml(s.noReleaseNotes) + '</p>';
         const lines = md.replace(/\r\n/g, '\n').split('\n');
         let html = '';
         let inList = false;
@@ -658,23 +998,14 @@
         for (const raw of lines) {
           const line = raw.trim();
           if (!line) {
-            if (inList) {
-              html += '</ul>';
-              inList = false;
-            }
+            if (inList) { html += '</ul>'; inList = false; }
             continue;
           }
           if (/^[-*]\s+/.test(line)) {
-            if (!inList) {
-              html += '<ul>';
-              inList = true;
-            }
+            if (!inList) { html += '<ul>'; inList = true; }
             html += '<li>' + inlineFmt(line.replace(/^[-*]\s+/, '')) + '</li>';
           } else {
-            if (inList) {
-              html += '</ul>';
-              inList = false;
-            }
+            if (inList) { html += '</ul>'; inList = false; }
             const clean = line.replace(/^#+\s+/, '');
             html += '<p><strong>' + inlineFmt(clean) + '</strong></p>';
           }
@@ -684,73 +1015,51 @@
       }
 
       function buildHero(grouped, rel) {
-        const metaMap = {
-          android: {
-            label: '检测到你正在使用 Android 手机',
-            group: 'android',
-            tip: '下载完成后直接点击 APK 文件即可安装（若提示未知来源，请允许浏览器安装应用）。',
-          },
-          ios: {
-            label: '检测到你正在使用 iPhone / iPad',
-            group: 'ios',
-            tip: 'iOS 的 IPA 为未签名包，无法直接在系统里点开安装：请下载后用 SideStore / AltStore 或电脑端 Sideloadly 用自己的 Apple ID 签名安装；也可直接点上方按钮用网页版听歌。',
-          },
-          windows: {
-            label: '检测到你正在使用 Windows 电脑',
-            group: 'windows',
-            tip: '首次安装若弹出 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。',
-          },
-          linux: {
-            label: '检测到你正在使用 Linux',
-            group: 'linux',
-            tip: '可下载 yinxiad 服务端，或直接使用静态网页播放器。',
-          },
-        };
+        const s = t();
+        if (!s.detect[platform]) return '';
 
-        const cfg = metaMap[platform];
-        if (!cfg) return '';
-
-        const list = grouped[cfg.group] || [];
+        const list = grouped[platform] || [];
         const pick = list.find((x) => x.info.recommended) || list[0];
 
         if (!pick) {
           return (
             '<section class="card card-hero">' +
-              '<div class="hero-tag">' + escapeHtml(cfg.label) + '</div>' +
-              '<h2 class="hero-title">' + escapeHtml(rel.tag_name) + ' 暂未包含当前设备安装包</h2>' +
-              '<p class="hero-meta">可以在下方查看其他平台安装包，或切换到较早版本，也可以直接使用网页播放器。</p>' +
-              '<a class="btn-primary" href="./">直接打开网页播放器</a>' +
+              '<div class="hero-tag">' + escapeHtml(s.detect[platform]) + '</div>' +
+              '<h2 class="hero-title">' + escapeHtml(fmt(s.noAssetTitle, { tag: rel.tag_name })) + '</h2>' +
+              '<p class="hero-meta">' + escapeHtml(s.noAssetDesc) + '</p>' +
+              '<a class="btn-primary" href="./">' + escapeHtml(s.openWebPlayer) + '</a>' +
             '</section>'
           );
         }
 
         const sizeStr = formatSize(pick.asset.size);
-        const dlBtnText = '立即下载' + (sizeStr ? '（' + sizeStr + '）' : '');
+        const dlBtnText = s.downloadNow + (sizeStr ? ' (' + sizeStr + ')' : '');
 
         return (
           '<section class="card card-hero">' +
-            '<div class="hero-tag">' + escapeHtml(cfg.label) + ' · 推荐下载</div>' +
+            '<div class="hero-tag">' + escapeHtml(fmt(s.recommendedForDevice, { label: s.detect[platform] })) + '</div>' +
             '<h2 class="hero-title">' + escapeHtml(pick.info.title) + '</h2>' +
             '<p class="hero-meta">' + escapeHtml(pick.asset.name) + '</p>' +
             '<a class="btn-primary" href="' + escapeHtml(pick.asset.browser_download_url) + '">' +
               escapeHtml(dlBtnText) +
             '</a>' +
             (platform === 'ios'
-              ? '<a class="btn-secondary" href="./">不想折腾签名？直接用网页播放器</a>'
+              ? '<a class="btn-secondary" href="./">' + escapeHtml(s.iosWebAlt) + '</a>'
               : '') +
-            '<div class="tip-box">' + escapeHtml(cfg.tip) + '</div>' +
+            '<div class="tip-box">' + escapeHtml(s.tip[platform]) + '</div>' +
           '</section>'
         );
       }
 
       function renderGroupCard(title, hint, items) {
         if (!items || items.length === 0) return '';
+        const s = t();
         let rows = '';
         for (const entry of items) {
           const a = entry.asset;
           const info = entry.info;
           const sizeStr = formatSize(a.size);
-          const countStr = a.download_count > 0 ? ' · 已下载 ' + a.download_count + ' 次' : '';
+          const countStr = a.download_count > 0 ? ' · ' + fmt(s.downloadsCount, { n: a.download_count }) : '';
           const badgeHtml = info.badge
             ? '<span class="pill ' + (info.recommended ? '' : 'pill-muted') + '">' + escapeHtml(info.badge) + '</span>'
             : '';
@@ -765,7 +1074,7 @@
                 '</div>' +
                 '<div class="asset-filename">' + escapeHtml(a.name) + '</div>' +
               '</div>' +
-              '<span class="asset-dl">下载</span>' +
+              '<span class="asset-dl">' + escapeHtml(s.download) + '</span>' +
             '</a>';
         }
         return (
@@ -782,6 +1091,7 @@
       function renderCurrentRelease() {
         const rel = releases[currentIndex];
         if (!rel) return;
+        const s = t();
 
         pubDateEl.textContent = formatDate(rel.published_at);
         ghLinkEl.href = rel.html_url || ('https://github.com/' + REPO + '/releases/tag/' + encodeURIComponent(rel.tag_name));
@@ -795,7 +1105,6 @@
           grouped[k].sort((a, b) => a.info.order - b.info.order);
         }
 
-        // 按当前设备把最相关的平台排在前面
         const orderByPlatform = {
           android: ['android', 'ios', 'windows', 'linux', 'other'],
           ios: ['ios', 'android', 'windows', 'linux', 'other'],
@@ -804,35 +1113,33 @@
           macos: ['ios', 'android', 'windows', 'linux', 'other'],
           other: ['android', 'ios', 'windows', 'linux', 'other'],
         };
-        const groupMeta = {
-          android: { title: 'Android 手机 / 平板', hint: 'APK 安装包' },
-          ios: { title: 'iPhone / iPad', hint: '未签名 IPA' },
-          windows: { title: 'Windows 桌面版', hint: 'x64' },
-          linux: { title: 'Linux 同步服务端', hint: 'yinxiad' },
-          other: { title: '其他文件', hint: '' },
-        };
 
         let html = buildHero(grouped, rel);
-
         let totalAssets = 0;
         for (const g of (orderByPlatform[platform] || orderByPlatform.other)) {
           const list = grouped[g];
           totalAssets += list.length;
-          html += renderGroupCard(groupMeta[g].title, groupMeta[g].hint, list);
+          html += renderGroupCard(s.groups[g][0], s.groups[g][1], list);
         }
 
         if (totalAssets === 0) {
           html +=
             '<section class="card">' +
-              '<h2 class="section-title">该版本暂无附件</h2>' +
-              '<p class="empty-hint">安装包可能仍在 CI 构建上传中，请稍后刷新或切换其他版本。</p>' +
+              '<h2 class="section-title">' + escapeHtml(s.noAssetsCardTitle) + '</h2>' +
+              '<p class="empty-hint">' + escapeHtml(s.noAssetsCardDesc) + '</p>' +
             '</section>';
         }
 
         html +=
           '<section class="card">' +
             '<details class="notes">' +
-              '<summary>' + escapeHtml(rel.name || rel.tag_name) + ' 更新说明</summary>' +
+              '<summary>' +
+                '<span>' + escapeHtml(fmt(s.releaseNotesTitle, { name: rel.name || rel.tag_name })) + '</span>' +
+                '<span class="notes-toggle">' +
+                  '<span class="txt-expand">' + escapeHtml(s.expand) + '</span>' +
+                  '<span class="txt-collapse">' + escapeHtml(s.collapse) + '</span>' +
+                '</span>' +
+              '</summary>' +
               '<div class="notes-body">' + renderMarkdownLite(rel.body) + '</div>' +
             '</details>' +
           '</section>';
@@ -840,10 +1147,23 @@
         appEl.innerHTML = html;
       }
 
+      function rebuildVersionSelect() {
+        const s = t();
+        selectEl.innerHTML = '';
+        releases.forEach((r, idx) => {
+          const opt = document.createElement('option');
+          opt.value = String(idx);
+          opt.textContent = idx === 0 ? r.tag_name + ' (' + s.latestTag + ')' : r.tag_name;
+          selectEl.appendChild(opt);
+        });
+        selectEl.value = String(currentIndex);
+      }
+
       function applyReleases(list) {
         const clean = (Array.isArray(list) ? list : []).filter((r) => r && !r.draft && r.tag_name);
         if (clean.length === 0) return false;
 
+        loadFailed = false;
         const prevTag = releases[currentIndex] ? releases[currentIndex].tag_name : null;
         releases = clean;
         currentIndex = prevTag ? Math.max(0, releases.findIndex((r) => r.tag_name === prevTag)) : 0;
@@ -851,14 +1171,7 @@
         latestBadgeEl.textContent = releases[0].tag_name;
         latestBadgeEl.hidden = false;
 
-        selectEl.innerHTML = '';
-        releases.forEach((r, idx) => {
-          const opt = document.createElement('option');
-          opt.value = String(idx);
-          opt.textContent = r.tag_name + (idx === 0 ? '（最新）' : '');
-          selectEl.appendChild(opt);
-        });
-        selectEl.value = String(currentIndex);
+        rebuildVersionSelect();
         toolbarEl.hidden = false;
 
         renderCurrentRelease();
@@ -871,19 +1184,20 @@
       });
 
       function renderFallbackError() {
+        loadFailed = true;
+        const s = t();
         appEl.innerHTML =
           '<section class="card state-box">' +
-            '<h2 style="margin:0 0 8px 0;font-size:16px;color:var(--text)">暂时无法读取版本列表</h2>' +
-            '<p style="margin:0 0 16px 0;font-size:13.5px">当前网络可能触发了 GitHub 接口频率限制，你可以直接前往 GitHub 最新版页面下载，或先使用网页播放器。</p>' +
-            '<a class="btn-primary" href="https://github.com/' + REPO + '/releases/latest" target="_blank" rel="noopener">前往 GitHub 最新版页面</a>' +
-            '<a class="btn-secondary" href="./">打开音匣网页播放器</a>' +
+            '<h2 style="margin:0 0 8px 0;font-size:16px;color:var(--text)">' + escapeHtml(s.loadFailTitle) + '</h2>' +
+            '<p style="margin:0 0 16px 0;font-size:13.5px">' + escapeHtml(s.loadFailDesc) + '</p>' +
+            '<a class="btn-primary" href="https://github.com/' + REPO + '/releases/latest" target="_blank" rel="noopener">' + escapeHtml(s.goGithubLatest) + '</a>' +
+            '<a class="btn-secondary" href="./">' + escapeHtml(s.footerWebLink) + '</a>' +
           '</section>';
       }
 
       async function boot() {
         let loaded = false;
 
-        // 1. 优先读取随 Pages 一同发布的静态 releases.json（零限流、秒开）
         try {
           const res = await fetch(FALLBACK_JSON + '?v=' + Math.floor(Date.now() / 60000), {
             cache: 'no-cache',
@@ -894,22 +1208,17 @@
           }
         } catch (_) {}
 
-        // 2. 后台尝试拉取 GitHub 实时 API（若刚发新版本且未限流，自动无感刷新）
         try {
           const res = await fetch(API_URL, {
             headers: { Accept: 'application/vnd.github+json' },
           });
           if (res.ok) {
             const live = await res.json();
-            if (applyReleases(live)) {
-              loaded = true;
-            }
+            if (applyReleases(live)) loaded = true;
           }
         } catch (_) {}
 
-        if (!loaded) {
-          renderFallbackError();
-        }
+        if (!loaded) renderFallbackError();
       }
 
       boot();

@@ -4,6 +4,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import 'source_http.dart';
 
 /// dart:io 的真实现。`HttpClient` 可注入是为了将来需要挂代理/证书之类的
@@ -30,12 +32,13 @@ class IoSourceHttpClient implements SourceHttpClient {
           .timeout(timeout);
       return SourceHttpResponse(status: response.statusCode, body: body);
     } on TimeoutException catch (e) {
-      throw SourceHttpException('请求超时: ${e.message ?? ''}');
+      throw SourceHttpException(
+          yxTr('请求超时: {message}', {'message': e.message ?? ''}));
     } on IOException catch (e) {
       // SocketException / HttpException / HandshakeException（TLS：证书、
       // 握手被中间人掐断）都是 IOException——一律「网络错误」，别让 TLS
       // 失败漏成未翻译的异常。
-      throw SourceHttpException('网络错误: $e');
+      throw SourceHttpException(yxTr('网络错误: {error}', {'error': e}));
     }
   }
 

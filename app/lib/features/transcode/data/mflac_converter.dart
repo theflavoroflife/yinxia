@@ -4,6 +4,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 typedef MflacTools = ({File um, File helper});
 
 enum MflacStatus { converted, skipped, failed }
@@ -54,7 +56,7 @@ class MflacConverter {
     required bool Function() stopRequested,
   }) async {
     if (!await um.exists() || !await helper.exists()) {
-      throw const FileSystemException('请重新选择两个转换工具。');
+      throw FileSystemException(yxTr('请重新选择两个转换工具。'));
     }
     if (files.isEmpty || stopRequested()) return [];
     final directory = output.absolute;
@@ -116,7 +118,7 @@ class MflacConverter {
     Future<File?> Function() readRawCache,
   ) async {
     if (!isMflac(name)) {
-      return MflacResult(name, MflacStatus.failed, '请选择 .mflac 文件。');
+      return MflacResult(name, MflacStatus.failed, yxTr('请选择 .mflac 文件。'));
     }
     final outputName = '${name.substring(0, name.length - 6)}.flac';
     final destination = File.fromUri(directory.uri.resolveUri(
@@ -125,7 +127,7 @@ class MflacConverter {
     Directory? stage;
     try {
       if (await _exists(destination)) {
-        return MflacResult(name, MflacStatus.skipped, '同名目标已存在。');
+        return MflacResult(name, MflacStatus.skipped, yxTr('同名目标已存在。'));
       }
       stage = await directory.createTemp('.yinxia-mflac-');
       final staged = File.fromUri(stage.uri.resolveUri(
@@ -155,7 +157,7 @@ class MflacConverter {
         return MflacResult(
           name,
           MflacStatus.failed,
-          keyError ?? '转换工具没有生成有效的 FLAC。',
+          keyError ?? yxTr('转换工具没有生成有效的 FLAC。'),
         );
       }
 
@@ -164,7 +166,7 @@ class MflacConverter {
         await destination.create(exclusive: true);
       } on FileSystemException {
         if (!await _exists(destination)) rethrow;
-        return MflacResult(name, MflacStatus.skipped, '同名目标已存在。');
+        return MflacResult(name, MflacStatus.skipped, yxTr('同名目标已存在。'));
       }
       try {
         await staged.rename(destination.path);
@@ -174,9 +176,9 @@ class MflacConverter {
       }
       return MflacResult(name, MflacStatus.converted);
     } on ProcessException {
-      return MflacResult(name, MflacStatus.failed, '无法启动转换工具。');
+      return MflacResult(name, MflacStatus.failed, yxTr('无法启动转换工具。'));
     } on FileSystemException {
-      return MflacResult(name, MflacStatus.failed, '无法读取歌曲或写入输出目录。');
+      return MflacResult(name, MflacStatus.failed, yxTr('无法读取歌曲或写入输出目录。'));
     } finally {
       if (stage != null) {
         try {
@@ -192,10 +194,10 @@ class MflacConverter {
     final log = '${result.stdout}\n${result.stderr}';
     if (log.contains('illegal base64 data') ||
         log.contains('zero check failed')) {
-      return 'QQ 音乐缓存中的密钥无法解析或校验失败。';
+      return yxTr('QQ 音乐缓存中的密钥无法解析或校验失败。');
     }
     if (log.contains('no key found') || log.contains('init metadata failed')) {
-      return '未读到匹配的 QQ 音乐密钥。请确认使用下载歌曲的 Windows 用户。';
+      return yxTr('未读到匹配的 QQ 音乐密钥。请确认使用下载歌曲的 Windows 用户。');
     }
     return null;
   }

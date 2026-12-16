@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../playback/player_providers.dart';
 import '../common/playlist_cover.dart';
@@ -37,13 +38,16 @@ class FavoritesPage extends ConsumerWidget {
         return Column(
           children: [
             TrackListHeader(
-              title: '我喜欢的',
+              title: context.tr('我喜欢的'),
               // 最近收藏的几首的封面拼成头部那块封面（§7.2 落地注「歌单封面」）。
               cover: PlaylistCover(
                   trackIds: [for (final t in items) t.id],
                   icon: Icons.favorite),
               icon: Icons.favorite,
-              meta: '${items.length} 首 · 共 ${formatDuration(totalMs)}',
+              meta: context.tr('{count} 首 · 共 {duration}', {
+                'count': items.length,
+                'duration': formatDuration(totalMs),
+              }),
               actions: [
                 PlayAllButton(
                   // 整个收藏视图入队，从头开始（§6.3）。
@@ -95,10 +99,10 @@ class _NoFavoritesView extends StatelessWidget {
           Icon(Icons.favorite_outline,
               size: 56, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
-          Text('还没有收藏', style: theme.textTheme.titleMedium),
+          Text(context.tr('还没有收藏'), style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-            '在歌曲列表点亮红心，喜欢的歌就会收进这里。',
+            context.tr('在歌曲列表点亮红心，喜欢的歌就会收进这里。'),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),

@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:xml/xml.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'http_factory.dart';
 import 'rate_limiter.dart';
@@ -31,8 +32,8 @@ class WebDavProvider extends StorageProvider {
         _rate = requestsPerSec ?? (base.host == 'dav.jianguoyun.com' ? 2 : 8) {
     if (base.scheme == 'http' && !allowCleartext) {
       _client.close(force: true);
-      throw const StorageException(
-          StorageErrorCode.unsupported, '需要确认使用明文 HTTP');
+      throw StorageException(
+          StorageErrorCode.unsupported, yxTr('需要确认使用明文 HTTP'));
     }
   }
 
@@ -112,22 +113,22 @@ class WebDavProvider extends StorageProvider {
                   >= 500 => StorageErrorCode.offline,
                   _ => StorageErrorCode.protocol,
                 },
-                'WebDAV 请求失败（HTTP ${res.statusCode}）',
+                yxTr('WebDAV 请求失败（HTTP {status}）', {'status': res.statusCode}),
                 retryAfter: _retryAfter(retry));
           }
-          throw const StorageException(
-              StorageErrorCode.authRequired, 'WebDAV 认证失败');
+          throw StorageException(
+              StorageErrorCode.authRequired, yxTr('WebDAV 认证失败'));
         } on TimeoutException {
-          throw const StorageException(StorageErrorCode.offline, 'WebDAV 连接超时');
+          throw StorageException(StorageErrorCode.offline, yxTr('WebDAV 连接超时'));
         } on SocketException {
-          throw const StorageException(
-              StorageErrorCode.offline, '无法连接到 WebDAV');
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('无法连接到 WebDAV'));
         } on HandshakeException {
-          throw const StorageException(
-              StorageErrorCode.authRequired, 'WebDAV TLS 证书校验失败');
+          throw StorageException(
+              StorageErrorCode.authRequired, yxTr('WebDAV TLS 证书校验失败'));
         } on HttpException {
-          throw const StorageException(
-              StorageErrorCode.offline, 'WebDAV 连接已中断');
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('WebDAV 连接已中断'));
         }
       });
 
@@ -177,8 +178,8 @@ class WebDavProvider extends StorageProvider {
         nonce == null ||
         (qop != null &&
             !qop.split(',').map((s) => s.trim()).contains('auth'))) {
-      throw const StorageException(
-          StorageErrorCode.unsupported, '不支持服务器提供的 Digest 认证方式');
+      throw StorageException(
+          StorageErrorCode.unsupported, yxTr('不支持服务器提供的 Digest 认证方式'));
     }
     final target = uri.path;
     final cnonce = randomHex(8);
@@ -209,8 +210,8 @@ class WebDavProvider extends StorageProvider {
   Future<void> ensureAuthorized() async {
     final entry = await stat('');
     if (entry == null || !entry.isDir) {
-      throw const StorageException(
-          StorageErrorCode.notFound, 'WebDAV 地址没有指向目录');
+      throw StorageException(
+          StorageErrorCode.notFound, yxTr('WebDAV 地址没有指向目录'));
     }
   }
 
@@ -247,18 +248,18 @@ class WebDavProvider extends StorageProvider {
     await for (final chunk in res.timeout(_timeout)) {
       bytes.add(chunk);
       if (bytes.length > 8 * 1024 * 1024) {
-        throw const StorageException(
-            StorageErrorCode.protocol, 'WebDAV 目录响应过大');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('WebDAV 目录响应过大'));
       }
     }
     try {
       return _parseProperties(utf8.decode(bytes.takeBytes()), uri, path, depth);
     } on FormatException {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'WebDAV 目录响应格式无效');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('WebDAV 目录响应格式无效'));
     } on XmlException {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'WebDAV 目录响应 XML 无效');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('WebDAV 目录响应 XML 无效'));
     }
   }
 
@@ -313,8 +314,8 @@ class WebDavProvider extends StorageProvider {
       }
       final type = properties['resourcetype'];
       if (type == null) {
-        throw const StorageException(
-            StorageErrorCode.protocol, 'WebDAV 返回了无法读取的文件属性');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('WebDAV 返回了无法读取的文件属性'));
       }
       final isDir = type.getElement('collection', namespace: 'DAV:') != null;
       if (self && depth == 1) {
@@ -338,8 +339,8 @@ class WebDavProvider extends StorageProvider {
           etag: properties['getetag']?.innerText);
     }
     if (depth == 1 && !sawDirectory) {
-      throw const StorageException(
-          StorageErrorCode.protocol, '响应没有确认请求的 WebDAV 目录');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('响应没有确认请求的 WebDAV 目录'));
     }
     return entries.values.toList();
   }
@@ -370,8 +371,8 @@ class WebDavProvider extends StorageProvider {
       final header = res.headers.value(HttpHeaders.contentRangeHeader) ?? '';
       if (header != 'bytes $begin-$end/${file.size}') {
         await _discard(res);
-        throw const StorageException(
-            StorageErrorCode.protocol, 'WebDAV 返回了错误的 Content-Range');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('WebDAV 返回了错误的 Content-Range'));
       }
       return RemoteBody(_slice(stream, 0, end - begin + 1),
           totalLength: file.size,
@@ -405,8 +406,8 @@ class WebDavProvider extends StorageProvider {
       if (remain == 0) return;
     }
     if (remain != 0) {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'WebDAV 提前结束了文件响应');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('WebDAV 提前结束了文件响应'));
     }
   }
 

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart';
 import '../../features/library/providers.dart';
@@ -26,7 +27,6 @@ class _MflacImportDialog extends ConsumerStatefulWidget {
 
 class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
   static const _converter = MflacConverter();
-  static const _exe = XTypeGroup(label: 'Windows 程序', extensions: ['exe']);
 
   late String _um = ref.read(appConfigProvider).transcodeUm;
   late String _helper = ref.read(appConfigProvider).transcodeQmpcHelper;
@@ -44,7 +44,9 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
   bool _imported = false;
 
   Future<void> _pickTool({required bool helper}) async {
-    final file = await openFile(acceptedTypeGroups: [_exe]);
+    final file = await openFile(acceptedTypeGroups: [
+      XTypeGroup(label: context.tr('Windows 程序'), extensions: const ['exe']),
+    ]);
     if (!mounted || file == null) return;
     setState(() {
       if (helper) {
@@ -70,7 +72,7 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
 
   Future<void> _pickFolder({required bool output}) async {
     final folder = await getDirectoryPath(
-      confirmButtonText: output ? '输出到此文件夹' : '转换此文件夹',
+      confirmButtonText: output ? context.tr('输出到此文件夹') : context.tr('转换此文件夹'),
     );
     if (!mounted || folder == null) return;
     setState(() {
@@ -101,7 +103,7 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
           ? _files
           : await _converter.filesIn(_sourceFolder!);
       if (files.isEmpty) {
-        if (mounted) setState(() => _message = '文件夹里没有 .mflac 文件。');
+        if (mounted) setState(() => _message = context.tr('文件夹里没有 .mflac 文件。'));
         return;
       }
       if (!mounted) return;
@@ -146,11 +148,11 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
       if (mounted) {
         setState(() {
           _imported = true;
-          _message = '已加入曲库，正在扫描。';
+          _message = context.tr('已加入曲库，正在扫描。');
         });
       }
     } on Object {
-      if (mounted) setState(() => _message = '无法开始扫描，可稍后从音乐库重试。');
+      if (mounted) setState(() => _message = context.tr('无法开始扫描，可稍后从音乐库重试。'));
     } finally {
       if (mounted) setState(() => _importing = false);
     }
@@ -173,7 +175,7 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
     return PopScope(
       canPop: editing,
       child: AlertDialog(
-        title: const Text('导入 MFLAC'),
+        title: Text(context.tr('导入 MFLAC')),
         content: SizedBox(
           width: 540,
           child: SingleChildScrollView(
@@ -181,11 +183,11 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('使用本机 Unlock Music 将 .mflac 转为 FLAC。'),
+                Text(context.tr('使用本机 Unlock Music 将 .mflac 转为 FLAC。')),
                 if (bundled == null) ...[
-                  _pathRow('选择 um.exe', _um,
+                  _pathRow(context.tr('选择 um.exe'), _um,
                       editing ? () => _pickTool(helper: false) : null),
-                  _pathRow('选择 qmpc-mmkv-cli.exe', _helper,
+                  _pathRow(context.tr('选择 qmpc-mmkv-cli.exe'), _helper,
                       editing ? () => _pickTool(helper: true) : null),
                 ],
                 Wrap(
@@ -193,32 +195,53 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
                   children: [
                     OutlinedButton(
                         onPressed: editing ? _pickFiles : null,
-                        child: const Text('选择歌曲…')),
+                        child: Text(context.tr('选择歌曲…'))),
                     OutlinedButton(
                         onPressed:
                             editing ? () => _pickFolder(output: false) : null,
-                        child: const Text('选择源文件夹…')),
+                        child: Text(context.tr('选择源文件夹…'))),
                   ],
                 ),
                 if (_sourceFolder != null || _files.isNotEmpty)
                   Text(_sourceFolder ??
                       (_files.length == 1
                           ? _files.single.uri.pathSegments.last
-                          : '已选择 ${_files.length} 首')),
-                _pathRow('选择输出文件夹…', _output ?? '',
+                          : context
+                              .tr('已选择 {count} 首', {'count': _files.length}))),
+                _pathRow(context.tr('选择输出文件夹…'), _output ?? '',
                     editing ? () => _pickFolder(output: true) : null),
                 if (_busy) ...[
                   const SizedBox(height: 12),
                   LinearProgressIndicator(
                       value: _total == 0 ? null : _completed / _total),
                   Text(_total == 0
-                      ? '正在查找歌曲…'
-                      : '正在处理 ${_completed + 1}/$_total  $_current'),
+                      ? context.tr('正在查找歌曲…')
+                      : context.tr('正在处理 {current}/{total}  {name}', {
+                          'current': _completed + 1,
+                          'total': _total,
+                          'name': _current,
+                        })),
                 ],
                 if (results != null) ...[
                   const SizedBox(height: 12),
-                  Text('成功 $converted 首，跳过 $skipped 首，失败 $failed 首'
-                      '${results.length < _total ? '，未处理 ${_total - results.length} 首' : ''}'),
+                  Text(results.length < _total
+                      ? context.tr(
+                          '成功 {converted} 首，跳过 {skipped} 首，失败 {failed} 首，未处理 {unprocessed} 首',
+                          {
+                            'converted': converted,
+                            'skipped': skipped,
+                            'failed': failed,
+                            'unprocessed': _total - results.length,
+                          },
+                        )
+                      : context.tr(
+                          '成功 {converted} 首，跳过 {skipped} 首，失败 {failed} 首',
+                          {
+                            'converted': converted,
+                            'skipped': skipped,
+                            'failed': failed,
+                          },
+                        )),
                   for (final result
                       in results.where((r) => r.message.isNotEmpty))
                     Text('${result.name}：${result.message}'),
@@ -232,21 +255,21 @@ class _MflacImportDialogState extends ConsumerState<_MflacImportDialog> {
           if (_busy)
             TextButton(
               onPressed: _stop ? null : () => setState(() => _stop = true),
-              child: Text(_stop ? '正在停止…' : '停止'),
+              child: Text(_stop ? context.tr('正在停止…') : context.tr('停止')),
             )
           else
             TextButton(
               onPressed: editing ? () => Navigator.pop(context) : null,
-              child: const Text('关闭'),
+              child: Text(context.tr('关闭')),
             ),
           if (converted > 0)
             OutlinedButton(
               onPressed: editing && !_imported ? _import : null,
-              child: const Text('加入曲库'),
+              child: Text(context.tr('加入曲库')),
             ),
           FilledButton(
             onPressed: canStart ? () => _start(bundled) : null,
-            child: const Text('转换为 FLAC'),
+            child: Text(context.tr('转换为 FLAC')),
           ),
         ],
       ),

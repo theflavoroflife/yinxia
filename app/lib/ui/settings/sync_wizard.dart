@@ -10,6 +10,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../features/sources/storage_provider.dart';
 import '../../features/sync/mailbox_locations.dart';
 import '../../features/sync/mailbox_setup.dart';
@@ -100,7 +102,7 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
       setState(() {
         _locations = const [];
         _loadFailed = true;
-        _error = '读取存储账号失败：${_describe(e)}';
+        _error = context.tr('读取存储账号失败：{error}', {'error': _describe(e)});
       });
       return;
     }
@@ -159,8 +161,8 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
     };
     setState(() => _probing = false);
     if (_chosen.any((l) => _probeErrors.containsKey(l.id))) {
-      setState(() => _error = '有同步位置连不上，没法确认上面有没有同步数据。'
-          '稍后再试，或先取消勾选它。');
+      setState(
+          () => _error = context.tr('有同步位置连不上，没法确认上面有没有同步数据。稍后再试，或先取消勾选它。'));
       return;
     }
     if (widget.recreate) {
@@ -168,8 +170,8 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
       return;
     }
     if (foreign.length > 1) {
-      setState(() => _error = '所选位置上的同步库不属于同一套。只保留要加入'
-          '的那几个再继续；或者创建新的（会覆盖这些位置上已有的同步数据）。');
+      setState(() => _error =
+          context.tr('所选位置上的同步库不属于同一套。只保留要加入的那几个再继续；或者创建新的（会覆盖这些位置上已有的同步数据）。'));
       return;
     }
     if (foreign.isNotEmpty) {
@@ -208,8 +210,15 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
               done: true,
               note: failed.isEmpty
                   ? null
-                  : '${failed.map((l) => '「${l.displayName}」').join('、')}上没有铺上同步库'
-                      '（连不上，或那里是另一套同步数据），暂时不通过它同步'));
+                  : context.tr(
+                      '{names}上没有铺上同步库（连不上，或那里是另一套同步数据），暂时不通过它同步',
+                      {
+                        'names': failed
+                            .map((l) =>
+                                context.tr('「{name}」', {'name': l.displayName}))
+                            .join(context.tr('、')),
+                      },
+                    )));
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -224,21 +233,22 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
     final pass = _pass.text;
     if (_path == _Path.create) {
       if (pass.length < kSyncPassphraseMin) {
-        setState(() => _error = '口令至少 $kSyncPassphraseMin 位');
+        setState(() =>
+            _error = context.tr('口令至少 {min} 位', {'min': kSyncPassphraseMin}));
         return;
       }
       if (pass != _pass2.text) {
-        setState(() => _error = '两遍口令不一样');
+        setState(() => _error = context.tr('两遍口令不一样'));
         return;
       }
     }
     if (pass.isEmpty) {
-      setState(() => _error = '先输入口令');
+      setState(() => _error = context.tr('先输入口令'));
       return;
     }
     final overwrites = _overwritesSomething;
     if (_path == _Path.create && overwrites && !_overwriteConfirmed) {
-      setState(() => _error = '创建新的会覆盖位置上已有的同步数据，先勾上确认');
+      setState(() => _error = context.tr('创建新的会覆盖位置上已有的同步数据，先勾上确认'));
       return;
     }
     setState(() {
@@ -253,7 +263,7 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
           if (!mounted) return;
           setState(() {
             _step = _Step.passphrase;
-            _error = '口令不对';
+            _error = context.tr('口令不对');
           });
           return;
         }
@@ -267,7 +277,11 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
                 done: true,
                 note: failed.isEmpty
                     ? null
-                    : '「${failed.map((l) => l.displayName).join('、')}」暂时没铺上同步库'));
+                    : context.tr('「{names}」暂时没铺上同步库', {
+                        'names': failed
+                            .map((l) => l.displayName)
+                            .join(context.tr('、')),
+                      })));
       } else {
         await setup.create(pass, _chosen);
         await _persistToggles();
@@ -307,12 +321,13 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
     final secondary = TextStyle(color: YxColors.of(context).textSecondary);
     final danger = TextStyle(color: YxColors.of(context).danger);
     final title = switch (_step) {
-      _Step.locations => widget.recreate ? '重新创建同步库' : '启用同步',
+      _Step.locations =>
+        widget.recreate ? context.tr('重新创建同步库') : context.tr('启用同步'),
       _Step.passphrase => switch (_path) {
-          _Path.create => '创建同步库',
-          _Path.join => '加入同步库',
+          _Path.create => context.tr('创建同步库'),
+          _Path.join => context.tr('加入同步库'),
         },
-      _Step.running => '正在设置…',
+      _Step.running => context.tr('正在设置…'),
     };
     return AlertDialog(
       title: Text(title),
@@ -321,14 +336,14 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
         child: switch (_step) {
           _Step.locations => _locationsStep(secondary, danger),
           _Step.passphrase => _passphraseStep(secondary, danger),
-          _Step.running => const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
+          _Step.running => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 12),
-                  Text('正在从口令算出密钥，可能要一两秒…'),
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(context.tr('正在从口令算出密钥，可能要一两秒…')),
                 ],
               ),
             ),
@@ -338,17 +353,18 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
         TextButton(
           onPressed:
               _step == _Step.running ? null : () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(context.tr('取消')),
         ),
         if (_step == _Step.locations) ..._locationActions(),
         if (_step == _Step.passphrase) ...[
           TextButton(
             onPressed: _back,
-            child: const Text('上一步'),
+            child: Text(context.tr('上一步')),
           ),
           FilledButton(
             onPressed: _finish,
-            child: Text(_path == _Path.create ? '创建' : '加入'),
+            child: Text(
+                _path == _Path.create ? context.tr('创建') : context.tr('加入')),
           ),
         ],
       ],
@@ -362,14 +378,14 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
         FilledButton(
           onPressed: () => Navigator.pop(
               context, const SyncWizardResult(done: false, openSources: true)),
-          child: const Text('去连接存储账号'),
+          child: Text(context.tr('去连接存储账号')),
         ),
       ];
     }
     return [
       FilledButton(
         onPressed: _selected.isEmpty || _probing ? null : _next,
-        child: Text(_probing ? '正在查看…' : '下一步'),
+        child: Text(_probing ? context.tr('正在查看…') : context.tr('下一步')),
       ),
     ];
   }
@@ -397,14 +413,15 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
       children: [
         Text(
           widget.recreate
-              ? '会建一个新的同步库并覆盖所选位置上已有的同步数据。其他设备要用新口令重新加入。'
-              : '选一处或几处网盘 / NAS 放同步数据。每台设备都连这里交换加密的'
-                  '收藏、歌单和播放记录，不经过任何第三方服务器。',
+              ? context.tr('会建一个新的同步库并覆盖所选位置上已有的同步数据。其他设备要用新口令重新加入。')
+              : context.tr(
+                  '选一处或几处网盘 / NAS 放同步数据。每台设备都连这里交换加密的收藏、歌单和播放记录，不经过任何第三方服务器。'),
           style: secondary,
         ),
         const SizedBox(height: 12),
         if (locations.isEmpty && !_loadFailed)
-          Text('还没有连接存储账号。先在「音乐源」里连接 WebDAV 或 NAS。', style: secondary)
+          Text(context.tr('还没有连接存储账号。先在「音乐源」里连接 WebDAV 或 NAS。'),
+              style: secondary)
         else if (locations.isNotEmpty)
           Flexible(
             child: SingleChildScrollView(
@@ -435,20 +452,21 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
                           switch (loc.kind) {
                             'gdrive' => 'Google Drive',
                             'webdav' => 'WebDAV',
-                            'baidu' => '百度网盘',
-                            _ => '远程音乐源',
+                            'baidu' => context.tr('百度网盘'),
+                            _ => context.tr('远程音乐源'),
                           },
                           if (!loc.writable)
                             loc.provider == null
-                                ? '需要先在本机授权'
+                                ? context.tr('需要先在本机授权')
                                 : (loc.provider!.writeBlocked?.message ??
-                                    '这个网盘还不能写入，暂时不能当同步位置')
+                                    context.tr('这个网盘还不能写入，暂时不能当同步位置'))
                           else if (_probeErrors.containsKey(loc.id))
-                            '连不上：${_probeErrors[loc.id]}'
+                            context.tr(
+                                '连不上：{error}', {'error': _probeErrors[loc.id]})
                           else if (_probed[loc.id] != null)
-                            '已有同步库'
+                            context.tr('已有同步库')
                           else if (_probed.containsKey(loc.id))
-                            '还没有同步库',
+                            context.tr('还没有同步库'),
                         ].join(' · '),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
@@ -481,14 +499,15 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
           Text(
             create
                 ? overwrites
-                    ? '所选位置上已经有同步数据。新的同步库会覆盖它；之前用旧口令加入的设备要重新加入。'
-                    : '口令用来加密同步数据，不会上传。其他设备用同一个口令加入。'
-                : '输入这个同步库的口令。',
+                    ? context.tr('所选位置上已经有同步数据。新的同步库会覆盖它；之前用旧口令加入的设备要重新加入。')
+                    : context.tr('口令用来加密同步数据，不会上传。其他设备用同一个口令加入。')
+                : context.tr('输入这个同步库的口令。'),
             style: secondary,
           ),
           if (!create && _mineId != null) ...[
             const SizedBox(height: 8),
-            Text('本机已经在另一个同步库里。加入后本机会换到这个库，收藏和歌单本身不变。', style: danger),
+            Text(context.tr('本机已经在另一个同步库里。加入后本机会换到这个库，收藏和歌单本身不变。'),
+                style: danger),
           ],
           const SizedBox(height: 12),
           TextField(
@@ -497,10 +516,10 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
             obscureText: !_showPass,
             enabled: _step == _Step.passphrase,
             decoration: InputDecoration(
-              labelText: '口令',
+              labelText: context.tr('口令'),
               isDense: true,
               suffixIcon: IconButton(
-                tooltip: _showPass ? '隐藏口令' : '显示口令',
+                tooltip: _showPass ? context.tr('隐藏口令') : context.tr('显示口令'),
                 icon: Icon(_showPass ? Icons.visibility_off : Icons.visibility,
                     size: 18),
                 onPressed: () => setState(() => _showPass = !_showPass),
@@ -515,7 +534,7 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
               obscureText: !_showPass,
               enabled: _step == _Step.passphrase,
               decoration:
-                  const InputDecoration(labelText: '再输一遍', isDense: true),
+                  InputDecoration(labelText: context.tr('再输一遍'), isDense: true),
               onSubmitted: (_) => _finish(),
             ),
           ],
@@ -527,18 +546,18 @@ class _SyncWizardState extends ConsumerState<SyncWizard> {
               controlAffinity: ListTileControlAffinity.leading,
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: const Text('我知道会覆盖这些位置上已有的同步数据'),
+              title: Text(context.tr('我知道会覆盖这些位置上已有的同步数据')),
             ),
           ],
           if (create) ...[
             const SizedBox(height: 8),
-            Text('忘了口令只能重新创建同步库。', style: secondary),
+            Text(context.tr('忘了口令只能重新创建同步库。'), style: secondary),
           ],
           if (!create) ...[
             const SizedBox(height: 4),
             TextButton(
               onPressed: () => _goPassphrase(_Path.create),
-              child: const Text('改为创建新的同步库'),
+              child: Text(context.tr('改为创建新的同步库')),
             ),
           ],
           if (_error case final message?) ...[

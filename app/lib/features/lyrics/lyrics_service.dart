@@ -18,6 +18,8 @@
 // 里用 withProvider），播放页才知道出处栏怎么写。
 library;
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../discover/data/source_http.dart';
 import '../../core/models/lyrics.dart';
 import 'lyric_match.dart';
@@ -118,7 +120,7 @@ class OnlineLyricsService {
       }
     }
     if (found.isEmpty && unreachable) {
-      throw const SourceHttpException('歌词搜索没问成');
+      throw SourceHttpException(yxTr('歌词搜索没问成'));
     }
     return rankCandidates(found, query);
   }

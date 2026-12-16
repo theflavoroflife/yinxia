@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../features/playback/providers.dart';
 import '../../../playback/player_providers.dart';
@@ -37,9 +38,9 @@ class RecentPage extends ConsumerWidget {
         return Column(
           children: [
             TrackListHeader(
-              title: '最近播放',
+              title: context.tr('最近播放'),
               icon: Icons.history,
-              meta: '${items.length} 首',
+              meta: context.tr('{n} 首', {'n': items.length}),
               actions: [
                 PlayAllButton(
                   // 最近播放这个视图顺序入队，从头开始（§6.3）。
@@ -49,12 +50,12 @@ class RecentPage extends ConsumerWidget {
                 TextButton.icon(
                   onPressed: () => _clearAll(context, ref),
                   icon: const Icon(Icons.clear_all, size: 18),
-                  label: const Text('清空最近播放'),
+                  label: Text(context.tr('清空最近播放')),
                 ),
               ],
             ),
-            const TrackTableHeader(
-              tailLabel: '上次播放',
+            TrackTableHeader(
+              tailLabel: context.tr('上次播放'),
               tailWidth: _playedAtWidth,
             ),
             Expanded(
@@ -89,15 +90,15 @@ class RecentPage extends ConsumerWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('清空最近播放'),
-        content: const Text('播放记录会全部清掉，曲目本身不受影响。'),
+        title: Text(context.tr('清空最近播放')),
+        content: Text(context.tr('播放记录会全部清掉，曲目本身不受影响。')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消')),
+              child: Text(context.tr('取消'))),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('清空')),
+              child: Text(context.tr('清空'))),
         ],
       ),
     );
@@ -107,8 +108,8 @@ class RecentPage extends ConsumerWidget {
       ref.invalidate(recentPlaysProvider);
     } on Object catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('清不掉：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('清不掉：{error}', {'error': e}))));
       }
     }
   }
@@ -136,10 +137,10 @@ class _NoRecentView extends StatelessWidget {
         children: [
           Icon(Icons.history, size: 56, color: theme.colorScheme.primary),
           const SizedBox(height: 16),
-          Text('还没有播放记录', style: theme.textTheme.titleMedium),
+          Text(context.tr('还没有播放记录'), style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-            '听过一首记一首，最近听的歌都在这儿。',
+            context.tr('听过一首记一首，最近听的歌都在这儿。'),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: YxColors.of(context).textSecondary),
           ),

@@ -4,6 +4,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 /// 编译期可选注入的 Google OAuth「Web 应用」Client ID（GitHub Actions secret）。
 /// 留空时用户可以在云端引导页手动填入，保存在浏览器的 localStorage 里。
 const kGoogleWebClientId =
@@ -120,13 +122,13 @@ WorkerAuthRedirect? parseWorkerAuthFragment(String rawFragment) {
   if (!frag.startsWith(okPrefix)) return null;
   final encoded = frag.substring(okPrefix.length).trim();
   if (encoded.isEmpty) {
-    return const WorkerAuthRedirect.error('登录回调数据为空');
+    return WorkerAuthRedirect.error(yxTr('登录回调数据为空'));
   }
   try {
     final normalized = base64Url.normalize(encoded);
     final decoded = jsonDecode(utf8.decode(base64Url.decode(normalized)));
     if (decoded is! Map<String, dynamic>) {
-      return const WorkerAuthRedirect.error('登录回调格式无效');
+      return WorkerAuthRedirect.error(yxTr('登录回调格式无效'));
     }
     final state = decoded['state'] as String? ?? '';
     final accessToken = decoded['access_token'] as String? ?? '';
@@ -136,7 +138,7 @@ WorkerAuthRedirect? parseWorkerAuthFragment(String rawFragment) {
     final ticket =
         ticketRaw is String && ticketRaw.isNotEmpty ? ticketRaw : null;
     if (accessToken.isEmpty) {
-      return const WorkerAuthRedirect.error('Worker 未返回访问令牌');
+      return WorkerAuthRedirect.error(yxTr('Worker 未返回访问令牌'));
     }
     return WorkerAuthRedirect.success(
       state: state,
@@ -145,6 +147,6 @@ WorkerAuthRedirect? parseWorkerAuthFragment(String rawFragment) {
       refreshTicket: ticket,
     );
   } on Object {
-    return const WorkerAuthRedirect.error('无法解析登录回调数据');
+    return WorkerAuthRedirect.error(yxTr('无法解析登录回调数据'));
   }
 }

@@ -6,6 +6,7 @@
 // 对其他端零影响。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/webcloud/web_cloud_session.dart';
 import '../theme/theme.dart';
@@ -67,57 +68,64 @@ class _LocalMusicMenuButton extends StatelessWidget {
   Future<void> _onSelected(
       BuildContext context, _LocalMenuAction action) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final l10n = context.l10n;
     try {
       switch (action) {
         case _LocalMenuAction.pickFolder:
           final added = await actions.pickLocalFolder();
           if (added > 0) {
             messenger?.showSnackBar(
-              SnackBar(content: Text('已导入 $added 首本地音乐')),
+              SnackBar(
+                  content:
+                      Text(l10n.tr('已导入 {count} 首本地音乐', {'count': added}))),
             );
           }
         case _LocalMenuAction.pickFiles:
           final added = await actions.pickLocalFiles();
           if (added > 0) {
             messenger?.showSnackBar(
-              SnackBar(content: Text('已导入 $added 首本地音乐')),
+              SnackBar(
+                  content:
+                      Text(l10n.tr('已导入 {count} 首本地音乐', {'count': added}))),
             );
           }
         case _LocalMenuAction.clearLocal:
           await actions.clearLocalTracks();
           messenger?.showSnackBar(
-            const SnackBar(content: Text('已清空本次导入的本地音乐')),
+            SnackBar(content: Text(l10n.tr('已清空本次导入的本地音乐'))),
           );
       }
     } on Object catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text('导入本地音乐失败：$e')));
+      messenger?.showSnackBar(
+        SnackBar(content: Text(l10n.tr('导入本地音乐失败：{error}', {'error': e}))),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<_LocalMenuAction>(
-      tooltip: '导入本机音乐（免登录直接播放）',
+      tooltip: context.tr('导入本机音乐（免登录直接播放）'),
       enabled: !importing,
       onSelected: (a) => _onSelected(context, a),
-      itemBuilder: (_) => [
-        const PopupMenuItem(
+      itemBuilder: (menuContext) => [
+        PopupMenuItem(
           value: _LocalMenuAction.pickFolder,
           child: Row(
             children: [
-              Icon(Icons.folder_open_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('打开本地文件夹'),
+              const Icon(Icons.folder_open_outlined, size: 18),
+              const SizedBox(width: 10),
+              Text(menuContext.tr('打开本地文件夹')),
             ],
           ),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _LocalMenuAction.pickFiles,
           child: Row(
             children: [
-              Icon(Icons.audio_file_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('选择本地音频文件'),
+              const Icon(Icons.audio_file_outlined, size: 18),
+              const SizedBox(width: 10),
+              Text(menuContext.tr('选择本地音频文件')),
             ],
           ),
         ),
@@ -130,7 +138,7 @@ class _LocalMusicMenuButton extends StatelessWidget {
                 Icon(Icons.delete_outline, size: 18, color: colors.danger),
                 const SizedBox(width: 10),
                 Text(
-                  '清空已导入本地音乐（$localCount 首）',
+                  menuContext.tr('清空已导入本地音乐（{count} 首）', {'count': localCount}),
                   style: TextStyle(color: colors.danger),
                 ),
               ],
@@ -189,8 +197,11 @@ class _LocalMusicMenuButton extends StatelessWidget {
                   const SizedBox(width: 5),
                   Text(
                     importing
-                        ? '导入中…'
-                        : (localCount > 0 ? '本地音乐 ($localCount)' : '本地音乐'),
+                        ? context.tr('导入中…')
+                        : (localCount > 0
+                            ? context
+                                .tr('本地音乐 ({count})', {'count': localCount})
+                            : context.tr('本地音乐')),
                     style: TextStyle(
                       fontSize: 12,
                       color: localCount > 0
@@ -223,15 +234,18 @@ class _CloudStatusButton extends StatelessWidget {
   Future<void> _onCloudAction(
       BuildContext context, _CloudMenuAction action) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final l10n = context.l10n;
     switch (action) {
       case _CloudMenuAction.syncNow:
         try {
           await actions.syncNow(context);
           messenger?.showSnackBar(
-            const SnackBar(content: Text('已与 Google Drive 完成同步并检查新歌')),
+            SnackBar(content: Text(l10n.tr('已与 Google Drive 完成同步并检查新歌'))),
           );
         } on Object catch (e) {
-          messenger?.showSnackBar(SnackBar(content: Text('同步失败：$e')));
+          messenger?.showSnackBar(
+            SnackBar(content: Text(l10n.tr('同步失败：{error}', {'error': e}))),
+          );
         }
       case _CloudMenuAction.scanDrive:
         final scan = actions.scanDriveFolders;
@@ -242,24 +256,29 @@ class _CloudStatusButton extends StatelessWidget {
             messenger?.showSnackBar(SnackBar(content: Text(summary)));
           }
         } on Object catch (e) {
-          messenger?.showSnackBar(SnackBar(content: Text('扫描 Drive 新歌失败：$e')));
+          messenger?.showSnackBar(
+            SnackBar(
+                content: Text(l10n.tr('扫描 Drive 新歌失败：{error}', {'error': e}))),
+          );
         }
       case _CloudMenuAction.signOut:
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('退出 Google Drive？'),
-            content: const Text(
-              '会清除本机浏览器记住的同步密钥与云端缓存，但不会影响云端文件，也不会清除已导入的本地音乐。',
+            title: Text(ctx.tr('退出 Google Drive？')),
+            content: Text(
+              ctx.tr(
+                '会清除本机浏览器记住的同步密钥与云端缓存，但不会影响云端文件，也不会清除已导入的本地音乐。',
+              ),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
+                child: Text(ctx.tr('取消')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('退出'),
+                child: Text(ctx.tr('退出')),
               ),
             ],
           ),
@@ -267,7 +286,7 @@ class _CloudStatusButton extends StatelessWidget {
         if (confirmed == true) {
           await actions.signOut();
           messenger?.showSnackBar(
-            const SnackBar(content: Text('已退出 Google Drive')),
+            SnackBar(content: Text(l10n.tr('已退出 Google Drive'))),
           );
         }
     }
@@ -279,28 +298,30 @@ class _CloudStatusButton extends StatelessWidget {
       final busy = session.syncing || session.scanningDrive;
       return PopupMenuButton<_CloudMenuAction>(
         tooltip: session.scanningDrive
-            ? '正在扫描 Google Drive 音乐文件夹…'
-            : (session.syncing ? '正在与 Google Drive 同步…' : 'Google Drive 已连接'),
+            ? context.tr('正在扫描 Google Drive 音乐文件夹…')
+            : (session.syncing
+                ? context.tr('正在与 Google Drive 同步…')
+                : context.tr('Google Drive 已连接')),
         onSelected: (a) => _onCloudAction(context, a),
-        itemBuilder: (_) => [
-          const PopupMenuItem(
+        itemBuilder: (menuContext) => [
+          PopupMenuItem(
             value: _CloudMenuAction.syncNow,
             child: Row(
               children: [
-                Icon(Icons.sync_outlined, size: 18),
-                SizedBox(width: 10),
-                Text('立即同步曲库'),
+                const Icon(Icons.sync_outlined, size: 18),
+                const SizedBox(width: 10),
+                Text(menuContext.tr('立即同步曲库')),
               ],
             ),
           ),
           if (actions.scanDriveFolders != null)
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _CloudMenuAction.scanDrive,
               child: Row(
                 children: [
-                  Icon(Icons.manage_search_outlined, size: 18),
-                  SizedBox(width: 10),
-                  Text('扫描 Drive 新歌'),
+                  const Icon(Icons.manage_search_outlined, size: 18),
+                  const SizedBox(width: 10),
+                  Text(menuContext.tr('扫描 Drive 新歌')),
                 ],
               ),
             ),
@@ -311,7 +332,8 @@ class _CloudStatusButton extends StatelessWidget {
               children: [
                 Icon(Icons.logout_outlined, size: 18, color: colors.danger),
                 const SizedBox(width: 10),
-                Text('退出 Google Drive', style: TextStyle(color: colors.danger)),
+                Text(menuContext.tr('退出 Google Drive'),
+                    style: TextStyle(color: colors.danger)),
               ],
             ),
           ),
@@ -356,8 +378,10 @@ class _CloudStatusButton extends StatelessWidget {
                     const SizedBox(width: 6),
                     Text(
                       session.scanningDrive
-                          ? '扫描中…'
-                          : (session.syncing ? '同步中…' : 'Google Drive'),
+                          ? context.tr('扫描中…')
+                          : (session.syncing
+                              ? context.tr('同步中…')
+                              : 'Google Drive'),
                       style:
                           TextStyle(fontSize: 12, color: colors.textSecondary),
                     ),
@@ -369,11 +393,15 @@ class _CloudStatusButton extends StatelessWidget {
 
     final connecting = session.status == WebCloudStatus.connecting;
     final needsPass = session.status == WebCloudStatus.needsPassphrase;
-    final label = connecting ? '连接中…' : (needsPass ? '输入同步口令' : '登录云盘');
+    final label = connecting
+        ? context.tr('连接中…')
+        : (needsPass ? context.tr('输入同步口令') : context.tr('登录云盘'));
 
     if (compact) {
       return IconButton(
-        tooltip: needsPass ? '输入同步口令解锁 Google Drive' : '登录 Google Drive',
+        tooltip: needsPass
+            ? context.tr('输入同步口令解锁 Google Drive')
+            : context.tr('登录 Google Drive'),
         icon: connecting
             ? const SizedBox(
                 width: 18,
@@ -391,10 +419,10 @@ class _CloudStatusButton extends StatelessWidget {
 
     return Tooltip(
       message: needsPass
-          ? '已登录 Google Drive，点击输入同步口令'
+          ? context.tr('已登录 Google Drive，点击输入同步口令')
           : (session.hasCachedCloudTracks
-              ? '当前为离线缓存预览，点击登录 Google Drive 以播放云端音乐和同步'
-              : '登录 Google Drive 流式播放你的云端曲库'),
+              ? context.tr('当前为离线缓存预览，点击登录 Google Drive 以播放云端音乐和同步')
+              : context.tr('登录 Google Drive 流式播放你的云端曲库')),
       child: InkWell(
         onTap: connecting ? null : () => actions.openSignInDialog(context),
         borderRadius: BorderRadius.circular(15),

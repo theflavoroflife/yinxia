@@ -5935,3 +5935,24 @@ GitHub 原生 `/releases` 页面在手机浏览器上排版拥挤、长文件名
 
 - **双源加载防限流**：`.github/workflows/pages.yml` 新增 `release` 触发并在构建时用 `GITHUB_TOKEN` 生成精简静态快照 `releases.json`（与 `download.html` 同目录）；页面先秒开本地 `releases.json`（绕开匿名 IP 60 次/小时的 GitHub API 限流），同时后台拉取实时 API 无感刷新最新下载数与版本。
 - **设备识别与分组卡片**：自动识别 Android / iPhone·iPad / Windows / Linux，将最适合当前设备的安装包（如 Android `arm64-v8a` APK、iOS 未签名 IPA、Windows `.exe`）置顶为大按钮推荐卡，并附带简明安装提示与「直接打开网页播放器」入口；支持浅/深色系统主题与历史版本切换。
+
+
+## 25. 全端多语言支持（PC / Android / iOS / Web，2026-12-16 落地）
+
+全端共用一套纯 Dart / Flutter 多语言框架，支持 **跟随系统 + 简体中文（`zh-Hans`）+ 繁體中文（`zh-Hant`）+ English（`en`）+ 日本語（`ja`）+ 한국어（`ko`）** 实时无重启切换：
+
+1. **配置持久化与测试兼容（`config/app_config.dart` + `config/providers.dart`）**：
+   - `AppConfig.locale`（`AppLocaleMode`）以稳定码值 `system` / `zh-Hans` / `zh-Hant` / `en` / `ja` / `ko` 落盘进 `config.json`（原生端）或 `localStorage`（网页端），兼容解析 `zh` / `zh_CN` / `zh_TW` / `zh-HK` 等别名；
+   - 真实新用户默认 `system`（系统非中/日/韩时自动回落 English）；`AppConfig.forTesting()` 与未覆盖的 `localeModeProvider` 默认锁定 `zhHans`，避免 CI 英文环境破坏既有中文断言用例。
+2. **多语言引擎与四语词典（`lib/l10n/`）**：
+   - `yx_l10n.dart` 提供同步 `LocalizationsDelegate<YxL10n>`、`BuildContext.tr(zh, [params])`（原地热刷新且不丢滚动/播放状态）以及非 Widget 层用的 `yxTr(...)`（托盘、错误提示、服务回调等）；
+   - `MaterialApp`（`ui/app.dart` 与 `web_main.dart` 的 `_gateway`）统一注册 `YxL10n.delegate` 与 `...GlobalMaterialLocalizations.delegates`（同时覆盖 Material / Widgets / Cupertino 系统组件本地化）；
+   - 四份纯 Dart 静态词典（`strings_zh_hant.dart`、`strings_en.dart`、`strings_ja.dart`、`strings_ko.dart`）完整覆盖全仓全部 **1,256 条**文案模板，无代码生成依赖、100% 兼容 `flutter build web --wasm` 且不增加 `web_compat_test.dart` 基线。
+3. **切换入口**：
+   - **设置 → 外观**（`ui/settings/settings_page.dart` 与 `ui/settings/web_settings_page.dart`）内置语言下拉选择器，覆盖 Windows / Android / iOS / Web 全部形态；
+   - **宽屏顶栏**（`ui/shell/top_bar.dart`）在主题图标旁新增快捷地球图标菜单（`_LanguageMenu`，已包 `ExcludeFromCaption`）；
+   - 具体语言选项始终用母语显示（`简体中文` / `繁體中文` / `English` / `日本語` / `한국어`），避免误切后找不到切换入口；
+   - 手机适配下载页 `app/web/download.html` 同步支持五语自动识别与顶栏下拉切换（持久化至 `localStorage['yinxia.download.lang']`）。
+4. **自动化守门（`test/l10n/l10n_test.dart`）**：
+   - 静态扫描 `lib/` 下全部 `.tr(...)` / `yxTr(...)` 调用，断言 0 动态键、四套词典 100% 键覆盖且所有 `{placeholder}` 占位符与中文模板一一匹配；
+   - Widget 用例验证在设置页依次切换 `简体中文 → English → 日本語 → 한국어 → 繁體中文` 实时刷新界面并写回 `AppConfig`。

@@ -36,6 +36,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
 
   # dart:ffi 的配套工具（Utf8、calloc）。core/ffi 的绑定是手写的（见
   # lib/core/ffi/bindings.dart 顶部），但字符串编解码和堆分配还是用这个包，

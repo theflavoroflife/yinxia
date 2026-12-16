@@ -1,4 +1,6 @@
 // design.md §19.3：远程路径分段后编码。账号密码、参数和片段不进根 URI。
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 List<String> remoteSegments(String path) {
   if (path.isEmpty) return const [];
   final segments = path.split('/');
@@ -7,7 +9,7 @@ List<String> remoteSegments(String path) {
       part == '.' ||
       part == '..' ||
       part.contains(RegExp(r'[\\/:\x00-\x1f]')))) {
-    throw const FormatException('远程路径格式无效');
+    throw FormatException(yxTr('远程路径格式无效'));
   }
   return segments;
 }
@@ -19,13 +21,13 @@ Uri webDavBase(String address) {
       input.userInfo.isNotEmpty ||
       input.hasQuery ||
       input.hasFragment) {
-    throw const FormatException('请输入不含用户名、密码或查询参数的 WebDAV 地址');
+    throw FormatException(yxTr('请输入不含用户名、密码或查询参数的 WebDAV 地址'));
   }
   final segments = input.pathSegments.toList();
   if (segments.isNotEmpty && segments.last.isEmpty) segments.removeLast();
   remoteSegments(segments.join('/'));
   if (segments.any((segment) => segment.contains('/'))) {
-    throw const FormatException('WebDAV 地址包含带斜杠的路径段');
+    throw FormatException(yxTr('WebDAV 地址包含带斜杠的路径段'));
   }
   return input.replace(pathSegments: [...segments, '']);
 }

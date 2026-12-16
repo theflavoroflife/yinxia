@@ -9,6 +9,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import 'http_factory.dart';
 import 'rate_limiter.dart';
 import 'storage_provider.dart';
@@ -27,7 +29,7 @@ String googleDriveFolderId(String input) {
     final id = parts[folder + 1];
     if (GoogleDriveProvider._id.hasMatch(id) && id != 'root') return id;
   }
-  throw const FormatException('请粘贴 Google Drive 网页中该文件夹的链接');
+  throw FormatException(yxTr('请粘贴 Google Drive 网页中该文件夹的链接'));
 }
 
 class GoogleDriveProvider extends StorageProvider {
@@ -81,8 +83,8 @@ class GoogleDriveProvider extends StorageProvider {
   @override
   StorageException? get writeBlocked => _canWrite
       ? null
-      : const StorageException(StorageErrorCode.authRequired,
-          'Google Drive 需要重新授权一次才能存同步数据：到「音乐源」里点「重新授权」');
+      : StorageException(StorageErrorCode.authRequired,
+          yxTr('Google Drive 需要重新授权一次才能存同步数据：到「音乐源」里点「重新授权」'));
 
   @override
   Future<void> ensureAuthorized() async => _token(forceRefresh: false);
@@ -93,8 +95,8 @@ class GoogleDriveProvider extends StorageProvider {
     final user = json['user'];
     final email = user is Map ? user['emailAddress'] : null;
     if (email is! String || email.isEmpty) {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'Google Drive 未返回账号邮箱');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Drive 未返回账号邮箱'));
     }
     final name = user is Map ? user['displayName'] : null;
     return (
@@ -123,8 +125,8 @@ class GoogleDriveProvider extends StorageProvider {
           return _entry(actual, actual['name'] as String);
         }
       }
-      throw const StorageException(
-          StorageErrorCode.notFound, '该链接没有指向可访问的 Google Drive 文件夹');
+      throw StorageException(
+          StorageErrorCode.notFound, yxTr('该链接没有指向可访问的 Google Drive 文件夹'));
     }
     return _entry(item, item['name'] as String);
   }
@@ -151,8 +153,8 @@ class GoogleDriveProvider extends StorageProvider {
         if (page != null) 'pageToken': page,
       });
       if (data['incompleteSearch'] == true || data['files'] is! List) {
-        throw const StorageException(
-            StorageErrorCode.protocol, 'Google Drive 目录返回不完整');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('Google Drive 目录返回不完整'));
       }
       for (final file in (data['files'] as List).cast<Map<String, dynamic>>()) {
         final mime = file['mimeType'] as String;
@@ -163,8 +165,8 @@ class GoogleDriveProvider extends StorageProvider {
       }
       page = data['nextPageToken'] as String?;
       if (page != null && !tokens.add(page)) {
-        throw const StorageException(
-            StorageErrorCode.protocol, 'Google Drive 目录分页重复');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('Google Drive 目录分页重复'));
       }
     } while (page != null);
     final names = <String, int>{};
@@ -238,8 +240,8 @@ class GoogleDriveProvider extends StorageProvider {
       {int? start, int? endInclusive}) async {
     final id = file.locator ?? (await stat(file.path))?.locator;
     if (id == null) {
-      throw const StorageException(
-          StorageErrorCode.notFound, '找不到 Google Drive 文件');
+      throw StorageException(
+          StorageErrorCode.notFound, yxTr('找不到 Google Drive 文件'));
     }
     final range = start != null || endInclusive != null;
     final response = await _send('GET', 'files/${_checkId(id)}',
@@ -256,8 +258,8 @@ class GoogleDriveProvider extends StorageProvider {
         (!range && response.statusCode != 200) ||
         (response.contentLength >= 0 && response.contentLength != expected)) {
       await response.listen(null).cancel();
-      throw const StorageException(
-          StorageErrorCode.protocol, 'Google Drive 返回的音频区间与曲库不符，请重扫');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Drive 返回的音频区间与曲库不符，请重扫'));
     }
     return RemoteBody(response.timeout(_timeout),
         totalLength: file.size,
@@ -272,8 +274,8 @@ class GoogleDriveProvider extends StorageProvider {
   Future<List<RemoteEntry>> _listAppData(String dir, String? dirLocator) async {
     final parent = dirLocator ?? await _folderId(dir);
     if (parent == null) {
-      throw const StorageException(
-          StorageErrorCode.notFound, 'Google Drive 上没有这个目录');
+      throw StorageException(
+          StorageErrorCode.notFound, yxTr('Google Drive 上没有这个目录'));
     }
     final files = await _dedupe(await _children(parent));
     return [
@@ -351,14 +353,14 @@ class GoogleDriveProvider extends StorageProvider {
         if (page != null) 'pageToken': page,
       });
       if (data['incompleteSearch'] == true || data['files'] is! List) {
-        throw const StorageException(
-            StorageErrorCode.protocol, 'Google Drive 目录返回不完整');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('Google Drive 目录返回不完整'));
       }
       out.addAll((data['files'] as List).cast<Map<String, dynamic>>());
       page = data['nextPageToken'] as String?;
       if (page != null && !tokens.add(page)) {
-        throw const StorageException(
-            StorageErrorCode.protocol, 'Google Drive 目录分页重复');
+        throw StorageException(
+            StorageErrorCode.protocol, yxTr('Google Drive 目录分页重复'));
       }
     } while (page != null);
     return out;
@@ -407,8 +409,8 @@ class GoogleDriveProvider extends StorageProvider {
   /// 写操作只认应用数据目录里的路径；音乐文件夹那一侧只读。
   void _checkWritable(String path) {
     if (!_inAppData(path)) {
-      throw const StorageException(StorageErrorCode.unsupported,
-          'Google Drive 的音乐文件夹是只读的，同步数据只放在应用数据目录');
+      throw StorageException(StorageErrorCode.unsupported,
+          yxTr('Google Drive 的音乐文件夹是只读的，同步数据只放在应用数据目录'));
     }
     if (!_canWrite) throw writeBlocked!;
   }
@@ -449,8 +451,8 @@ class GoogleDriveProvider extends StorageProvider {
     await _withFolders(() async {
       final entry = await _statAppData(path);
       if (entry == null) {
-        throw const StorageException(
-            StorageErrorCode.notFound, 'Google Drive 上没有这个文件');
+        throw StorageException(
+            StorageErrorCode.notFound, yxTr('Google Drive 上没有这个文件'));
       }
       await _json('DELETE', 'files/${entry.locator!}', const {},
           ok: const {200, 204});
@@ -552,8 +554,8 @@ class GoogleDriveProvider extends StorageProvider {
             final response =
                 await request.close().timeout(_timeout, onTimeout: () {
               request.abort();
-              throw const StorageException(
-                  StorageErrorCode.offline, '连接 Google Drive 超时');
+              throw StorageException(
+                  StorageErrorCode.offline, yxTr('连接 Google Drive 超时'));
             });
             final status = response.statusCode;
             if (ok.contains(status)) return response;
@@ -563,14 +565,14 @@ class GoogleDriveProvider extends StorageProvider {
           }
           throw StateError('Google Drive 请求未完成');
         } on SocketException {
-          throw const StorageException(
-              StorageErrorCode.offline, '无法连接 Google Drive');
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('无法连接 Google Drive'));
         } on HandshakeException {
-          throw const StorageException(
-              StorageErrorCode.offline, '无法验证 Google Drive 的 HTTPS 连接');
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('无法验证 Google Drive 的 HTTPS 连接'));
         } on HttpException {
-          throw const StorageException(
-              StorageErrorCode.protocol, 'Google Drive 的 HTTP 连接中断');
+          throw StorageException(
+              StorageErrorCode.protocol, yxTr('Google Drive 的 HTTP 连接中断'));
         }
       });
 
@@ -613,10 +615,11 @@ class GoogleDriveProvider extends StorageProvider {
             _ => StorageErrorCode.protocol,
           },
           switch (status) {
-            401 => 'Google Drive 登录已失效，请重新授权',
-            403 when reason == 'storageQuotaExceeded' => 'Google Drive 空间不够',
-            403 => 'Google Drive 拒绝了请求（没有权限；老账号请到「音乐源」里重新授权一次）',
-            _ => 'Google Drive 请求失败（HTTP $status）',
+            401 => yxTr('Google Drive 登录已失效，请重新授权'),
+            403 when reason == 'storageQuotaExceeded' =>
+              yxTr('Google Drive 空间不够'),
+            403 => yxTr('Google Drive 拒绝了请求（没有权限；老账号请到「音乐源」里重新授权一次）'),
+            _ => yxTr('Google Drive 请求失败（HTTP {status}）', {'status': status}),
           });
 
   static String _quote(String value) =>
@@ -624,8 +627,8 @@ class GoogleDriveProvider extends StorageProvider {
 
   static String _checkId(String id) {
     if (!_id.hasMatch(id)) {
-      throw const StorageException(
-          StorageErrorCode.protocol, 'Google Drive 文件 ID 无效');
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Drive 文件 ID 无效'));
     }
     return id;
   }

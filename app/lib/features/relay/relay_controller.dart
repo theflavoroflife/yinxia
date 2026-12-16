@@ -13,6 +13,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, Listenable, debugPrint, listEquals;
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/models/now_playing.dart';
 import '../../playback/player_service.dart';
@@ -197,8 +198,12 @@ class RelayController extends ChangeNotifier {
       final trackId = resolved.trackId;
       if (trackId == null) {
         _notices.add(RelayNotice(
-            deviceId: deviceId,
-            message: '「${relayDeviceName(offer.device)}」上播放的曲目本机已经没有了，接力不了'));
+          deviceId: deviceId,
+          message: yxTr(
+            '「{device}」上播放的曲目本机已经没有了，接力不了',
+            {'device': relayDeviceName(offer.device)},
+          ),
+        ));
         return;
       }
       final start = relayStartPositionMs(offer.device,
@@ -215,7 +220,8 @@ class RelayController extends ChangeNotifier {
       await _player.toggle();
     } on Object catch (e) {
       debugPrint('接力：接到本机失败：$e');
-      _notices.add(RelayNotice(deviceId: deviceId, message: '接力没有成功，可以稍后再试'));
+      _notices
+          .add(RelayNotice(deviceId: deviceId, message: yxTr('接力没有成功，可以稍后再试')));
     } finally {
       _busy = false;
       if (!_disposed) notifyListeners();

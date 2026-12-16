@@ -4,6 +4,7 @@
 // Drive」、点击同步，或点击播放 Google Drive 缓存曲目时再按需弹出这个对话框。
 // 纯 Flutter，不依赖 package:web，可在 Dart VM 跑 widget 单测。
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../core/cloud/cloud_mode.dart';
 import '../theme/theme.dart';
@@ -114,8 +115,8 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
     if (workerRaw.isNotEmpty && widget.onSignInWithWorker != null) {
       final normalized = normalizeWorkerBaseUri(workerRaw);
       if (normalized == null) {
-        setState(
-            () => _error = 'Cloudflare Worker 地址格式不正确，请填写以 https:// 开头的地址');
+        setState(() => _error =
+            context.tr('Cloudflare Worker 地址格式不正确，请填写以 https:// 开头的地址'));
         return;
       }
       setState(() {
@@ -136,8 +137,8 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
 
     final cid = _clientId.text.trim();
     if (cid.isEmpty) {
-      setState(
-          () => _error = '请填写 Google Web Client ID，或填写 Cloudflare Worker 地址');
+      setState(() => _error =
+          context.tr('请填写 Google Web Client ID，或填写 Cloudflare Worker 地址'));
       return;
     }
     setState(() {
@@ -161,8 +162,10 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
       if (!res.libraryFound) {
         setState(() {
           _busy = false;
-          _error = 'Google Drive 里还没有音匣同步库。'
-              '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。';
+          _error = context.tr(
+            'Google Drive 里还没有音匣同步库。'
+            '请先在电脑或手机版音匣的「设置 → 同步」里启用 Google Drive 网盘同步并跑完一轮。',
+          );
         });
         return;
       }
@@ -214,7 +217,8 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
         _workerUrl.text.trim().isNotEmpty && widget.onSignInWithWorker != null;
 
     return AlertDialog(
-      title: Text(_signedIn ? '输入同步口令' : '登录 Google Drive'),
+      title: Text(
+          _signedIn ? context.tr('输入同步口令') : context.tr('登录 Google Drive')),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: SingleChildScrollView(
@@ -225,8 +229,9 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
               Text(
                 widget.reason ??
                     (_signedIn
-                        ? '已登录 Google Drive，请输入同步口令以解密并同步你的云端曲库。'
-                        : '登录后可流式播放你 Google Drive 中的音乐，并与电脑/手机双向同步收藏和歌单。不登录也能直接播放本机音频。'),
+                        ? context.tr('已登录 Google Drive，请输入同步口令以解密并同步你的云端曲库。')
+                        : context.tr(
+                            '登录后可流式播放你 Google Drive 中的音乐，并与电脑/手机双向同步收藏和歌单。不登录也能直接播放本机音频。')),
                 style: theme.textTheme.bodyMedium
                     ?.copyWith(color: colors.textSecondary),
               ),
@@ -237,10 +242,11 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
                     TextField(
                       controller: _clientId,
                       enabled: !_busy,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Google Web Client ID',
                         hintText: 'xxxx.apps.googleusercontent.com',
-                        helperText: '未配置 Worker 时必填；刷新后 1 小时内自动保持登录',
+                        helperText:
+                            context.tr('未配置 Worker 时必填；刷新后 1 小时内自动保持登录'),
                       ),
                       onSubmitted: (_) => _signIn(),
                     ),
@@ -251,10 +257,10 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
                       controller: _workerUrl,
                       enabled: !_busy,
                       onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Cloudflare Worker 地址（可选）',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Cloudflare Worker 地址（可选）'),
                         hintText: 'https://yinxia-oauth.xxx.workers.dev',
-                        helperText: '填写后支持跨天自动续期',
+                        helperText: context.tr('填写后支持跨天自动续期'),
                       ),
                       onSubmitted: (_) => _signIn(),
                     ),
@@ -267,7 +273,7 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
                       onPressed: _busy
                           ? null
                           : () => setState(() => _showConfig = true),
-                      child: const Text('修改登录配置'),
+                      child: Text(context.tr('修改登录配置')),
                     ),
                   ),
                 ],
@@ -277,9 +283,9 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
                   enabled: !_busy,
                   obscureText: true,
                   autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: '同步口令',
-                    hintText: '与电脑 / 手机端一致的同步口令',
+                  decoration: InputDecoration(
+                    labelText: context.tr('同步口令'),
+                    hintText: context.tr('与电脑 / 手机端一致的同步口令'),
                   ),
                   onSubmitted: (_) => _unlock(),
                 ),
@@ -291,7 +297,7 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
                       : (v) => setState(() => _rememberKey = v ?? true),
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('在这台浏览器记住密钥（下次免输口令）'),
+                  title: Text(context.tr('在这台浏览器记住密钥（下次免输口令）')),
                 ),
               ],
               if (_error != null) ...[
@@ -309,7 +315,7 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('暂不登录'),
+          child: Text(context.tr('暂不登录')),
         ),
         if (!_signedIn)
           FilledButton.icon(
@@ -322,8 +328,10 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
                   )
                 : const Icon(Icons.cloud_outlined, size: 18),
             label: Text(_busy
-                ? '正在连接…'
-                : (usingWorker ? '登录（自动续期）' : '登录 Google Drive')),
+                ? context.tr('正在连接…')
+                : (usingWorker
+                    ? context.tr('登录（自动续期）')
+                    : context.tr('登录 Google Drive'))),
           )
         else
           FilledButton(
@@ -334,7 +342,7 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('解锁并同步'),
+                : Text(context.tr('解锁并同步')),
           ),
       ],
     );

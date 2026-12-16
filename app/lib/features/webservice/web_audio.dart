@@ -11,6 +11,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/core_client.dart' show CoreErrorCodes;
 import 'web_envelope.dart';
 
@@ -63,7 +65,8 @@ Future<void> serveAudio(
   final response = request.response;
   if (source == null) {
     sendEnvelopeError(response, HttpStatus.notFound,
-        code: CoreErrorCodes.notFound, message: '没有这首曲目：$name');
+        code: CoreErrorCodes.notFound,
+        message: yxTr('没有这首曲目：{name}', {'name': name}));
     await response.close();
     return;
   }
@@ -90,7 +93,8 @@ Future<void> _serveFile(HttpRequest request, String path) async {
     length = await File(path).length();
   } on FileSystemException {
     sendEnvelopeError(response, HttpStatus.gone,
-        code: WebErrorCodes.gone, message: '文件已经不在了：$path');
+        code: WebErrorCodes.gone,
+        message: yxTr('文件已经不在了：{path}', {'path': path}));
     await response.close();
     return;
   }
@@ -138,7 +142,8 @@ Future<void> _serveProxy(
     upstream = await outgoing.close();
   } on Object catch (error) {
     sendEnvelopeError(response, HttpStatus.badGateway,
-        code: WebErrorCodes.badGateway, message: '上游读不到：$error');
+        code: WebErrorCodes.badGateway,
+        message: yxTr('上游读不到：{error}', {'error': error}));
     await response.close();
     return;
   }
@@ -159,12 +164,12 @@ Future<void> _serveProxy(
   if (status >= 400 && upstreamLength == 0) {
     response.headers.contentType = ContentType.json;
     final (code, message) = switch (status) {
-      HttpStatus.notFound => (CoreErrorCodes.notFound, '上游没有这首曲目'),
+      HttpStatus.notFound => (CoreErrorCodes.notFound, yxTr('上游没有这首曲目')),
       HttpStatus.requestedRangeNotSatisfiable => (
           WebErrorCodes.badRequest,
-          'Range 越界'
+          yxTr('Range 越界')
         ),
-      _ => (WebErrorCodes.badGateway, '上游读不到'),
+      _ => (WebErrorCodes.badGateway, yxTr('上游读不到')),
     };
     response.write(jsonEncode(<String, dynamic>{
       'ok': false,

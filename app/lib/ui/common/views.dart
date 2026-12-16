@@ -3,6 +3,7 @@
 // 散到五个页面里必然长出五种写法。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/library/providers.dart';
 
@@ -34,9 +35,9 @@ String formatSize(int bytes) {
 
 /// 居中转圈。列表页首次加载时用。
 class LoadingView extends StatelessWidget {
-  const LoadingView({super.key, this.label = '加载中…'});
+  const LoadingView({super.key, this.label});
 
-  final String label;
+  final String? label;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -45,7 +46,8 @@ class LoadingView extends StatelessWidget {
           children: [
             const CircularProgressIndicator(),
             const SizedBox(height: 12),
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
+            Text(label ?? context.tr('加载中…'),
+                style: Theme.of(context).textTheme.bodySmall),
           ],
         ),
       );
@@ -70,7 +72,7 @@ class ErrorView extends StatelessWidget {
           children: [
             Icon(Icons.error_outline, size: 40, color: theme.colorScheme.error),
             const SizedBox(height: 12),
-            Text('加载失败', style: theme.textTheme.titleMedium),
+            Text(context.tr('加载失败'), style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text('$error',
                 textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
@@ -79,7 +81,7 @@ class ErrorView extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh),
-                label: const Text('重试'),
+                label: Text(context.tr('重试')),
               ),
             ],
           ],
@@ -141,8 +143,9 @@ class ScanProgressStrip extends ConsumerWidget {
               Expanded(
                 child: Text(
                   status.total > 0
-                      ? '扫描中 ${status.scanned}/${status.total}'
-                      : '正在清点文件…',
+                      ? context.tr('扫描中 {scanned}/{total}',
+                          {'scanned': status.scanned, 'total': status.total})
+                      : context.tr('正在清点文件…'),
                   style: theme.textTheme.bodySmall,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -151,7 +154,7 @@ class ScanProgressStrip extends ConsumerWidget {
               // 悄悄吞掉就好。
               IconButton(
                 icon: const Icon(Icons.close, size: 18),
-                tooltip: '取消扫描',
+                tooltip: context.tr('取消扫描'),
                 onPressed: () =>
                     ref.read(libraryRepositoryProvider).cancelScan(),
               ),

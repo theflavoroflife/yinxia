@@ -11,6 +11,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
 import '../../core/models/account.dart';
@@ -223,8 +225,8 @@ class AccountRepository {
       probe.close();
     }
     if (reconnect != null && reconnect.identity != identity.email) {
-      throw const StorageException(
-          StorageErrorCode.authRequired, '请选择原来的 Google 账号');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('请选择原来的 Google 账号'));
     }
     final existing = (await list())
         .where((a) => a.kind == 'gdrive' && a.identity == identity.email)
@@ -245,8 +247,8 @@ class AccountRepository {
       if (existing == null) {
         await _core.call(CoreMethods.accountRemove, {'id': id});
       }
-      throw const StorageException(
-          StorageErrorCode.authRequired, 'Google 授权已完成，但无法将凭证保存到系统凭证库');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('Google 授权已完成，但无法将凭证保存到系统凭证库'));
     }
     _providers.remove(id)?.close();
     _providers[id] = _googleProvider(id, client, session.refreshToken,
@@ -260,8 +262,8 @@ class AccountRepository {
   Future<String> connectGoogleOnDevice({StorageAccount? reconnect}) async {
     final source = _googlePlay;
     if (source == null) {
-      throw const StorageException(
-          StorageErrorCode.unsupported, '这台设备不支持 Google Play 服务授权');
+      throw StorageException(
+          StorageErrorCode.unsupported, yxTr('这台设备不支持 Google Play 服务授权'));
     }
     final session = await source.token(forceRefresh: false);
     final probe = GoogleDriveProvider(
@@ -275,8 +277,8 @@ class AccountRepository {
       probe.close();
     }
     if (reconnect != null && reconnect.identity != identity.email) {
-      throw const StorageException(
-          StorageErrorCode.authRequired, '请选择原来的 Google 账号');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('请选择原来的 Google 账号'));
     }
     final existing = (await list())
         .where((a) => a.kind == 'gdrive' && a.identity == identity.email)
@@ -300,8 +302,8 @@ class AccountRepository {
       if (existing == null) {
         await _core.call(CoreMethods.accountRemove, {'id': id});
       }
-      throw const StorageException(
-          StorageErrorCode.authRequired, 'Google 授权已完成，但无法在本机保存授权记录');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('Google 授权已完成，但无法在本机保存授权记录'));
     }
     _providers.remove(id)?.close();
     _providers[id] = _googlePlayProvider(id, source,
@@ -314,8 +316,8 @@ class AccountRepository {
     final credential = await _credentials.read(account.id);
     // 占位凭证（另一台设备上授权的）在这里没有 client id 可用。
     if (credential == null || credential.username == googlePlayUser) {
-      throw const StorageException(
-          StorageErrorCode.authRequired, '请用桌面 OAuth JSON 重新连接');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('请用桌面 OAuth JSON 重新连接'));
     }
     await connectGoogle(_googleClient(credential), openBrowser,
         reconnect: account);
@@ -417,8 +419,8 @@ class AccountRepository {
       StorageAccount? reconnect}) async {
     final app = _baiduApp;
     if (app == null) {
-      throw const StorageException(
-          StorageErrorCode.unsupported, '此构建未配置百度网盘应用');
+      throw StorageException(
+          StorageErrorCode.unsupported, yxTr('此构建未配置百度网盘应用'));
     }
     // 百度网盘是国内服务：新账号缺省不走代理，重新授权的按它自己的开关。
     final useProxy = reconnect?.useProxy ?? false;
@@ -442,8 +444,8 @@ class AccountRepository {
       probe.close();
     }
     if (reconnect != null && reconnect.identity != identity.uk) {
-      throw const StorageException(
-          StorageErrorCode.authRequired, '请用原来的百度网盘账号授权');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('请用原来的百度网盘账号授权'));
     }
     final existing = (await list())
         .where((a) => a.kind == 'baidu' && a.identity == identity.uk)
@@ -466,8 +468,8 @@ class AccountRepository {
       if (existing == null) {
         await _core.call(CoreMethods.accountRemove, {'id': id});
       }
-      throw const StorageException(
-          StorageErrorCode.authRequired, '百度网盘授权已完成，但无法将凭证保存到系统凭证库');
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('百度网盘授权已完成，但无法将凭证保存到系统凭证库'));
     }
     _providers.remove(id)?.close();
     final provider = _baiduProvider(id, app,
@@ -527,8 +529,8 @@ class AccountRepository {
     Future<BaiduSession> renew() async {
       final refresh = session?.refreshToken;
       if (refresh == null || refresh.isEmpty) {
-        throw const StorageException(
-            StorageErrorCode.authRequired, '百度网盘需要重新授权');
+        throw StorageException(
+            StorageErrorCode.authRequired, yxTr('百度网盘需要重新授权'));
       }
       final token = await auth.refresh(refresh);
       await _saveBaidu(id, token);
@@ -560,7 +562,7 @@ class AccountRepository {
     final account = (await list()).where((a) => a.id == id).firstOrNull;
     final credential = account == null ? null : await _credentials.read(id);
     if (account == null || credential == null) {
-      throw const StorageException(StorageErrorCode.authRequired, '音乐源需要在本机授权');
+      throw StorageException(StorageErrorCode.authRequired, yxTr('音乐源需要在本机授权'));
     }
     if (account.kind == 'gdrive') {
       final play = _googlePlay;
@@ -568,8 +570,8 @@ class AccountRepository {
       // 电脑上）两边对不上，让用户重新授权，别拿桌面 OAuth 去解 '{}'。
       if (credential.username == googlePlayUser) {
         if (play == null) {
-          throw const StorageException(
-              StorageErrorCode.authRequired, '这个 Google 账号是在另一台设备上授权的，请重新授权');
+          throw StorageException(StorageErrorCode.authRequired,
+              yxTr('这个 Google 账号是在另一台设备上授权的，请重新授权'));
         }
         return _providers.putIfAbsent(id,
             () => _googlePlayProvider(id, play, useProxy: account.useProxy));
@@ -585,8 +587,8 @@ class AccountRepository {
       final app = _baiduApp;
       final session = _baiduSession(credential);
       if (app == null || session == null) {
-        throw const StorageException(
-            StorageErrorCode.authRequired, '百度网盘需要重新授权');
+        throw StorageException(
+            StorageErrorCode.authRequired, yxTr('百度网盘需要重新授权'));
       }
       return _providers.putIfAbsent(
           id,
@@ -594,7 +596,7 @@ class AccountRepository {
               session: session, useProxy: account.useProxy));
     }
     if (account.kind != 'webdav') {
-      throw const StorageException(StorageErrorCode.unsupported, '不支持该音乐源');
+      throw StorageException(StorageErrorCode.unsupported, yxTr('不支持该音乐源'));
     }
     return _providers.putIfAbsent(
         id,

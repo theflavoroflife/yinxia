@@ -8,7 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart' show AppThemeMode;
-import '../config/providers.dart' show themeModeProvider;
+import '../config/providers.dart' show localeModeProvider, themeModeProvider;
+import 'package:yinxia/l10n/yx_l10n.dart';
 import 'app_shell.dart';
 import 'shell/window_frame.dart' show CaptionStripGuard, RouteDepthObserver;
 import 'theme/theme.dart';
@@ -26,9 +27,17 @@ class YinxiaApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // 深浅两套都给，跟 themeMode 走（§8.2 theme，设置页「外观」切换时这里重建）。
     final mode = ref.watch(themeModeProvider);
+    final localeMode = ref.watch(localeModeProvider);
     return MaterialApp(
       navigatorKey: navigatorKey,
-      title: '音匣',
+      onGenerateTitle: (context) => context.tr('音匣'),
+      locale: YxL10n.toFlutterLocale(localeMode),
+      supportedLocales: YxL10n.supportedLocales,
+      localeResolutionCallback: YxL10n.resolveSystemLocale,
+      localizationsDelegates: const [
+        YxL10n.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
       theme: buildYxLightTheme(),
       darkTheme: buildYxDarkTheme(),
       // 顶栏那一条：上面盖着别的页面时整条让给那一页（design.md §7.1 落地注）。
@@ -80,7 +89,7 @@ class _StartupErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('音匣')),
+      appBar: AppBar(title: Text(context.tr('音匣'))),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
@@ -94,12 +103,12 @@ class _StartupErrorView extends StatelessWidget {
                   Icon(Icons.error_outline,
                       size: 48, color: theme.colorScheme.error),
                   const SizedBox(height: 16),
-                  Text('核心没起来', style: theme.textTheme.titleMedium),
+                  Text(context.tr('核心没起来'), style: theme.textTheme.titleMedium),
                   const SizedBox(height: 8),
                   Text('$error', style: theme.textTheme.bodySmall),
                   const SizedBox(height: 16),
                   Text(
-                    '重启 App 会再试一次；持续失败的话把这个错误截图发回来。',
+                    context.tr('重启 App 会再试一次；持续失败的话把这个错误截图发回来。'),
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),

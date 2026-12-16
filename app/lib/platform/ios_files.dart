@@ -7,8 +7,10 @@
 // 地方，iOS 都改成这句话——写在一处，免得各页说法不一样。
 library;
 
+import 'package:yinxia/l10n/yx_l10n.dart';
+
 /// 下载的歌和从「文件」导入的音乐在「文件」App 里的位置。
-const String iosMusicInFiles = '「文件」App → 我的 iPhone → 音匣 → Music';
+String get iosMusicInFiles => yxTr('「文件」App → 我的 iPhone → 音匣 → Music');
 
 /// 「导出日志」拷出来的文件在「文件」App 里的位置。
-const String iosLogsInFiles = '「文件」App → 我的 iPhone → 音匣 → Logs';
+String get iosLogsInFiles => yxTr('「文件」App → 我的 iPhone → 音匣 → Logs');
