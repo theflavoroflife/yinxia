@@ -5,9 +5,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/providers.dart';
+import 'package:yinxia/l10n/strings_de.dart';
 import 'package:yinxia/l10n/strings_en.dart';
+import 'package:yinxia/l10n/strings_es.dart';
+import 'package:yinxia/l10n/strings_fr.dart';
+import 'package:yinxia/l10n/strings_id.dart';
+import 'package:yinxia/l10n/strings_it.dart';
 import 'package:yinxia/l10n/strings_ja.dart';
 import 'package:yinxia/l10n/strings_ko.dart';
+import 'package:yinxia/l10n/strings_pt.dart';
+import 'package:yinxia/l10n/strings_ru.dart';
+import 'package:yinxia/l10n/strings_th.dart';
+import 'package:yinxia/l10n/strings_vi.dart';
 import 'package:yinxia/l10n/strings_zh_hant.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 import 'package:yinxia/ui/settings/web_settings_page.dart';
@@ -30,6 +39,16 @@ void main() {
     expect(AppLocaleMode.fromCode('en_US'), AppLocaleMode.en);
     expect(AppLocaleMode.fromCode('ja'), AppLocaleMode.ja);
     expect(AppLocaleMode.fromCode('ko-KR'), AppLocaleMode.ko);
+    expect(AppLocaleMode.fromCode('es-MX'), AppLocaleMode.es);
+    expect(AppLocaleMode.fromCode('fr-FR'), AppLocaleMode.fr);
+    expect(AppLocaleMode.fromCode('de-DE'), AppLocaleMode.de);
+    expect(AppLocaleMode.fromCode('pt-BR'), AppLocaleMode.pt);
+    expect(AppLocaleMode.fromCode('ru-RU'), AppLocaleMode.ru);
+    expect(AppLocaleMode.fromCode('it-IT'), AppLocaleMode.it);
+    expect(AppLocaleMode.fromCode('vi-VN'), AppLocaleMode.vi);
+    expect(AppLocaleMode.fromCode('th-TH'), AppLocaleMode.th);
+    expect(AppLocaleMode.fromCode('id-ID'), AppLocaleMode.id);
+    expect(AppLocaleMode.fromCode('in-ID'), AppLocaleMode.id);
     expect(AppLocaleMode.fromCode('unknown'), AppLocaleMode.system);
 
     // 真实新配置默认跟随系统，测试空配置默认简体中文以保住存量中文测试。
@@ -64,11 +83,20 @@ void main() {
     expect(YxLanguage.fromLocale(const Locale('en', 'US')), YxLanguage.en);
     expect(YxLanguage.fromLocale(const Locale('ja', 'JP')), YxLanguage.ja);
     expect(YxLanguage.fromLocale(const Locale('ko', 'KR')), YxLanguage.ko);
-    expect(YxLanguage.fromLocale(const Locale('fr', 'FR')), YxLanguage.en);
+    expect(YxLanguage.fromLocale(const Locale('es', 'ES')), YxLanguage.es);
+    expect(YxLanguage.fromLocale(const Locale('fr', 'FR')), YxLanguage.fr);
+    expect(YxLanguage.fromLocale(const Locale('de', 'DE')), YxLanguage.de);
+    expect(YxLanguage.fromLocale(const Locale('pt', 'BR')), YxLanguage.pt);
+    expect(YxLanguage.fromLocale(const Locale('ru', 'RU')), YxLanguage.ru);
+    expect(YxLanguage.fromLocale(const Locale('it', 'IT')), YxLanguage.it);
+    expect(YxLanguage.fromLocale(const Locale('vi', 'VN')), YxLanguage.vi);
+    expect(YxLanguage.fromLocale(const Locale('th', 'TH')), YxLanguage.th);
+    expect(YxLanguage.fromLocale(const Locale('id', 'ID')), YxLanguage.id);
+    expect(YxLanguage.fromLocale(const Locale('sv', 'SE')), YxLanguage.en);
     expect(YxLanguage.fromLocale(null), YxLanguage.en);
   });
 
-  test('全仓 tr/yxTr 词条在四套词典中 100% 覆盖且占位符一致', () {
+  test('全仓 tr/yxTr 词条在 13 套目标语言词典中 100% 覆盖且占位符一致', () {
     final libDir = Directory('lib');
     expect(libDir.existsSync(), isTrue);
 
@@ -85,6 +113,15 @@ void main() {
       'en': kStringsEn,
       'ja': kStringsJa,
       'ko': kStringsKo,
+      'es': kStringsEs,
+      'fr': kStringsFr,
+      'de': kStringsDe,
+      'pt': kStringsPt,
+      'ru': kStringsRu,
+      'it': kStringsIt,
+      'vi': kStringsVi,
+      'th': kStringsTh,
+      'id': kStringsId,
     };
     final phRe = RegExp(r'\{[a-zA-Z_][a-zA-Z0-9_]*\}');
 
@@ -206,6 +243,28 @@ void main() {
     expect(saved?['locale'], 'zh-Hant');
     expect(find.text(kStringsZhHant['设置']!), findsOneWidget);
     expect(find.text(kStringsZhHant['语言']!), findsOneWidget);
+
+    // 抽检新增主流外语（Español / Русский / ภาษาไทย）切换与 Cupertino/Material 本地化代理无报错
+    for (final step in [
+      (label: 'Español', mode: AppLocaleMode.es, code: 'es', map: kStringsEs),
+      (label: 'Русский', mode: AppLocaleMode.ru, code: 'ru', map: kStringsRu),
+      (label: 'ภาษาไทย', mode: AppLocaleMode.th, code: 'th', map: kStringsTh),
+    ]) {
+      await tester.tap(find.byType(DropdownButton<AppLocaleMode>));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text(step.label).last,
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text(step.label).last);
+      await tester.pumpAndSettle();
+
+      expect(config.locale, step.mode);
+      expect(saved?['locale'], step.code);
+      expect(find.text(step.map['设置']!), findsOneWidget);
+      expect(find.text(step.map['语言']!), findsOneWidget);
+    }
   });
 }
 

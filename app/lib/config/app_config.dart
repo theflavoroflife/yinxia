@@ -847,14 +847,23 @@ class AppConfig {
 /// 主题模式（§8.2 `theme`）。名字就是线上值。
 enum AppThemeMode { dark, light, system }
 
-/// 界面语言模式（`locale`）：跟随系统 + 五种内建语言。
+/// 界面语言模式（`locale`）：跟随系统 + 14 种内建主流语言。
 enum AppLocaleMode {
   system('system'),
   zhHans('zh-Hans'),
   zhHant('zh-Hant'),
   en('en'),
   ja('ja'),
-  ko('ko');
+  ko('ko'),
+  es('es'),
+  fr('fr'),
+  de('de'),
+  pt('pt'),
+  ru('ru'),
+  it('it'),
+  vi('vi'),
+  th('th'),
+  id('id');
 
   const AppLocaleMode(this.code);
 
@@ -863,12 +872,33 @@ enum AppLocaleMode {
 
   static AppLocaleMode fromCode(String raw) {
     final norm = raw.trim().replaceAll('_', '-').toLowerCase();
-    return switch (norm) {
-      'zh' || 'zh-cn' || 'zh-sg' || 'zh-hans' => AppLocaleMode.zhHans,
-      'zh-tw' || 'zh-hk' || 'zh-mo' || 'zh-hant' => AppLocaleMode.zhHant,
-      'en' || 'en-us' || 'en-gb' => AppLocaleMode.en,
-      'ja' || 'ja-jp' => AppLocaleMode.ja,
-      'ko' || 'ko-kr' => AppLocaleMode.ko,
+    if (norm.isEmpty || norm == 'system') return AppLocaleMode.system;
+    if (norm == 'zh-hant' ||
+        norm == 'zh-tw' ||
+        norm == 'zh-hk' ||
+        norm == 'zh-mo') {
+      return AppLocaleMode.zhHant;
+    }
+    if (norm == 'zh' ||
+        norm == 'zh-hans' ||
+        norm == 'zh-cn' ||
+        norm == 'zh-sg') {
+      return AppLocaleMode.zhHans;
+    }
+    final primary = norm.split('-').first;
+    return switch (primary) {
+      'en' => AppLocaleMode.en,
+      'ja' => AppLocaleMode.ja,
+      'ko' => AppLocaleMode.ko,
+      'es' => AppLocaleMode.es,
+      'fr' => AppLocaleMode.fr,
+      'de' => AppLocaleMode.de,
+      'pt' => AppLocaleMode.pt,
+      'ru' => AppLocaleMode.ru,
+      'it' => AppLocaleMode.it,
+      'vi' => AppLocaleMode.vi,
+      'th' => AppLocaleMode.th,
+      'id' || 'in' => AppLocaleMode.id,
       _ => AppLocaleMode.system,
     };
   }
