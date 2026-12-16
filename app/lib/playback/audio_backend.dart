@@ -55,6 +55,18 @@ double amplitudeToVolumeControl(double amplitude) {
   return math.pow(a, 1.0 / kVolumeCurveExponent).toDouble();
 }
 
+/// libmpv 高精度重采样属性表（Windows / Android / iOS 原生端默认启用）：
+/// mpv 缺省用较粗糙的 16 阶滤波与 0.90 自动截止频率（44.1→48 kHz 时高频略早滚降）。
+/// 升级为 32 阶线性相位 sinc 插值、0.97 截止频率，高频平直延展至 21 kHz 以上且极低混叠，
+/// 同时显式关闭 replaygain 避免带有音量标签的曲目被静默压低响度。
+const kHighPrecisionResampleProperties = <String, String>{
+  'audio-resample-filter-size': '32',
+  'audio-resample-phase-shift': '10',
+  'audio-resample-cutoff': '0.97',
+  'audio-resample-linear': 'yes',
+  'replaygain': 'no',
+};
+
 /// 均衡器的 7 段中心频率（Hz），顺序就是设置页滑块的顺序、config 里 gains 的顺序。
 const kEqBands = [60.0, 150.0, 400.0, 1000.0, 2400.0, 6000.0, 16000.0];
 
@@ -108,6 +120,10 @@ abstract class AudioBackend {
   /// 无缝播放（FR-5.7）：切下一首时不留静音间隙。返回 false = 后端不支持。
   /// 默认实现给假后端用（当成支持）。
   Future<bool> setGapless(bool enabled) async => true;
+
+  /// Windows WASAPI 独占直通（`audio-exclusive`）：绕过系统混音器与强制重采样，
+  /// 切歌后生效。返回 false = 当前后端不支持。
+  Future<bool> setAudioExclusive(bool enabled) async => false;
 
   /// 均衡器（FR-5.8）：按 [kEqBands] 顺序的增益（dB），null = 关。返回 false =
   /// 后端拒绝了（没有这个属性）。滤镜在实际出声时才初始化，到那时才发现配不

@@ -16,6 +16,13 @@ import '../theme/theme.dart';
 
 const _eqPresets = <String, List<double>>{
   'flat': [0, 0, 0, 0, 0, 0, 0],
+  // 接近 Windows 媒体播放器 + 系统音频增强的通透饱满听感：
+  // 低频扎实下潜、微收 400 Hz 去闷糊、人声清晰靠前、高频顺滑有空气感，且克制增益不削波。
+  'clear': [2.5, 1.5, -0.5, 0.5, 1.5, 2.5, 2.0],
+  // 参考哈曼声学目标曲线，适合多数耳机与桌面音箱，久听不累。
+  'harman': [3.0, 1.5, -0.5, 0, 1.5, 1.5, 1.0],
+  // 现场空间与乐器泛音分离度增强。
+  'live': [2.0, 1.0, -0.5, 0.5, 2.0, 2.5, 2.0],
   'pop': [4, 3, 1, 0, -1, -1, 1],
   'rock': [5, 4, 0, -2, -3, -2, 3],
   'jazz': [3, 2, 0, 1, -1, -1, 0],
@@ -62,6 +69,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
     final config = _config;
     final service = ref.read(playerServiceProvider);
     unawaited(service.setGapless(config.playbackGapless));
+    unawaited(service.setAudioExclusive(config.playbackAudioExclusive));
     unawaited(service.setFade(config.playbackFade));
     unawaited(service.setCrossfade(config.playbackCrossfade));
     unawaited(service.setEqualizer(config.eqEnabled ? config.eqGains : null));
@@ -70,6 +78,9 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
 
   String _presetLabel(BuildContext context, String key) => switch (key) {
         'flat' => context.tr('平直'),
+        'clear' => context.tr('通透增强'),
+        'harman' => context.tr('Hi-Fi 平衡'),
+        'live' => context.tr('现场氛围'),
         'pop' => context.tr('流行'),
         'rock' => context.tr('摇滚'),
         'jazz' => context.tr('爵士'),
@@ -157,7 +168,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
               ),
             ),
             // FR-5.6：只有 Windows 发「默认输出设备变了」的通知，别的平台整行不出。
-            if (YxPlatform.isWindows)
+            if (YxPlatform.isWindows) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.tr('拔耳机时暂停')),
@@ -170,6 +181,22 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                   await config.save();
                 },
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(context.tr('WASAPI 独占直通')),
+                subtitle: Text(
+                  context
+                      .tr('绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）'),
+                  style: secondary,
+                ),
+                value: config.playbackAudioExclusive,
+                onChanged: (v) async {
+                  config.playbackAudioExclusive = v;
+                  setState(() {});
+                  await _apply();
+                },
+              ),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(context.tr('均衡器')),
@@ -190,14 +217,16 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
               if (_eqSupported) ...[
                 Wrap(
                   spacing: 8,
+                  runSpacing: 8,
                   children: [
                     for (final e in _eqPresets.entries)
                       ChoiceChip(
                         label: Text(_presetLabel(context, e.key)),
-                        // 当前增益正好等于这个预设时选中。
+                        // 当前增益正好等于这个预设时选中（容忍浮点 0.05 dB 误差）。
                         selected: List.generate(
-                                gains.length, (i) => gains[i] == e.value[i])
-                            .every((b) => b),
+                          gains.length,
+                          (i) => (gains[i] - e.value[i]).abs() < 0.05,
+                        ).every((b) => b),
                         onSelected: (_) async {
                           config.eqGains = List<double>.of(e.value);
                           setState(() {});
@@ -218,9 +247,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
-                                      '${gains[i] > 0 ? '+' : ''}${gains[i].toStringAsFixed(0)}',
-                                      style: secondary),
+                                  Text(_fmtGain(gains[i]), style: secondary),
                                   RotatedBox(
                                     quarterTurns: 3,
                                     // IsolatedSemantics：均衡器一排滑块，每个
@@ -230,9 +257,8 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                                         value: gains[i],
                                         min: -kEqGainLimit,
                                         max: kEqGainLimit,
-                                        divisions: (kEqGainLimit * 2).round(),
-                                        label:
-                                            '${gains[i].toStringAsFixed(0)} dB',
+                                        divisions: (kEqGainLimit * 4).round(),
+                                        label: '${_fmtGain(gains[i])} dB',
                                         onChanged: (v) {
                                           config.eqGains = [
                                             for (var j = 0;
@@ -267,4 +293,11 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
 
   static String _bandLabel(double hz) =>
       hz >= 1000 ? '${(hz / 1000).round()}k' : '${hz.round()}';
+
+  static String _fmtGain(double db) {
+    final rounded = (db * 2).round() / 2;
+    final prefix = rounded > 0 ? '+' : '';
+    final isWhole = (rounded - rounded.roundToDouble()).abs() < 0.01;
+    return '$prefix${isWhole ? rounded.toStringAsFixed(0) : rounded.toStringAsFixed(1)}';
+  }
 }

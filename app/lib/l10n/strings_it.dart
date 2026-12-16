@@ -1260,4 +1260,9 @@ const Map<String, String> kStringsIt = <String, String>{
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Accesso scaduto. Nessun brano in cache o riproducibile nella coda attuale.',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Accesso cloud scaduto. Riautorizza per riprodurre i brani non in cache.',
   '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': 'Impossibile raggiungere Cloudflare Worker su questa rete e nessun Google Web Client ID è configurato per l’accesso diretto di riserva.',
+  '通透增强': 'Chiarezza+',
+  'Hi-Fi 平衡': 'Hi-Fi bilanciato',
+  '现场氛围': 'Dal vivo',
+  'WASAPI 独占直通': 'Modalità esclusiva WASAPI',
+  '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': 'Bypassa il mixer e il ricampionamento di Windows per uscita diretta (attivo dal brano successivo; silenzia le altre app)',
 };

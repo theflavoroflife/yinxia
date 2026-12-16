@@ -102,13 +102,20 @@ class FakeAudioBackend implements AudioBackend {
   @override
   Future<void> setRate(double rate) async => lastRate = rate;
 
-  /// 最近一次收到的无缝播放开关 / 均衡器增益（null = 关）。
+  /// 最近一次收到的无缝播放开关 / 独占直通 / 均衡器增益（null = 关）。
   bool? lastGapless;
+  bool? lastAudioExclusive;
   List<double>? lastEq;
 
   @override
   Future<bool> setGapless(bool enabled) async {
     lastGapless = enabled;
+    return true;
+  }
+
+  @override
+  Future<bool> setAudioExclusive(bool enabled) async {
+    lastAudioExclusive = enabled;
     return true;
   }
 

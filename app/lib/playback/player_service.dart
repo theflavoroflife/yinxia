@@ -253,6 +253,7 @@ class PlayerService extends ChangeNotifier {
 
   /// 倍速 / 无缝 / 均衡器最近一次设置的值：第二个后端建出来时照着打一遍。
   bool _gapless = true;
+  bool _audioExclusive = false;
   bool _eqConfigured = false;
   List<double>? _eqGains;
 
@@ -499,6 +500,7 @@ class PlayerService extends ChangeNotifier {
   Future<void> _syncDeckSettings(AudioBackend deck) async {
     if (_rate != 1.0) await deck.setRate(_rate);
     await deck.setGapless(_gapless);
+    if (_audioExclusive) await deck.setAudioExclusive(true);
     if (_eqConfigured) await deck.setEqualizer(_eqGains);
   }
 
@@ -642,6 +644,17 @@ class PlayerService extends ChangeNotifier {
     return _backend.setGapless(enabled).then((ok) async {
       final other = _other;
       if (other != null) await other.setGapless(enabled);
+      return ok;
+    });
+  }
+
+  /// Windows WASAPI 独占直通开关（切歌后生效）。
+  Future<bool> setAudioExclusive(bool enabled) {
+    if (_stopped) return Future.value(false);
+    _audioExclusive = enabled;
+    return _backend.setAudioExclusive(enabled).then((ok) async {
+      final other = _other;
+      if (other != null) await other.setAudioExclusive(enabled);
       return ok;
     });
   }

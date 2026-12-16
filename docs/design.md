@@ -5913,6 +5913,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   3. 对小区间 Range（≤ 512 KB，含 Safari 探测 `Range: bytes=0-1`）先实体化为 `ArrayBuffer` 再返回精确 `206 Partial Content`，并在 2 字节探测包阶段不抢跑整首后台缓存；
   4. `<audio>` 补 `crossOrigin = 'anonymous'` 与 `playsinline`，同时跳过重复 `pushToken` / 未命中缓存的异步查盘，保留 iOS 用户手势激活窗口；
   5. `HtmlAudioBackend` 增加 `fallbackUriResolver`：若 SW 代理首播即失败（如 iOS WKWebView 媒体进程绕过 SW），原地无缝降级为本地缓存或 `fetch` `Blob URL` 重试并记住本会话优先走 Blob；最终仍失败时把原生 `error.message` 一并透出到提示里便于真机定位。
+- **2026-12-16 高精度重采样、WASAPI 独占直通与调校均衡器预设**：
+  - `MediaKitAudioBackend` 启动初始化时默认启用高精度线性相位 sinc 重采样（`audio-resample-filter-size=32`、`audio-resample-phase-shift=10`、`audio-resample-cutoff=0.97`、`audio-resample-linear=yes`、`replaygain=no`），在随包 `libmpv-2.dll` 上实测生效且零额外滤镜依赖；
+  - 新增 Windows「WASAPI 独占直通」（`config.playbackAudioExclusive` → `audio-exclusive=yes/no`），允许绕过系统混音器与 48 kHz 强制重采样；
+  - 均衡器滑块精度提升至 0.5 dB 步进，并新增三组低削波风险的调校预设：**「通透增强」**（`[+2.5, +1.5, -0.5, +0.5, +1.5, +2.5, +2.0]`，贴近 Windows 媒体播放器 + 系统音频增强的通透饱满听感）、**「Hi-Fi 平衡」**（哈曼参考曲线）与**「现场氛围」**，同步补齐 14 种语言词条。
 - **2026-12-16 Cloudflare Worker 快速探活与受限网络自动降级 GIS**：
   - `cloud_mode.dart` 新增 `buildWorkerHealthUri` 与 `isWorkerHealthResponseOk`；`BrowserGoogleAuth` 新增 `probeWorkerReachable()`（`GET /health`，2.2 秒 `AbortController` 超时，本会话缓存结果）与 `canUseWorker`；
   - `_startCloudMode` 启动时若配了 Worker 即在后台预探活，同时 `_refreshViaWorker` 缩短至 5 秒超时并在网络异常时标记本会话降级；

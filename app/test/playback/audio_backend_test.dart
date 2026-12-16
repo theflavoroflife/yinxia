@@ -29,6 +29,28 @@ void main() {
     expect(await loaded, 1000);
     expect(errors, isEmpty);
   }, skip: !Platform.isWindows || dll == null);
+
+  test('随包的 libmpv 启用高精度重采样属性并支持 WASAPI 独占直通开关', () async {
+    MediaKit.ensureInitialized(libmpv: dll);
+    final directory = await Directory.systemTemp.createTemp('yinxia-hq-');
+    addTearDown(() => directory.delete(recursive: true));
+    final audio = File('${directory.path}/hq.wav');
+    await audio.writeAsBytes(_silentWav());
+
+    final backend = MediaKitAudioBackend();
+    addTearDown(backend.dispose);
+    final errors = <String>[];
+    final sub = backend.errors.listen(errors.add);
+    addTearDown(sub.cancel);
+    final loaded = backend.durationMs
+        .firstWhere((duration) => duration > 0)
+        .timeout(const Duration(seconds: 5));
+    await backend.open(audio.path, autoPlay: false);
+    expect(await loaded, 1000);
+    expect(await backend.setAudioExclusive(true), isTrue);
+    expect(await backend.setAudioExclusive(false), isTrue);
+    expect(errors, isEmpty);
+  }, skip: !Platform.isWindows || dll == null);
 }
 
 Uint8List _silentWav() {

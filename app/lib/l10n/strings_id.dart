@@ -1260,4 +1260,9 @@ const Map<String, String> kStringsId = <String, String>{
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Sesi masuk berakhir. Tidak ada lagu ter-cache atau yang dapat diputar di antrean saat ini.',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Sesi cloud berakhir. Otorisasi ulang untuk memutar lagu yang belum di-cache.',
   '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': 'Tidak dapat menjangkau Cloudflare Worker di jaringan ini, dan Google Web Client ID belum diisi untuk beralih ke masuk langsung.',
+  '通透增强': 'Jernih Optimal',
+  'Hi-Fi 平衡': 'Hi-Fi Seimbang',
+  '现场氛围': 'Suasana Live',
+  'WASAPI 独占直通': 'Mode Eksklusif WASAPI',
+  '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': 'Lewati mixer dan resampling Windows untuk output langsung ke kartu suara (berlaku pada lagu berikutnya; aplikasi lain sementara senyap)',
 };

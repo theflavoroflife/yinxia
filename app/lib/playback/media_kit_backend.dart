@@ -19,12 +19,22 @@ class MediaKitAudioBackend implements AudioBackend {
   final Player _player;
 
   // 歌词由音匣单独读取。mpv 自动探测同名 .lrc 时，外挂字幕的读取错误
-  // 会经 media_kit 当成播放错误上报，导致音频已经载入却被 PlayerService 跳过。
-  late final _disableSubtitleAutoload = _native?.setProperty('sub-auto', 'no');
+  // 会经 media_kit 当成播放错误上报，导致音频已经载入却被 PlayerService 跳过；
+  // 同一步把 libswresample 切到高精度线性相位 sinc 重采样（见 kHighPrecisionResampleProperties）。
+  late final _initAudioPipeline = _configureAudioPipeline();
+
+  Future<void> _configureAudioPipeline() async {
+    final native = _native;
+    if (native == null) return;
+    await native.setProperty('sub-auto', 'no');
+    for (final entry in kHighPrecisionResampleProperties.entries) {
+      await native.setProperty(entry.key, entry.value);
+    }
+  }
 
   @override
   Future<void> open(String uri, {required bool autoPlay}) async {
-    await _disableSubtitleAutoload;
+    await _initAudioPipeline;
     await _player.open(Media(uri), play: autoPlay);
   }
 
@@ -70,6 +80,14 @@ class MediaKitAudioBackend implements AudioBackend {
     if (native == null) return false;
     // mpv 缺省是 weak（同格式才无缝）；yes 强制连不同编码也接着放。
     await native.setProperty('gapless-audio', enabled ? 'yes' : 'weak');
+    return true;
+  }
+
+  @override
+  Future<bool> setAudioExclusive(bool enabled) async {
+    final native = _native;
+    if (native == null) return false;
+    await native.setProperty('audio-exclusive', enabled ? 'yes' : 'no');
     return true;
   }
 

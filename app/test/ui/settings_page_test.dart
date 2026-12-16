@@ -910,8 +910,8 @@ void main() {
       final card =
           find.ancestor(of: find.text('无缝播放'), matching: find.byType(Card));
       final switches = find.descendant(of: card, matching: find.byType(Switch));
-      // 无缝 / 淡入淡出 / （Windows）拔耳机暂停 / 均衡器。
-      expect(switches, findsNWidgets(Platform.isWindows ? 4 : 3));
+      // 无缝 / 淡入淡出 / （Windows）拔耳机暂停 + WASAPI 独占直通 / 均衡器。
+      expect(switches, findsNWidgets(Platform.isWindows ? 5 : 3));
 
       // 关无缝：后端收到 false，config 落盘。
       await tester.tap(switches.first);
@@ -920,12 +920,28 @@ void main() {
       expect(player.backend.lastGapless, isFalse);
       expect((await loadAppConfig(dir.path)).playbackGapless, isFalse);
 
-      // 开均衡器：后端收到 7 个 0（还没拧），预设条出现。
+      // Windows 独占直通开关：打到后端并落盘。
+      if (Platform.isWindows) {
+        await tester.tap(switches.at(3));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(player.backend.lastAudioExclusive, isTrue);
+        expect((await loadAppConfig(dir.path)).playbackAudioExclusive, isTrue);
+      }
+
+      // 开均衡器：后端收到 7 个 0（还没拧），预设条出现（含调校后的「通透增强」）。
       await tester.tap(switches.last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(player.backend.lastEq, List.filled(7, 0.0));
+      expect(find.text('通透增强'), findsOneWidget);
       expect(find.text('低音增强'), findsOneWidget);
+
+      // 点预设「通透增强」：增益按 0.5 dB 精度打到后端并落盘。
+      await tester.tap(find.text('通透增强'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(player.backend.lastEq, [2.5, 1.5, -0.5, 0.5, 1.5, 2.5, 2.0]);
 
       // 点预设「低音增强」：增益和后端都换。
       await tester.tap(find.text('低音增强'));

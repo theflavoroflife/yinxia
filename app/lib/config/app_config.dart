@@ -144,6 +144,16 @@ class AppConfig {
   set playbackPauseOnUnplug(bool value) =>
       _group('playback')['pauseOnUnplug'] = value;
 
+  /// Windows WASAPI 独占直通模式（`audio-exclusive`）：绕过系统混音器与重采样。
+  /// 缺省关——开启后播放期间其他软件暂时无法出声，交给有发烧需求的用户手动打开。
+  bool get playbackAudioExclusive {
+    final v = _group('playback')['audioExclusive'];
+    return v is bool ? v : false;
+  }
+
+  set playbackAudioExclusive(bool value) =>
+      _group('playback')['audioExclusive'] = value;
+
   /// 淡入淡出（FR-5.7，§6.3）。Windows 默认开启，保留用户明确保存过的选择。
   bool get playbackFade {
     final v = _group('playback')['fade'];

@@ -215,6 +215,9 @@ class HtmlAudioBackend implements AudioBackend {
   Future<bool> setGapless(bool enabled) async => false;
 
   @override
+  Future<bool> setAudioExclusive(bool enabled) async => false;
+
+  @override
   Future<bool> setEqualizer(List<double>? gainsDb) async => false;
 
   @override

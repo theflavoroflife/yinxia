@@ -1260,4 +1260,9 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': '登入已失效，目前播放清單中沒有已快取或可播放的歌曲',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': '雲端硬碟登入已失效，請重新授權後再播放未快取歌曲',
   '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': '目前網路無法連線至 Cloudflare Worker，且未填寫 Google Web Client ID 無法降級直連登入。',
+  '通透增强': '通透增強',
+  'Hi-Fi 平衡': 'Hi-Fi 平衡',
+  '现场氛围': '現場氛圍',
+  'WASAPI 独占直通': 'WASAPI 獨佔直通',
+  '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': '繞過 Windows 混音器與系統重新取樣，原始碼直通音效卡（切歌後生效；開啟時其他軟體暫時無法出聲）',
 };

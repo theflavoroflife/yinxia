@@ -1260,4 +1260,9 @@ const Map<String, String> kStringsEs = <String, String>{
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'La sesión ha caducado. No hay canciones en caché ni reproducibles en la lista actual.',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'La sesión en la nube ha caducado. Vuelve a autorizar para reproducir canciones sin caché.',
   '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': 'No se puede conectar a Cloudflare Worker en esta red y no hay un Google Web Client ID configurado para el inicio de sesión directo.',
+  '通透增强': 'Claridad mejorada',
+  'Hi-Fi 平衡': 'Hi-Fi equilibrado',
+  '现场氛围': 'En vivo',
+  'WASAPI 独占直通': 'Modo exclusivo WASAPI',
+  '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': 'Omite el mezclador y el remuestreo de Windows para salida directa (se aplica en la siguiente pista; silencia otras apps al reproducir)',
 };
