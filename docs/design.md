@@ -5927,3 +5927,11 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
    - `CloudLibraryStore.loadCatalog` 按每个 `rootId` 记录最新 `catalogUpdatedAt`，收到更新时间戳的完整清单时同步剔除旧快照中已删曲目，防止其他设备的旧清单将已删歌曲复活。
 3. **入口（`web_cloud_controls.dart` + `web_settings_page.dart` + `web_main.dart`）**：
    - 顶栏 Google Drive 菜单与设置页卡片新增「扫描 Drive 新歌」；点「立即同步曲库」时同步完投递箱也会顺手做一次快速增量扫描。
+
+
+### 24.12 手机适配下载页 `download.html`（2026-12-16 落地）
+
+GitHub 原生 `/releases` 页面在手机浏览器上排版拥挤、长文件名难以点击，在静态网页目录新增独立的响应式下载页 `app/web/download.html`（部署到 `https://<owner>.github.io/yinxia/download.html`）：
+
+- **双源加载防限流**：`.github/workflows/pages.yml` 新增 `release` 触发并在构建时用 `GITHUB_TOKEN` 生成精简静态快照 `releases.json`（与 `download.html` 同目录）；页面先秒开本地 `releases.json`（绕开匿名 IP 60 次/小时的 GitHub API 限流），同时后台拉取实时 API 无感刷新最新下载数与版本。
+- **设备识别与分组卡片**：自动识别 Android / iPhone·iPad / Windows / Linux，将最适合当前设备的安装包（如 Android `arm64-v8a` APK、iOS 未签名 IPA、Windows `.exe`）置顶为大按钮推荐卡，并附带简明安装提示与「直接打开网页播放器」入口；支持浅/深色系统主题与历史版本切换。

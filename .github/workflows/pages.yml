@@ -8,6 +8,8 @@ name: Web Pages
 
 on:
   workflow_dispatch:
+  release:
+    types: [published, edited, deleted]
   push:
     branches: [main]
     paths:
@@ -74,6 +76,34 @@ jobs:
           # 10 分钟 max-age=600 缓存让浏览器在连续发布后混用旧 bootstrap / 旧 .mjs。
           SHORT_SHA="${GITHUB_SHA:0:8}"
           sed -i "s|src=\"flutter_bootstrap.js\"|src=\"flutter_bootstrap.js?v=${SHORT_SHA}\"|g" build/web/index.html
+
+      - name: 生成下载页静态 releases.json 快照
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=10" \
+            | jq '[.[] | select(.draft != true) | {
+                tag_name,
+                name,
+                html_url,
+                published_at,
+                prerelease,
+                body,
+                assets: [.assets[] | {
+                  name,
+                  size,
+                  download_count,
+                  browser_download_url
+                }]
+              }]' > app/build/web/releases.json; then
+            echo "已写入 app/build/web/releases.json ($(wc -c < app/build/web/releases.json) bytes)"
+          else
+            rm -f app/build/web/releases.json
+            echo "警告：拉取 releases.json 失败，download.html 将在客户端直接请求 GitHub API"
+          fi
 
       - name: 上传 Pages 产物
         uses: actions/upload-pages-artifact@v3
