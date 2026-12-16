@@ -5907,3 +5907,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
    - `trackPathResolverProvider` 对 Google Drive 曲目先查 `audioCache.hasCachedFile(fileId)`，命中直接免登录播放（优先走 SW 206 流，无 SW 时直接读 Blob URL）；未命中再按需登录并顺手缓存；
    - 首次写入时温柔请求 `navigator.storage.persist()` 提升抗系统清理优先级；退出 Google Drive 时一并清空本地音频缓存保护隐私；
    - 网页设置页（`ui/settings/web_settings_page.dart`）新增「音频本地缓存」卡，实时展示已缓存首数、占用空间、浏览器可用配额、档位切换与「清空音频缓存」按钮。
+- **2026-12-16 iPhone Safari / Chrome 网页播歌修复**：真机反馈在 iPhone Safari 与 Chrome（均为 WebKit / `AppleCoreMedia`）播 Google Drive FLAC 报 `MEDIA_ERR_SRC_NOT_SUPPORTED (code=4)`，同步修复五处 WebKit 兼容点：
+  1. SW 代理路径由 `/drive-audio/<fileId>` 改为 `/drive-audio/<fileId>.<ext>`（如 `.flac` / `.mp3`），满足 iOS `AVPlayer` 对音频容器后缀的嗅探要求；
+  2. `drive_audio_sw.js` 将 Google `access_token` 持久化进 `Cache Storage`（`yinxia-sw-meta-v1`），避免 iOS 回收 SW 进程导致全局变量清零回 `401`（退出登录时清除）；
+  3. 对小区间 Range（≤ 512 KB，含 Safari 探测 `Range: bytes=0-1`）先实体化为 `ArrayBuffer` 再返回精确 `206 Partial Content`，并在 2 字节探测包阶段不抢跑整首后台缓存；
+  4. `<audio>` 补 `crossOrigin = 'anonymous'` 与 `playsinline`，同时跳过重复 `pushToken` / 未命中缓存的异步查盘，保留 iOS 用户手势激活窗口；
+  5. `HtmlAudioBackend` 增加 `fallbackUriResolver`：若 SW 代理首播即失败（如 iOS WKWebView 媒体进程绕过 SW），原地无缝降级为本地缓存或 `fetch` `Blob URL` 重试并记住本会话优先走 Blob；最终仍失败时把原生 `error.message` 一并透出到提示里便于真机定位。

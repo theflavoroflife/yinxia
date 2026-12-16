@@ -244,6 +244,7 @@ class BrowserGoogleAuth {
   Future<String>? _refreshInFlight;
   bool _swReady = false;
   String? _swScope;
+  String? _lastPushedToken;
   Future<bool>? _swInit;
   String? _lastBlobUrl;
 
@@ -419,10 +420,12 @@ class BrowserGoogleAuth {
           .timeout(const Duration(seconds: 2), onTimeout: () => false);
       channel.port1.close();
       _swReady = ok;
+      if (ok) _lastPushedToken = token;
       return ok;
     } on Object catch (e) {
       console.warn('[Yinxia Cloud] SW setToken failed: $e'.toJS);
       _swReady = false;
+      _lastPushedToken = null;
       return false;
     }
   }
@@ -568,59 +571,60 @@ class BrowserGoogleAuth {
     String? format,
     int size = 0,
   }) async {
-    await registerAudioServiceWorker();
+    if (window.navigator.serviceWorker.controller == null) {
+      await registerAudioServiceWorker();
+    }
     if (window.navigator.serviceWorker.controller == null) return null;
-    final mime = _audioMimeType(format);
-    final scopeBase = _swScope != null && _swScope!.isNotEmpty
-        ? Uri.parse(_swScope!)
-        : _baseDirUri();
-    final params = <String, String>{
-      if (mime != null) 'mime': mime,
-      if (size > 0) 'size': '$size',
-    };
-    final url = scopeBase
-        .resolve('drive-audio/${Uri.encodeComponent(fileId)}')
-        .replace(queryParameters: params.isEmpty ? null : params);
-    return url.toString();
+    return _buildSwUrl(fileId, format: format, size: size);
   }
 
   /// 为 `<audio>` 解析一首歌的播放地址：优先走 Service Worker 流式代理（支持 206
-  /// Range 拖进度与顺手本地缓存），SW 未就绪时自动退化为 `fetch` + `Blob URL`。
+  /// Range 拖进度与顺手本地缓存），SW 未就绪或 [preferBlob] 为真时走 `fetch` + `Blob URL`。
   Future<String?> resolveAudioUrl(
     String fileId,
     DriveWebApi drive, {
     String? format,
     int size = 0,
+    bool preferBlob = false,
     Future<void> Function(Uint8List bytes, String mime)? onDownloadedFallback,
   }) async {
     final token = await getAccessToken(forceRefresh: false);
-    await registerAudioServiceWorker();
-    final mime = _audioMimeType(format);
-    if (window.navigator.serviceWorker.controller != null) {
-      final acked = await _pushTokenToSw(token);
-      if (acked) {
-        final scopeBase = _swScope != null && _swScope!.isNotEmpty
-            ? Uri.parse(_swScope!)
-            : _baseDirUri();
-        final params = <String, String>{
-          if (mime != null) 'mime': mime,
-          if (size > 0) 'size': '$size',
-        };
-        final url = scopeBase
-            .resolve('drive-audio/${Uri.encodeComponent(fileId)}')
-            .replace(queryParameters: params.isEmpty ? null : params);
-        console.log('[Yinxia Cloud] audio -> SW: $url'.toJS);
-        return url.toString();
+    if (!preferBlob) {
+      if (window.navigator.serviceWorker.controller == null) {
+        await registerAudioServiceWorker();
+      }
+      if (window.navigator.serviceWorker.controller != null) {
+        final acked = _swReady && _lastPushedToken == token
+            ? true
+            : await _pushTokenToSw(token);
+        if (acked) {
+          final url = _buildSwUrl(fileId, format: format, size: size);
+          console.log('[Yinxia Cloud] audio -> SW: $url'.toJS);
+          return url;
+        }
       }
     }
-    // 兜底：不支持 SW 或未能接管时拉整首成带标准音频 MIME 的 Blob URL。
-    console.warn(
-        '[Yinxia Cloud] SW unavailable, falling back to Blob URL for $fileId'
-            .toJS);
+    return downloadAudioAsBlobUrl(
+      fileId,
+      drive,
+      format: format,
+      onDownloaded: onDownloadedFallback,
+    );
+  }
+
+  /// 直接拉取整首音频为 Blob URL（用于无 SW 或 iOS WKWebView 媒体进程绕过 SW 时的自动降级）。
+  Future<String> downloadAudioAsBlobUrl(
+    String fileId,
+    DriveWebApi drive, {
+    String? format,
+    Future<void> Function(Uint8List bytes, String mime)? onDownloaded,
+  }) async {
+    final mime = _audioMimeType(format);
+    console.log('[Yinxia Cloud] audio -> Blob fetch $fileId ($mime)'.toJS);
     final bytes = await drive.downloadFileBytes(fileId);
-    if (onDownloadedFallback != null) {
+    if (onDownloaded != null) {
       unawaited(
-        onDownloadedFallback(bytes, mime ?? 'application/octet-stream')
+        onDownloaded(bytes, mime ?? 'application/octet-stream')
             .catchError((Object _) {}),
       );
     }
@@ -631,8 +635,53 @@ class BrowserGoogleAuth {
     final url = URL.createObjectURL(blob);
     _lastBlobUrl = url;
     console.log(
-        '[Yinxia Cloud] audio -> Blob (${bytes.length} bytes, $mime)'.toJS);
+        '[Yinxia Cloud] audio -> Blob ready (${bytes.length} bytes, $mime)'
+            .toJS);
     return url;
+  }
+
+  String _buildSwUrl(String fileId, {String? format, int size = 0}) {
+    final mime = _audioMimeType(format);
+    final ext = _audioPathExtension(format);
+    final scopeBase = _swScope != null && _swScope!.isNotEmpty
+        ? Uri.parse(_swScope!)
+        : _baseDirUri();
+    final params = <String, String>{
+      if (mime != null) 'mime': mime,
+      if (size > 0) 'size': '$size',
+    };
+    final pathSegment = ext != null
+        ? '${Uri.encodeComponent(fileId)}.$ext'
+        : Uri.encodeComponent(fileId);
+    return scopeBase
+        .resolve('drive-audio/$pathSegment')
+        .replace(queryParameters: params.isEmpty ? null : params)
+        .toString();
+  }
+
+  static String? _audioPathExtension(String? format) {
+    switch (format?.trim().toLowerCase()) {
+      case 'flac':
+        return 'flac';
+      case 'mp3':
+        return 'mp3';
+      case 'm4a':
+      case 'aac':
+      case 'alac':
+        return 'm4a';
+      case 'mp4':
+        return 'mp4';
+      case 'wav':
+        return 'wav';
+      case 'ogg':
+        return 'ogg';
+      case 'opus':
+        return 'opus';
+      case 'webm':
+        return 'webm';
+      default:
+        return null;
+    }
   }
 
   static Uri _baseDirUri() {
@@ -687,6 +736,7 @@ class BrowserGoogleAuth {
     _storage.savedRefreshTicket = null;
     _storage.pendingOAuthState = null;
     _revokeLastBlob();
+    _lastPushedToken = null;
     unawaited(_pushTokenToSw(''));
 
     if (worker != null && ticket != null && ticket.isNotEmpty) {

@@ -1,15 +1,20 @@
 // design.md §24.4 / §24.10：静态网页端（GitHub Pages + Google Drive）的音频代理与本地缓存 SW。
 //
 // 作用：
-//   1. 拦截同源的 `/drive-audio/<fileId>?mime=...&size=...` 请求；
+//   1. 拦截同源的 `/drive-audio/<fileId>[.<ext>]?mime=...&size=...` 请求（路径带扩展名
+//      以兼容 iOS Safari / AppleCoreMedia 容器嗅探）；
 //   2. 先查浏览器 Cache Storage（`yinxia-drive-audio-v1`）：命中则直接按 Range 切出
 //      206 / 200 响应秒播（0 流量、0 延迟，未登录 / 断网也能播已缓存的歌）；
-//   3. 未命中时补上主页面经 MessageChannel 同步过来的 Google access_token 与 Range 头
-//      向 Google Drive 流式取音频；若开启本地缓存且文件大小在有效上限内，顺手把完整
-//      音频写进 Cache Storage（优先复用本次完整流的 clone，零重复流量），完成后通知
-//      主页面更新 LRU 索引并按上限淘汰旧歌。
+//   3. 未命中时使用持久化保存的 Google access_token（防 iOS 回收 SW 进程丢内存变量）
+//      补上 Authorization 与 Range 头向 Google Drive 取音频：
+//      · 对小区间 Range（含 iOS Safari 的 `Range: bytes=0-1` 探测）先实体化 ArrayBuffer
+//        再返回精确 206 Partial Content，避免 WebKit 对跨源 ReadableStream 206 拒播；
+//      · 顺手把完整音频写入 Cache Storage（优先复用完整流 clone，校验字节数完整才落盘）。
 const AUDIO_CACHE_NAME = 'yinxia-drive-audio-v1';
+const META_CACHE_NAME = 'yinxia-sw-meta-v1';
 const CACHE_KEY_PREFIX = 'https://yinxia.cache/drive-audio/';
+const TOKEN_CACHE_KEY = 'https://yinxia.cache/meta/token';
+const SMALL_RANGE_MATERIALIZE_BYTES = 512 * 1024;
 
 let driveAccessToken = '';
 let audioCacheEnabled = true;
@@ -24,14 +29,54 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+async function persistToken(token) {
+  try {
+    const cache = await caches.open(META_CACHE_NAME);
+    if (!token) {
+      await cache.delete(TOKEN_CACHE_KEY);
+    } else {
+      await cache.put(
+        TOKEN_CACHE_KEY,
+        new Response(token, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        })
+      );
+    }
+  } catch (_) {
+    // 忽略受限环境下的存储失败。
+  }
+}
+
+async function loadPersistedToken() {
+  if (driveAccessToken) return driveAccessToken;
+  try {
+    const cache = await caches.open(META_CACHE_NAME);
+    const resp = await cache.match(TOKEN_CACHE_KEY);
+    if (resp) {
+      const text = (await resp.text()).trim();
+      if (text) {
+        driveAccessToken = text;
+        return text;
+      }
+    }
+  } catch (_) {
+    // ignore
+  }
+  return '';
+}
+
 self.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
   if (data.type === 'setToken' && typeof data.token === 'string') {
     driveAccessToken = data.token;
-    if (event.ports && event.ports[0]) {
-      event.ports[0].postMessage({ ok: true });
-    }
+    const done = persistToken(data.token).then(() => {
+      if (event.ports && event.ports[0]) {
+        event.ports[0].postMessage({ ok: true });
+      }
+    });
+    event.waitUntil(done);
   } else if (data.type === 'setCacheConfig') {
     if (typeof data.enabled === 'boolean') {
       audioCacheEnabled = data.enabled;
@@ -51,15 +96,63 @@ self.addEventListener('fetch', (event) => {
   const idx = url.pathname.indexOf(marker);
   if (idx < 0) return;
 
-  const encodedId = url.pathname.slice(idx + marker.length);
-  if (!encodedId || encodedId.includes('/')) return;
+  const rawSegment = url.pathname.slice(idx + marker.length);
+  if (!rawSegment || rawSegment.includes('/')) return;
 
-  const hintMime = url.searchParams.get('mime') || '';
+  // 兼容 `/drive-audio/<fileId>.flac`（给 iOS AppleCoreMedia 识别容器后缀）与旧路径。
+  const encodedId = stripAudioExtension(rawSegment);
+  if (!encodedId) return;
+
+  const hintMime = url.searchParams.get('mime') || mimeFromPathExt(rawSegment);
   const hintSize = parseInt(url.searchParams.get('size') || '0', 10) || 0;
   event.respondWith(
     proxyDriveAudio(event, encodedId, hintMime, hintSize)
   );
 });
+
+function stripAudioExtension(segment) {
+  const dot = segment.lastIndexOf('.');
+  if (dot <= 0) return segment;
+  const ext = segment.slice(dot + 1).toLowerCase();
+  if (
+    ext === 'flac' ||
+    ext === 'mp3' ||
+    ext === 'm4a' ||
+    ext === 'mp4' ||
+    ext === 'aac' ||
+    ext === 'wav' ||
+    ext === 'ogg' ||
+    ext === 'opus' ||
+    ext === 'webm'
+  ) {
+    return segment.slice(0, dot);
+  }
+  return segment;
+}
+
+function mimeFromPathExt(segment) {
+  const dot = segment.lastIndexOf('.');
+  if (dot <= 0) return '';
+  switch (segment.slice(dot + 1).toLowerCase()) {
+    case 'flac':
+      return 'audio/flac';
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'm4a':
+    case 'mp4':
+    case 'aac':
+      return 'audio/mp4';
+    case 'wav':
+      return 'audio/wav';
+    case 'ogg':
+    case 'opus':
+      return 'audio/ogg';
+    case 'webm':
+      return 'audio/webm';
+    default:
+      return '';
+  }
+}
 
 function cacheKeyFor(encodedId) {
   return CACHE_KEY_PREFIX + encodedId;
@@ -106,6 +199,16 @@ function parseRange(rangeHeader, totalSize) {
   return { start, end, length: end - start + 1 };
 }
 
+function parseExplicitRangeBounds(rangeHeader) {
+  if (!rangeHeader) return null;
+  const m = /^bytes=(\d+)-(\d+)$/i.exec(rangeHeader.trim());
+  if (!m) return null;
+  const start = parseInt(m[1], 10);
+  const end = parseInt(m[2], 10);
+  if (isNaN(start) || isNaN(end) || end < start) return null;
+  return { start, end, length: end - start + 1 };
+}
+
 async function matchAudioCache(encodedId) {
   try {
     const cache = await caches.open(AUDIO_CACHE_NAME);
@@ -127,21 +230,33 @@ async function serveFromCache(cachedResponse, request, hintMime) {
 
   if (range) {
     const parsed = parseRange(range, total);
-    if (parsed) {
-      const slice = isHead ? null : blob.slice(parsed.start, parsed.end + 1);
-      return new Response(slice, {
-        status: 206,
-        statusText: 'Partial Content',
+    if (!parsed) {
+      return new Response(null, {
+        status: 416,
+        statusText: 'Range Not Satisfiable',
         headers: {
-          'Content-Type': ct,
-          'Content-Length': String(parsed.length),
-          'Content-Range':
-            'bytes ' + parsed.start + '-' + parsed.end + '/' + total,
-          'Accept-Ranges': 'bytes',
-          'X-Yinxia-Cache': 'HIT',
+          'Content-Range': 'bytes */' + total,
         },
       });
     }
+    const slice = isHead ? null : blob.slice(parsed.start, parsed.end + 1);
+    // 对小区间（如 Safari 的 bytes=0-1 探测）直接转 ArrayBuffer，WebKit 兼容性最佳。
+    const body =
+      slice && parsed.length <= SMALL_RANGE_MATERIALIZE_BYTES
+        ? await slice.arrayBuffer()
+        : slice;
+    return new Response(body, {
+      status: 206,
+      statusText: 'Partial Content',
+      headers: {
+        'Content-Type': ct,
+        'Content-Length': String(parsed.length),
+        'Content-Range':
+          'bytes ' + parsed.start + '-' + parsed.end + '/' + total,
+        'Accept-Ranges': 'bytes',
+        'X-Yinxia-Cache': 'HIT',
+      },
+    });
   }
 
   return new Response(isHead ? null : blob, {
@@ -238,13 +353,17 @@ async function proxyDriveAudio(event, encodedId, hintMime, hintSize) {
   const cached = await matchAudioCache(encodedId);
   if (cached) {
     const fileId = safeDecodeId(encodedId);
-    console.log('[Yinxia SW] cache HIT', fileId, request.headers.get('Range') || '(full)');
+    console.log(
+      '[Yinxia SW] cache HIT',
+      fileId,
+      request.headers.get('Range') || '(full)'
+    );
     event.waitUntil(notifyClients({ type: 'audioCacheHit', fileId }));
     return serveFromCache(cached, request, hintMime);
   }
 
-  // 2. 未命中缓存：校验登录令牌并从 Google Drive 流式透传。
-  const token = driveAccessToken;
+  // 2. 未命中缓存：恢复持久化令牌（防 iOS 回收 SW 后内存归零）并向 Google Drive 取流。
+  const token = await loadPersistedToken();
   if (!token) {
     console.error('[Yinxia SW] missing Drive access token for', encodedId);
     return new Response('Google Drive 登录已失效，请重新授权', { status: 401 });
@@ -317,18 +436,61 @@ async function proxyDriveAudio(event, encodedId, hintMime, hintSize) {
               '/' +
               hintSize
           );
-          if (!outHeaders.has('content-length')) {
-            outHeaders.set('content-length', String(parsedRange.length));
-          }
+          outHeaders.set('content-length', String(parsedRange.length));
         } else {
-          // 无法还原 Content-Range 时退回 200，避免浏览器因缺头直接拒播。
-          status = 200;
+          const explicit = parseExplicitRangeBounds(range);
+          if (explicit) {
+            outHeaders.set(
+              'content-range',
+              'bytes ' + explicit.start + '-' + explicit.end + '/*'
+            );
+            outHeaders.set('content-length', String(explicit.length));
+          } else {
+            status = 200;
+          }
         }
       }
     }
 
     const finalMime =
       outHeaders.get('content-type') || hintMime || 'application/octet-stream';
+
+    // 对 iOS Safari 的小 Range 探测（如 bytes=0-1）实体化为 ArrayBuffer 再回 206，
+    // 避免 AppleCoreMedia 拒绝跨源 ReadableStream 206，且不在 2 字节探测阶段抢跑整首缓存。
+    const isSmallRangeProbe =
+      request.method === 'GET' &&
+      status === 206 &&
+      parsedRange !== null &&
+      parsedRange.length <= SMALL_RANGE_MATERIALIZE_BYTES;
+
+    if (isSmallRangeProbe) {
+      const buf = await upstream.arrayBuffer();
+      outHeaders.set('content-length', String(buf.byteLength));
+      if (hintSize > 0) {
+        const end = parsedRange.start + buf.byteLength - 1;
+        outHeaders.set(
+          'content-range',
+          'bytes ' + parsedRange.start + '-' + end + '/' + hintSize
+        );
+      }
+      outHeaders.set('X-Yinxia-Cache', 'MISS');
+      // 仅对大于 2 字节的实际播放分段触发后台完整缓存，跳过 bytes=0-1 探测包。
+      if (parsedRange.length > 2) {
+        scheduleBackgroundWholeFetch(event, encodedId, finalMime, hintSize, token);
+      }
+      console.log(
+        '[Yinxia SW] stream-buf',
+        status,
+        finalMime,
+        outHeaders.get('content-range') || '(full)',
+        encodedId
+      );
+      return new Response(buf, {
+        status: 206,
+        statusText: 'Partial Content',
+        headers: outHeaders,
+      });
+    }
 
     // 3. 顺手写入本地缓存（不影响前台流式秒开）。
     if (
@@ -360,7 +522,6 @@ async function proxyDriveAudio(event, encodedId, hintMime, hintSize) {
         inFlightCacheJobs.set(encodedId, job);
         event.waitUntil(job);
       } else if (!isFullFileResponse) {
-        // 浏览器发的是局部 Range 探测/跳转：不重复等，后台拉一份完整音频写进缓存。
         scheduleBackgroundWholeFetch(event, encodedId, finalMime, hintSize, token);
       }
     }

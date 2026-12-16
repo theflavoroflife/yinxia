@@ -43,6 +43,7 @@ import 'core/web/web_session.dart';
 import 'features/library/providers.dart' show coreClientProvider;
 import 'features/sync/mailbox_layout.dart';
 import 'features/webcloud/web_cloud_session.dart';
+import 'playback/html_audio_backend.dart' show HtmlAudioBackend;
 import 'playback/player_service.dart' show PlaybackAuthRequiredException;
 import 'playback/track_path_resolver.dart' show trackPathResolverProvider;
 import 'ui/app.dart';
@@ -199,6 +200,7 @@ Future<void> _startCloudMode(
   YxsLibraryHeader? loadedHeader;
   Future<bool>? playbackAuthInFlight;
   var durationProbeGen = 0;
+  var preferBlobFallback = false;
 
   void persistClientCache() {
     storage.saveFolderCache(drive.exportAppDataFolderCache());
@@ -545,6 +547,27 @@ Future<void> _startCloudMode(
     clearAudioCache: audioCache.clearAll,
   );
 
+  // 当 Service Worker 代理路径在 iOS WKWebView（如 iPhone Chrome）上因媒体进程绕过 SW
+  // 而报错时，原地无缝降级为本地 Cache / fetch Blob URL，并记住该会话优先走 Blob。
+  HtmlAudioBackend.fallbackUriResolver = (failedUri) async {
+    final parsed = _parseDriveSwAudioUri(failedUri);
+    if (parsed == null) return null;
+    preferBlobFallback = true;
+    final fromCache = await audioCache.readCachedBlobUrl(parsed.fileId);
+    if (fromCache != null && fromCache.isNotEmpty) return fromCache;
+    if (!client.isCloudConnected || !auth.hasValidToken) {
+      final ready = await ensureCloudReadyForPlayback();
+      if (!ready) return null;
+    }
+    return auth.downloadAudioAsBlobUrl(
+      parsed.fileId,
+      drive,
+      format: parsed.format,
+      onDownloaded: (bytes, mime) =>
+          audioCache.putBytes(parsed.fileId, bytes, mime),
+    );
+  };
+
   // 立刻进入音匣主界面：零登录墙、零启动阻塞。
   runApp(_cloudApp(
     client: client,
@@ -555,6 +578,7 @@ Future<void> _startCloudMode(
     navigatorKey: navigatorKey,
     session: session,
     actions: actions,
+    shouldPreferBlob: () => preferBlobFallback,
     ensureCloudReadyForPlayback: ensureCloudReadyForPlayback,
     onManualSync: () => syncConnectedLibrary(silent: false),
     onSignOut: signOutCloud,
@@ -608,6 +632,41 @@ Future<void> _startCloudMode(
       }
     }());
   }
+}
+
+/// 从 `/drive-audio/<fileId>[.<ext>]?mime=...` 还原出 Google Drive fileId 与格式。
+({String fileId, String? format})? _parseDriveSwAudioUri(String rawUri) {
+  final uri = Uri.tryParse(rawUri);
+  if (uri == null) return null;
+  const marker = '/drive-audio/';
+  final idx = uri.path.indexOf(marker);
+  if (idx < 0) return null;
+  final segment = uri.path.substring(idx + marker.length);
+  if (segment.isEmpty || segment.contains('/')) return null;
+  var encodedId = segment;
+  String? ext;
+  final dot = segment.lastIndexOf('.');
+  if (dot > 0 && dot < segment.length - 1) {
+    final candidate = segment.substring(dot + 1).toLowerCase();
+    const known = {
+      'flac',
+      'mp3',
+      'm4a',
+      'mp4',
+      'aac',
+      'wav',
+      'ogg',
+      'opus',
+      'webm',
+    };
+    if (known.contains(candidate)) {
+      encodedId = segment.substring(0, dot);
+      ext = candidate;
+    }
+  }
+  if (encodedId.isEmpty) return null;
+  final fileId = Uri.decodeComponent(encodedId);
+  return (fileId: fileId, format: ext);
 }
 
 /// 识别当前运行的是手机浏览器还是 PC 桌面浏览器（用于默认缓存上限与设备展示名）。
@@ -685,6 +744,7 @@ Widget _cloudApp({
   required GlobalKey<NavigatorState> navigatorKey,
   required WebCloudSessionController session,
   required WebCloudActions actions,
+  required bool Function() shouldPreferBlob,
   required Future<bool> Function() ensureCloudReadyForPlayback,
   required Future<void> Function() onManualSync,
   required Future<void> Function() onSignOut,
@@ -709,13 +769,17 @@ Widget _cloudApp({
         if (fileId == null || fileId.isEmpty) return null;
         final format = client.formatOf(trackId);
         final size = client.sizeOf(trackId);
-        if (await audioCache.hasCachedFile(fileId)) {
-          final swUrl = await auth.buildCachedSwAudioUrl(
-            fileId,
-            format: format,
-            size: size,
-          );
-          if (swUrl != null) return swUrl;
+        final preferBlob = shouldPreferBlob();
+        if (audioCache.mayHaveCached(fileId) &&
+            await audioCache.hasCachedFile(fileId)) {
+          if (!preferBlob) {
+            final swUrl = await auth.buildCachedSwAudioUrl(
+              fileId,
+              format: format,
+              size: size,
+            );
+            if (swUrl != null) return swUrl;
+          }
           final blobUrl = await audioCache.readCachedBlobUrl(fileId);
           if (blobUrl != null) return blobUrl;
         }
@@ -735,6 +799,7 @@ Widget _cloudApp({
           drive,
           format: format,
           size: size,
+          preferBlob: preferBlob,
           onDownloadedFallback: (bytes, mime) =>
               audioCache.putBytes(fileId, bytes, mime),
         );

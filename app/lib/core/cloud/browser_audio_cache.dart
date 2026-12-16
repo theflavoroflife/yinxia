@@ -105,9 +105,16 @@ class BrowserAudioCache {
     );
   }
 
+  bool _reconciled = false;
+
+  /// 快速同步检查内存索引：已完成启动对齐且未在索引里时可直接免查 Cache Storage，
+  /// 尽量保留 iOS Safari 的用户点击手势激活窗口。
+  bool mayHaveCached(String fileId) => !_reconciled || _index.contains(fileId);
+
   /// 检查某首 Google Drive 歌曲是否已缓存在当前浏览器 Cache Storage 中。
   Future<bool> hasCachedFile(String fileId) async {
     if (fileId.isEmpty) return false;
+    if (_reconciled && !_index.contains(fileId)) return false;
     final cache = await _openCache();
     if (cache == null) return false;
     try {
@@ -275,6 +282,7 @@ class BrowserAudioCache {
       if (_index.reconcile(present)) {
         _persistIndex();
       }
+      _reconciled = true;
     } on Object {
       // ignore
     }

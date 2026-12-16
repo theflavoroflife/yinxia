@@ -23,9 +23,17 @@ import 'audio_backend.dart';
 import 'html_media_errors.dart';
 
 class HtmlAudioBackend implements AudioBackend {
+  /// 可选（静态云端模式注入）：当 Service Worker 音频路径在 iOS WKWebView 等环境
+  /// 首次起播即报错时，原地无缝降级为 Blob URL 再试一次。
+  static Future<String?> Function(String failedUri)? fallbackUriResolver;
+
   HtmlAudioBackend() : _element = HTMLAudioElement() {
     // 只先取时长这些信息，不预取整段：每首歌都从头流着取。
     _element.preload = 'metadata';
+    // iOS WKWebView（如 iPhone Chrome）对不带 crossorigin 的同源媒体请求可能绕过
+    // Service Worker 拦截；补 anonymous 并加 playsinline 提高移动端兼容性。
+    _element.crossOrigin = 'anonymous';
+    _element.setAttribute('playsinline', '');
     _element.onplay = ((Event _) {
       _startPolling();
       _playing.add(true);
@@ -60,11 +68,48 @@ class HtmlAudioBackend implements AudioBackend {
         final err = _element.error;
         final code = err?.code;
         final detail = err?.message ?? '';
+        final src =
+            _element.currentSrc.isNotEmpty ? _element.currentSrc : _currentUri;
         console.error(
-            '[Yinxia Audio] error code=$code message=$detail src=${_element.currentSrc}'
-                .toJS);
-        final message = code == null ? null : htmlMediaErrorMessage(code);
-        if (message != null && !_errors.isClosed) _errors.add(message);
+            '[Yinxia Audio] error code=$code message=$detail src=$src'.toJS);
+        // 若走 SW 代理首播即失败且未尝试过降级，原地自动切 Blob URL 重试一次（兼容
+        // iOS Chrome WKWebView 绕过 SW 或个别流式 206 兼容问题）。
+        final resolver = fallbackUriResolver;
+        if (!_retriedFallback &&
+            resolver != null &&
+            src.contains('/drive-audio/')) {
+          _retriedFallback = true;
+          final expectedSerial = _serial;
+          final shouldAutoPlay = _lastAutoPlay;
+          unawaited(() async {
+            try {
+              final nextUri = await resolver(src);
+              if (expectedSerial != _serial || _errors.isClosed) return;
+              if (nextUri != null && nextUri.isNotEmpty) {
+                console.warn(
+                    '[Yinxia Audio] SW playback failed, retrying via Blob fallback'
+                        .toJS);
+                _currentUri = nextUri;
+                _element.src = nextUri;
+                _element.load();
+                if (shouldAutoPlay) await play();
+                return;
+              }
+            } on Object catch (e) {
+              console.error('[Yinxia Audio] Blob fallback failed: $e'.toJS);
+            }
+            if (expectedSerial != _serial || _errors.isClosed) return;
+            final base = code == null ? null : htmlMediaErrorMessage(code);
+            if (base != null) {
+              _errors.add(detail.isNotEmpty ? '$base [$detail]' : base);
+            }
+          }());
+          return;
+        }
+        final base = code == null ? null : htmlMediaErrorMessage(code);
+        if (base != null && !_errors.isClosed) {
+          _errors.add(detail.isNotEmpty ? '$base [$detail]' : base);
+        }
       }).toJS,
     );
   }
@@ -74,6 +119,9 @@ class HtmlAudioBackend implements AudioBackend {
   /// 每发一条命令（open / play / pause）加一。`play()` 落定时拿它认「这中间有没有
   /// 别的命令插进来」——被插进来打断的那一次不算播放失败。
   int _serial = 0;
+  String _currentUri = '';
+  bool _lastAutoPlay = false;
+  bool _retriedFallback = false;
 
   /// 这一次 open 的元数据到了没有（seek 要等它）。
   Completer<void>? _metadata;
@@ -92,6 +140,9 @@ class HtmlAudioBackend implements AudioBackend {
   @override
   Future<void> open(String uri, {required bool autoPlay}) async {
     _serial++;
+    _currentUri = uri;
+    _lastAutoPlay = autoPlay;
+    _retriedFallback = false;
     _stopPolling();
     _metadata = Completer<void>();
     // 新的一曲：时长和位置都还不知道，先归零。
