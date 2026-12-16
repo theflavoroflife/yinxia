@@ -70,4 +70,24 @@ void main() {
     expect(bad, isNotNull);
     expect(bad!.isError, isTrue);
   });
+
+  test('buildWorkerHealthUri 与 isWorkerHealthResponseOk 正确判定 Worker 健康响应', () {
+    expect(
+      buildWorkerHealthUri(Uri.parse('https://yinxia-oauth.foo.workers.dev')),
+      Uri.parse('https://yinxia-oauth.foo.workers.dev/health'),
+    );
+    expect(
+      buildWorkerHealthUri(Uri.parse('https://auth.example.com/sub')),
+      Uri.parse('https://auth.example.com/sub/health'),
+    );
+    expect(
+      isWorkerHealthResponseOk(
+          200, '{"ok":true,"service":"yinxia-oauth-worker"}'),
+      isTrue,
+    );
+    expect(isWorkerHealthResponseOk(200, '{"ok":false}'), isFalse);
+    expect(isWorkerHealthResponseOk(200, '<html>proxy block page</html>'),
+        isFalse);
+    expect(isWorkerHealthResponseOk(502, '{"ok":true}'), isFalse);
+  });
 }

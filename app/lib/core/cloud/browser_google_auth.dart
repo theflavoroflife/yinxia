@@ -243,6 +243,9 @@ class BrowserGoogleAuth {
   int _expiresAtMs = 0;
   String? _refreshTicket;
   Future<String>? _refreshInFlight;
+  bool? _workerReachable;
+  String? _probedWorkerUrl;
+  Future<bool>? _workerProbeInFlight;
   bool _swReady = false;
   String? _swScope;
   String? _lastPushedToken;
@@ -253,10 +256,25 @@ class BrowserGoogleAuth {
   set clientId(String value) => _clientId = value.trim();
 
   String get workerUrl => _workerUrl;
-  set workerUrl(String value) => _workerUrl = value.trim();
+  set workerUrl(String value) {
+    final next = value.trim();
+    if (next == _workerUrl) return;
+    _workerUrl = next;
+    _workerReachable = null;
+    _probedWorkerUrl = null;
+    _workerProbeInFlight = null;
+  }
 
   Uri? get workerBaseUri => normalizeWorkerBaseUri(_workerUrl);
   bool get hasWorker => workerBaseUri != null;
+
+  /// 最近一次探活的结果：null = 尚未探测，true = 可达，false = 本会话已判定不可达并降级。
+  bool? get workerReachable =>
+      _probedWorkerUrl == _workerUrl ? _workerReachable : null;
+
+  /// 当前会话能否走 Worker：配置了合法地址且尚未被判定为当前网络不可达。
+  bool get canUseWorker => hasWorker && workerReachable != false;
+
   bool get hasRefreshTicket =>
       _refreshTicket != null && _refreshTicket!.isNotEmpty;
 
@@ -266,7 +284,80 @@ class BrowserGoogleAuth {
       DateTime.now().millisecondsSinceEpoch < _expiresAtMs - 60000;
 
   /// 页面刚打开时，能否在不弹登录框的前提下自动恢复 Google 会话。
-  bool get canAutoRestore => hasValidToken || (hasWorker && hasRefreshTicket);
+  bool get canAutoRestore =>
+      hasValidToken || (canUseWorker && hasRefreshTicket);
+
+  /// 探测 Cloudflare Worker `/health` 在当前网络是否可达（含 CORS 校验，默认 2.2 秒超时）。
+  /// 同一会话同一 Worker 地址只探测一次：
+  ///   - 公司等受限网络连不上 `*.workers.dev` 时快速返回 false，自动无缝回退到纯前端 GIS；
+  ///   - 手机 / 家里等正常网络返回 true，正常走 Worker 长期免重登。
+  Future<bool> probeWorkerReachable({
+    Duration timeout = const Duration(milliseconds: 2200),
+  }) {
+    final base = workerBaseUri;
+    if (base == null) return Future.value(false);
+    final urlSnapshot = _workerUrl;
+    if (_probedWorkerUrl == urlSnapshot && _workerReachable != null) {
+      return Future.value(_workerReachable!);
+    }
+    final inFlight = _workerProbeInFlight;
+    if (inFlight != null && _probedWorkerUrl == urlSnapshot) {
+      return inFlight;
+    }
+    _probedWorkerUrl = urlSnapshot;
+    final future = _doProbeWorker(base, urlSnapshot, timeout);
+    _workerProbeInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_workerProbeInFlight, future)) {
+        _workerProbeInFlight = null;
+      }
+    });
+  }
+
+  Future<bool> _doProbeWorker(
+    Uri base,
+    String urlSnapshot,
+    Duration timeout,
+  ) async {
+    final healthUri = buildWorkerHealthUri(base);
+    final abort = AbortController();
+    final timer = Timer(timeout, () => abort.abort());
+    try {
+      final response = await window
+          .fetch(
+            healthUri.toString().toJS,
+            RequestInit(
+              method: 'GET',
+              cache: 'no-store',
+              signal: abort.signal,
+            ),
+          )
+          .toDart;
+      final body = (await response.text().toDart).toDart;
+      final ok = isWorkerHealthResponseOk(response.status, body);
+      if (_workerUrl == urlSnapshot) {
+        _workerReachable = ok;
+      }
+      if (!ok) {
+        console.warn(
+          '[Yinxia Cloud] Worker health check returned HTTP ${response.status}; falling back to GIS'
+              .toJS,
+        );
+      }
+      return ok;
+    } on Object catch (e) {
+      if (_workerUrl == urlSnapshot) {
+        _workerReachable = false;
+      }
+      console.warn(
+        '[Yinxia Cloud] Worker unreachable on current network; falling back to GIS: $e'
+            .toJS,
+      );
+      return false;
+    } finally {
+      timer.cancel();
+    }
+  }
 
   /// 页面启动时消费 Worker OAuth 重定向回来的 `#yinxia_auth=...`（或错误），
   /// 并立刻从地址栏抹掉 fragment，防止留在历史记录里。
@@ -330,7 +421,10 @@ class BrowserGoogleAuth {
       unawaited(_pushTokenToSw(_accessToken!));
       return true;
     }
-    if (hasWorker && hasRefreshTicket) {
+    if (canUseWorker && hasRefreshTicket) {
+      if (!await probeWorkerReachable()) {
+        return false;
+      }
       try {
         await getAccessToken(forceRefresh: true);
         return true;
@@ -448,9 +542,19 @@ class BrowserGoogleAuth {
     if (!forceRefresh && hasValidToken) {
       return _accessToken!;
     }
-    if (!interactive && hasWorker && hasRefreshTicket) {
-      return _refreshInFlight ??=
-          _refreshViaWorker().whenComplete(() => _refreshInFlight = null);
+    if (!interactive && canUseWorker && hasRefreshTicket) {
+      if (await probeWorkerReachable()) {
+        try {
+          return await (_refreshInFlight ??=
+              _refreshViaWorker().whenComplete(() => _refreshInFlight = null));
+        } on Object {
+          // 若是当前网络连不上 Worker 导致失败，且允许弹窗并配了 Client ID，
+          // 则平滑降级到下方纯前端 GIS；若是 401 或静默阶段则直接抛回。
+          if (workerReachable != false || !allowGisPopup || _clientId.isEmpty) {
+            rethrow;
+          }
+        }
+      }
     }
     if (!allowGisPopup) {
       clearCachedToken();
@@ -491,17 +595,26 @@ class BrowserGoogleAuth {
     }
     final uri = base.replace(path: '${base.path}/oauth/refresh');
     final jsHeaders = JSObject()..['Content-Type'] = 'application/json'.toJS;
-    final init = RequestInit(
-      method: 'POST',
-      headers: jsHeaders,
-      body: jsonEncode({'ticket': ticket}).toJS,
-    );
-    final response =
-        await window.fetch(uri.toString().toJS, init).toDart.timeout(
-              const Duration(seconds: 12),
-              onTimeout: () => throw StateError(
-                  yxTr('连接 Cloudflare Worker 超时，请检查网络或清空 Worker 地址改用直连登录')),
-            );
+    final abort = AbortController();
+    final timer = Timer(const Duration(seconds: 5), () => abort.abort());
+    final Response response;
+    try {
+      final init = RequestInit(
+        method: 'POST',
+        headers: jsHeaders,
+        body: jsonEncode({'ticket': ticket}).toJS,
+        signal: abort.signal,
+      );
+      response = await window.fetch(uri.toString().toJS, init).toDart;
+    } on Object {
+      // 网络断开、被公司代理拦截或超时：记为本会话不可达，后续自动降级直连 GIS。
+      _probedWorkerUrl = _workerUrl;
+      _workerReachable = false;
+      throw StateError(
+          yxTr('连接 Cloudflare Worker 超时，请检查网络或清空 Worker 地址改用直连登录'));
+    } finally {
+      timer.cancel();
+    }
     final text = (await response.text().toDart).toDart;
     Map<String, dynamic>? decoded;
     try {

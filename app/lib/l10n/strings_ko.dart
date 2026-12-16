@@ -1259,4 +1259,5 @@ const Map<String, String> kStringsKo = <String, String>{
   '；': '; ',
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': '로그인이 만료되었습니다. 현재 재생목록에 캐시되었거나 재생할 수 있는 곡이 없습니다.',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': '클라우드 로그인이 만료되었습니다. 캐시되지 않은 곡을 재생하려면 다시 인증하세요.',
+  '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': '현재 네트워크에서 Cloudflare Worker에 연결할 수 없으며, 대체용 Google Web Client ID도 설정되어 있지 않아 직접 로그인으로 전환할 수 없습니다.',
 };

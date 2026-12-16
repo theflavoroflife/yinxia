@@ -22,7 +22,7 @@ Future<bool> showCloudSignInDialog(
   String? reason,
   String? initialError,
   required Future<CloudSignInResult> Function(String clientId) onSignIn,
-  Future<void> Function(String workerUrl)? onSignInWithWorker,
+  Future<bool> Function(String workerUrl)? onSignInWithWorker,
   required Future<String?> Function(String passphrase, bool rememberKey)
       onUnlock,
 }) async {
@@ -66,7 +66,7 @@ class _CloudSignInDialog extends StatefulWidget {
   final String? reason;
   final String? initialError;
   final Future<CloudSignInResult> Function(String clientId) onSignIn;
-  final Future<void> Function(String workerUrl)? onSignInWithWorker;
+  final Future<bool> Function(String workerUrl)? onSignInWithWorker;
   final Future<String?> Function(String passphrase, bool rememberKey) onUnlock;
 
   @override
@@ -112,6 +112,7 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
 
   Future<void> _signIn() async {
     final workerRaw = _workerUrl.text.trim();
+    final cid = _clientId.text.trim();
     if (workerRaw.isNotEmpty && widget.onSignInWithWorker != null) {
       final normalized = normalizeWorkerBaseUri(workerRaw);
       if (normalized == null) {
@@ -124,18 +125,29 @@ class _CloudSignInDialogState extends State<_CloudSignInDialog> {
         _error = null;
       });
       try {
-        await widget.onSignInWithWorker!(normalized.toString());
+        final redirected =
+            await widget.onSignInWithWorker!(normalized.toString());
+        if (redirected) return;
+        if (cid.isEmpty) {
+          if (!mounted) return;
+          setState(() {
+            _busy = false;
+            _error = context.tr(
+              '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。',
+            );
+          });
+          return;
+        }
       } on Object catch (e) {
         if (!mounted) return;
         setState(() {
           _busy = false;
           _error = '$e';
         });
+        return;
       }
-      return;
     }
 
-    final cid = _clientId.text.trim();
     if (cid.isEmpty) {
       setState(() => _error =
           context.tr('请填写 Google Web Client ID，或填写 Cloudflare Worker 地址'));

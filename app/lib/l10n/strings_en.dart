@@ -1259,4 +1259,5 @@ const Map<String, String> kStringsEn = <String, String>{
   '；': '; ',
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Sign-in expired. No cached or playable tracks remain in the current queue.',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Cloud sign-in expired. Re-authorize to play uncached tracks.',
+  '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': 'Cannot reach Cloudflare Worker on this network, and no Google Web Client ID is configured to fall back to direct sign-in.',
 };

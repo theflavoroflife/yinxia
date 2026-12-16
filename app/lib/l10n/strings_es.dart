@@ -1259,4 +1259,5 @@ const Map<String, String> kStringsEs = <String, String>{
   '；': '; ',
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'La sesión ha caducado. No hay canciones en caché ni reproducibles en la lista actual.',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'La sesión en la nube ha caducado. Vuelve a autorizar para reproducir canciones sin caché.',
+  '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': 'No se puede conectar a Cloudflare Worker en esta red y no hay un Google Web Client ID configurado para el inicio de sesión directo.',
 };

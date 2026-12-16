@@ -208,6 +208,54 @@ void main() {
     expect(dialogResult, isTrue);
   });
 
+  testWidgets('按需登录弹窗：Worker 探活不可达时自动无缝降级到 GIS 直连登录', (tester) async {
+    bool? dialogResult;
+    String? triedWorker;
+    String? fallbackClientId;
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildYxLightTheme(),
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: FilledButton(
+            onPressed: () async {
+              dialogResult = await showCloudSignInDialog(
+                context,
+                initialClientId: 'cid-fallback',
+                clientIdFromBuild: true,
+                initialWorkerUrl: 'https://yinxia-oauth.example.workers.dev',
+                workerUrlFromBuild: true,
+                onSignInWithWorker: (workerUrl) async {
+                  triedWorker = workerUrl;
+                  return false; // 模拟公司网络无法连通 Worker
+                },
+                onSignIn: (cid) async {
+                  fallbackClientId = cid;
+                  return const CloudSignInResult(
+                    libraryFound: true,
+                    autoUnlocked: true,
+                  );
+                },
+                onUnlock: (_, __) async => null,
+              );
+            },
+            child: const Text('打开弹窗'),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('打开弹窗'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('登录（自动续期）'));
+    await tester.pumpAndSettle();
+
+    expect(triedWorker, 'https://yinxia-oauth.example.workers.dev');
+    expect(fallbackClientId, 'cid-fallback');
+    expect(dialogResult, isTrue);
+  });
+
   testWidgets('设置页「音频本地缓存」卡支持切换档位与清空缓存', (tester) async {
     tester.view.physicalSize = const Size(1000, 1400);
     tester.view.devicePixelRatio = 1.0;

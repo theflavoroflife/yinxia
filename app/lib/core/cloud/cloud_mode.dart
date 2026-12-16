@@ -77,6 +77,21 @@ Uri buildWorkerLoginUri(
   );
 }
 
+/// 拼出探测 Worker 可达性的 `/health` 地址。
+Uri buildWorkerHealthUri(Uri workerBase) =>
+    workerBase.replace(path: '${workerBase.path}/health');
+
+/// 判定 `/health` 响应是否证明该 Worker 正常工作且 CORS 已放行。
+bool isWorkerHealthResponseOk(int status, String body) {
+  if (status != 200) return false;
+  try {
+    final decoded = jsonDecode(body);
+    return decoded is Map && decoded['ok'] == true;
+  } on Object {
+    return false;
+  }
+}
+
 /// Worker OAuth 回调经 URL `#fragment` 带回的结果。
 class WorkerAuthRedirect {
   const WorkerAuthRedirect.success({

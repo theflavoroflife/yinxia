@@ -145,6 +145,11 @@ Future<void> _startCloudMode(
   );
   // 尽早注册极薄音频流式代理 SW；不支持或首屏未接管时自动退化为 Blob URL。
   unawaited(auth.registerAudioServiceWorker());
+  // 若配置了 Cloudflare Worker，在后台预探活 /health（2.2 秒超时）：
+  // 公司等受限网络连不上 *.workers.dev 时提前记为降级，点登录或播歌时 0 延迟秒退 GIS。
+  if (auth.hasWorker) {
+    unawaited(auth.probeWorkerReachable());
+  }
 
   // 消费 Cloudflare Worker OAuth 重定向带回的 #yinxia_auth=...（或错误）。
   final redirect = auth.consumeAuthRedirect();
@@ -359,16 +364,24 @@ Future<void> _startCloudMode(
         if (kAuthWorkerUrl.isEmpty) {
           storage.savedWorkerUrl = workerUrl;
         }
+        if (!await auth.probeWorkerReachable()) {
+          return false;
+        }
         auth.startWorkerLogin();
+        return true;
       },
       onSignIn: (clientId) async {
         auth.clientId = clientId;
-        auth.workerUrl = '';
         if (kGoogleWebClientId.isEmpty) {
           storage.savedClientId = clientId;
         }
-        if (kAuthWorkerUrl.isEmpty) {
-          storage.savedWorkerUrl = null;
+        // 仅当用户手动清空了 Worker 地址时才抹掉已保存的 Worker 配置；
+        // 因当前网络不可达而自动降级到 GIS 时保留地址，切回手机/家里网络可继续自动续期。
+        if (auth.workerReachable != false) {
+          auth.workerUrl = '';
+          if (kAuthWorkerUrl.isEmpty) {
+            storage.savedWorkerUrl = null;
+          }
         }
         await auth.getAccessToken(forceRefresh: true, interactive: true);
         return loadLibraryAndTryAutoUnlock();
@@ -442,8 +455,24 @@ Future<void> _startCloudMode(
     final existing = playbackAuthInFlight;
     if (existing != null) return existing;
     return playbackAuthInFlight = () async {
-      // 1. 若配置了 Worker 且持有续期票据，先静默尝试换新令牌。
-      if (auth.canAutoRestore) {
+      // 1. 若配置了 Worker 且持有续期票据，先探测 Worker 可达性再静默换新令牌。
+      if (auth.hasWorker && auth.hasRefreshTicket) {
+        if (await auth.probeWorkerReachable()) {
+          final ok = await auth.tryRestoreSession();
+          if (ok) {
+            if (client.isCloudConnected) {
+              session.update((s) => s.copyWith(
+                    status: WebCloudStatus.connected,
+                    clearError: true,
+                  ));
+              return true;
+            }
+            final res =
+                await loadLibraryAndTryAutoUnlock(fromAutoRestore: true);
+            if (res.autoUnlocked) return true;
+          }
+        }
+      } else if (auth.canAutoRestore) {
         final ok = await auth.tryRestoreSession();
         if (ok) {
           if (client.isCloudConnected) {
@@ -458,8 +487,12 @@ Future<void> _startCloudMode(
         }
       }
 
-      // 2. 纯前端 GIS 且本地已有 Client ID + 已记住同步密钥：直接弹一次 Google 授权窗即可续播。
-      final hasDirectGis = !auth.hasWorker && auth.clientId.isNotEmpty;
+      // 2. 未配 Worker 或当前网络 Worker 不可达（已自动降级），且有 Client ID + 已记住同步密钥：
+      //    直接弹一次 Google GIS 授权窗即可续播（不跳转报错页）。
+      if (auth.hasWorker && auth.workerReachable == null) {
+        await auth.probeWorkerReachable();
+      }
+      final hasDirectGis = !auth.canUseWorker && auth.clientId.isNotEmpty;
       final savedKey = storage.readSavedSyncKey();
       if (hasDirectGis && savedKey != null) {
         try {

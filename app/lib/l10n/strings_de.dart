@@ -1259,4 +1259,5 @@ const Map<String, String> kStringsDe = <String, String>{
   '；': '; ',
   '登录已失效，当前播放列表中没有已缓存或可播放的歌曲': 'Anmeldung abgelaufen. Keine zwischengespeicherten oder abspielbaren Titel in der Warteschlange.',
   '网盘登录已失效，请重新授权后再播放未缓存歌曲': 'Cloud-Anmeldung abgelaufen. Bitte erneut anmelden, um nicht zwischengespeicherte Titel abzuspielen.',
+  '当前网络无法连接 Cloudflare Worker，且未填写 Google Web Client ID 无法降级直连登录。': 'Cloudflare Worker ist in diesem Netzwerk nicht erreichbar und es ist keine Google Web Client ID für die direkte Anmeldung hinterlegt.',
 };

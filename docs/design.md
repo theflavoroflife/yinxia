@@ -5913,6 +5913,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   3. 对小区间 Range（≤ 512 KB，含 Safari 探测 `Range: bytes=0-1`）先实体化为 `ArrayBuffer` 再返回精确 `206 Partial Content`，并在 2 字节探测包阶段不抢跑整首后台缓存；
   4. `<audio>` 补 `crossOrigin = 'anonymous'` 与 `playsinline`，同时跳过重复 `pushToken` / 未命中缓存的异步查盘，保留 iOS 用户手势激活窗口；
   5. `HtmlAudioBackend` 增加 `fallbackUriResolver`：若 SW 代理首播即失败（如 iOS WKWebView 媒体进程绕过 SW），原地无缝降级为本地缓存或 `fetch` `Blob URL` 重试并记住本会话优先走 Blob；最终仍失败时把原生 `error.message` 一并透出到提示里便于真机定位。
+- **2026-12-16 Cloudflare Worker 快速探活与受限网络自动降级 GIS**：
+  - `cloud_mode.dart` 新增 `buildWorkerHealthUri` 与 `isWorkerHealthResponseOk`；`BrowserGoogleAuth` 新增 `probeWorkerReachable()`（`GET /health`，2.2 秒 `AbortController` 超时，本会话缓存结果）与 `canUseWorker`；
+  - `_startCloudMode` 启动时若配了 Worker 即在后台预探活，同时 `_refreshViaWorker` 缩短至 5 秒超时并在网络异常时标记本会话降级；
+  - 在公司等拦截 `*.workers.dev` 的网络下，点击「登录 Google Drive」或按需点播未缓存曲目时 `onSignInWithWorker` 返回 `false`，弹窗与点播逻辑 0 延迟自动回退到纯前端 GIS（且不抹掉本地保存的 Worker 地址，切回手机/家里网络后继续自动续期）。
 - **2026-12-16 登录失效时队列静默只播已缓存/可播曲目（方案 A）**：
   - `PlayerService` 新增可选 `resolvePathInteractive(id, {required interactive})` 与 `playQueue(..., skipUnavailable: bool)`；`trackPathResolverProvider` 扩展为 `(trackId, {bool interactive = true})`；
   - 连播自动切歌、点「下一首 / 上一首」、点击「播放全部」（`PlayAllButton` 传入 `skipUnavailable: true`）、启动恢复与交叉淡化预载均以 `interactive: false` 解析：登录失效/未登录时不弹登录框，静默沿队列跳过未缓存云端曲目，直接播放下一首已缓存或本机音频；整队都无歌可播时按队列长度封顶防循环模式死循环，停在 `idle` 并仅弹出一次总提示；
