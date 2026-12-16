@@ -44,26 +44,7 @@ class PlaybackSettingsCard extends ConsumerStatefulWidget {
 }
 
 class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
-  StreamSubscription<bool>? _eqSupportSub;
-  bool _eqSupported = true;
-
   AppConfig get _config => ref.read(appConfigProvider);
-
-  @override
-  void initState() {
-    super.initState();
-    // 均衡器滤镜在实际出声那一刻才初始化，缺席时后端从 mpv 日志里报出来。
-    _eqSupportSub = ref
-        .read(playerServiceProvider)
-        .equalizerSupported
-        .listen((ok) => setState(() => _eqSupported = ok));
-  }
-
-  @override
-  void dispose() {
-    _eqSupportSub?.cancel();
-    super.dispose();
-  }
 
   Future<void> _apply() async {
     final config = _config;
@@ -72,29 +53,12 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
     unawaited(service.setAudioExclusive(config.playbackAudioExclusive));
     unawaited(service.setFade(config.playbackFade));
     unawaited(service.setCrossfade(config.playbackCrossfade));
-    unawaited(service.setEqualizer(config.eqEnabled ? config.eqGains : null));
     await config.save();
   }
-
-  String _presetLabel(BuildContext context, String key) => switch (key) {
-        'flat' => context.tr('平直'),
-        'clear' => context.tr('通透增强'),
-        'harman' => context.tr('Hi-Fi 平衡'),
-        'live' => context.tr('现场氛围'),
-        'pop' => context.tr('流行'),
-        'rock' => context.tr('摇滚'),
-        'jazz' => context.tr('爵士'),
-        'classical' => context.tr('古典'),
-        'bass' => context.tr('低音增强'),
-        'treble' => context.tr('高音增强'),
-        'vocal' => context.tr('人声'),
-        _ => key,
-      };
 
   @override
   Widget build(BuildContext context) {
     final config = _config;
-    final gains = config.eqGains;
     final secondary = TextStyle(color: YxColors.of(context).textSecondary);
     return Card(
       child: Padding(
@@ -197,97 +161,159 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                 },
               ),
             ],
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(context.tr('均衡器')),
-              subtitle: Text(
-                _eqSupported
-                    ? context.tr('7 段，松手后生效；关掉就是原声')
-                    : context.tr('这个版本的解码库配不出均衡器滤镜，开了也不起作用'),
-                style: secondary,
-              ),
-              value: config.eqEnabled,
-              onChanged: (v) async {
-                config.eqEnabled = v;
-                setState(() {});
-                await _apply();
-              },
-            ),
-            if (config.eqEnabled) ...[
-              if (_eqSupported) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final e in _eqPresets.entries)
-                      ChoiceChip(
-                        label: Text(_presetLabel(context, e.key)),
-                        // 当前增益正好等于这个预设时选中（容忍浮点 0.05 dB 误差）。
-                        selected: List.generate(
-                          gains.length,
-                          (i) => (gains[i] - e.value[i]).abs() < 0.05,
-                        ).every((b) => b),
-                        onSelected: (_) async {
-                          config.eqGains = List<double>.of(e.value);
-                          setState(() {});
-                          await _apply();
-                        },
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Text('-12'),
-                    Expanded(
-                      child: Row(
-                        children: [
-                          for (var i = 0; i < kEqBands.length; i++)
-                            Expanded(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(_fmtGain(gains[i]), style: secondary),
-                                  RotatedBox(
-                                    quarterTurns: 3,
-                                    // IsolatedSemantics：均衡器一排滑块，每个
-                                    // 都要各占一个语义节点（见它的文件头）。
-                                    child: IsolatedSemantics(
-                                      child: Slider(
-                                        value: gains[i],
-                                        min: -kEqGainLimit,
-                                        max: kEqGainLimit,
-                                        divisions: (kEqGainLimit * 4).round(),
-                                        label: '${_fmtGain(gains[i])} dB',
-                                        onChanged: (v) {
-                                          config.eqGains = [
-                                            for (var j = 0;
-                                                j < gains.length;
-                                                j++)
-                                              j == i ? v : gains[j]
-                                          ];
-                                          setState(() {});
-                                        },
-                                        onChangeEnd: (_) => _apply(),
-                                      ),
-                                    ),
-                                  ),
-                                  Text(_bandLabel(kEqBands[i]),
-                                      style: secondary),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const Text('+12'),
-                  ],
-                ),
-              ],
-            ],
+            const EqualizerControls(),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 7 段均衡器控件（FR-5.8）：桌面/手机的 [PlaybackSettingsCard] 与网页设置页共用。
+/// 改完立刻经 [PlayerService.setEqualizer] 打到后端（原生走 libmpv，网页走 Web Audio
+/// API），并写回配置。
+class EqualizerControls extends ConsumerStatefulWidget {
+  const EqualizerControls({super.key});
+
+  @override
+  ConsumerState<EqualizerControls> createState() => _EqualizerControlsState();
+}
+
+class _EqualizerControlsState extends ConsumerState<EqualizerControls> {
+  StreamSubscription<bool>? _eqSupportSub;
+  bool _eqSupported = true;
+
+  AppConfig get _config => ref.read(appConfigProvider);
+
+  @override
+  void initState() {
+    super.initState();
+    // 均衡器滤镜/Web Audio 上下文在实际出声那一刻才初始化，缺席时后端经此流上报。
+    _eqSupportSub = ref
+        .read(playerServiceProvider)
+        .equalizerSupported
+        .listen((ok) => setState(() => _eqSupported = ok));
+  }
+
+  @override
+  void dispose() {
+    _eqSupportSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _applyEq() async {
+    final config = _config;
+    final service = ref.read(playerServiceProvider);
+    unawaited(service.setEqualizer(config.eqEnabled ? config.eqGains : null));
+    await config.save();
+  }
+
+  String _presetLabel(BuildContext context, String key) => switch (key) {
+        'flat' => context.tr('平直'),
+        'clear' => context.tr('通透增强'),
+        'harman' => context.tr('Hi-Fi 平衡'),
+        'live' => context.tr('现场氛围'),
+        'pop' => context.tr('流行'),
+        'rock' => context.tr('摇滚'),
+        'jazz' => context.tr('爵士'),
+        'classical' => context.tr('古典'),
+        'bass' => context.tr('低音增强'),
+        'treble' => context.tr('高音增强'),
+        'vocal' => context.tr('人声'),
+        _ => key,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final config = _config;
+    final gains = config.eqGains;
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(context.tr('均衡器')),
+          subtitle: Text(
+            _eqSupported
+                ? context.tr('7 段，松手后生效；关掉就是原声')
+                : context.tr('这个版本的解码库配不出均衡器滤镜，开了也不起作用'),
+            style: secondary,
+          ),
+          value: config.eqEnabled,
+          onChanged: (v) async {
+            config.eqEnabled = v;
+            setState(() {});
+            await _applyEq();
+          },
+        ),
+        if (config.eqEnabled && _eqSupported) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final e in _eqPresets.entries)
+                ChoiceChip(
+                  label: Text(_presetLabel(context, e.key)),
+                  // 当前增益正好等于这个预设时选中（容忍浮点 0.05 dB 误差）。
+                  selected: List.generate(
+                    gains.length,
+                    (i) => (gains[i] - e.value[i]).abs() < 0.05,
+                  ).every((b) => b),
+                  onSelected: (_) async {
+                    config.eqGains = List<double>.of(e.value);
+                    setState(() {});
+                    await _applyEq();
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Text('-12'),
+              Expanded(
+                child: Row(
+                  children: [
+                    for (var i = 0; i < kEqBands.length; i++)
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(_fmtGain(gains[i]), style: secondary),
+                            RotatedBox(
+                              quarterTurns: 3,
+                              // IsolatedSemantics：均衡器一排滑块，每个都要各占一个语义节点。
+                              child: IsolatedSemantics(
+                                child: Slider(
+                                  value: gains[i],
+                                  min: -kEqGainLimit,
+                                  max: kEqGainLimit,
+                                  divisions: (kEqGainLimit * 4).round(),
+                                  label: '${_fmtGain(gains[i])} dB',
+                                  onChanged: (v) {
+                                    config.eqGains = [
+                                      for (var j = 0; j < gains.length; j++)
+                                        j == i ? v : gains[j]
+                                    ];
+                                    setState(() {});
+                                  },
+                                  onChangeEnd: (_) => _applyEq(),
+                                ),
+                              ),
+                            ),
+                            Text(_bandLabel(kEqBands[i]), style: secondary),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const Text('+12'),
+            ],
+          ),
+        ],
+      ],
     );
   }
 

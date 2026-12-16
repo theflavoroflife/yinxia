@@ -5917,6 +5917,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - `MediaKitAudioBackend` 启动初始化时默认启用高精度线性相位 sinc 重采样（`audio-resample-filter-size=32`、`audio-resample-phase-shift=10`、`audio-resample-cutoff=0.97`、`audio-resample-linear=yes`、`replaygain=no`），在随包 `libmpv-2.dll` 上实测生效且零额外滤镜依赖；
   - 新增 Windows「WASAPI 独占直通」（`config.playbackAudioExclusive` → `audio-exclusive=yes/no`），允许绕过系统混音器与 48 kHz 强制重采样；
   - 均衡器滑块精度提升至 0.5 dB 步进，并新增三组低削波风险的调校预设：**「通透增强」**（`[+2.5, +1.5, -0.5, +0.5, +1.5, +2.5, +2.0]`，贴近 Windows 媒体播放器 + 系统音频增强的通透饱满听感）、**「Hi-Fi 平衡」**（哈曼参考曲线）与**「现场氛围」**，同步补齐 14 种语言词条。
+- **2026-12-16 网页端 Web Audio API 7 段均衡器**：
+  - `HtmlAudioBackend`（`playback/html_audio_backend.dart`）接入浏览器原生 Web Audio API：`AudioContext` + `MediaElementAudioSourceNode` + 7 级串联 peaking `BiquadFilterNode`（频点 `kEqBands` 与 `Q=1.0` 对齐 `libmpv`），切预设与开关采用 15 ms `setTargetAtTime` 平滑过渡防爆音；
+  - `AudioContext` 保持惰性创建：未开均衡器时不接管 `<audio>` 原生输出；启动恢复已开状态时延迟到 `play()` 用户手势内建图并 `resume()`，兼容 Chrome / Safari 自动播放策略；若浏览器初始化 Web Audio 失败则通过 `equalizerSupported` 降级，不影响正常出声；
+  - 从 `playback_settings_card.dart` 抽出共用 `EqualizerControls` 并挂入 `web_settings_page.dart` 的「播放」分区，GitHub Pages 云端版与电脑本地网页访问均可用同一套 11 组预设与 0.5 dB 滑块（配置存 `localStorage`）。
 - **2026-12-16 Cloudflare Worker 快速探活与受限网络自动降级 GIS**：
   - `cloud_mode.dart` 新增 `buildWorkerHealthUri` 与 `isWorkerHealthResponseOk`；`BrowserGoogleAuth` 新增 `probeWorkerReachable()`（`GET /health`，2.2 秒 `AbortController` 超时，本会话缓存结果）与 `canUseWorker`；
   - `_startCloudMode` 启动时若配了 Worker 即在后台预探活，同时 `_refreshViaWorker` 缩短至 5 秒超时并在网络异常时标记本会话降级；

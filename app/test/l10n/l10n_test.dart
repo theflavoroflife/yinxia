@@ -22,6 +22,8 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 import 'package:yinxia/ui/settings/web_settings_page.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 
+import '../fake_player.dart';
+
 void main() {
   tearDown(() {
     YxL10n.current = const YxL10n(YxLanguage.zhHans);
@@ -170,7 +172,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          appConfigProvider.overrideWithValue(config),
+          ...FakePlayer().overridesWith(config),
           localeModeProvider.overrideWith((_) => config.locale),
           themeModeProvider.overrideWith((_) => config.theme),
           unpairProvider.overrideWithValue(() async {}),

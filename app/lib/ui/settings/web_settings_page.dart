@@ -23,6 +23,7 @@ import '../../features/webcloud/web_cloud_session.dart';
 import '../../l10n/yx_l10n.dart';
 import '../shell/section.dart' show applyLocaleMode, applyThemeMode;
 import '../theme/theme.dart';
+import 'playback_settings_card.dart' show EqualizerControls;
 
 /// 设置页「解除配对」按钮做的事：向电脑上的音匣作废这台浏览器的会话，然后重新
 /// 进一次页面（回到配对页）；云端模式下是退出 Google Drive 并清掉已保存密钥。
@@ -50,6 +51,16 @@ class SettingsPage extends ConsumerWidget {
       children: [
         _SectionTitle(context.tr('外观')),
         const Card(child: _AppearanceTile()),
+        const SizedBox(height: 24),
+        // 播放 / 均衡器（FR-5.8）：浏览器通过 Web Audio API 7 段峰值滤波器实时处理，
+        // 预设与配置结构与桌面/移动端一致，保存在当前浏览器 localStorage 中。
+        _SectionTitle(context.tr('播放')),
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: EqualizerControls(),
+          ),
+        ),
         const SizedBox(height: 24),
         if (webCloud != null) ...[
           _SectionTitle(context.tr('本机音乐（免登录）')),
