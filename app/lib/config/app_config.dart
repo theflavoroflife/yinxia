@@ -847,6 +847,34 @@ class AppConfig {
   /// §8.2）。只放在内存里的实例（测试、没有给 persist）是空操作。
   ///
   /// 返回 Future 只是沿用调用方的写法；原生那一支的 IO 是同步的：真异步 IO 在
+  /// 列表页上次停在的滚动偏移（像素）。网页刷新或重新打开应用后恢复到上次浏览的
+  /// 大概位置；不存在或非法按 0 算。
+  double scrollOffsetFor(String key) {
+    final map = _group('ui')['scrollOffsets'];
+    if (map is! Map) return 0.0;
+    final raw = map[key];
+    if (raw is num && raw.isFinite && raw > 0) return raw.toDouble();
+    return 0.0;
+  }
+
+  /// 记下某个列表页（如 `songs` / `favorites` / `playlist:<id>`）的滚动偏移，
+  /// 最多保留最近访问的 24 个键（LRU 淘汰）防配置文件无限膨胀。
+  void setScrollOffset(String key, double offset) {
+    final ui = _group('ui');
+    final raw = ui['scrollOffsets'];
+    final map = raw is Map<String, dynamic>
+        ? raw
+        : (raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{});
+    ui['scrollOffsets'] = map;
+    final clamped = offset.isFinite && offset > 0 ? offset.round() : 0;
+    map.remove(key);
+    if (clamped <= 0) return;
+    map[key] = clamped;
+    while (map.length > 24) {
+      map.remove(map.keys.first);
+    }
+  }
+
   /// testWidgets 的 FakeAsync 里永远悬着（§15.7 陷阱 4），widget 用例就没法断言
   /// 「点了保存 → 盘上真的有」；文件就几 KB，同步写不构成卡顿。
   Future<void> save() async {

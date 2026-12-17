@@ -23,6 +23,7 @@ import '../../../core/models/track.dart';
 import '../../../features/playlist/providers.dart';
 import '../../../features/library/providers.dart' show libraryRootsProvider;
 import '../../../playback/player_providers.dart';
+import '../common/persistent_scroll.dart';
 import '../common/playlist_cover.dart';
 import '../common/track_selection.dart';
 import '../common/track_table.dart';
@@ -144,17 +145,34 @@ class PlaylistDetailPage extends ConsumerWidget {
             Expanded(
               // 多选和键盘（common/track_selection.dart）：表里是库内的曲目，
               // 在线条目的占位行不算。
-              child: SelectableTrackList(
-                tracks: playable,
-                onPlay: (i) => unawaited(playTrackList(ref, playable, i)),
-                child: _PlaylistReorderList(
-                  rows: rows,
-                  playlistId: playlist.id,
-                  onPlay: (itemId) => unawaited(
-                    playTrackList(ref, playable, playableIndices[itemId]!),
+              child: PersistentScrollView(
+                storageKey: 'playlist:${playlist.id}',
+                trackIds: [for (final r in rows) r.track?.id ?? ''],
+                itemExtent: trackRowExtent,
+                builder: (context, controller, flushScroll) =>
+                    SelectableTrackList(
+                  tracks: playable,
+                  onPlay: (i) {
+                    flushScroll();
+                    unawaited(playTrackList(ref, playable, i));
+                  },
+                  child: Scrollbar(
+                    controller: controller,
+                    child: _PlaylistReorderList(
+                      rows: rows,
+                      playlistId: playlist.id,
+                      scrollController: controller,
+                      onPlay: (itemId) {
+                        flushScroll();
+                        unawaited(
+                          playTrackList(
+                              ref, playable, playableIndices[itemId]!),
+                        );
+                      },
+                      onReorder: (oldIndex, newIndex) =>
+                          _onReorder(context, ref, rows, oldIndex, newIndex),
+                    ),
                   ),
-                  onReorder: (oldIndex, newIndex) =>
-                      _onReorder(context, ref, rows, oldIndex, newIndex),
                 ),
               ),
             ),
@@ -235,18 +253,21 @@ class _PlaylistReorderList extends ConsumerWidget {
   const _PlaylistReorderList({
     required this.rows,
     required this.playlistId,
+    required this.scrollController,
     required this.onPlay,
     required this.onReorder,
   });
 
   final List<PlaylistTrackRow> rows;
   final String playlistId;
+  final ScrollController scrollController;
   final void Function(String) onPlay;
   final void Function(int, int) onReorder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return ReorderableListView.builder(
+      scrollController: scrollController,
       itemCount: rows.length,
       onReorderItem: onReorder,
       itemExtent: trackRowExtent,

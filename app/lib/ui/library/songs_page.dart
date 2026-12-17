@@ -18,6 +18,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import '../../../config/app_config.dart';
+import '../../../config/providers.dart' show appConfigProvider;
 import '../../../core/models/track.dart';
 import '../../../features/library/data/library_repository.dart';
 import '../../../features/library/providers.dart';
@@ -25,6 +27,7 @@ import '../../../features/webcloud/web_cloud_session.dart';
 import '../../../playback/player_providers.dart';
 import '../../platform/yx_platform.dart';
 import '../common/add_music_folder.dart';
+import '../common/persistent_scroll.dart';
 import '../common/search_focus.dart';
 import '../common/track_cells.dart';
 import '../common/track_selection.dart';
@@ -113,8 +116,13 @@ class _SongsPageState extends ConsumerState<SongsPage> {
           const Expanded(child: _NoMatchView())
         else
           Expanded(
-              child:
-                  _TrackListView(items: query.items, hasMore: query.hasMore)),
+              child: _TrackListView(
+            items: query.items,
+            hasMore: query.hasMore,
+            sort: query.sort,
+            isSearching:
+                query.filter.search != null && query.filter.search!.isNotEmpty,
+          )),
       ],
     );
   }
@@ -302,10 +310,17 @@ class _SortMenu extends ConsumerWidget {
 }
 
 class _TrackListView extends ConsumerStatefulWidget {
-  const _TrackListView({required this.items, required this.hasMore});
+  const _TrackListView({
+    required this.items,
+    required this.hasMore,
+    required this.sort,
+    required this.isSearching,
+  });
 
   final List<Track> items;
   final bool hasMore;
+  final TrackSort sort;
+  final bool isSearching;
 
   @override
   ConsumerState<_TrackListView> createState() => _TrackListViewState();
@@ -313,16 +328,54 @@ class _TrackListView extends ConsumerStatefulWidget {
 
 class _TrackListViewState extends ConsumerState<_TrackListView> {
   final _scroll = ScrollController();
+  late AppConfig _config;
+  late ScrollPositionKeeper _keeper;
 
   @override
   void initState() {
     super.initState();
+    _config = ref.read(appConfigProvider);
+    _keeper = ScrollPositionKeeper(
+      controller: _scroll,
+      config: _config,
+      storageKey: 'songs',
+      itemExtent: trackRowExtent,
+      onLoadMore: () => ref.read(trackQueryProvider.notifier).loadMore(),
+    )
+      ..enabled = !widget.isSearching
+      ..attach();
     _scroll.addListener(_onScroll);
+    _tryRestore();
+  }
+
+  void _tryRestore() {
+    _keeper.scheduleRestore(
+      trackIds: [for (final t in widget.items) t.id],
+      hasMore: widget.hasMore,
+      fallbackTrackId: _config.lastTrackId,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _TrackListView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _keeper.enabled = !widget.isSearching;
+    final sortChanged = oldWidget.sort.field != widget.sort.field ||
+        oldWidget.sort.descending != widget.sort.descending ||
+        oldWidget.sort.seed != widget.sort.seed;
+    if (sortChanged) {
+      _keeper.resetToTop();
+    } else if (oldWidget.items.length != widget.items.length ||
+        oldWidget.hasMore != widget.hasMore ||
+        (oldWidget.isSearching && !widget.isSearching)) {
+      _tryRestore();
+    }
   }
 
   @override
   void dispose() {
     _scroll.removeListener(_onScroll);
+    _keeper.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -336,48 +389,57 @@ class _TrackListViewState extends ConsumerState<_TrackListView> {
 
   @override
   Widget build(BuildContext context) {
-    return Scrollbar(
-      controller: _scroll,
-      // 多选和键盘（Ctrl / Shift 单击、↑ / ↓ 挪光标、Enter 播放）在这一层。
-      child: SelectableTrackList(
-        tracks: widget.items,
-        onPlay: (i) => unawaited(playTrackList(ref, widget.items, i)),
-        child: ListView.builder(
-          controller: _scroll,
-          itemExtent: trackRowExtent,
-          padding: const EdgeInsets.only(bottom: 24),
-          itemCount: widget.items.length + (widget.hasMore ? 1 : 0),
-          itemBuilder: (context, i) {
-            if (i >= widget.items.length) {
-              return const SizedBox(
-                height: 40,
-                child: Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(8),
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+    return NotificationListener<ScrollNotification>(
+      onNotification: _keeper.handleNotification,
+      child: Scrollbar(
+        controller: _scroll,
+        // 多选和键盘（Ctrl / Shift 单击、↑ / ↓ 挪光标、Enter 播放）在这一层。
+        child: SelectableTrackList(
+          tracks: widget.items,
+          onPlay: (i) {
+            _keeper.flushNow();
+            unawaited(playTrackList(ref, widget.items, i));
+          },
+          child: ListView.builder(
+            controller: _scroll,
+            itemExtent: trackRowExtent,
+            padding: const EdgeInsets.only(bottom: 24),
+            itemCount: widget.items.length + (widget.hasMore ? 1 : 0),
+            itemBuilder: (context, i) {
+              if (i >= widget.items.length) {
+                return const SizedBox(
+                  height: 40,
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(8),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
                     ),
                   ),
-                ),
+                );
+              }
+              final track = widget.items[i];
+              // 窄窗口下这一行自己换成紧凑布局（格式并进小字里）。
+              return TrackRow(
+                track: track,
+                index: i,
+                tailText: (track.format ?? '').toUpperCase(),
+                tailWidth: _formatWidth,
+                actions: [
+                  FavoriteButton(trackId: track.id),
+                  TrackRowMenu(track: track),
+                ],
+                // 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
+                onTap: () {
+                  _keeper.flushNow();
+                  unawaited(playTrackList(ref, widget.items, i));
+                },
               );
-            }
-            final track = widget.items[i];
-            // 窄窗口下这一行自己换成紧凑布局（格式并进小字里）。
-            return TrackRow(
-              track: track,
-              index: i,
-              tailText: (track.format ?? '').toUpperCase(),
-              tailWidth: _formatWidth,
-              actions: [
-                FavoriteButton(trackId: track.id),
-                TrackRowMenu(track: track),
-              ],
-              // 点行播放：整个视图顺序入队，从该行开始（§6.3 队列规则）。
-              onTap: () => unawaited(playTrackList(ref, widget.items, i)),
-            );
-          },
+            },
+          ),
         ),
       ),
     );

@@ -14,6 +14,7 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../features/playback/providers.dart';
 import '../../../playback/player_providers.dart';
+import '../common/persistent_scroll.dart';
 import '../common/track_selection.dart';
 import '../common/track_table.dart';
 import '../common/views.dart';
@@ -61,20 +62,36 @@ class RecentPage extends ConsumerWidget {
             ),
             Expanded(
               // 多选和键盘（common/track_selection.dart）。
-              child: SelectableTrackList(
-                tracks: view,
-                onPlay: (i) => unawaited(playTrackList(ref, view, i)),
-                child: ListView.builder(
-                  itemExtent: trackRowExtent,
-                  padding: const EdgeInsets.only(bottom: 24),
-                  itemCount: items.length,
-                  itemBuilder: (context, i) => TrackRow(
-                    track: items[i].track,
-                    index: i,
-                    tailText: formatPlayedAt(items[i].playedAt),
-                    tailWidth: _playedAtWidth,
-                    // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
-                    onTap: () => unawaited(playTrackList(ref, view, i)),
+              child: PersistentScrollView(
+                storageKey: 'recent',
+                trackIds: [for (final t in view) t.id],
+                itemExtent: trackRowExtent,
+                builder: (context, controller, flushScroll) =>
+                    SelectableTrackList(
+                  tracks: view,
+                  onPlay: (i) {
+                    flushScroll();
+                    unawaited(playTrackList(ref, view, i));
+                  },
+                  child: Scrollbar(
+                    controller: controller,
+                    child: ListView.builder(
+                      controller: controller,
+                      itemExtent: trackRowExtent,
+                      padding: const EdgeInsets.only(bottom: 24),
+                      itemCount: items.length,
+                      itemBuilder: (context, i) => TrackRow(
+                        track: items[i].track,
+                        index: i,
+                        tailText: formatPlayedAt(items[i].playedAt),
+                        tailWidth: _playedAtWidth,
+                        // 点行播放：最近播放这个视图顺序入队，从该行开始（§6.3）。
+                        onTap: () {
+                          flushScroll();
+                          unawaited(playTrackList(ref, view, i));
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ),

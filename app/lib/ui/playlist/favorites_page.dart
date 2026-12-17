@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../playback/player_providers.dart';
+import '../common/persistent_scroll.dart';
 import '../common/playlist_cover.dart';
 import '../common/track_cells.dart';
 import '../common/track_selection.dart';
@@ -59,23 +60,39 @@ class FavoritesPage extends ConsumerWidget {
             const TrackTableHeader(actionsWidth: trackActionWidth * 2),
             Expanded(
               // 多选和键盘（common/track_selection.dart）。
-              child: SelectableTrackList(
-                tracks: items,
-                onPlay: (i) => unawaited(playTrackList(ref, items, i)),
-                child: ListView.builder(
-                  itemExtent: trackRowExtent,
-                  padding: const EdgeInsets.only(bottom: 24),
-                  itemCount: items.length,
-                  itemBuilder: (context, i) => TrackRow(
-                    track: items[i],
-                    index: i,
-                    // 红心就是「取消收藏」（再点回来就是，不需要确认框）。
-                    actions: [
-                      FavoriteButton(trackId: items[i].id),
-                      TrackRowMenu(track: items[i]),
-                    ],
-                    // 点行播放：收藏视图顺序入队，从该行开始（§6.3）。
-                    onTap: () => unawaited(playTrackList(ref, items, i)),
+              child: PersistentScrollView(
+                storageKey: 'favorites',
+                trackIds: [for (final t in items) t.id],
+                itemExtent: trackRowExtent,
+                builder: (context, controller, flushScroll) =>
+                    SelectableTrackList(
+                  tracks: items,
+                  onPlay: (i) {
+                    flushScroll();
+                    unawaited(playTrackList(ref, items, i));
+                  },
+                  child: Scrollbar(
+                    controller: controller,
+                    child: ListView.builder(
+                      controller: controller,
+                      itemExtent: trackRowExtent,
+                      padding: const EdgeInsets.only(bottom: 24),
+                      itemCount: items.length,
+                      itemBuilder: (context, i) => TrackRow(
+                        track: items[i],
+                        index: i,
+                        // 红心就是「取消收藏」（再点回来就是，不需要确认框）。
+                        actions: [
+                          FavoriteButton(trackId: items[i].id),
+                          TrackRowMenu(track: items[i]),
+                        ],
+                        // 点行播放：收藏视图顺序入队，从该行开始（§6.3）。
+                        onTap: () {
+                          flushScroll();
+                          unawaited(playTrackList(ref, items, i));
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ),
