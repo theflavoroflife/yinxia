@@ -493,7 +493,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
             deletedAt: null,
           );
         },
-        concurrency: 4,
+        concurrency: 8,
       );
 
       final diff = store.applyDriveRootScan(
@@ -542,7 +542,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
           final entries = await _drive.listDriveDir(dir.folderId);
           return (prefix: dir.prefix, entries: entries);
         },
-        concurrency: 6,
+        concurrency: 8,
       );
       for (final item in listings) {
         final nameCounts = <String, int>{};

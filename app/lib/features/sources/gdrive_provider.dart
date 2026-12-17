@@ -54,7 +54,9 @@ class GoogleDriveProvider extends StorageProvider {
   /// 上传走另一个主机路径（/upload/drive/v3）。
   final Uri _uploadEndpoint;
   final bool _canWrite;
-  final _limiter = StorageRateLimiter(8);
+  // Google Drive API v3 单用户配额为 12,000 req/min（200 req/s）；20 req/s + 8 并发
+  // 留足 10 倍安全余量，且下方保留 429 指数退避重试，大幅加快海量曲库首次扫描。
+  final _limiter = StorageRateLimiter(20);
   static const _timeout = Duration(seconds: 20);
   static const _folder = 'application/vnd.google-apps.folder';
   static const _fields = 'id,name,mimeType,size,modifiedTime,trashed';
@@ -76,8 +78,8 @@ class GoogleDriveProvider extends StorageProvider {
   StorageCaps get caps => StorageCaps(
       canWrite: _canWrite,
       rangeRead: true,
-      maxConcurrent: 4,
-      requestsPerSec: 8);
+      maxConcurrent: 8,
+      requestsPerSec: 20);
 
   /// [canWrite] 为假只可能是桌面上升级前连的账号：refresh token 只带授权
   /// 当时点头的 drive.readonly，要重新授权一次。

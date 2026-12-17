@@ -85,6 +85,15 @@ std::string upsertFromScan(Database& db,
                             int64_t now,
                             std::string_view deviceId);
 
+// 从对端同步的 Google Drive `catalog.yxs` 直接导入一条远端曲目元数据（不写 change_log、
+// 不覆盖本机已有的 cover_id）。若 (rootId, path) 已存在存活行且 (size, mtime, locator)
+// 完全一致则跳过并返回 false；新建或更新后返回 true。调用方负责开外层事务。
+bool upsertFromCatalog(Database& db,
+                       const ScanTrackInput& input,
+                       std::string_view locator,
+                       int64_t now,
+                       std::string_view deviceId);
+
 // 把 rootId 下仍然存活（deleted_at IS NULL）、但这次扫描没有看到的 track 全部
 // 标记为已删除（deleted_at=now，rev+1），并各自追加一条 change_log delete 行。
 // 返回被标记的 track id 列表，供调用方（scan/ 或将来的 cover/ 清理逻辑）据此清理

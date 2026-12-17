@@ -259,6 +259,114 @@ std::string upsertFromScan(Database& db,
   return id;
 }
 
+bool upsertFromCatalog(Database& db,
+                       const ScanTrackInput& in,
+                       std::string_view locator,
+                       int64_t now,
+                       std::string_view deviceId) {
+  const auto groupKey = groupKeyOf(
+      in.sourceId ? std::optional<std::string_view>(*in.sourceId) : std::nullopt,
+      in.remoteId ? std::optional<std::string_view>(*in.remoteId) : std::nullopt,
+      in.contentId ? std::optional<std::string_view>(*in.contentId) : std::nullopt,
+      in.albumArtist, in.artist, in.album, in.title, in.durationMs);
+
+  std::string existingId;
+  int64_t existingRev = 0;
+  bool found = false;
+  {
+    auto findStmt = db.prepare(
+        "SELECT id, rev, size, mtime, locator, deleted_at FROM tracks WHERE root_id = ? AND path = ?");
+    findStmt.bindText(1, in.rootId);
+    findStmt.bindText(2, in.path);
+    if (findStmt.step()) {
+      found = true;
+      existingId = findStmt.columnText(0);
+      existingRev = findStmt.columnInt64(1);
+      const int64_t curSize = findStmt.columnInt64(2);
+      const int64_t curMtime = findStmt.columnInt64(3);
+      const auto curLocator = optText(findStmt, 4);
+      const auto curDeleted = optInt64(findStmt, 5);
+      // 存活且文件属性与 locator 完全一致：跳过写入，避免无意义的磁盘刷写。
+      if (!curDeleted && curSize == in.size && curMtime == in.mtime &&
+          curLocator && *curLocator == locator) {
+        return false;
+      }
+    }
+  }
+
+  if (!found) {
+    const auto id = util::uuidv7();
+    auto ins = db.prepare(
+        "INSERT INTO tracks (id, root_id, path, content_id, title, artist, album, album_artist, "
+        "track_no, disc_no, year, genre, duration_ms, bitrate, sample_rate, channels, format, "
+        "size, mtime, cover_id, source_id, remote_id, added_at, rev, updated_at, device_id, "
+        "deleted_at, locator, group_key) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, ?, ?, "
+        "NULL, ?, ?)");
+    ins.bindText(1, id);
+    ins.bindText(2, in.rootId);
+    ins.bindText(3, in.path);
+    bindOpt(ins, 4, in.contentId);
+    ins.bindText(5, in.title);
+    ins.bindText(6, in.artist);
+    ins.bindText(7, in.album);
+    ins.bindText(8, in.albumArtist);
+    bindOpt(ins, 9, in.trackNo);
+    bindOpt(ins, 10, in.discNo);
+    bindOpt(ins, 11, in.year);
+    bindOpt(ins, 12, in.genre);
+    ins.bindInt64(13, in.durationMs);
+    bindOpt(ins, 14, in.bitrate);
+    bindOpt(ins, 15, in.sampleRate);
+    bindOpt(ins, 16, in.channels);
+    bindOpt(ins, 17, in.format);
+    ins.bindInt64(18, in.size);
+    ins.bindInt64(19, in.mtime);
+    bindOpt(ins, 20, in.sourceId);
+    bindOpt(ins, 21, in.remoteId);
+    ins.bindInt64(22, now);
+    ins.bindInt64(23, now);
+    ins.bindText(24, deviceId);
+    ins.bindText(25, locator);
+    ins.bindText(26, groupKey);
+    ins.step();
+    return true;
+  }
+
+  auto upd = db.prepare(
+      "UPDATE tracks SET content_id=COALESCE(?, content_id), title=?, artist=?, album=?, "
+      "album_artist=?, track_no=?, disc_no=?, year=?, genre=?, duration_ms=?, bitrate=?, "
+      "sample_rate=?, channels=?, format=?, size=?, mtime=?, locator=?, "
+      "source_id=COALESCE(?, source_id), remote_id=COALESCE(?, remote_id), group_key=?, "
+      "rev=?, updated_at=?, device_id=?, deleted_at=NULL WHERE id=?");
+  bindOpt(upd, 1, in.contentId);
+  upd.bindText(2, in.title);
+  upd.bindText(3, in.artist);
+  upd.bindText(4, in.album);
+  upd.bindText(5, in.albumArtist);
+  bindOpt(upd, 6, in.trackNo);
+  bindOpt(upd, 7, in.discNo);
+  bindOpt(upd, 8, in.year);
+  bindOpt(upd, 9, in.genre);
+  upd.bindInt64(10, in.durationMs);
+  bindOpt(upd, 11, in.bitrate);
+  bindOpt(upd, 12, in.sampleRate);
+  bindOpt(upd, 13, in.channels);
+  bindOpt(upd, 14, in.format);
+  upd.bindInt64(15, in.size);
+  upd.bindInt64(16, in.mtime);
+  upd.bindText(17, locator);
+  bindOpt(upd, 18, in.sourceId);
+  bindOpt(upd, 19, in.remoteId);
+  upd.bindText(20, groupKey);
+  upd.bindInt64(21, existingRev + 1);
+  upd.bindInt64(22, now);
+  upd.bindText(23, deviceId);
+  upd.bindText(24, existingId);
+  upd.step();
+  return true;
+}
+
 int64_t updateTags(Database& db,
                    std::string_view id,
                    const TagFields& fields,

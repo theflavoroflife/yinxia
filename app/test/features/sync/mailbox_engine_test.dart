@@ -10,10 +10,12 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/app_version.dart';
 import 'package:yinxia/config/app_config.dart';
+import 'package:yinxia/core/ffi/core_methods.dart';
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/playlist/data/playlist_repository.dart';
 import 'package:yinxia/features/sync/data/mailbox_key_store.dart';
 import 'package:yinxia/features/sync/data/mailbox_repository.dart';
+import 'package:yinxia/features/sync/mailbox_catalog.dart';
 import 'package:yinxia/features/sync/mailbox_engine.dart';
 import 'package:yinxia/features/sync/mailbox_layout.dart';
 import 'package:yinxia/features/sync/mailbox_locations.dart';
@@ -590,6 +592,143 @@ void main() {
       expect(r2.pulled, 0);
       expect(r2.applied, 0);
       expect(logs.any((l) => l.contains('使用快照')), isFalse);
+      engineB.dispose();
+    });
+
+    test('Google Drive 同步自动导入对端 catalog.yxs 曲库清单，新设备免全量扫描并立刻挂回收藏', () async {
+      final drive = await FakeDriveServer.start();
+      addTearDown(drive.close);
+      final providerA = GoogleDriveProvider(
+          ({required forceRefresh}) async => 'token',
+          endpoint: drive.endpoint,
+          uploadEndpoint: drive.uploadEndpoint);
+      final providerB = GoogleDriveProvider(
+          ({required forceRefresh}) async => 'token',
+          endpoint: drive.endpoint,
+          uploadEndpoint: drive.uploadEndpoint);
+      addTearDown(providerA.close);
+      addTearDown(providerB.close);
+
+      // 设备 A（模拟 PC）：拥有 Google Drive 账号、远程曲库并已发布 catalog.yxs + 收藏。
+      final a = await _Device.open();
+      final acctA = (await a.fixture.core.call(CoreMethods.accountUpsert, {
+        'kind': 'gdrive',
+        'identity': 'user@example.com',
+        'displayName': 'Google Drive',
+        'config': const <String, Object?>{},
+      }))['id'] as String;
+      final locA = SyncLocation(
+        id: acctA,
+        displayName: 'Drive',
+        kind: 'gdrive',
+        config: const {},
+        provider: providerA,
+      );
+      final libraryId = await a.setup.create(_passphrase, [locA]);
+      final devA = (await a.repo.status()).deviceId;
+
+      // 通过 importCatalog 给设备 A 灌入 1 个 Drive 目录与 1 首歌，再收藏它。
+      await a.repo.importDriveCatalog(acctA, {
+        'updatedAt': 1700000100000,
+        'roots': [
+          {
+            'id': 'r-gd-1',
+            'kind': 'gdrive',
+            'path': 'gdrive://folder/gd_music_dir',
+            'displayName': '云端音乐',
+            'locator': 'gd_music_dir',
+            'priority': 30,
+            'addedAt': 1700000000000,
+          },
+        ],
+        'tracks': [
+          {
+            'id': 't-gd-1',
+            'rootId': 'r-gd-1',
+            'path': '周杰伦/晴天.flac',
+            'locator': 'gd_file_qingtian',
+            'title': '晴天',
+            'artist': '周杰伦',
+            'album': '叶惠美',
+            'albumArtist': '周杰伦',
+            'durationMs': 269000,
+            'format': 'flac',
+            'size': 30000000,
+            'mtime': 1700000050000,
+          },
+        ],
+      });
+      final libA = LibraryRepository(a.fixture.core);
+      final gdTrackA = (await libA.queryTracks())
+          .items
+          .singleWhere((t) => t.locator == 'gd_file_qingtian');
+      await a.playlists.setFavorite(gdTrackA.id, true);
+
+      final engineA = MailboxEngine(
+        repo: a.repo,
+        locations: _FixedLocations([locA]),
+        keys: a.keys,
+        config: a.config,
+        platform: 'windows',
+        buildCatalog: (accountId, nowMs) => buildDriveCatalog(
+          libA,
+          accountId: accountId,
+          nowMs: nowMs,
+        ),
+      );
+      await engineA.syncOnce();
+      engineA.dispose();
+
+      // 确认设备 A 已经上传了 catalog.yxs。
+      final dirA = 'appDataFolder/yinxia-sync/v1/lib-$libraryId/devices/$devA';
+      expect(drive.names(dirA), contains('catalog.yxs'));
+
+      // 设备 B（模拟全新手机）：空本地库 + 已连同一个 Google Drive 账号，从未跑过远程扫描。
+      final fixtureB = await CoreFixture.open();
+      final repoB = MailboxRepository(fixtureB.core);
+      final libB = LibraryRepository(fixtureB.core);
+      final playlistsB = PlaylistRepository(fixtureB.core);
+      final keysB = _MemoryKeys();
+      final cfgB = AppConfig.forTesting();
+      final acctB = (await fixtureB.core.call(CoreMethods.accountUpsert, {
+        'kind': 'gdrive',
+        'identity': 'user@example.com',
+        'displayName': 'Google Drive',
+        'config': const <String, Object?>{},
+      }))['id'] as String;
+      final locB = SyncLocation(
+        id: acctB,
+        displayName: 'Drive',
+        kind: 'gdrive',
+        config: const {},
+        provider: providerB,
+      );
+      final setupB = MailboxSetup(repo: repoB, keys: keysB, config: cfgB);
+      expect(await setupB.join(_passphrase, [locB]), isTrue);
+
+      final logsB = <String>[];
+      final engineB = MailboxEngine(
+        repo: repoB,
+        locations: _FixedLocations([locB]),
+        keys: keysB,
+        config: cfgB,
+        platform: 'android',
+        onLog: logsB.add,
+      );
+      final r1 = await engineB.syncOnce();
+      expect(r1.pending, 0, reason: '导入 catalog.yxs 后 retryPending 应立刻解开收藏');
+      final tracksB = (await libB.queryTracks()).items;
+      expect(tracksB, hasLength(1));
+      expect(tracksB.single.title, '晴天');
+      expect(tracksB.single.locator, 'gd_file_qingtian');
+      expect((await playlistsB.favorites()).items.map((f) => f.trackId),
+          [tracksB.single.id]);
+      expect(logsB.any((l) => l.contains('导入云端曲库清单（新根 1，导入 1 首')), isTrue);
+
+      // 第二轮同步：catalog.yxs 没变，不再重复导入。
+      logsB.clear();
+      await engineB.syncOnce();
+      expect(logsB.any((l) => l.contains('导入云端曲库清单')), isFalse);
       engineB.dispose();
     });
   });

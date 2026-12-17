@@ -1279,4 +1279,7 @@ const Map<String, String> kStringsPt = <String, String>{
   '清理旧设备数据？': 'Excluir dados do dispositivo antigo?',
   '将从同步位置删除「{name}」的同步目录，并在本机隐藏该设备。已同步到本机的收藏与歌单不受影响；若该设备仍在使用，下次同步会自动重建。': 'Exclui a pasta de sincronização de "{name}" dos locais de sincronização e oculta este dispositivo localmente. Favoritos e playlists já sincronizados não são afetados; se o dispositivo ainda estiver ativo, a pasta será recriada na próxima sincronização.',
   '已清理「{name}」的云端同步目录': 'Pasta de sincronização na nuvem de "{name}" excluída',
+  '正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…': 'Verificando \'{name}\': {audioFiles} faixas encontradas ({folders} pastas)...',
+  '正在解析「{name}」：{parsed}/{total} 首…': 'Lendo tags de \'{name}\': {parsed}/{total}...',
+  '正在拉取「{name}」目录封面…': 'Baixando capas de \'{name}\'...',
 };

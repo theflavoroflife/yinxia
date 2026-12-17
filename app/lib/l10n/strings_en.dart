@@ -1279,4 +1279,7 @@ const Map<String, String> kStringsEn = <String, String>{
   '清理旧设备数据？': 'Delete old device data?',
   '将从同步位置删除「{name}」的同步目录，并在本机隐藏该设备。已同步到本机的收藏与歌单不受影响；若该设备仍在使用，下次同步会自动重建。': 'Delete the sync folder for "{name}" from sync locations and hide this device locally. Favorites and playlists already synced here are unaffected; if the device is still active, it will recreate its folder on its next sync.',
   '已清理「{name}」的云端同步目录': 'Deleted cloud sync folder for "{name}"',
+  '正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…': 'Scanning \'{name}\': found {audioFiles} audio files ({folders} folders)...',
+  '正在解析「{name}」：{parsed}/{total} 首…': 'Reading tags for \'{name}\': {parsed}/{total}...',
+  '正在拉取「{name}」目录封面…': 'Fetching folder covers for \'{name}\'...',
 };

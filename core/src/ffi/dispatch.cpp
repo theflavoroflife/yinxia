@@ -76,6 +76,7 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"library.scan.remote.parse", [](CoreContext& c, const Json& a) { return c.remoteScan().parse(a); }},
       {"library.scan.remote.folderCover", [](CoreContext& c, const Json& a) { return c.remoteScan().folderCover(a); }},
       {"library.scan.remote.finish", [](CoreContext& c, const Json& a) { return c.remoteScan().finish(a); }},
+      {"library.remote.importCatalog", handleRemoteImportCatalog},
       {"library.scan.cancel", handleScanCancel},
       {"library.scan.status", handleScanStatus},
       {"cover.get", handleCoverGet},

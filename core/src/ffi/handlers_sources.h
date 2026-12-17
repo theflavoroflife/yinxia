@@ -9,4 +9,5 @@ Json handleAccountUpsert(CoreContext&, const Json&);
 Json handleAccountRemove(CoreContext&, const Json&);
 Json addRemoteRoot(CoreContext&, const Json&);
 Json handleRootUpdate(CoreContext&, const Json&);
+Json handleRemoteImportCatalog(CoreContext&, const Json&);
 }

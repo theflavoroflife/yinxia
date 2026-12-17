@@ -73,6 +73,7 @@ abstract final class WebMethodPolicy {
     CoreMethods.libraryRemoteParse: WebMethodAccess.denied,
     CoreMethods.libraryRemoteFolderCover: WebMethodAccess.denied,
     CoreMethods.libraryRemoteFinish: WebMethodAccess.denied,
+    CoreMethods.libraryRemoteImportCatalog: WebMethodAccess.denied,
     CoreMethods.libraryAddRoot: WebMethodAccess.denied,
     CoreMethods.libraryRemoveRoot: WebMethodAccess.denied,
     CoreMethods.libraryRebasePaths: WebMethodAccess.denied,

@@ -184,3 +184,93 @@ TEST_CASE("accounts keep the per-account proxy switch and default to on only for
   CHECK(configOf(proxied) == json{{"appName", "yinxia"}, {"useProxy", true}});
   CHECK(data(ctx.ptr, "account.list").dump().find("exclude-me") == std::string::npos);
 }
+
+TEST_CASE("library.remote.importCatalog imports gdrive roots and tracks without changelog echo and skips unchanged rows", "[ffi][accounts]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto drive = data(ctx.ptr, "account.upsert",
+                          upsert("gdrive", "music@example.com", json::object()).dump())["id"]
+                         .get<std::string>();
+  const auto dav = data(ctx.ptr, "account.upsert",
+                        upsert("webdav", "https://dav.example.com/|u",
+                               {{"baseUrl", "https://dav.example.com/"}})
+                            .dump())["id"]
+                       .get<std::string>();
+
+  // 非 gdrive 账号必须拒绝。
+  CHECK(errorCode(ctx.ptr, "library.remote.importCatalog",
+                  json{{"accountId", dav}, {"roots", json::array()}, {"tracks", json::array()}}
+                      .dump()) == "invalid_arg");
+
+  const json catalog = {
+      {"accountId", drive},
+      {"updatedAt", 1700000100000},
+      {"roots",
+       json::array({{{"id", "remote-r1"},
+                     {"kind", "gdrive"},
+                     {"path", "gdrive://folder/folder_abc"},
+                     {"displayName", "云端曲库"},
+                     {"locator", "folder_abc"},
+                     {"priority", 30},
+                     {"addedAt", 1700000000000}}})},
+      {"tracks",
+       json::array({{{"id", "remote-t1"},
+                     {"rootId", "remote-r1"},
+                     {"path", "Artist/01.flac"},
+                     {"locator", "file_001"},
+                     {"title", "晴天"},
+                     {"artist", "周杰伦"},
+                     {"album", "叶惠美"},
+                     {"albumArtist", "周杰伦"},
+                     {"trackNo", 1},
+                     {"durationMs", 269000},
+                     {"format", "flac"},
+                     {"size", 32000000},
+                     {"mtime", 1700000050000}},
+                    // 非法路径应被安全跳过，不中断事务。
+                    {{"id", "remote-bad"},
+                     {"rootId", "remote-r1"},
+                     {"path", "../escape.mp3"},
+                     {"locator", "file_bad"},
+                     {"title", "坏路径"}}})},
+  };
+
+  const auto first = data(ctx.ptr, "library.remote.importCatalog", catalog.dump());
+  CHECK(first["rootsAdded"] == 1);
+  CHECK(first["imported"] == 1);
+  CHECK(first["skipped"] == 0);
+
+  // 导入不写 change_log（不会回声推送给其他设备）。
+  CHECK(data(ctx.ptr, "sync.changes", R"({"afterSeq":0,"limit":100})")["changes"].empty());
+
+  const auto roots = data(ctx.ptr, "library.roots")["items"];
+  REQUIRE(roots.size() == 1);
+  CHECK(roots[0]["locator"] == "folder_abc");
+  CHECK(roots[0]["displayName"] == "云端曲库");
+  CHECK(roots[0]["count"] == 1);
+
+  const auto tracks = data(ctx.ptr, "library.tracks.query", R"({"limit":10})")["items"];
+  REQUIRE(tracks.size() == 1);
+  CHECK(tracks[0]["title"] == "晴天");
+  CHECK(tracks[0]["locator"] == "file_001");
+  CHECK(tracks[0]["size"] == 32000000);
+  CHECK(tracks[0]["mtime"] == 1700000050000);
+
+  // 重复导入同一份清单：根已命中，曲目全部跳过。
+  const auto second = data(ctx.ptr, "library.remote.importCatalog", catalog.dump());
+  CHECK(second["rootsAdded"] == 0);
+  CHECK(second["rootsMatched"] == 1);
+  CHECK(second["imported"] == 0);
+  CHECK(second["skipped"] == 1);
+
+  // 对端更新了曲目 mtime 与标题后再次导入：原地更新且不新增重复行。
+  auto updated = catalog;
+  updated["tracks"][0]["mtime"] = 1700000090000;
+  updated["tracks"][0]["title"] = "晴天 (Remastered)";
+  const auto third = data(ctx.ptr, "library.remote.importCatalog", updated.dump());
+  CHECK(third["imported"] == 1);
+  const auto afterUpdate = data(ctx.ptr, "library.tracks.query", R"({"limit":10})")["items"];
+  REQUIRE(afterUpdate.size() == 1);
+  CHECK(afterUpdate[0]["title"] == "晴天 (Remastered)");
+}

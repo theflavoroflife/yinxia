@@ -146,6 +146,10 @@ class MailboxEngine implements SyncRunner {
   /// 每个 Google Drive 位置上一轮写出去的 catalog.yxs 指纹（design.md §24.2）。
   final _catalogWritten = <String, String>{};
 
+  /// 已导入过的对端 catalog.yxs 远端签名（`accountId\npeer` -> `mtime:size:etag`），
+  /// 文件未变化时后续轮次零请求跳过。
+  final _catalogImported = <String, String>{};
+
   Future<SyncReport>? _inFlight;
   bool _disposed = false;
 
@@ -613,6 +617,9 @@ class MailboxEngine implements SyncRunner {
         metaRead = true;
         await _readPeerMeta(provider, peer, me, files, locations);
       }
+      if (loc.kind == 'gdrive') {
+        await _maybeImportPeerCatalog(loc, provider, peer, files);
+      }
       final segments = [
         for (final f in files)
           if (MailboxLayout.parseSegment(f.name) case final seg?)
@@ -749,6 +756,43 @@ class MailboxEngine implements SyncRunner {
     } on CoreException catch (e) {
       _log('投递箱：「$peer/$name」解不开或头不对（${e.code}），跳过');
       return true;
+    }
+  }
+
+  /// 同步到 Google Drive 位置时，自动消费对端设备发布的 `catalog.yxs` 曲库清单，
+  /// 将对方已扫描好的 Google Drive 文件夹与曲目直接导入本机库，免去新设备全量重扫。
+  Future<void> _maybeImportPeerCatalog(
+    SyncLocation loc,
+    StorageProvider provider,
+    String peer,
+    List<({RemoteEntry entry, String name})> files,
+  ) async {
+    final catalog =
+        files.where((f) => f.name == MailboxLayout.catalogMeta).firstOrNull;
+    if (catalog == null) return;
+    final key = '${loc.id}\n$peer';
+    final sig =
+        '${catalog.entry.mtimeSec}:${catalog.entry.size}:${catalog.entry.etag ?? ''}';
+    if (_catalogImported[key] == sig) return;
+    try {
+      final bytes = await readRemoteFile(provider, catalog.entry);
+      final body = await _repo.openMeta(
+        author: peer,
+        name: MailboxLayout.catalogMeta,
+        data: base64Encode(bytes),
+      );
+      final roots = body['roots'];
+      final tracks = body['tracks'];
+      if (roots is! List || tracks is! List || roots.isEmpty) {
+        _catalogImported[key] = sig;
+        return;
+      }
+      final res = await _repo.importDriveCatalog(loc.id, body);
+      _catalogImported[key] = sig;
+      _log(
+          '投递箱：从对端 $peer 导入云端曲库清单（新根 ${res.rootsAdded}，导入 ${res.imported} 首，跳过 ${res.skipped} 首）');
+    } on Object catch (e) {
+      _log('投递箱：导入对端 $peer 的 catalog.yxs 失败：$e');
     }
   }
 

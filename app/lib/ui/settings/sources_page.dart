@@ -242,14 +242,46 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     if (account == null || _scanning != null) return;
     final accounts = ref.read(accountRepositoryProvider);
     final scanner = ref.read(remoteScannerProvider.future);
+    final name = root.displayName ?? root.path;
     setState(() {
       _scanning = root.id;
-      _scanMessage = null;
+      _scanMessage = yxTr('正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…', {
+        'name': name,
+        'audioFiles': 0,
+        'folders': 0,
+      });
     });
     try {
       final provider = await accounts.providerFor(account);
-      final result = await (await scanner).scan(root, provider);
-      final name = root.displayName ?? root.path;
+      var lastPaint = DateTime.fromMillisecondsSinceEpoch(0);
+      final result = await (await scanner).scan(
+        root,
+        provider,
+        onProgress: (p) {
+          if (!mounted) return;
+          final now = DateTime.now();
+          final isStageEnd = p.stage == 'probe' && p.parsed == p.totalToParse;
+          if (!isStageEnd &&
+              now.difference(lastPaint) < const Duration(milliseconds: 120)) {
+            return;
+          }
+          lastPaint = now;
+          final text = switch (p.stage) {
+            'probe' => yxTr('正在解析「{name}」：{parsed}/{total} 首…', {
+                'name': name,
+                'parsed': p.parsed,
+                'total': p.totalToParse,
+              }),
+            'covers' => yxTr('正在拉取「{name}」目录封面…', {'name': name}),
+            _ => yxTr('正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…', {
+                'name': name,
+                'audioFiles': p.audioFiles,
+                'folders': p.folders,
+              }),
+          };
+          setState(() => _scanMessage = text);
+        },
+      );
       final message = switch (result['state']) {
         'cancelled' => yxTr('扫描已取消'),
         'done' when result['audioFiles'] == 0 => yxTr(

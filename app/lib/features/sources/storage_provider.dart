@@ -1,5 +1,6 @@
 // design.md §19.4：远程文件的发现、流式读取与可选写入。
 import 'dart:collection';
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:yinxia/l10n/yx_l10n.dart';
@@ -85,13 +86,22 @@ abstract class StorageProvider {
     final queue = Queue<({String path, String? locator})>()
       ..add((path: dir, locator: dirLocator));
     final visited = <String>{dirLocator ?? dir};
+    final concurrency = max(1, caps.maxConcurrent);
     while (queue.isNotEmpty) {
-      final folder = queue.removeFirst();
-      for (final child in await list(folder.path, dirLocator: folder.locator)) {
-        if (child.isDir && visited.add(child.locator ?? child.path)) {
-          queue.add((path: child.path, locator: child.locator));
+      // 按 caps.maxConcurrent 分批并发列子目录，减少多专辑目录的串行 RTT。
+      final take = min(queue.length, concurrency);
+      final batch = [for (var i = 0; i < take; i++) queue.removeFirst()];
+      final listings = await Future.wait([
+        for (final folder in batch)
+          list(folder.path, dirLocator: folder.locator),
+      ]);
+      for (final children in listings) {
+        for (final child in children) {
+          if (child.isDir && visited.add(child.locator ?? child.path)) {
+            queue.add((path: child.path, locator: child.locator));
+          }
+          yield child;
         }
-        yield child;
       }
     }
   }

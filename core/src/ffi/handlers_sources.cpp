@@ -6,9 +6,13 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "db/repo_changelog.h"
 #include "db/repo_roots.h"
+#include "db/repo_tracks.h"
+#include "ffi/event_bus.h"
 #include "handlers_common.h"
 #include "sync/change.h"
 #include "sync/clock.h"
@@ -314,5 +318,172 @@ Json handleRootUpdate(CoreContext& ctx, const Json& args) {
   logRootChange(ctx, before, *root, db::ChangeOp::kUpsert);
   txn.commit();
   return Json::object();
+}
+
+namespace {
+bool isValidRelativeTrackPath(std::string_view path) {
+  if (path.empty()) return false;
+  if (path.find_first_of("\\:") != path.npos || path.find('\0') != path.npos ||
+      path.ends_with('/')) {
+    return false;
+  }
+  while (!path.empty()) {
+    const auto slash = path.find('/');
+    const auto part = path.substr(0, slash);
+    if (part.empty() || part == "." || part == "..") return false;
+    if (slash == path.npos) break;
+    path.remove_prefix(slash + 1);
+  }
+  return true;
+}
+
+std::optional<std::string> optNonEmptyString(const Json& obj, const char* key) {
+  auto v = optString(obj, key);
+  if (v && v->empty()) return std::nullopt;
+  return v;
+}
+
+std::optional<int64_t> optPositiveInt(const Json& obj, const char* key) {
+  auto v = optInt(obj, key);
+  if (v && *v <= 0) return std::nullopt;
+  return v;
+}
+} // namespace
+
+// 从对端同步的 Google Drive `catalog.yxs` 批量导入远程目录和曲目元数据：
+// 让新设备连上 Google Drive 同步后直接拿到已扫好的全量曲库（无需全量重扫），
+// 后续远程扫描按 (path, size, mtime) 增量比对即可直接跳过老歌。
+// 绝不回声写进 change_log，也不删除本机原有曲目（删除仍只由权威扫描决定）。
+Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
+  const auto accountId = requireString(args, "accountId");
+  requireAccount(ctx, accountId, "gdrive");
+  const auto rootsIt = args.find("roots");
+  const auto tracksIt = args.find("tracks");
+  if (rootsIt == args.end() || !rootsIt->is_array() ||
+      tracksIt == args.end() || !tracksIt->is_array()) {
+    throw std::runtime_error("invalid_arg: roots and tracks must be arrays");
+  }
+  const int64_t updatedAt = optInt(args, "updatedAt").value_or(0);
+
+  auto& db = ctx.db();
+  auto txn = db.begin();
+  const int64_t now = sync::nowMs(db);
+
+  std::unordered_map<std::string, std::string> rootMap;
+  std::unordered_set<std::string> touchedLocalRoots;
+  int64_t rootsAdded = 0;
+  int64_t rootsMatched = 0;
+
+  for (const auto& r : *rootsIt) {
+    if (!r.is_object()) continue;
+    const auto remoteId = optNonEmptyString(r, "id");
+    const auto kind = optString(r, "kind").value_or("gdrive");
+    const auto locator = optNonEmptyString(r, "locator");
+    if (!remoteId || kind != "gdrive" || !locator) continue;
+    const auto path = optNonEmptyString(r, "path").value_or("gdrive://folder/" + *locator);
+    if (!driveFolder(path, *locator)) continue;
+
+    if (auto existing = db::getRootByPath(db, path)) {
+      if (existing->kind != "gdrive" ||
+          (existing->accountId && *existing->accountId != accountId)) {
+        continue;
+      }
+      // 同步过来的根可能还处于「待授权」状态：绑上本机 Google Drive 账号并启用。
+      if (!existing->accountId) {
+        auto upd = db.prepare(
+            "UPDATE roots SET account_id=?, state='ready', enabled=1 WHERE id=?");
+        upd.bindText(1, accountId);
+        upd.bindText(2, existing->id);
+        upd.step();
+      }
+      rootMap[*remoteId] = existing->id;
+      touchedLocalRoots.insert(existing->id);
+      ++rootsMatched;
+      continue;
+    }
+
+    const auto newId = util::uuidv7();
+    const int64_t addedAt = optPositiveInt(r, "addedAt").value_or(now);
+    const int64_t priority = optInt(r, "priority").value_or(30);
+    const auto displayName = optNonEmptyString(r, "displayName");
+    auto ins = db.prepare(
+        "INSERT INTO roots(id,path,enabled,added_at,kind,account_id,display_name,locator,priority,"
+        "sync_enabled,state,updated_at,last_scan_at,device_id,rev) "
+        "VALUES(?,?,1,?,'gdrive',?,?,?,?,1,'ready',?,?,?,0)");
+    ins.bindText(1, newId);
+    ins.bindText(2, path);
+    ins.bindInt64(3, addedAt);
+    ins.bindText(4, accountId);
+    bindOpt(ins, 5, displayName);
+    ins.bindText(6, *locator);
+    ins.bindInt64(7, priority);
+    ins.bindInt64(8, now);
+    ins.bindInt64(9, updatedAt > 0 ? updatedAt : now);
+    ins.bindText(10, ctx.deviceId());
+    ins.step();
+    rootMap[*remoteId] = newId;
+    touchedLocalRoots.insert(newId);
+    ++rootsAdded;
+  }
+
+  int64_t imported = 0;
+  int64_t skipped = 0;
+  for (const auto& t : *tracksIt) {
+    if (!t.is_object()) continue;
+    const auto remoteRootId = optNonEmptyString(t, "rootId");
+    if (!remoteRootId) continue;
+    const auto mapIt = rootMap.find(*remoteRootId);
+    if (mapIt == rootMap.end()) continue;
+
+    const auto path = optNonEmptyString(t, "path");
+    const auto locator = optNonEmptyString(t, "locator");
+    if (!path || !locator || !isValidRelativeTrackPath(*path)) continue;
+
+    db::ScanTrackInput in;
+    in.rootId = mapIt->second;
+    in.path = *path;
+    in.contentId = optNonEmptyString(t, "contentId");
+    in.title = optString(t, "title").value_or("");
+    in.artist = optString(t, "artist").value_or("");
+    in.album = optString(t, "album").value_or("");
+    in.albumArtist = optString(t, "albumArtist").value_or("");
+    in.trackNo = optPositiveInt(t, "trackNo");
+    in.discNo = optPositiveInt(t, "discNo");
+    in.year = optPositiveInt(t, "year");
+    in.genre = optNonEmptyString(t, "genre");
+    in.durationMs = std::max<int64_t>(0, intOr(t, "durationMs", 0));
+    in.bitrate = optPositiveInt(t, "bitrate");
+    in.sampleRate = optPositiveInt(t, "sampleRate");
+    in.channels = optPositiveInt(t, "channels");
+    in.format = optNonEmptyString(t, "format");
+    in.size = std::max<int64_t>(0, intOr(t, "size", 0));
+    in.mtime = std::max<int64_t>(0, intOr(t, "mtime", 0));
+    in.sourceId = optNonEmptyString(t, "sourceId");
+    in.remoteId = optNonEmptyString(t, "remoteId");
+
+    if (db::upsertFromCatalog(db, in, *locator, now, ctx.deviceId())) {
+      ++imported;
+    } else {
+      ++skipped;
+    }
+  }
+
+  if (updatedAt > 0) {
+    for (const auto& localRootId : touchedLocalRoots) {
+      auto st = db.prepare("UPDATE roots SET last_scan_at = MAX(last_scan_at, ?) WHERE id = ?");
+      st.bindInt64(1, updatedAt);
+      st.bindText(2, localRootId);
+      st.step();
+    }
+  }
+
+  txn.commit();
+  if (imported > 0 || rootsAdded > 0) {
+    ctx.events().emit("library.changed", "", Json{{"scope", "tracks"}});
+  }
+  return Json{{"rootsAdded", rootsAdded},
+              {"rootsMatched", rootsMatched},
+              {"imported", imported},
+              {"skipped", skipped}};
 }
 }

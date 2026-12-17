@@ -20,6 +20,7 @@ abstract final class CoreMethods {
   static const libraryRemoteParse = 'library.scan.remote.parse';
   static const libraryRemoteFolderCover = 'library.scan.remote.folderCover';
   static const libraryRemoteFinish = 'library.scan.remote.finish';
+  static const libraryRemoteImportCatalog = 'library.remote.importCatalog';
 
   // —— library（§4.2 M2）——
   static const libraryAddRoot = 'library.addRoot';
@@ -236,6 +237,7 @@ abstract final class CoreMethods {
     libraryRemoteParse,
     libraryRemoteFolderCover,
     libraryRemoteFinish,
+    libraryRemoteImportCatalog,
     libraryAddRoot,
     libraryRemoveRoot,
     libraryRebasePaths,
