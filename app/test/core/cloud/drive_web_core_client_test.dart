@@ -224,13 +224,14 @@ class _FakeCloudHttp implements CloudHttpClient {
 
 Track _sampleTrack({
   required String id,
+  String rootId = 'root-gd-1',
   required String title,
   required String path,
   required String locator,
 }) =>
     Track(
       id: id,
-      rootId: 'root-gd-1',
+      rootId: rootId,
       path: path,
       locator: locator,
       contentId: null,
@@ -1322,6 +1323,151 @@ void main() {
 
     await webB.dispose();
     await webA.dispose();
+  });
+
+  test('多台设备（PC 与手机）各自发布同一 Drive 文件夹的 catalog.yxs 时自动按文件夹与 fileId 去重，曲目数不翻倍',
+      () async {
+    final http = _FakeCloudHttp();
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 77));
+    const libId = 'lib-dedupe-catalog';
+
+    final home = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(home, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final pcDir = http.addFolder(devDir, 'pc-1');
+    final androidDir = http.addFolder(devDir, 'android-1');
+
+    // PC 与 Android 为同一个 Drive 文件夹（gd-folder-shared）各自生成了不同的 rootId 与 trackId。
+    final pcCat = encodeDriveCatalog(
+      roots: const [
+        LibraryRoot(
+          id: 'pc-root-uuid',
+          path: 'gdrive://folder/gd-folder-shared',
+          enabled: true,
+          addedAt: 1000,
+          trackCount: 2,
+          kind: 'gdrive',
+          displayName: '音乐',
+          locator: 'gd-folder-shared',
+        ),
+      ],
+      tracks: [
+        _sampleTrack(
+          id: 'pc-t1',
+          rootId: 'pc-root-uuid',
+          title: '人间',
+          path: '王菲/人间.flac',
+          locator: 'gd-file-1',
+        ),
+        _sampleTrack(
+          id: 'pc-t2',
+          rootId: 'pc-root-uuid',
+          title: '暗涌',
+          path: '王菲/暗涌.flac',
+          locator: 'gd-file-2',
+        ),
+      ],
+      updatedAtMs: 1700000100000,
+    );
+    final androidCat = encodeDriveCatalog(
+      roots: const [
+        LibraryRoot(
+          id: 'android-root-uuid',
+          path: 'gdrive://folder/gd-folder-shared',
+          enabled: true,
+          addedAt: 2000,
+          trackCount: 2,
+          kind: 'gdrive',
+          displayName: '音乐',
+          locator: 'gd-folder-shared',
+        ),
+      ],
+      tracks: [
+        _sampleTrack(
+          id: 'android-t1',
+          rootId: 'android-root-uuid',
+          title: '人间',
+          path: '王菲/人间.flac',
+          locator: 'gd-file-1',
+        ),
+        _sampleTrack(
+          id: 'android-t2',
+          rootId: 'android-root-uuid',
+          title: '暗涌',
+          path: '王菲/暗涌.flac',
+          locator: 'gd-file-2',
+        ),
+      ],
+      updatedAtMs: 1700000200000,
+    );
+
+    http.addFile(
+      pcDir,
+      'catalog.yxs',
+      await sealMetaYxs(
+        crypto,
+        key: key,
+        libraryId: libId,
+        author: 'pc-1',
+        fileName: 'catalog.yxs',
+        kind: 'catalog',
+        appVersion: '0.7.3',
+        nowMs: 1700000100000,
+        body: pcCat.body,
+      ),
+    );
+    http.addFile(
+      androidDir,
+      'catalog.yxs',
+      await sealMetaYxs(
+        crypto,
+        key: key,
+        libraryId: libId,
+        author: 'android-1',
+        fileName: 'catalog.yxs',
+        kind: 'catalog',
+        appVersion: '0.7.3',
+        nowMs: 1700000200000,
+        body: androidCat.body,
+      ),
+    );
+
+    final web = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-1',
+    );
+    await web.syncFromDrive();
+    expect(web.store.driveRoots, hasLength(1));
+    expect(web.store.trackCount, 2, reason: '同一网盘目录的两份清单必须合并为 2 首，不能翻倍成 4 首');
+
+    // 导出再从 localStorage 缓存恢复：依然保持 2 首不翻倍。
+    final exported = web.exportLocalCache();
+    final web2 = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-1',
+    );
+    expect(web2.loadLocalCache(exported), isTrue);
+    expect(web2.store.driveRoots, hasLength(1));
+    expect(web2.store.trackCount, 2);
+
+    await web2.dispose();
+    await web.dispose();
   });
 }
 

@@ -5951,6 +5951,8 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
 - **2026-12-17 网盘投递箱自动同步默认改为「每天一次」且按距上次同步满一周期再触发**：
   - `AppConfig.syncAutoSyncMinutes` 在 `SyncMode.mailbox` 下缺省由 `5` 调整为 `1440`（每天一次）；`SyncSettingsCard` 下拉档位新增 `1440`（`每天一次`）与小时文案格式化（`每 {hours} 小时`），补齐 14 语言；
   - `SyncScheduler.start` 支持传入 `lastSyncAtMs`：距上次同步未满一个周期时跳过启动立即同步，改为在剩余时间到期时触发；`app_shell.dart` 回前台 `onResume` 在投递箱模式下同样按周期节流，超过一天再打开或切回前台时自动同步一轮。
+- **2026-12-17 修复多设备同步同一 Google Drive 文件夹时网页端歌曲数量翻倍**：
+  - PC 与 Android 等设备各自添加或导入同一个 Google Drive 目录后会生成不同的本地 `rootId` 并分别发布 `devices/<id>/catalog.yxs`；此前 `CloudLibraryStore.loadCatalog` 仅按 `rootId` 建索引，导致两台设备的清单叠加使曲库翻倍。现改为按 Google Drive 文件夹 `locator` / `path` 归并主 `rootId`，并叠加 `fileId`（`_byDriveFileId`）二次去重且复用已有 `trackId` 保持收藏/歌单引用稳定；`localStorage` 缓存重放也一并自动去重。
 - **2026-12-17 曲目列表滚动位置持久化（刷新网页/重启回到上次浏览位置）**：
   - `AppConfig` 新增 `scrollOffsetFor` / `setScrollOffset`（存入 `ui.scrollOffsets`，LRU 最多保留 24 个键），自动随网页 `localStorage` 与原生 `config.json` 持久化；
   - 新增共用 [persistent_scroll.dart](file:///G:/EvolMusic/app/lib/ui/common/persistent_scroll.dart)（`ScrollPositionKeeper` + `PersistentScrollView`），接入歌曲页、我喜欢的、歌单详情页与最近播放页：滚动停止/点击播放立刻落盘、重载后自动跳回上次位置（歌曲页若目标在 200 首之后会自动 `loadMore` 补页到位）；无滚动记录时自动定位到上次播放曲目附近；用户主动滚动立即取消待恢复任务，切换排序时自动回顶。
