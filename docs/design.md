@@ -5925,6 +5925,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - `AccountRepository.production` 移除 Android 默认的 `GooglePlayAuth()` 绑定，改为和 Windows / iOS 一致走 `GoogleDesktopAuth`（选桌面 OAuth JSON + 系统浏览器 + `127.0.0.1` 回环 PKCE + `refresh_token`），`googleDriveSupportedProvider` 对 Android 恒返回 `true`（无 GMS 国产机与老版本安卓均可用）；
   - `sources_page.dart` 在 Android 上走 `desktopHostProvider.openUrl` 拉起系统浏览器（`MediaBridge.kt` 同时兼容 `openUrl` / `openGoogleAuthorization`），并将 Android 选 JSON 文件时的 MIME 放宽为 `*/*`（同时为 `googleOAuthJsonType` 补齐 `application/json`、`text/plain`、`application/octet-stream`），避免 Android 9 及以下旧系统把 `.json` 置灰无法点选；新增 `AccountRepository.hasDesktopGoogleClient` 使旧 GMS 迁移账号点「重新授权」时可直接选 JSON 升级；
   - 顺带修复 `GoogleAuthBridge.kt` `onActivityResult` 在 `resultCode != RESULT_OK` 时未先解析 `data` 就吞掉 `ApiException`（一律误报为「已取消 Google 授权」）的问题；同步补齐 14 语言词条。
+- **2026-12-17 构建期可选内置 Google 桌面 OAuth 客户端（一键授权）与粘贴 JSON 兜底**：
+  - `build_secrets.dart` 新增 `builtInGoogleDesktopClient`（读 `YINXIA_GOOGLE_CLIENT_ID` / `YINXIA_GOOGLE_CLIENT_SECRET`，不进仓库）；`AccountRepository` 透出 `builtInGoogleClient`，`android.yml` / `windows.yml` / `ios.yml` 均支持从同名 GitHub Secrets 注入；
+  - `sources_page.dart` 点「连接 Google Drive」时若构建期已内置客户端，全端直接一步拉起 Google 登录页（零选文件步骤）；未内置时改为弹出 `_GoogleOAuthClientDialog`，清晰提供「选择 JSON 文件」与「直接粘贴 OAuth JSON 内容」两种方式，补齐 14 语言词条与用例。
 - **2026-12-16 Cloudflare Worker 快速探活与受限网络自动降级 GIS**：
   - `cloud_mode.dart` 新增 `buildWorkerHealthUri` 与 `isWorkerHealthResponseOk`；`BrowserGoogleAuth` 新增 `probeWorkerReachable()`（`GET /health`，2.2 秒 `AbortController` 超时，本会话缓存结果）与 `canUseWorker`；
   - `_startCloudMode` 启动时若配了 Worker 即在后台预探活，同时 `_refreshViaWorker` 缩短至 5 秒超时并在网络异常时标记本会话降级；

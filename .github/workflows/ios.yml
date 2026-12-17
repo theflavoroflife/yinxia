@@ -68,11 +68,45 @@ jobs:
       - name: 交叉编译 C++ 核心（真机 + 模拟器）
         run: bash tools/build-ios-core.sh
 
+      - name: 构建期密钥
+        working-directory: app
+        env:
+          BAIDU_APP_KEY: ${{ secrets.YINXIA_BAIDU_APP_KEY }}
+          BAIDU_SECRET_KEY: ${{ secrets.YINXIA_BAIDU_SECRET_KEY }}
+          BAIDU_APP_NAME: ${{ secrets.YINXIA_BAIDU_APP_NAME }}
+          GOOGLE_CLIENT_ID: ${{ secrets.YINXIA_GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.YINXIA_GOOGLE_CLIENT_SECRET }}
+        run: |
+          has_any=0
+          args=()
+          if [ -n "$BAIDU_APP_KEY" ] && [ -n "$BAIDU_SECRET_KEY" ] && [ -n "$BAIDU_APP_NAME" ]; then
+            args+=(--arg bk "$BAIDU_APP_KEY" --arg bs "$BAIDU_SECRET_KEY" --arg bn "$BAIDU_APP_NAME")
+            has_any=1
+            echo "带百度网盘应用配置"
+          else
+            args+=(--arg bk "" --arg bs "" --arg bn "")
+          fi
+          if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then
+            args+=(--arg gi "$GOOGLE_CLIENT_ID" --arg gs "$GOOGLE_CLIENT_SECRET")
+            has_any=1
+            echo "带内置 Google 桌面 OAuth 客户端（一键系统弹窗登录）"
+          else
+            args+=(--arg gi "" --arg gs "")
+          fi
+          if [ "$has_any" -eq 1 ]; then
+            jq -n "${args[@]}" \
+              '{YINXIA_BAIDU_APP_KEY: $bk, YINXIA_BAIDU_SECRET_KEY: $bs, YINXIA_BAIDU_APP_NAME: $bn, YINXIA_GOOGLE_CLIENT_ID: $gi, YINXIA_GOOGLE_CLIENT_SECRET: $gs}' \
+              > dart_defines.local.json
+            echo "defines=--dart-define-from-file=dart_defines.local.json" >> "$GITHUB_ENV"
+          else
+            echo "defines=" >> "$GITHUB_ENV"
+          fi
+
       - name: flutter build ios --release --no-codesign
         working-directory: app
         run: |
           flutter pub get
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign ${{ env.defines }}
           ls -l build/ios/iphoneos/
 
       # 核心的五个导出符号必须出现在可执行文件里：Dart 在 iOS 上是按名字从进程里

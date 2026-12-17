@@ -1,13 +1,14 @@
-// design.md §19.2 #25 / §19.6：构建期密钥。百度网盘的 AppKey / SecretKey 是
-// 开发者在开放平台注册应用时拿到的，不进仓库：构建时用
+// design.md §19.2 #25 / §19.6：构建期密钥。百度网盘 AppKey / SecretKey 和可选的
+// Google 桌面应用 OAuth 客户端都不进仓库：构建时用
 // `--dart-define-from-file=app/dart_defines.local.json`（已 gitignore，仓库里
-// 放一份值留空的 dart_defines.example.json）传进来，这里集中读取。缺了对应
-// 适配器在 UI 里显示「此构建未配置」并禁用（providers.baiduSupportedProvider）。
+// 放一份值留空的 dart_defines.example.json）或 GitHub Secrets 传进来，这里集中读取。
 //
 // `String.fromEnvironment` 只认编译期常量，所以键名写死在这里：
 //   YINXIA_BAIDU_APP_KEY / YINXIA_BAIDU_SECRET_KEY / YINXIA_BAIDU_APP_NAME
-// Google 桌面端不用这一套：它走用户现选的 OAuth JSON 文件（§19.6 桌面流程）。
+//   YINXIA_GOOGLE_CLIENT_ID / YINXIA_GOOGLE_CLIENT_SECRET
 library;
+
+import 'google_auth.dart' show GoogleClient;
 
 /// 百度网盘开放平台的一个应用。AppKey / SecretKey 对应设备码授权里的
 /// `client_id` / `client_secret`；应用名是网盘里 `/apps/<应用名>` 那一层
@@ -33,4 +34,19 @@ class BaiduApp {
     return const BaiduApp(
         appKey: appKey, secretKey: secretKey, appName: appName);
   }
+}
+
+/// 可选的构建期内置 Google 桌面应用 OAuth 客户端（GitHub Secrets /
+/// `app/dart_defines.local.json` 注入，不进仓库）。
+/// 配置后，Windows / Android / iOS 点「连接 Google Drive」直接一步弹 Google 登录，
+/// 无需在手机上寻找或导入 `.json` 文件；未配置时自动回退到导入/粘贴 JSON 弹窗。
+GoogleClient? get builtInGoogleDesktopClient {
+  const id = String.fromEnvironment('YINXIA_GOOGLE_CLIENT_ID');
+  const secret = String.fromEnvironment('YINXIA_GOOGLE_CLIENT_SECRET');
+  if (id.isEmpty ||
+      !id.endsWith('.apps.googleusercontent.com') ||
+      secret.isEmpty) {
+    return null;
+  }
+  return (id: id, secret: secret);
 }

@@ -34,6 +34,7 @@ class AccountRepository {
   AccountRepository(this._core, this._credentials,
       {GoogleTokenSource? googlePlay,
       GoogleAuthorizationPrompt? authorizationPrompt,
+      GoogleClient? builtInGoogleClient,
       Uri? driveEndpoint,
       Uri? googleTokenEndpoint,
       BaiduApp? baiduApp,
@@ -49,6 +50,8 @@ class AccountRepository {
                 system: () => SystemProxy.disabled),
         _googlePlay = googlePlay,
         _authorizationPrompt = authorizationPrompt,
+        _builtInGoogleClient =
+            builtInGoogleClient ?? builtInGoogleDesktopClient,
         _driveEndpoint = driveEndpoint,
         _googleTokenEndpoint = googleTokenEndpoint,
         _baiduApp = baiduApp ?? BaiduApp.environment,
@@ -78,6 +81,9 @@ class AccountRepository {
   /// iOS 上非空：Google 授权页由系统授权窗口弹出来（SystemAuthorization）。
   final GoogleAuthorizationPrompt? _authorizationPrompt;
 
+  /// 构建期内置的 Google 桌面 OAuth 客户端（GitHub Secrets / dart_defines.local.json）。
+  final GoogleClient? _builtInGoogleClient;
+
   /// Google 换令牌的接口地址；测试指向本地 HttpServer，生产留空走 Google。
   final Uri? _googleTokenEndpoint;
 
@@ -98,6 +104,9 @@ class AccountRepository {
   /// 这台设备上 Google 授权页由系统授权窗口弹出来（iOS）：流程和桌面一样，只是
   /// 不开浏览器。
   bool get inAppGoogle => _authorizationPrompt != null;
+
+  /// 构建期内置的 Google 桌面 OAuth 客户端；非空时连接 Google Drive 无需选 JSON。
+  GoogleClient? get builtInGoogleClient => _builtInGoogleClient;
 
   /// 这个构建能不能连百度网盘。
   bool get baiduConfigured => _baiduApp != null;

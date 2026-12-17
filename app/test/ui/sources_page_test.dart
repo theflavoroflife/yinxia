@@ -16,6 +16,7 @@ import 'package:yinxia/features/sources/account_repository.dart';
 import 'package:yinxia/features/sources/build_secrets.dart';
 import 'package:yinxia/features/sources/credential_store.dart';
 import 'package:yinxia/features/sources/providers.dart';
+import 'package:yinxia/features/sources/storage_provider.dart';
 import 'package:yinxia/platform/desktop_host.dart';
 import 'package:yinxia/ui/app_shell.dart';
 import 'package:yinxia/ui/playback/player_bar.dart';
@@ -355,6 +356,98 @@ void main() {
     expect(find.text('不经代理（直连）'), findsOneWidget);
     await tester.tapAt(const Offset(5, 5));
     await _settle(tester);
+    await tester.runAsync(fixture.finishInBody);
+  }, skip: !coreLibraryAvailable);
+
+  testWidgets('未内置 Google OAuth 客户端时弹出导入/粘贴 JSON 对话框并校验格式', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = await CoreFixture.open(registerTeardown: false);
+    final repo = AccountRepository(fixture.core, MemoryCredentialStore());
+    addTearDown(repo.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        coreClientProvider.overrideWithValue(fixture.core),
+        accountRepositoryProvider.overrideWithValue(repo),
+        googleDriveSupportedProvider.overrideWith((_) async => true),
+        ...fakePlayerOverrides(),
+      ],
+      child: const MaterialApp(home: AppShell()),
+    ));
+    await _settle(tester);
+    await _openSources(tester);
+
+    await tester.tap(find.text('连接 Google Drive'));
+    await _settle(tester);
+    expect(find.text('选择 JSON 文件'), findsOneWidget);
+    expect(find.text('或粘贴桌面应用 OAuth JSON 内容'), findsOneWidget);
+
+    // 粘贴无效 JSON：对话框内报错、不关闭。
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      '{"not":"valid"}',
+    );
+    await _settle(tester);
+    await tester.tap(find.text('连接'));
+    await _settle(tester);
+    expect(find.text('请选择 Google Cloud 导出的桌面应用 OAuth JSON'), findsOneWidget);
+
+    await tester.tap(find.text('取消'));
+    await _settle(tester);
+    await fixture.finishInBody();
+  }, skip: !coreLibraryAvailable);
+
+  testWidgets('内置构建期 Google OAuth 客户端时跳过导入对话框直接发起授权', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = await CoreFixture.open(registerTeardown: false);
+    Uri? prompted;
+    final repo = AccountRepository(
+      fixture.core,
+      MemoryCredentialStore(),
+      builtInGoogleClient: (
+        id: '123456.apps.googleusercontent.com',
+        secret: 'secret-value',
+      ),
+      authorizationPrompt: (request) async {
+        prompted = request.authorization;
+        throw const StorageException(
+            StorageErrorCode.authRequired, '已取消 Google 授权');
+      },
+    );
+    addTearDown(repo.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        coreClientProvider.overrideWithValue(fixture.core),
+        accountRepositoryProvider.overrideWithValue(repo),
+        googleDriveSupportedProvider.overrideWith((_) async => true),
+        ...fakePlayerOverrides(),
+      ],
+      child: const MaterialApp(home: AppShell()),
+    ));
+    await _settle(tester);
+    await _openSources(tester);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('连接 Google Drive'));
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await tester.pump();
+    });
+    await _settle(tester);
+
+    // 没弹 JSON 导入对话框，直接拉起了带内置 client_id 的 Google 授权地址。
+    expect(find.text('选择 JSON 文件'), findsNothing);
+    expect(prompted, isNotNull);
+    expect(prompted!.queryParameters['client_id'],
+        '123456.apps.googleusercontent.com');
     await tester.runAsync(fixture.finishInBody);
   }, skip: !coreLibraryAvailable);
 }

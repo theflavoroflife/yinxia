@@ -134,24 +134,20 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         step = yxTr('重新授权');
         _notice(notice);
         await repo.reconnectGoogle(account, openBrowser);
+      } else if (repo.builtInGoogleClient case final builtIn?) {
+        // 构建期已通过 GitHub Secrets / dart_defines.local.json 注入桌面 OAuth
+        // 客户端：直接一步拉起 Google 登录页，无需挑选或传输 .json 文件。
+        step = account == null ? yxTr('Google 授权') : yxTr('重新授权');
+        _notice(notice);
+        await repo.connectGoogle(builtIn, openBrowser, reconnect: account);
       } else {
-        // Android（尤其是 Android 9 及以下旧机型/国产 ROM）在 EXTRA_MIME_TYPES 下常把
-        // .json 置灰无法点选，放宽为 */*，选完后由 googleDesktopClient 严格校验内容。
-        final file = await openFile(
-          acceptedTypeGroups: YxPlatform.isAndroid
-              ? const [
-                  XTypeGroup(label: 'JSON', mimeTypes: ['*/*'])
-                ]
-              : [googleOAuthJsonType],
+        if (!mounted) return;
+        // 未内置客户端的开源自建包：弹出清晰引导，支持选择 JSON 文件或直接粘贴内容。
+        final client = await showDialog<GoogleClient>(
+          context: context,
+          builder: (_) => const _GoogleOAuthClientDialog(),
         );
-        if (file == null || !mounted) return;
-        final GoogleClient client;
-        try {
-          client = googleDesktopClient(await file.readAsString());
-        } on FormatException {
-          _notice(yxTr('请选择 Google Cloud 导出的桌面应用 OAuth JSON'));
-          return;
-        }
+        if (client == null || !mounted) return;
         step = account == null ? yxTr('Google 授权') : yxTr('重新授权');
         _notice(notice);
         await repo.connectGoogle(client, openBrowser, reconnect: account);
@@ -1293,4 +1289,122 @@ class _DriveFolderLinkDialogState extends State<_DriveFolderLinkDialog> {
               child: Text(context.tr('添加并扫描'))),
         ],
       );
+}
+
+/// 未内置构建期 Google OAuth 客户端时的导入对话框：支持选 `.json` 文件，或直接
+/// 粘贴桌面应用 OAuth JSON 文本（手机上无需传输文件也能完成连接）。
+class _GoogleOAuthClientDialog extends StatefulWidget {
+  const _GoogleOAuthClientDialog();
+
+  @override
+  State<_GoogleOAuthClientDialog> createState() =>
+      _GoogleOAuthClientDialogState();
+}
+
+class _GoogleOAuthClientDialogState extends State<_GoogleOAuthClientDialog> {
+  String _rawJson = '';
+  String? _error;
+  bool _picking = false;
+
+  Future<void> _pickFile() async {
+    if (_picking) return;
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      // Android 旧机型/国产 ROM 在 EXTRA_MIME_TYPES 下常把 .json 置灰无法点选，
+      // 放宽为 */*，选完后由 googleDesktopClient 严格校验内容。
+      final file = await openFile(
+        acceptedTypeGroups: YxPlatform.isAndroid
+            ? const [
+                XTypeGroup(label: 'JSON', mimeTypes: ['*/*'])
+              ]
+            : [googleOAuthJsonType],
+      );
+      if (file == null || !mounted) return;
+      final content = await file.readAsString();
+      if (!mounted) return;
+      final client = googleDesktopClient(content);
+      Navigator.pop(context, client);
+    } on FormatException {
+      if (mounted) {
+        setState(() => _error = yxTr('请选择 Google Cloud 导出的桌面应用 OAuth JSON'));
+      }
+    } on FileSystemException {
+      if (mounted) {
+        setState(() => _error = yxTr('无法读取授权文件，请检查文件是否可访问'));
+      }
+    } on Object {
+      if (mounted) {
+        setState(() => _error = yxTr('无法读取授权文件，请检查文件是否可访问'));
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  void _submitText() {
+    try {
+      final client = googleDesktopClient(_rawJson.trim());
+      Navigator.pop(context, client);
+    } on FormatException {
+      setState(() => _error = yxTr('请选择 Google Cloud 导出的桌面应用 OAuth JSON'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    return AlertDialog(
+      title: Text(context.tr('连接 Google Drive')),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                context.tr('导入 Google 桌面应用 OAuth JSON 文件，或直接粘贴其内容以继续授权。'),
+                style: secondary,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _picking ? null : _pickFile,
+                icon: const Icon(Icons.upload_file_outlined, size: 18),
+                label: Text(context.tr('选择 JSON 文件')),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                minLines: 3,
+                maxLines: 6,
+                onChanged: (v) => setState(() {
+                  _rawJson = v;
+                  _error = null;
+                }),
+                decoration: InputDecoration(
+                  labelText: context.tr('或粘贴桌面应用 OAuth JSON 内容'),
+                  hintText:
+                      '{"installed":{"client_id":"…","client_secret":"…"}}',
+                  errorText: _error,
+                  alignLabelWithHint: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(context.tr('取消')),
+        ),
+        FilledButton(
+          onPressed: _rawJson.trim().isEmpty ? null : _submitText,
+          child: Text(context.tr('连接')),
+        ),
+      ],
+    );
+  }
 }
