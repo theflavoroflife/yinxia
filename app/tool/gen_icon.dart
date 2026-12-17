@@ -8,7 +8,11 @@
 //    图标（runner 按 SM_CXSMICON 取小号）、安装包图标都是这一份。
 //    16–64 是经典 32 位 DIB 条目（老 API 只认这个），256 是 PNG 条目
 //    （Vista 起的约定，体积小一个量级）。
-//  · android/app/src/main/res/mipmap-*/ic_launcher.png —— 五档密度。
+//  · android/app/src/main/res/mipmap-*/ic_launcher.png —— 五档密度（旧版兼容）。
+//  · android/app/src/main/res/mipmap-*/ic_launcher_round.png —— 圆形桌面图标（API 25+）。
+//  · android/app/src/main/res/mipmap-*/ic_launcher_foreground.png —— Android 8.0+
+//    自适应图标前景层（108dp 规格：108–432px，透明底 + 安全区内白色均衡器竖条），
+//    搭配 mipmap-anydpi-v26/ic_launcher*.xml 与 drawable/ic_launcher_background.xml。
 //  · ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-*.png —— iOS 全套
 //    15 张不透明直角方图（24 位 RGB，无 alpha 通道；iOS 系统自裁圆角，透明角会
 //    被填黑且会被商店拒审）。
@@ -44,8 +48,19 @@ void main() {
     'xxxhdpi': 192,
   };
   for (final e in android.entries) {
-    _write('$root/android/app/src/main/res/mipmap-${e.key}/ic_launcher.png',
-        _encodePng(_render(e.value, _brandBackground)));
+    final dir = '$root/android/app/src/main/res/mipmap-${e.key}';
+    _write(
+        '$dir/ic_launcher.png', _encodePng(_render(e.value, _brandBackground)));
+    _write(
+        '$dir/ic_launcher_round.png',
+        _encodePng(_render(e.value, _brandBackground,
+            circular: true, barScale: 0.86)));
+    // Android 自适应图标规范画布为 108dp（legacy 48dp 的 2.25 倍），核心视觉留在 66dp 安全圆内。
+    final fgSize = (e.value * 9) ~/ 4;
+    _write(
+        '$dir/ic_launcher_foreground.png',
+        _encodePng(_render(fgSize, _brandBackground,
+            foregroundOnly: true, barScale: 0.62)));
   }
 
   // iOS 全套 AppIcon：满铺直角方图 + 无 alpha 通道 RGB PNG，竖条略缩到 0.90 留足呼吸感。
@@ -109,8 +124,12 @@ class _RRect {
 
   bool contains(double x, double y) {
     if (x < l || x > r || y < t || y > b) return false;
-    final cx = x.clamp(l + radius, r - radius);
-    final cy = y.clamp(t + radius, b - radius);
+    final lowX = l + radius;
+    final highX = r - radius;
+    final cx = lowX >= highX ? (l + r) / 2 : x.clamp(lowX, highX);
+    final lowY = t + radius;
+    final highY = b - radius;
+    final cy = lowY >= highY ? (t + b) / 2 : y.clamp(lowY, highY);
     final dx = x - cx, dy = y - cy;
     return dx * dx + dy * dy <= radius * radius;
   }
@@ -118,13 +137,20 @@ class _RRect {
 
 /// [fullBleed]：满铺直角方块（无透明圆角），用于 iOS AppIcon 和网页 maskable
 /// 图标——系统按自己的形状裁圆角。
-/// [barScale]：竖条整体缩放（maskable 需缩到 0.78 留在 80% 安全圆内，iOS 用 0.90）。
+/// [circular]：圆形裁切，用于 Android `ic_launcher_round.png`。
+/// [foregroundOnly]：仅输出透明底白色竖条前景，用于 Android 自适应图标。
+/// [barScale]：竖条整体缩放（maskable 需缩到 0.78 留在 80% 安全圆内，iOS 用 0.90，
+/// Android 自适应前景用 0.62 留在 66/108 安全区内）。
 _Image _render(int size, ({List<int> top, List<int> bottom}) background,
-    {bool fullBleed = false, double barScale = 1.0}) {
+    {bool fullBleed = false,
+    bool circular = false,
+    bool foregroundOnly = false,
+    double barScale = 1.0}) {
   // 背景：小尺寸满铺（16px 上留边就只剩 14px 了），大尺寸留一点边，和
   // 系统图标的视觉重量对齐。
-  final inset = fullBleed || size <= 32 ? 0.0 : 0.04;
-  final bg = _RRect(inset, inset, 1 - inset, 1 - inset, fullBleed ? 0 : 0.22);
+  final inset = fullBleed || foregroundOnly || size <= 32 ? 0.0 : 0.04;
+  final bgRadius = fullBleed ? 0.0 : (circular ? (1 - inset * 2) / 2 : 0.22);
+  final bg = _RRect(inset, inset, 1 - inset, 1 - inset, bgRadius);
 
   // 均衡器竖条：以中线为轴上下对称，高度是背景边长的比例。
   final scale = barScale;
@@ -155,8 +181,17 @@ _Image _render(int size, ({List<int> top, List<int> bottom}) background,
         for (var sx = 0; sx < ss; sx++) {
           final x = (px + (sx + 0.5) / ss) / size;
           final y = (py + (sy + 0.5) / ss) / size;
+          final inBar = bars.any((bar) => bar.contains(x, y));
+          if (foregroundOnly) {
+            if (!inBar) continue;
+            r += 255;
+            g += 255;
+            b += 255;
+            a += 1;
+            continue;
+          }
           if (!bg.contains(x, y)) continue;
-          if (bars.any((bar) => bar.contains(x, y))) {
+          if (inBar) {
             r += 255;
             g += 255;
             b += 255;
