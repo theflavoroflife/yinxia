@@ -144,4 +144,50 @@ void main() {
       scheduler.dispose();
     });
   });
+
+  test('lastSyncAtMs：距上次同步不足一天时启动跳过立即同步，满一天才跑；超过一天则启动后按 initialDelay 立刻同步', () {
+    FakeAsync().run((async) {
+      final base = DateTime(2026, 12, 17, 12, 0);
+      final engine = _FakeEngine();
+      final scheduler = SyncScheduler(
+        engine,
+        minutes: 1440,
+        now: () => base,
+      );
+
+      // 2 小时前刚同步过：启动后不立刻同步，要等满剩余 22 小时。
+      final twoHoursAgo =
+          base.subtract(const Duration(hours: 2)).millisecondsSinceEpoch;
+      scheduler.start(
+        initialDelay: const Duration(seconds: 5),
+        lastSyncAtMs: twoHoursAgo,
+      );
+      expect(scheduler.isRunning, isTrue);
+      async.elapse(const Duration(hours: 21, minutes: 59));
+      async.flushMicrotasks();
+      expect(engine.calls, 0);
+
+      async.elapse(const Duration(minutes: 1));
+      async.flushMicrotasks();
+      expect(engine.calls, 1);
+
+      // 之后每隔 24 小时跑一轮。
+      async.elapse(const Duration(hours: 24));
+      async.flushMicrotasks();
+      expect(engine.calls, 2);
+      scheduler.stop();
+
+      // 超过一天没同步（25 小时前）：下次打开 5 秒后立刻同步一轮。
+      final overdue =
+          base.subtract(const Duration(hours: 25)).millisecondsSinceEpoch;
+      scheduler.start(
+        initialDelay: const Duration(seconds: 5),
+        lastSyncAtMs: overdue,
+      );
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+      expect(engine.calls, 3);
+      scheduler.dispose();
+    });
+  });
 }

@@ -14,9 +14,15 @@ import 'package:flutter/foundation.dart';
 import 'sync_engine.dart';
 
 class SyncScheduler {
-  SyncScheduler(this._engine, {this.minutes = 15, this.onSynced});
+  SyncScheduler(
+    this._engine, {
+    this.minutes = 15,
+    this.onSynced,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   final SyncRunner _engine;
+  final DateTime Function() _now;
 
   /// 间隔（分钟）。改了要 `restart()`。
   int minutes;
@@ -26,22 +32,47 @@ class SyncScheduler {
 
   Timer? _timer;
 
-  /// 第一轮之前那一下（[start] 的 initialDelay）。停了就要一起取消，不然它会
-  /// 一直挂到到期（到期后看 isRunning 再决定跑不跑，功能上没事，白占着一个
+  /// 第一轮之前那一下（[start] 的 initialDelay 或距下次到期剩余时间）。停了就要一起取消，
+  /// 不然它会一直挂到到期（到期后看 isRunning 再决定跑不跑，功能上没事，白占着一个
   /// 定时器；widget 用例收尾时会报「还有定时器没清」）。
   Timer? _initial;
   bool _running = false;
   bool _disposed = false;
 
-  bool get isRunning => _timer != null;
+  bool get isRunning => _timer != null || _initial != null;
 
-  /// [initialDelay] 是第一轮之前等多久；之后的每轮间隔不变。
-  void start({Duration initialDelay = Duration.zero}) {
+  /// [initialDelay] 是到期需要立刻跑第一轮之前等多久；之后的每轮间隔不变。
+  /// 传入 [lastSyncAtMs] 时，若距离上次同步尚不足一个周期（例如「每天一次」且几小时前
+  /// 刚同步过），则跳过启动后的立即同步，等满一个周期后再触发，避免每次打开都拉云端。
+  void start({
+    Duration initialDelay = Duration.zero,
+    int? lastSyncAtMs,
+  }) {
     if (_disposed) return;
     _timer?.cancel();
     _initial?.cancel();
-    _timer =
-        Timer.periodic(Duration(minutes: minutes), (_) => unawaited(tick()));
+    _timer = null;
+    _initial = null;
+
+    final interval = Duration(minutes: minutes);
+    if (lastSyncAtMs != null && lastSyncAtMs > 0) {
+      final elapsedMs = _now().millisecondsSinceEpoch - lastSyncAtMs;
+      if (elapsedMs >= 0 && elapsedMs < interval.inMilliseconds) {
+        final remainingMs = interval.inMilliseconds - elapsedMs;
+        final wait = remainingMs > initialDelay.inMilliseconds
+            ? Duration(milliseconds: remainingMs)
+            : initialDelay;
+        _initial = Timer(wait, () {
+          _initial = null;
+          if (_disposed) return;
+          _timer = Timer.periodic(interval, (_) => unawaited(tick()));
+          unawaited(tick());
+        });
+        return;
+      }
+    }
+
+    _timer = Timer.periodic(interval, (_) => unawaited(tick()));
     if (initialDelay == Duration.zero) {
       unawaited(tick());
     } else {

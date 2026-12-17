@@ -1025,10 +1025,18 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     final config = _config;
     // 当前值不在常用档里（老配置 / 夹过的）也要有一项，不然 Dropdown 会断言。
     final items = {
-      ...const [5, 15, 30, 60, 180],
+      ...const [5, 15, 30, 60, 180, 1440],
       config.syncAutoSyncMinutes
     }.toList()
       ..sort();
+    String labelFor(int m) {
+      if (m == 1440) return context.tr('每天一次');
+      if (m >= 60 && m % 60 == 0) {
+        return context.tr('每 {hours} 小时', {'hours': m ~/ 60});
+      }
+      return context.tr('每 {minutes} 分钟', {'minutes': m});
+    }
+
     return Row(
       children: [
         Expanded(
@@ -1043,9 +1051,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
           onChanged: _busy ? null : _setAutoSyncMinutes,
           items: [
             for (final m in items)
-              DropdownMenuItem(
-                  value: m,
-                  child: Text(context.tr('每 {minutes} 分钟', {'minutes': m}))),
+              DropdownMenuItem(value: m, child: Text(labelFor(m))),
           ],
         ),
         const SizedBox(width: 8),

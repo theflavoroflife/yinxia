@@ -266,7 +266,13 @@ final syncSchedulerProvider = Provider<SyncScheduler?>((ref) {
   ref.onDispose(() {
     if (trigger.run == scheduler.tick) trigger.run = null;
   });
-  if (config.syncAutoSync) scheduler.start(initialDelay: initialDelay);
+  if (config.syncAutoSync) {
+    scheduler.start(
+      initialDelay: initialDelay,
+      lastSyncAtMs:
+          config.syncMode == SyncMode.mailbox ? config.syncLastSyncAt : null,
+    );
+  }
   return scheduler;
 });
 

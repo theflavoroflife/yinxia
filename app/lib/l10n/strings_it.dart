@@ -1289,4 +1289,6 @@ const Map<String, String> kStringsIt = <String, String>{
   '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Nessuna sottocartella qui. Tocca il pulsante qui sotto per aggiungere questa cartella.',
   '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Nessuna cartella elencata. Se la musica è in Computer o Condivisi con me, cerca il nome sopra o incolla un link sotto.',
   '电脑同步 / 共享文件夹': 'Computer / Cartelle condivise',
+  '每天一次': 'Una volta al giorno',
+  '每 {hours} 小时': 'Ogni {hours} ore',
 };

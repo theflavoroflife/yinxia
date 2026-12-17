@@ -719,13 +719,13 @@ class AppConfig {
 
   set syncAutoSync(bool value) => _group('sync')['autoSync'] = value;
 
-  /// 自动同步的间隔（分钟，夹在 [2, 1440]）。网盘投递箱模式缺省 5、下限 2
-  /// （design.md §19.2 #12）；服务器模式沿用原来的缺省 15、下限 5。
+  /// 自动同步的间隔（分钟，夹在 [2, 1440]）。网盘投递箱模式缺省 1440（每天一次）、
+  /// 下限 2；服务器模式（局域网 NAS）沿用原来的缺省 15、下限 5。
   int get syncAutoSyncMinutes {
     final v = _group('sync')['autoSyncMinutes'];
     final mailbox = syncMode == SyncMode.mailbox;
     if (v is int && v >= (mailbox ? 2 : 5) && v <= 1440) return v;
-    return mailbox ? 5 : 15;
+    return mailbox ? 1440 : 15;
   }
 
   set syncAutoSyncMinutes(int value) =>

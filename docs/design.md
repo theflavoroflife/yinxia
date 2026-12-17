@@ -5948,6 +5948,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - `lyric_match.dart` 新增 `stripTitleVersionSuffix`（除括号外亦剥离空格/短横分隔的 `MTV版`/`现场版`/`Live`/`粤语版`/`Remastered` 等常见末尾后缀，且避免剥空歌名本体）与 `LyricsQuery.cleanTitle/cleanKeyword`；MV/MTV/Live 类曲目时长容差放宽至 35 秒（普通曲目维持 15 秒）；
   - `QqLyricsSource` 与 `LrclibSource` 首搜无命中时自动用 `cleanTitle`/`cleanKeyword` 二次检索并去重合并；
   - 网页端 `DriveWebCoreClient.lyrics` 新增 LRCLIB `/api/search` 模糊打分兜底，并在配置了 Cloudflare Worker 时优先调用新增的 `GET /lyrics/qq` 代理接口补齐中文词库（`worker/src/index.js` + `worker/test.mjs`）。
+- **2026-12-17 网盘投递箱自动同步默认改为「每天一次」且按距上次同步满一周期再触发**：
+  - `AppConfig.syncAutoSyncMinutes` 在 `SyncMode.mailbox` 下缺省由 `5` 调整为 `1440`（每天一次）；`SyncSettingsCard` 下拉档位新增 `1440`（`每天一次`）与小时文案格式化（`每 {hours} 小时`），补齐 14 语言；
+  - `SyncScheduler.start` 支持传入 `lastSyncAtMs`：距上次同步未满一个周期时跳过启动立即同步，改为在剩余时间到期时触发；`app_shell.dart` 回前台 `onResume` 在投递箱模式下同样按周期节流，超过一天再打开或切回前台时自动同步一轮。
 - **2026-12-17 曲目列表滚动位置持久化（刷新网页/重启回到上次浏览位置）**：
   - `AppConfig` 新增 `scrollOffsetFor` / `setScrollOffset`（存入 `ui.scrollOffsets`，LRU 最多保留 24 个键），自动随网页 `localStorage` 与原生 `config.json` 持久化；
   - 新增共用 [persistent_scroll.dart](file:///G:/EvolMusic/app/lib/ui/common/persistent_scroll.dart)（`ScrollPositionKeeper` + `PersistentScrollView`），接入歌曲页、我喜欢的、歌单详情页与最近播放页：滚动停止/点击播放立刻落盘、重载后自动跳回上次位置（歌曲页若目标在 200 首之后会自动 `loadMore` 补页到位）；无滚动记录时自动定位到上次播放曲目附近；用户主动滚动立即取消待恢复任务，切换排序时自动回顶。

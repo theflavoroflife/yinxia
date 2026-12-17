@@ -137,7 +137,7 @@ void main() {
     final mailbox =
         await loadRaw('{"version":1,"sync":{"mode":"mailbox","token":"tok"}}');
     expect(mailbox.syncMode, SyncMode.mailbox);
-    expect(mailbox.syncAutoSyncMinutes, 5);
+    expect(mailbox.syncAutoSyncMinutes, 1440);
     mailbox.syncAutoSyncMinutes = 1;
     expect(mailbox.syncAutoSyncMinutes, 2);
     mailbox.syncAutoSyncMinutes = 3;

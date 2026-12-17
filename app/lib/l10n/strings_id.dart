@@ -1289,4 +1289,6 @@ const Map<String, String> kStringsId = <String, String>{
   '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Tidak ada subfolder di sini. Ketuk tombol di bawah untuk langsung menambahkan.',
   '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Tidak ada folder ditampilkan. Jika musik ada di Komputer atau Dibagikan kepada saya, cari namanya di atas atau tempel tautan di bawah.',
   '电脑同步 / 共享文件夹': 'Sinkron Komputer / Folder Bersama',
+  '每天一次': 'Sekali sehari',
+  '每 {hours} 小时': 'Setiap {hours} jam',
 };

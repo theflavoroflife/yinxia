@@ -35,6 +35,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import '../config/app_config.dart' show SyncMode;
 import '../config/providers.dart';
 import '../core/models/track.dart';
 import '../features/library/providers.dart'
@@ -169,9 +170,19 @@ class _AppShellState extends ConsumerState<AppShell> {
         await _shutdown();
         return AppExitResponse.exit;
       },
-      // 回前台立刻同步一轮（design.md §19.2 #12）：笔记本合盖回来、手机切回来
-      // 的时候最想看到别的设备刚改的东西。
-      onResume: () => ref.read(syncTriggerProvider).kick(),
+      // 回前台同步：服务器模式立刻同步；网盘投递箱模式按自动同步周期节流（例如默认每天
+      // 一次，距上次同步未满一天时不重复拉网盘，超过一天再切回来就自动同步一轮）。
+      onResume: () {
+        final config = ref.read(appConfigProvider);
+        if (!config.syncAutoSync) return;
+        if (config.syncMode == SyncMode.mailbox && config.syncLastSyncAt > 0) {
+          final elapsedMs =
+              DateTime.now().millisecondsSinceEpoch - config.syncLastSyncAt;
+          final intervalMs = config.syncAutoSyncMinutes * 60 * 1000;
+          if (elapsedMs >= 0 && elapsedMs < intervalMs) return;
+        }
+        ref.read(syncTriggerProvider).kick();
+      },
     );
     // 网页访问（design.md §23.5）：配置里开着就在核心起来之后监听，退出时在
     // _shutdown 里收掉。关着（缺省）时这一句什么都不做。

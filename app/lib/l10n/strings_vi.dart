@@ -1289,4 +1289,6 @@ const Map<String, String> kStringsVi = <String, String>{
   '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Không có thư mục con nào. Nhấn nút bên dưới để thêm trực tiếp.',
   '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Không có thư mục nào hiển thị. Nếu nhạc nằm trong Máy tính hoặc Được chia sẻ với tôi, hãy tìm tên ở trên hoặc dán liên kết bên dưới.',
   '电脑同步 / 共享文件夹': 'Máy tính / Thư mục chia sẻ',
+  '每天一次': 'Mỗi ngày một lần',
+  '每 {hours} 小时': 'Mỗi {hours} giờ',
 };

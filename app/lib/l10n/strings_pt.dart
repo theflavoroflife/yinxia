@@ -1289,4 +1289,6 @@ const Map<String, String> kStringsPt = <String, String>{
   '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Não há subpastas aqui. Toque no botão abaixo para adicionar esta pasta.',
   '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Nenhuma pasta listada. Se sua música estiver em Computadores ou Compartilhados comigo, pesquise acima ou cole um link abaixo.',
   '电脑同步 / 共享文件夹': 'Computadores / Pastas compartilhadas',
+  '每天一次': 'Uma vez por dia',
+  '每 {hours} 小时': 'A cada {hours} h',
 };

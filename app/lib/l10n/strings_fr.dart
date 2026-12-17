@@ -1289,4 +1289,6 @@ const Map<String, String> kStringsFr = <String, String>{
   '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Aucun sous-dossier ici. Appuyez ci-dessous pour ajouter ce dossier.',
   '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Aucun dossier listé. Si votre musique est dans Ordinateurs ou Partagés avec moi, recherchez-la ci-dessus ou collez un lien ci-dessous.',
   '电脑同步 / 共享文件夹': 'Ordinateurs / Dossiers partagés',
+  '每天一次': 'Une fois par jour',
+  '每 {hours} 小时': 'Toutes les {hours} h',
 };

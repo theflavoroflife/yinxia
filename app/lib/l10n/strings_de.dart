@@ -1289,4 +1289,6 @@ const Map<String, String> kStringsDe = <String, String>{
   '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Keine Unterordner vorhanden. Tippen Sie unten, um diesen Ordner direkt hinzuzufügen.',
   '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Keine Ordner aufgeführt. Liegt Ihre Musik unter „Computer“ oder „Für mich freigegeben“, suchen Sie oben danach oder fügen Sie unten einen Link ein.',
   '电脑同步 / 共享文件夹': 'Computer-Sync / Freigegebene Ordner',
+  '每天一次': 'Einmal täglich',
+  '每 {hours} 小时': 'Alle {hours} Std.',
 };
