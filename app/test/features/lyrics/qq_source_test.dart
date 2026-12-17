@@ -191,4 +191,24 @@ void main() {
     expect(found?.candidateKey, 'M');
     expect(http.requests.single.$1.queryParameters['songmid'], 'M');
   });
+
+  test('带无括号版本后缀（暗涌 MTV版）首搜无结果时自动回退用干净歌名再搜并命中', () async {
+    http.responses.addAll([
+      () => ok(searchResult(const [])),
+      () => ok(searchResult([song('ANYONG', '暗涌', '王菲', 256)])),
+      () => ok('{"code":0,"lyric":"[00:10.00]害怕悲剧重演\\n","trans":""}'),
+    ]);
+
+    final found = await source.lookup(const LyricsQuery(
+      title: '暗涌 MTV版',
+      artist: '王菲',
+      durationMs: 278000,
+    ));
+
+    expect(found?.text, '[00:10.00]害怕悲剧重演');
+    expect(http.requests, hasLength(3));
+    expect(http.requests[0].$1.queryParameters['w'], '暗涌 MTV版 王菲');
+    expect(http.requests[1].$1.queryParameters['w'], '暗涌 王菲');
+    expect(http.requests[2].$1.queryParameters['songmid'], 'ANYONG');
+  });
 }

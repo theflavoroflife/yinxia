@@ -173,6 +173,7 @@ Future<void> _startCloudMode(
     crypto: crypto,
     deviceId: deviceId,
     deviceName: webEnv.deviceName,
+    lyricsProxyBaseUrl: () => auth.canUseWorker ? auth.workerUrl : null,
   );
 
   // 未登录时如果本机已有上次解密保存的曲库快照，立刻离线预加载进主界面（0ms 秒进）。

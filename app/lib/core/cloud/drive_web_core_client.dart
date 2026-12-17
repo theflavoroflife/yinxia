@@ -18,6 +18,7 @@ import 'dart:typed_data';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../app_version.dart';
+import '../../features/lyrics/lyric_match.dart';
 import '../../features/sync/mailbox_catalog.dart' show encodeDriveCatalog;
 import '../../features/sync/mailbox_layout.dart';
 import '../core_client.dart';
@@ -64,6 +65,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     Duration flushDebounce = const Duration(seconds: 5),
     Duration playstateFlushDebounce = const Duration(seconds: 60),
     int compactSegmentThreshold = 6,
+    String? Function()? lyricsProxyBaseUrl,
     DateTime Function()? now,
   })  : _drive = drive,
         _http = http,
@@ -75,6 +77,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
         _flushDebounce = flushDebounce,
         _playstateFlushDebounce = playstateFlushDebounce,
         _compactSegmentThreshold = compactSegmentThreshold,
+        _lyricsProxyBaseUrl = lyricsProxyBaseUrl,
         _now = now ?? DateTime.now,
         store = CloudLibraryStore(deviceId: deviceId, now: now);
 
@@ -89,6 +92,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   final Duration _flushDebounce;
   final Duration _playstateFlushDebounce;
   final int _compactSegmentThreshold;
+  final String? Function()? _lyricsProxyBaseUrl;
   final DateTime Function() _now;
 
   final CloudLibraryStore store;
@@ -1094,41 +1098,37 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       }
     }
 
-    // 2. 兜底 LRCLIB（公开 CORS 接口）。
+    // 2. 在线歌词：若已配置 Cloudflare Worker 则优先代理 QQ 音乐中文词库，
+    //    随后兜底 LRCLIB（精确 /api/get + 清洗主干标题 + 模糊 /api/search 打分）。
     try {
       final data = store.getTrack(trackId);
       final t = data['track'] as Map<String, dynamic>;
       final title = asString(t['title']).trim();
       final artist = asString(t['artist']).trim();
+      final albumArtist = asString(t['albumArtist']).trim();
+      final displayArtist = artist.isNotEmpty ? artist : albumArtist;
       final album = asString(t['album']).trim();
-      final durationSec = (asInt(t['durationMs']) / 1000).round();
+      final durationMs = asInt(t['durationMs']);
       if (title.isNotEmpty) {
-        final uri = Uri.https('lrclib.net', '/api/get', {
-          'track_name': title,
-          if (artist.isNotEmpty) 'artist_name': artist,
-          if (album.isNotEmpty) 'album_name': album,
-          if (durationSec > 0) 'duration': '$durationSec',
-        });
-        final res = await _http.request('GET', uri);
-        if (res.status == 200) {
-          final decoded = jsonDecode(res.bodyText);
-          if (decoded is Map<String, dynamic>) {
-            final synced = asString(decoded['syncedLyrics']);
-            final plain = asString(decoded['plainLyrics']);
-            final text = synced.trim().isNotEmpty ? synced : plain;
-            if (text.trim().isNotEmpty) {
-              final parsed = parseLrc(
-                text,
-                source: 'online',
-                provider: 'lrclib',
-                providerName: 'LRCLIB',
-              );
-              if (parsed.lines.isNotEmpty) {
-                _lyricsCache[trackId] = parsed;
-                return parsed;
-              }
-            }
-          }
+        final query = LyricsQuery(
+          title: title,
+          artist: displayArtist,
+          album: album,
+          durationMs: durationMs,
+        );
+
+        // 2a. 可选 Cloudflare Worker QQ 音乐歌词代理（解决浏览器 CORS，补齐中文老歌）。
+        final proxyLyrics = await _fetchWorkerQqLyrics(query);
+        if (proxyLyrics != null && proxyLyrics.lines.isNotEmpty) {
+          _lyricsCache[trackId] = proxyLyrics;
+          return proxyLyrics;
+        }
+
+        // 2b. LRCLIB（公开 CORS）：先精确 /api/get（原标题 → 清洗主干），再模糊 /api/search。
+        final lrclibLyrics = await _fetchLrclibLyrics(query);
+        if (lrclibLyrics != null && lrclibLyrics.lines.isNotEmpty) {
+          _lyricsCache[trackId] = lrclibLyrics;
+          return lrclibLyrics;
         }
       }
     } on Object {
@@ -1137,6 +1137,119 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
 
     _lyricsCache[trackId] = Lyrics.none;
     return Lyrics.none;
+  }
+
+  Future<Lyrics?> _fetchWorkerQqLyrics(LyricsQuery query) async {
+    final base = _lyricsProxyBaseUrl?.call()?.trim();
+    if (base == null || base.isEmpty) return null;
+    try {
+      final root = Uri.parse(base);
+      final uri = root.replace(
+        path: '${root.path.replaceFirst(RegExp(r'/+$'), '')}/lyrics/qq',
+        queryParameters: {
+          'title': query.title,
+          if (query.cleanTitle != query.title) 'cleanTitle': query.cleanTitle,
+          if (query.artist.isNotEmpty) 'artist': query.artist,
+          if (query.durationMs > 0) 'durationMs': '${query.durationMs}',
+        },
+      );
+      final res = await _http.request('GET', uri);
+      if (res.status != 200) return null;
+      final decoded = jsonDecode(res.bodyText);
+      if (decoded is! Map<String, dynamic>) return null;
+      final text = asString(decoded['lyric']).trim();
+      if (text.isEmpty) return null;
+      final parsed = parseLrc(
+        text,
+        source: 'online',
+        provider: 'qq',
+        providerName: yxTr('QQ 音乐'),
+      );
+      return parsed.lines.isNotEmpty ? parsed : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<Lyrics?> _fetchLrclibLyrics(LyricsQuery query) async {
+    final durationSec = (query.durationMs / 1000).round();
+    Future<Lyrics?> tryGet(String trackName, {bool withAlbum = true}) async {
+      final uri = Uri.https('lrclib.net', '/api/get', {
+        'track_name': trackName,
+        if (query.artist.isNotEmpty) 'artist_name': query.artist,
+        if (withAlbum && query.album.isNotEmpty) 'album_name': query.album,
+        if (durationSec > 0) 'duration': '$durationSec',
+      });
+      final res = await _http.request('GET', uri);
+      if (res.status != 200) return null;
+      final decoded = jsonDecode(res.bodyText);
+      if (decoded is! Map<String, dynamic>) return null;
+      return _parseLrclibEntry(decoded);
+    }
+
+    final exact = await tryGet(query.title, withAlbum: true) ??
+        (query.album.isNotEmpty
+            ? await tryGet(query.title, withAlbum: false)
+            : null) ??
+        (query.cleanTitle != query.title
+            ? await tryGet(query.cleanTitle, withAlbum: false)
+            : null);
+    if (exact != null) return exact;
+
+    // 模糊搜索：先用清洗后的主干歌名，再按 lyric_match 统一打分，优先带时间轴歌词。
+    Future<List<Map<String, dynamic>>> search(String trackName) async {
+      final uri = Uri.https('lrclib.net', '/api/search', {
+        'track_name': trackName,
+        if (query.artist.isNotEmpty) 'artist_name': query.artist,
+      });
+      final res = await _http.request('GET', uri);
+      if (res.status != 200) return const [];
+      final decoded = jsonDecode(res.bodyText);
+      if (decoded is! List) return const [];
+      return [
+        for (final item in decoded)
+          if (item is Map<String, dynamic> &&
+              (asString(item['syncedLyrics']).trim().isNotEmpty ||
+                  asString(item['plainLyrics']).trim().isNotEmpty))
+            item,
+      ];
+    }
+
+    final hits = await search(query.cleanTitle);
+    if (hits.isEmpty) return null;
+    LyricsCandidate describe(Map<String, dynamic> m) {
+      final artist = asString(m['artistName']).trim();
+      final durSec = m['duration'];
+      final durMs = durSec is num ? (durSec * 1000).round() : 0;
+      return LyricsCandidate(
+        title: asString(m['trackName']),
+        artists: artist.isEmpty ? const [] : [artist],
+        album: asString(m['albumName']),
+        durationMs: durMs,
+      );
+    }
+
+    final syncedHits = [
+      for (final h in hits)
+        if (asString(h['syncedLyrics']).trim().isNotEmpty) h,
+    ];
+    final best = bestCandidate(syncedHits, query, describe) ??
+        bestCandidate(hits, query, describe);
+    return best == null ? null : _parseLrclibEntry(best);
+  }
+
+  Lyrics? _parseLrclibEntry(Map<String, dynamic> item) {
+    final synced = asString(item['syncedLyrics']).trim();
+    final plain = asString(item['plainLyrics']).trim();
+    final text = synced.isNotEmpty ? synced : plain;
+    if (text.isEmpty) return null;
+    final parsed = parseLrc(
+      text,
+      source: 'online',
+      provider: 'lrclib',
+      providerName: 'LRCLIB',
+    );
+    return parsed.lines.isNotEmpty ? parsed : null;
   }
 
   @override

@@ -162,4 +162,42 @@ let capturedTicket = '';
   assert.equal(revokedToken, '1//mock-refresh-token');
 }
 
-console.log('worker/test.mjs: all 7 assertions passed!');
+// 8. /lyrics/qq：原名无命中时用 cleanTitle 回退搜 QQ 音乐并返回歌词
+{
+  const seenUrls = [];
+  const fakeFetch = async (url) => {
+    seenUrls.push(url);
+    if (url.includes('client_search_cp')) {
+      const u = new URL(url);
+      const w = u.searchParams.get('w');
+      const list = w === '暗涌 王菲'
+        ? [{ songmid: 'MID_ANYONG', songname: '暗涌', singer: [{ name: '王菲' }], interval: 256 }]
+        : [];
+      return new Response(JSON.stringify({ code: 0, data: { song: { list } } }), { status: 200 });
+    }
+    if (url.includes('fcg_query_lyric_new.fcg')) {
+      return new Response(
+        JSON.stringify({ code: 0, lyric: '[00:10.00]害怕悲剧重演', trans: '' }),
+        { status: 200 },
+      );
+    }
+    return new Response('', { status: 404 });
+  };
+  const res = await handleRequest(
+    new Request(
+      'https://w.example.workers.dev/lyrics/qq?title=%E6%9A%97%E6%B6%8C%20MTV%E7%89%88&cleanTitle=%E6%9A%97%E6%B6%8C&artist=%E7%8E%8B%E8%8F%B2&durationMs=278000',
+      { method: 'GET', headers: { Origin: 'https://theflavoroflife.github.io' } },
+    ),
+    env,
+    fakeFetch,
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://theflavoroflife.github.io');
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.provider, 'qq');
+  assert.equal(body.lyric, '[00:10.00]害怕悲剧重演');
+  assert.equal(seenUrls.length, 3);
+}
+
+console.log('worker/test.mjs: all 8 assertions passed!');

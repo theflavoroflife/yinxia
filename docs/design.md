@@ -5944,6 +5944,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
 - **2026-12-17 Google Drive 远程文件夹选择器支持「Computers / 电脑同步」目录自动发现、全局搜索与快捷方式解析**：
   - `GoogleDriveProvider.list` 新增文件夹快捷方式（`application/vnd.google-apps.shortcut`）解析；新增 `listOtherRootFolders()`（对照 `files/root` 真实 ID 与可见文件夹父链，自动发现不在 `My Drive` 下的 `Computers` 电脑同步顶层目录与共享顶层目录）及 `searchFolders(query)`（跨全盘按名搜索文件夹）；
   - `GoogleAuth._exchange` 校验 Google 细粒度权限页返回的 `scope`，漏勾 `drive.readonly` 时即时报错提示；`_FolderDialog` 新增顶部搜索框、「电脑同步 / 共享文件夹」分区与空状态引导，彻底摆脱手工复制粘贴链接（补齐 14 语言与单测）。
+- **2026-12-17 在线歌词匹配增强（无括号版本后缀剥离、回退搜索与网页端 QQ/LRCLIB 搜索补强）**：
+  - `lyric_match.dart` 新增 `stripTitleVersionSuffix`（除括号外亦剥离空格/短横分隔的 `MTV版`/`现场版`/`Live`/`粤语版`/`Remastered` 等常见末尾后缀，且避免剥空歌名本体）与 `LyricsQuery.cleanTitle/cleanKeyword`；MV/MTV/Live 类曲目时长容差放宽至 35 秒（普通曲目维持 15 秒）；
+  - `QqLyricsSource` 与 `LrclibSource` 首搜无命中时自动用 `cleanTitle`/`cleanKeyword` 二次检索并去重合并；
+  - 网页端 `DriveWebCoreClient.lyrics` 新增 LRCLIB `/api/search` 模糊打分兜底，并在配置了 Cloudflare Worker 时优先调用新增的 `GET /lyrics/qq` 代理接口补齐中文词库（`worker/src/index.js` + `worker/test.mjs`）。
 - **2026-12-17 曲目列表滚动位置持久化（刷新网页/重启回到上次浏览位置）**：
   - `AppConfig` 新增 `scrollOffsetFor` / `setScrollOffset`（存入 `ui.scrollOffsets`，LRU 最多保留 24 个键），自动随网页 `localStorage` 与原生 `config.json` 持久化；
   - 新增共用 [persistent_scroll.dart](file:///G:/EvolMusic/app/lib/ui/common/persistent_scroll.dart)（`ScrollPositionKeeper` + `PersistentScrollView`），接入歌曲页、我喜欢的、歌单详情页与最近播放页：滚动停止/点击播放立刻落盘、重载后自动跳回上次位置（歌曲页若目标在 200 首之后会自动 `loadMore` 补页到位）；无滚动记录时自动定位到上次播放曲目附近；用户主动滚动立即取消待恢复任务，切换排序时自动回顶。

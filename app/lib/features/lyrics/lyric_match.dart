@@ -36,6 +36,14 @@ class LyricsQuery {
   /// 搜索关键词。
   String get keyword => artist.isEmpty ? title : '$title $artist';
 
+  /// 去掉括号与末尾无括号版本后缀（如 `暗涌 MTV版` → `暗涌`）后的曲名主干，
+  /// 用于带版本后缀首搜无果时的二次回退检索。
+  String get cleanTitle => stripTitleVersionSuffix(title);
+
+  /// 用主干曲名拼出的回退搜索关键词。
+  String get cleanKeyword =>
+      artist.isEmpty ? cleanTitle : '$cleanTitle $artist';
+
   /// 缓存键：只看归一化后的标题 + 艺术家，**不含时长**——同一首歌换个编码
   /// 时长会差零点几秒，带着它缓存就白存了。时长是否对得上由读缓存的那一头
   /// 另行核对（LyricsCache.read）。
@@ -95,6 +103,41 @@ String _stripBrackets(String s) {
   return out;
 }
 
+/// 末尾以空白或分隔符（`-` / `_` / `/`）隔开的无括号版本后缀（例如 `暗涌 MTV版`、
+/// `晴天 现场版`、`Song Live`、`Song 2011 Remaster`）。
+final _trailingVersionSuffix = RegExp(
+  r'(?:[\s\-–—_/]+(?:'
+  r'(?:(?:19|20)\d{2}\s+)?(?:remastered|remaster|live|remix|acoustic|unplugged|instrumental|karaoke|mtv|mv|ktv|ost|ver\.?|version|radio\s+edit|single\s+version|album\s+version|extended\s+(?:version|mix)|original\s+mix)(?:\s+(?:19|20)\d{2})?'
+  r'|(?:mtv|mv|ktv|live|dj|remix|现场|纯享|完整|加长|正式|原声|原|高清|无损|试听|单曲|专辑|录音室|重制|重置|经典|珍藏|纪念|修复|精简|剧场|影视|电影|电视|伴奏|粤语|国语|普通话|英文|日文|韩文|闽南语|方言|独唱|合唱|女声|男声|木吉他|吉他|钢琴|不插电)版'
+  r'|现场|伴奏|原声带|高音质|无损'
+  r'))+\s*$',
+  caseSensitive: false,
+);
+
+/// 去掉标题里的括号附注以及末尾无括号版本后缀（如 `暗涌 MTV版` → `暗涌`）。
+/// 如果剥离后主干变空（例如歌名本身就叫 `Live`），保留原标题不动。
+String stripTitleVersionSuffix(String title) {
+  final trimmed = title.trim();
+  if (trimmed.isEmpty) return '';
+  final noBrackets = _stripBrackets(trimmed).trim();
+  final stripped = noBrackets.replaceFirst(_trailingVersionSuffix, '').trim();
+  if (normalizeText(stripped).isNotEmpty) return stripped;
+  if (normalizeText(noBrackets).isNotEmpty) return noBrackets;
+  return trimmed;
+}
+
+/// 指示曲目可能是 MV / 现场录像轨的标记：片头片尾常见 15–35 秒画面留白，
+/// 时长容差适当放宽，避免把经典歌的 MTV 版误淘汰。
+const _looseDurationMarks = [
+  'mtv',
+  'mv',
+  'ktv',
+  'live',
+  '现场',
+  '剧场',
+  '电影',
+];
+
 /// 「版本词」：候选标题里有、而本地标题里没有的那些版本（现场、伴奏、翻唱…）
 /// 要扣分——本地是一首录音室版本，不该被同名的现场版顶掉。
 const _versionMarks = [
@@ -127,8 +170,9 @@ bool _hasMark(String rawTitle, String mark) {
   return rawTitle.contains(mark);
 }
 
-/// 本地标题：去掉括号部分的「主干」。
-String _titleCore(String title) => normalizeText(_stripBrackets(title));
+/// 本地标题：去掉括号与末尾无括号版本后缀后的「主干」。
+String _titleCore(String title) =>
+    normalizeText(stripTitleVersionSuffix(title));
 
 /// 艺术家串拆成几个人（`A / B`、`A、B`、`A; B`、`A & B`、`A feat. B`）。
 List<String> _splitArtists(String artist) => artist
@@ -184,6 +228,9 @@ double? matchScore(LyricsQuery query, LyricsCandidate candidate) {
     artist = best;
   }
 
+  final qRaw = query.title.toLowerCase();
+  final maxDurationDiff =
+      _looseDurationMarks.any((m) => _hasMark(qRaw, m)) ? 35000 : 15000;
   final double duration;
   if (query.durationMs <= 0 || candidate.durationMs <= 0) {
     duration = 0;
@@ -193,7 +240,7 @@ double? matchScore(LyricsQuery query, LyricsCandidate candidate) {
       duration = 1;
     } else if (diff <= 5000) {
       duration = 0.5;
-    } else if (diff <= 15000) {
+    } else if (diff <= maxDurationDiff) {
       duration = 0;
     } else {
       return null;
@@ -208,7 +255,6 @@ double? matchScore(LyricsQuery query, LyricsCandidate candidate) {
 
   // 候选标题里的版本词本地标题没有：扣分；踩到淘汰词的直接出局。
   final cRaw = candidate.title.toLowerCase();
-  final qRaw = query.title.toLowerCase();
   var penalty = 0.0;
   for (final mark in _versionMarks) {
     if (!_hasMark(cRaw, mark) || _hasMark(qRaw, mark)) continue;

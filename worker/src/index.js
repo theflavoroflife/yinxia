@@ -70,6 +70,10 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
     return handleRevoke(request, env, fetchImpl);
   }
 
+  if (request.method === 'GET' && path === '/lyrics/qq') {
+    return handleQqLyrics(request, url, env, fetchImpl);
+  }
+
   return jsonResponse({ error: 'not_found' }, 404, corsHeaders(request, env));
 }
 
@@ -426,4 +430,173 @@ function base64UrlDecode(str) {
   } catch {
     return null;
   }
+}
+
+const QQ_SEARCH_URL = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp';
+const QQ_LYRIC_URL = 'https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg';
+const QQ_HEADERS = {
+  'User-Agent': 'Yinxia-Worker/1.0',
+  Referer: 'https://y.qq.com/',
+};
+
+function normalizeLyricText(s) {
+  return String(s || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function stripLyricBrackets(s) {
+  let out = String(s || '');
+  let prev;
+  do {
+    prev = out;
+    out = out.replace(/[(\[（【][^)\]）】]*[)\]）】]/g, ' ');
+  } while (out !== prev);
+  return out.trim();
+}
+
+function scoreQqSong(song, query) {
+  const ct = normalizeLyricText(song.songname);
+  const cCore = normalizeLyricText(stripLyricBrackets(song.songname));
+  if (!ct) return null;
+  let titleScore = null;
+  if (ct === query.qt) {
+    titleScore = 1;
+  } else if (query.qCore && (cCore === query.qCore || ct === query.qCore)) {
+    titleScore = 0.8;
+  } else {
+    return null;
+  }
+
+  const candArtists = Array.isArray(song.singer)
+    ? song.singer.map((x) => normalizeLyricText(x?.name)).filter(Boolean)
+    : [];
+  let artistScore = 0.5;
+  if (query.artists.length > 0) {
+    if (candArtists.length === 0) return null;
+    let best = 0;
+    for (const qa of query.artists) {
+      for (const ca of candArtists) {
+        if (qa === ca) best = 1;
+        else if (qa.length >= 2 && ca.length >= 2 && (qa.includes(ca) || ca.includes(qa)) && best < 0.5) {
+          best = 0.5;
+        }
+      }
+    }
+    if (best === 0) return null;
+    artistScore = best;
+  }
+
+  const durMs = Number(song.interval || 0) * 1000;
+  let durScore = 0;
+  if (query.durationMs > 0 && durMs > 0) {
+    const diff = Math.abs(query.durationMs - durMs);
+    if (diff <= 2000) durScore = 1;
+    else if (diff <= 5000) durScore = 0.5;
+    else if (diff <= query.maxDurDiff) durScore = 0;
+    else return null;
+  } else if (query.artists.length === 0) {
+    return null;
+  }
+
+  const cRaw = String(song.songname || '').toLowerCase();
+  if ((cRaw.includes('伴奏') || /\b(instrumental|karaoke)\b/.test(cRaw)) && !query.qRaw.includes('伴奏')) {
+    return null;
+  }
+  return titleScore * 4 + artistScore * 2 + durScore * 2;
+}
+
+async function searchQqSongs(keyword, fetchImpl) {
+  const u = new URL(QQ_SEARCH_URL);
+  u.searchParams.set('cr', '1');
+  u.searchParams.set('format', 'json');
+  u.searchParams.set('p', '1');
+  u.searchParams.set('n', '10');
+  u.searchParams.set('w', keyword);
+  u.searchParams.set('grzhcmd', '4');
+  const res = await fetchImpl(u.toString(), { headers: QQ_HEADERS });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  if (!data || data.code !== 0) return [];
+  const list = data?.data?.song?.list;
+  return Array.isArray(list) ? list : [];
+}
+
+async function handleQqLyrics(request, url, env, fetchImpl) {
+  const cors = corsHeaders(request, env);
+  if (!cors['Access-Control-Allow-Origin']) {
+    return jsonResponse({ error: 'forbidden_origin' }, 403, cors);
+  }
+  const title = (url.searchParams.get('title') || '').trim();
+  const cleanTitle = (url.searchParams.get('cleanTitle') || title).trim() || title;
+  const artist = (url.searchParams.get('artist') || '').trim();
+  const durationMs = Math.max(0, Number(url.searchParams.get('durationMs') || 0) || 0);
+  if (!title) {
+    return jsonResponse({ error: 'invalid_request', message: '缺少 title' }, 400, cors);
+  }
+
+  const qRaw = title.toLowerCase();
+  const query = {
+    qRaw,
+    qt: normalizeLyricText(title),
+    qCore: normalizeLyricText(cleanTitle),
+    artists: artist
+      .split(/\s*[/、,;；&]\s*|\s+(?:feat\.?|ft\.?|featuring)\s+/i)
+      .map(normalizeLyricText)
+      .filter(Boolean),
+    durationMs,
+    maxDurDiff: /(mtv|mv|ktv|live|现场|剧场|电影)/i.test(qRaw) ? 35000 : 15000,
+  };
+
+  const primaryKw = artist ? `${title} ${artist}` : title;
+  let songs = await searchQqSongs(primaryKw, fetchImpl);
+  const pick = (items) => {
+    let best = null;
+    let bestScore = -Infinity;
+    for (const s of items) {
+      if (!s?.songmid) continue;
+      const sc = scoreQqSong(s, query);
+      if (sc !== null && sc > bestScore) {
+        best = s;
+        bestScore = sc;
+      }
+    }
+    return best;
+  };
+
+  let best = pick(songs);
+  if (!best && cleanTitle !== title) {
+    const cleanKw = artist ? `${cleanTitle} ${artist}` : cleanTitle;
+    songs = await searchQqSongs(cleanKw, fetchImpl);
+    best = pick(songs);
+  }
+  if (!best) {
+    return jsonResponse({ ok: false, error: 'not_found' }, 404, cors);
+  }
+
+  const lyricUrl = new URL(QQ_LYRIC_URL);
+  lyricUrl.searchParams.set('format', 'json');
+  lyricUrl.searchParams.set('nobase64', '1');
+  lyricUrl.searchParams.set('songmid', best.songmid);
+  const lyricRes = await fetchImpl(lyricUrl.toString(), { headers: QQ_HEADERS });
+  if (!lyricRes.ok) {
+    return jsonResponse({ ok: false, error: 'upstream_error' }, 502, cors);
+  }
+  const lyricData = await lyricRes.json().catch(() => null);
+  const lyric = String(lyricData?.lyric || '').trim();
+  if (!lyricData || lyricData.code !== 0 || !lyric) {
+    return jsonResponse({ ok: false, error: 'not_found' }, 404, cors);
+  }
+  return jsonResponse(
+    {
+      ok: true,
+      provider: 'qq',
+      lyric,
+      trans: String(lyricData.trans || '').trim(),
+      title: String(best.songname || ''),
+    },
+    200,
+    { ...cors, 'Cache-Control': 'public, max-age=3600' },
+  );
 }

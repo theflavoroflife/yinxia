@@ -51,13 +51,26 @@ class QqLyricsSource implements OnlineLyricsProvider {
 
   @override
   Future<List<OnlineLyricsCandidate>> candidates(LyricsQuery query) async {
+    final hits = await _search(query.keyword);
+    // 带版本后缀（如「暗涌 MTV版」）首搜无命中时，用洗干净的主干歌名再搜一次并去重合并。
+    if (query.cleanTitle != query.title &&
+        (hits.isEmpty || bestCandidate(hits, query, _describe) == null)) {
+      final seen = {for (final h in hits) h.key};
+      for (final item in await _search(query.cleanKeyword)) {
+        if (seen.add(item.key)) hits.add(item);
+      }
+    }
+    return hits;
+  }
+
+  Future<List<OnlineLyricsCandidate>> _search(String keyword) async {
     final search = await _http.get(
       Uri.parse(searchUrl).replace(queryParameters: {
         'cr': '1',
         'format': 'json',
         'p': '1',
         'n': '10',
-        'w': query.keyword,
+        'w': keyword,
         'grzhcmd': '4',
       }),
       headers: _headers,

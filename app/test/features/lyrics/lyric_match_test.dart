@@ -179,6 +179,44 @@ void main() {
       expect(matchScore(qing, const LyricsCandidate(title: '')), isNull);
       expect(matchScore(const LyricsQuery(title: '!!!'), exact), isNull);
     });
+
+    test('无括号版本后缀（如「暗涌 MTV版」）剥离主干后可命中原版歌词，并放宽 MTV 时长容差', () {
+      expect(stripTitleVersionSuffix('暗涌 MTV版'), '暗涌');
+      expect(stripTitleVersionSuffix('暗涌 - 现场版'), '暗涌');
+      expect(stripTitleVersionSuffix('晴天 (Live) 2011 Remastered'), '晴天');
+      // 歌名本身就叫 Live 时不能剥空。
+      expect(stripTitleVersionSuffix('Live'), 'Live');
+
+      const mtvQuery = LyricsQuery(
+        title: '暗涌 MTV版',
+        artist: '王菲',
+        durationMs: 280000,
+      );
+      expect(mtvQuery.cleanTitle, '暗涌');
+      expect(mtvQuery.cleanKeyword, '暗涌 王菲');
+
+      final studioHit = matchScore(
+        mtvQuery,
+        const LyricsCandidate(
+          title: '暗涌',
+          artists: ['王菲'],
+          durationMs: 256000, // 差 24 秒（MTV 片头/片尾）
+        ),
+      );
+      expect(studioHit, isNotNull);
+      // 差距超过 35 秒依然淘汰，避免误匹配。
+      expect(
+        matchScore(
+          mtvQuery,
+          const LyricsCandidate(
+            title: '暗涌',
+            artists: ['王菲'],
+            durationMs: 220000,
+          ),
+        ),
+        isNull,
+      );
+    });
   });
 
   group('bestCandidate', () {

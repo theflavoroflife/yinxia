@@ -55,6 +55,13 @@ class LrclibSource implements OnlineLyricsProvider {
       }
       final plain = await _get(params, query);
       if (plain != null) return plain;
+      if (query.cleanTitle != query.title) {
+        final cleaned = await _get(
+          {...params, 'track_name': query.cleanTitle},
+          query,
+        );
+        if (cleaned != null) return cleaned;
+      }
     }
 
     // 2) 模糊。带时间轴的优先；都只有纯文本时才拿纯文本的。
@@ -70,10 +77,23 @@ class LrclibSource implements OnlineLyricsProvider {
   /// 是现成的，取词不用再请求）。没有歌词的条目不算候选。
   @override
   Future<List<OnlineLyricsCandidate>> candidates(LyricsQuery query) async {
+    final hits = await _search(query.title, query.artist);
+    if (query.cleanTitle != query.title &&
+        (hits.isEmpty || bestCandidate(hits, query, (c) => c.match) == null)) {
+      final seen = {for (final h in hits) h.key};
+      for (final item in await _search(query.cleanTitle, query.artist)) {
+        if (seen.add(item.key)) hits.add(item);
+      }
+    }
+    return hits;
+  }
+
+  Future<List<OnlineLyricsCandidate>> _search(
+      String title, String artist) async {
     final search = await _http.get(
       Uri.parse('$base/api/search').replace(queryParameters: {
-        if (query.artist.isNotEmpty) 'artist_name': query.artist,
-        'track_name': query.title,
+        if (artist.isNotEmpty) 'artist_name': artist,
+        'track_name': title,
       }),
       headers: _headers,
     );
