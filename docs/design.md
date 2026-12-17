@@ -5932,6 +5932,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - 修复 `MailboxEngine._publish` 多分段发布循环中未递增 `cur.seq` 导致的死循环（变更数达到 `kSegmentRows` 时会无限重发同一段）；修复 `GoogleDriveProvider._send` / `_json` 未捕获 `TimeoutException` 导致超时直接透传为未归类异常；`storageHttpClient` 设 `idleTimeout = 15s` 避免老版本 Android VPN 复用已失效半开长连接挂死；
   - 优化新设备首次拉取（`last == 0`）：对端存在快照时直接消费最新快照，跳过历史旧分段逐个下载；
   - `MailboxEngine` 新增实时阶段 `progress`（`ValueNotifier<String?>`）并在 `SyncSettingsCard` 绑定展示（切页回来仍可看到当前阶段与转圈状态）；新增 `onLog` 回调并在 `mailboxEngineProvider` 中接入 `diagnostics.dart` 的 `appendSyncLog` 写入 `<dataDir>/logs/sync.log`（自动滚动截断至 128–256 KB），`exportLogs` 放宽 `_logName` 使其一并导出，补齐 14 语言词条与单测。
+- **2026-12-17 网页端 Cloudflare Worker 续期稳定性增强（防刷新超时锁死与同步/扫描跳过续期）**：
+  - `cloud_mode.dart` 新增 `isWorkerProbeCacheValid`（成功常驻缓存、失败仅冷却 60 秒而非整页锁死）与 `computeProactiveRefreshDelayMs`（到期前 5 分钟预续期）；
+  - `BrowserGoogleAuth` 将 `/health` 探活超时放宽至 4.5 秒、`/oauth/refresh` 放宽至 10 秒，新增后台定时预续期与 `visibilitychange` 切回标签页自动检查/重推令牌至 Service Worker；
+  - 修复 `web_main.dart` 中「立即同步」与「扫描新歌」在 token 过期时传 `interactive: true` 导致跳过 Worker 静默续期的缺陷，改为优先 `tryRestoreSession(forceProbe: true)` 无感续期。
 - **2026-12-16 Cloudflare Worker 快速探活与受限网络自动降级 GIS**：
   - `cloud_mode.dart` 新增 `buildWorkerHealthUri` 与 `isWorkerHealthResponseOk`；`BrowserGoogleAuth` 新增 `probeWorkerReachable()`（`GET /health`，2.2 秒 `AbortController` 超时，本会话缓存结果）与 `canUseWorker`；
   - `_startCloudMode` 启动时若配了 Worker 即在后台预探活，同时 `_refreshViaWorker` 缩短至 5 秒超时并在网络异常时标记本会话降级；

@@ -90,4 +90,45 @@ void main() {
         isFalse);
     expect(isWorkerHealthResponseOk(502, '{"ok":true}'), isFalse);
   });
+
+  test('isWorkerProbeCacheValid 成功常驻缓存、失败仅冷却 60 秒后可重试', () {
+    expect(
+      isWorkerProbeCacheValid(reachable: null, probedAtMs: 1000, nowMs: 2000),
+      isFalse,
+    );
+    expect(
+      isWorkerProbeCacheValid(
+          reachable: true, probedAtMs: 1000, nowMs: 9999999),
+      isTrue,
+    );
+    expect(
+      isWorkerProbeCacheValid(
+          reachable: false, probedAtMs: 10000, nowMs: 40000),
+      isTrue,
+    );
+    expect(
+      isWorkerProbeCacheValid(
+          reachable: false, probedAtMs: 10000, nowMs: 70000),
+      isFalse,
+    );
+  });
+
+  test('computeProactiveRefreshDelayMs 在到期前 5 分钟触发，临近到期时按最小延迟兜底', () {
+    expect(computeProactiveRefreshDelayMs(0, 1000), isNull);
+    // 还有 60 分钟到期 → 55 分钟后预续期
+    expect(
+      computeProactiveRefreshDelayMs(3600 * 1000, 0),
+      55 * 60 * 1000,
+    );
+    // 只剩 2 分钟到期 → 按 15 秒最小延迟尽快续期，不陷入 0ms 死循环
+    expect(
+      computeProactiveRefreshDelayMs(120 * 1000, 0),
+      15 * 1000,
+    );
+    // 已过期 → 同样按 15 秒最小延迟兜底
+    expect(
+      computeProactiveRefreshDelayMs(1000, 50000),
+      15 * 1000,
+    );
+  });
 }

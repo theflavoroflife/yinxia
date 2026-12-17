@@ -411,7 +411,16 @@ Future<void> _startCloudMode(
       );
       if (!ok) return null;
     } else if (!auth.hasValidToken) {
-      await auth.getAccessToken(forceRefresh: true, interactive: true);
+      // 优先走 Worker 静默续期；仅在无续期票据或续期失败时才弹窗登录。
+      final restored = await auth.tryRestoreSession(forceProbe: true);
+      if (!restored) {
+        if (!context.mounted) return null;
+        final ok = await openSignInDialog(
+          context,
+          reason: l10n.tr('请先登录 Google Drive 以扫描网盘里的新歌。'),
+        );
+        if (!ok) return null;
+      }
     }
     session.update((s) => s.copyWith(scanningDrive: true, clearError: true));
     try {
@@ -635,7 +644,16 @@ Future<void> _startCloudMode(
         );
         if (!ok) return;
       } else if (!auth.hasValidToken) {
-        await auth.getAccessToken(forceRefresh: true, interactive: true);
+        // 优先走 Worker 静默续期；仅在无续期票据或续期失败时才弹窗登录。
+        final restored = await auth.tryRestoreSession(forceProbe: true);
+        if (!restored) {
+          if (!context.mounted) return;
+          final ok = await openSignInDialog(
+            context,
+            reason: context.tr('请先登录 Google Drive 以同步云端曲库与歌单。'),
+          );
+          if (!ok) return;
+        }
       }
       await syncConnectedLibrary(silent: false, alsoScanDrive: true);
     },
@@ -689,7 +707,7 @@ Future<void> _startCloudMode(
       try {
         final restored = await (redirect.signedIn
                 ? Future<bool>.value(true)
-                : auth.tryRestoreSession())
+                : auth.tryRestoreSession(forceProbe: true))
             .timeout(const Duration(seconds: 15));
         if (!restored) {
           session.update((s) => s.copyWith(status: WebCloudStatus.signedOut));

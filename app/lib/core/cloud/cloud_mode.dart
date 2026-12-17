@@ -92,6 +92,37 @@ bool isWorkerHealthResponseOk(int status, String body) {
   }
 }
 
+/// 判定上一次 Worker 探活缓存是否仍然有效：
+///   - `reachable == true`：本会话已确认可达，直接复用；
+///   - `reachable == false`：仅在 [failureCooldownMs]（默认 60 秒）内短路，
+///     避免刷新或代理短暂抖动把整页会话永久锁死在降级态。
+bool isWorkerProbeCacheValid({
+  required bool? reachable,
+  required int probedAtMs,
+  required int nowMs,
+  int failureCooldownMs = 60 * 1000,
+}) {
+  if (reachable == null) return false;
+  if (reachable) return true;
+  if (probedAtMs <= 0) return false;
+  final elapsed = nowMs - probedAtMs;
+  return elapsed >= 0 && elapsed < failureCooldownMs;
+}
+
+/// 计算下一次后台静默预续期的延迟（毫秒）：
+/// 在访问令牌到期前 [leadMs]（默认 5 分钟）提前向 Worker 换新令牌；
+/// 若剩余时间已不足 [leadMs]，返回 [minDelayMs]（默认 15 秒）防止紧凑死循环。
+int? computeProactiveRefreshDelayMs(
+  int expiresAtMs,
+  int nowMs, {
+  int leadMs = 5 * 60 * 1000,
+  int minDelayMs = 15 * 1000,
+}) {
+  if (expiresAtMs <= 0) return null;
+  final remaining = expiresAtMs - leadMs - nowMs;
+  return remaining > minDelayMs ? remaining : minDelayMs;
+}
+
 /// Worker OAuth 回调经 URL `#fragment` 带回的结果。
 class WorkerAuthRedirect {
   const WorkerAuthRedirect.success({

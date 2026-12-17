@@ -234,6 +234,8 @@ class BrowserGoogleAuth {
       _expiresAtMs = cached.expiresAtMs;
     }
     _refreshTicket = _storage.savedRefreshTicket;
+    _installVisibilityRefresh();
+    _scheduleProactiveRefresh();
   }
 
   final BrowserCloudStorage _storage;
@@ -245,7 +247,9 @@ class BrowserGoogleAuth {
   Future<String>? _refreshInFlight;
   bool? _workerReachable;
   String? _probedWorkerUrl;
+  int _probedAtMs = 0;
   Future<bool>? _workerProbeInFlight;
+  Timer? _proactiveRefreshTimer;
   bool _swReady = false;
   String? _swScope;
   String? _lastPushedToken;
@@ -262,17 +266,29 @@ class BrowserGoogleAuth {
     _workerUrl = next;
     _workerReachable = null;
     _probedWorkerUrl = null;
+    _probedAtMs = 0;
     _workerProbeInFlight = null;
+    _scheduleProactiveRefresh();
   }
 
   Uri? get workerBaseUri => normalizeWorkerBaseUri(_workerUrl);
   bool get hasWorker => workerBaseUri != null;
 
-  /// 最近一次探活的结果：null = 尚未探测，true = 可达，false = 本会话已判定不可达并降级。
-  bool? get workerReachable =>
-      _probedWorkerUrl == _workerUrl ? _workerReachable : null;
+  /// 最近一次有效探活的结果：null = 尚未探测或失败冷却已过，true = 可达，false = 冷却期内暂不可达。
+  bool? get workerReachable {
+    if (_probedWorkerUrl != _workerUrl) return null;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!isWorkerProbeCacheValid(
+      reachable: _workerReachable,
+      probedAtMs: _probedAtMs,
+      nowMs: nowMs,
+    )) {
+      return null;
+    }
+    return _workerReachable;
+  }
 
-  /// 当前会话能否走 Worker：配置了合法地址且尚未被判定为当前网络不可达。
+  /// 当前会话能否走 Worker：配置了合法地址且未处于不可达冷却期。
   bool get canUseWorker => hasWorker && workerReachable != false;
 
   bool get hasRefreshTicket =>
@@ -287,18 +303,19 @@ class BrowserGoogleAuth {
   bool get canAutoRestore =>
       hasValidToken || (canUseWorker && hasRefreshTicket);
 
-  /// 探测 Cloudflare Worker `/health` 在当前网络是否可达（含 CORS 校验，默认 2.2 秒超时）。
-  /// 同一会话同一 Worker 地址只探测一次：
-  ///   - 公司等受限网络连不上 `*.workers.dev` 时快速返回 false，自动无缝回退到纯前端 GIS；
-  ///   - 手机 / 家里等正常网络返回 true，正常走 Worker 长期免重登。
+  /// 探测 Cloudflare Worker `/health` 在当前网络是否可达（含 CORS 校验，默认 4.5 秒超时）。
+  /// 走浏览器代理插件或 Worker 冷启动时可能耗时 2~4 秒，因此不把超时卡太死；
+  /// 失败结果只缓存 60 秒（而非锁死整个会话），短暂抖动后可自动恢复。
   Future<bool> probeWorkerReachable({
-    Duration timeout = const Duration(milliseconds: 2200),
+    Duration timeout = const Duration(milliseconds: 4500),
+    bool force = false,
   }) {
     final base = workerBaseUri;
     if (base == null) return Future.value(false);
     final urlSnapshot = _workerUrl;
-    if (_probedWorkerUrl == urlSnapshot && _workerReachable != null) {
-      return Future.value(_workerReachable!);
+    final cached = force ? null : workerReachable;
+    if (cached != null) {
+      return Future.value(cached);
     }
     final inFlight = _workerProbeInFlight;
     if (inFlight != null && _probedWorkerUrl == urlSnapshot) {
@@ -337,6 +354,7 @@ class BrowserGoogleAuth {
       final ok = isWorkerHealthResponseOk(response.status, body);
       if (_workerUrl == urlSnapshot) {
         _workerReachable = ok;
+        _probedAtMs = DateTime.now().millisecondsSinceEpoch;
       }
       if (!ok) {
         console.warn(
@@ -348,6 +366,7 @@ class BrowserGoogleAuth {
     } on Object catch (e) {
       if (_workerUrl == urlSnapshot) {
         _workerReachable = false;
+        _probedAtMs = DateTime.now().millisecondsSinceEpoch;
       }
       console.warn(
         '[Yinxia Cloud] Worker unreachable on current network; falling back to GIS: $e'
@@ -394,6 +413,7 @@ class BrowserGoogleAuth {
       _refreshTicket = parsed.refreshTicket;
       _storage.savedRefreshTicket = parsed.refreshTicket;
     }
+    _scheduleProactiveRefresh();
     unawaited(_pushTokenToSw(parsed.accessToken!));
     return (signedIn: true, error: null);
   }
@@ -416,17 +436,18 @@ class BrowserGoogleAuth {
 
   /// 尝试静默恢复已登录会话：缓存令牌未过期直接返回 true；过期且有 Worker 票据时
   /// 静默调用 Worker `/oauth/refresh` 换新令牌；失败返回 false（不抛异常）。
-  Future<bool> tryRestoreSession() async {
+  Future<bool> tryRestoreSession({bool forceProbe = false}) async {
     if (hasValidToken) {
       unawaited(_pushTokenToSw(_accessToken!));
+      _scheduleProactiveRefresh();
       return true;
     }
-    if (canUseWorker && hasRefreshTicket) {
-      if (!await probeWorkerReachable()) {
+    if (hasWorker && hasRefreshTicket) {
+      if (!await probeWorkerReachable(force: forceProbe)) {
         return false;
       }
       try {
-        await getAccessToken(forceRefresh: true);
+        await getAccessToken(forceRefresh: true, allowGisPopup: false);
         return true;
       } on Object catch (e) {
         console.warn('[Yinxia Cloud] silent Worker refresh failed: $e'.toJS);
@@ -440,6 +461,64 @@ class BrowserGoogleAuth {
     _accessToken = token;
     _expiresAtMs = DateTime.now().millisecondsSinceEpoch + expiresInSec * 1000;
     _storage.saveCachedToken(token: token, expiresAtMs: _expiresAtMs);
+    _scheduleProactiveRefresh();
+  }
+
+  void _installVisibilityRefresh() {
+    try {
+      document.addEventListener(
+        'visibilitychange',
+        ((Event _) {
+          if (document.hidden) return;
+          if (!hasWorker || !hasRefreshTicket) return;
+          if (!hasValidToken) {
+            unawaited(tryRestoreSession(forceProbe: true));
+          } else if (_accessToken != null) {
+            // 浏览器休眠唤醒后顺手把有效令牌再同步给 Service Worker，防止 SW 重启丢内存态。
+            unawaited(_pushTokenToSw(_accessToken!));
+          }
+        }).toJS,
+      );
+    } on Object {
+      // ignore
+    }
+  }
+
+  void _scheduleProactiveRefresh() {
+    _proactiveRefreshTimer?.cancel();
+    _proactiveRefreshTimer = null;
+    if (!hasWorker || !hasRefreshTicket) return;
+    final delayMs = computeProactiveRefreshDelayMs(
+      _expiresAtMs,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    if (delayMs == null) return;
+    _proactiveRefreshTimer = Timer(Duration(milliseconds: delayMs), () {
+      _proactiveRefreshTimer = null;
+      if (!hasWorker || !hasRefreshTicket) return;
+      unawaited(_runProactiveRefresh());
+    });
+  }
+
+  Future<void> _runProactiveRefresh() async {
+    try {
+      if (await probeWorkerReachable(force: true)) {
+        await getAccessToken(forceRefresh: true, allowGisPopup: false);
+        return;
+      }
+    } on Object catch (e) {
+      console.warn('[Yinxia Cloud] proactive Worker refresh failed: $e'.toJS);
+    }
+    // 休眠刚醒或网络瞬断时 2 分钟后再试一次，直到拿到新令牌或票据失效（401 会清票据）。
+    if (hasWorker && hasRefreshTicket) {
+      _proactiveRefreshTimer?.cancel();
+      _proactiveRefreshTimer = Timer(const Duration(minutes: 2), () {
+        _proactiveRefreshTimer = null;
+        if (hasWorker && hasRefreshTicket) {
+          unawaited(_runProactiveRefresh());
+        }
+      });
+    }
   }
 
   static String _randomHex(int bytesLen) {
@@ -596,7 +675,7 @@ class BrowserGoogleAuth {
     final uri = base.replace(path: '${base.path}/oauth/refresh');
     final jsHeaders = JSObject()..['Content-Type'] = 'application/json'.toJS;
     final abort = AbortController();
-    final timer = Timer(const Duration(seconds: 5), () => abort.abort());
+    final timer = Timer(const Duration(seconds: 10), () => abort.abort());
     final Response response;
     try {
       final init = RequestInit(
@@ -607,9 +686,10 @@ class BrowserGoogleAuth {
       );
       response = await window.fetch(uri.toString().toJS, init).toDart;
     } on Object {
-      // 网络断开、被公司代理拦截或超时：记为本会话不可达，后续自动降级直连 GIS。
+      // 网络断开、被公司代理拦截或超时：记为短期不可达（60s 后可重试），避免单次抖动锁死。
       _probedWorkerUrl = _workerUrl;
       _workerReachable = false;
+      _probedAtMs = DateTime.now().millisecondsSinceEpoch;
       throw StateError(
           yxTr('连接 Cloudflare Worker 超时，请检查网络或清空 Worker 地址改用直连登录'));
     } finally {
@@ -844,6 +924,8 @@ class BrowserGoogleAuth {
   }
 
   void signOut() {
+    _proactiveRefreshTimer?.cancel();
+    _proactiveRefreshTimer = null;
     final tok = _accessToken;
     final ticket = _refreshTicket;
     final worker = workerBaseUri;
