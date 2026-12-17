@@ -14,6 +14,8 @@ import 'package:yinxia/ui/web/cloud_setup_page.dart' show CloudSignInResult;
 import 'package:yinxia/ui/web/cloud_sign_in_dialog.dart';
 import 'package:yinxia/ui/web/web_cloud_controls.dart';
 
+import '../../fake_player.dart';
+
 class _EmptyWebCoreClient implements CoreClient {
   @override
   Stream<CoreEvent> get events => const Stream.empty();
@@ -49,8 +51,8 @@ class _EmptyWebCoreClient implements CoreClient {
 Widget _wrap(Widget child, List<Override> overrides) {
   return ProviderScope(
     overrides: [
+      ...fakePlayerOverrides(),
       coreClientProvider.overrideWithValue(_EmptyWebCoreClient()),
-      appConfigProvider.overrideWithValue(AppConfig.forTesting()),
       themeModeProvider.overrideWith((_) => AppThemeMode.light),
       ...overrides,
     ],

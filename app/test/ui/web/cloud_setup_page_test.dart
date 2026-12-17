@@ -8,6 +8,8 @@ import 'package:yinxia/ui/settings/web_settings_page.dart';
 import 'package:yinxia/ui/theme/theme.dart';
 import 'package:yinxia/ui/web/cloud_setup_page.dart';
 
+import '../../fake_player.dart';
+
 Widget _wrap(Widget child) => MaterialApp(
       theme: buildYxLightTheme(),
       home: child,
@@ -109,7 +111,7 @@ void main() {
     var synced = false;
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        appConfigProvider.overrideWithValue(AppConfig.forTesting()),
+        ...fakePlayerOverrides(),
         themeModeProvider.overrideWith((_) => AppThemeMode.light),
         appInfoProvider.overrideWith((_) async => {
               'name': '音匣云端（Google Drive）',
