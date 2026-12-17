@@ -5932,6 +5932,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - 修复 `MailboxEngine._publish` 多分段发布循环中未递增 `cur.seq` 导致的死循环（变更数达到 `kSegmentRows` 时会无限重发同一段）；修复 `GoogleDriveProvider._send` / `_json` 未捕获 `TimeoutException` 导致超时直接透传为未归类异常；`storageHttpClient` 设 `idleTimeout = 15s` 避免老版本 Android VPN 复用已失效半开长连接挂死；
   - 优化新设备首次拉取（`last == 0`）：对端存在快照时直接消费最新快照，跳过历史旧分段逐个下载；
   - `MailboxEngine` 新增实时阶段 `progress`（`ValueNotifier<String?>`）并在 `SyncSettingsCard` 绑定展示（切页回来仍可看到当前阶段与转圈状态）；新增 `onLog` 回调并在 `mailboxEngineProvider` 中接入 `diagnostics.dart` 的 `appendSyncLog` 写入 `<dataDir>/logs/sync.log`（自动滚动截断至 128–256 KB），`exportLogs` 放宽 `_logName` 使其一并导出，补齐 14 语言词条与单测。
+- **2026-12-17 网盘投递箱并发拉取提速、分段进度与旧设备云端目录清理**：
+  - `MailboxEngine` 新增 `kPullConcurrency = 4`：多台对端设备并发预列目录、`device.yxs` / `cursors.yxs` 并发下载、多分段按 `caps.maxConcurrent`（最多 4 路）分批并发下载并严格按段序合并进核心（不破坏单段回滚语义且内存有界），并在多段拉取时细化进度提示为「正在拉取对端数据（{done}/{total} · 第 {segDone}/{segTotal} 段）…」；
+  - `MailboxCleanupApi` 新增 `removePeer(peerDeviceId)`，在 `SyncSettingsCard` 的「其他设备」列表每行提供「清理云端同步目录」入口（带确认框），可一键删除不再使用的旧测试设备在同步位置上的目录并在本机隐藏，减轻新设备首次同步的往返负担；同步补齐 14 语言词条与单测。
 - **2026-12-17 曲目列表滚动位置持久化（刷新网页/重启回到上次浏览位置）**：
   - `AppConfig` 新增 `scrollOffsetFor` / `setScrollOffset`（存入 `ui.scrollOffsets`，LRU 最多保留 24 个键），自动随网页 `localStorage` 与原生 `config.json` 持久化；
   - 新增共用 [persistent_scroll.dart](file:///G:/EvolMusic/app/lib/ui/common/persistent_scroll.dart)（`ScrollPositionKeeper` + `PersistentScrollView`），接入歌曲页、我喜欢的、歌单详情页与最近播放页：滚动停止/点击播放立刻落盘、重载后自动跳回上次位置（歌曲页若目标在 200 首之后会自动 `loadMore` 补页到位）；无滚动记录时自动定位到上次播放曲目附近；用户主动滚动立即取消待恢复任务，切换排序时自动回顶。

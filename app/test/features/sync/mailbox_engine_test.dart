@@ -520,6 +520,42 @@ void main() {
       expect(logs.any((l) => l.contains('使用快照 ${snap.name}')), isTrue);
       engineB.dispose();
     });
+
+    test('对端有多段分段时并发下载并按序合并，同时报告分段级进度', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      await a.setup.create(_passphrase, [loc]);
+      final engineA = a.engine([loc]);
+      // 制造 3 段连续分段（每轮产生一个新分段）。
+      await a.playlists.create('List 1');
+      await engineA.syncOnce();
+      await a.playlists.create('List 2');
+      await engineA.syncOnce();
+      await a.playlists.create('List 3');
+      await engineA.syncOnce();
+      engineA.dispose();
+
+      final b = await _Device.open();
+      await b.setup.join(_passphrase, [loc]);
+      final stages = <String?>[];
+      final engineB = MailboxEngine(
+        repo: b.repo,
+        locations: _FixedLocations([loc]),
+        keys: b.keys,
+        config: b.config,
+        platform: 'android',
+      );
+      engineB.progress.addListener(() => stages.add(engineB.progress.value));
+      final report = await engineB.syncOnce();
+      expect(report.applied, greaterThanOrEqualTo(3));
+      final names = (await b.playlists.list()).map((p) => p.name).toSet();
+      expect(names, containsAll(['List 1', 'List 2', 'List 3']));
+      expect(
+          stages.whereType<String>().any((s) => s.contains('第 1/3 段')), isTrue);
+      expect(engineB.progress.value, isNull);
+      engineB.dispose();
+    });
   });
 
   group('mergePeerLocations', () {

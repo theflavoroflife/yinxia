@@ -1274,4 +1274,9 @@ const Map<String, String> kStringsEs = <String, String>{
   '正在拉取对端数据（{done}/{total}）…': 'Descargando datos de otros dispositivos ({done}/{total})…',
   '正在合并待处理变更…': 'Combinando cambios pendientes…',
   '正在收尾同步状态…': 'Finalizando estado de sincronización…',
+  '正在拉取对端数据（{done}/{total} · 第 {segDone}/{segTotal} 段）…': 'Descargando datos ({done}/{total} · segmento {segDone}/{segTotal})…',
+  '清理云端同步目录': 'Eliminar carpeta de sincronización en la nube',
+  '清理旧设备数据？': '¿Eliminar datos del dispositivo antiguo?',
+  '将从同步位置删除「{name}」的同步目录，并在本机隐藏该设备。已同步到本机的收藏与歌单不受影响；若该设备仍在使用，下次同步会自动重建。': 'Se eliminará la carpeta de sincronización de "{name}" y se ocultará este dispositivo localmente. Los favoritos y listas ya sincronizados no se verán afectados; si el dispositivo sigue activo, se volverá a crear en su próxima sincronización.',
+  '已清理「{name}」的云端同步目录': 'Carpeta de sincronización en la nube de "{name}" eliminada',
 };

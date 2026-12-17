@@ -1274,4 +1274,9 @@ const Map<String, String> kStringsId = <String, String>{
   '正在拉取对端数据（{done}/{total}）…': 'Mengambil data perangkat lain ({done}/{total})…',
   '正在合并待处理变更…': 'Menggabungkan perubahan tertunda…',
   '正在收尾同步状态…': 'Menyelesaikan status sinkronisasi…',
+  '正在拉取对端数据（{done}/{total} · 第 {segDone}/{segTotal} 段）…': 'Mengambil data perangkat ({done}/{total} · bagian {segDone}/{segTotal})…',
+  '清理云端同步目录': 'Hapus folder sinkronisasi cloud',
+  '清理旧设备数据？': 'Hapus data perangkat lama?',
+  '将从同步位置删除「{name}」的同步目录，并在本机隐藏该设备。已同步到本机的收藏与歌单不受影响；若该设备仍在使用，下次同步会自动重建。': 'Folder sinkronisasi untuk "{name}" akan dihapus dari lokasi sinkronisasi dan perangkat ini disembunyikan secara lokal. Favorit dan playlist yang sudah disinkronkan tidak terpengaruh; jika perangkat masih aktif, folder akan dibuat ulang pada sinkronisasi berikutnya.',
+  '已清理「{name}」的云端同步目录': 'Folder sinkronisasi cloud untuk "{name}" telah dihapus',
 };

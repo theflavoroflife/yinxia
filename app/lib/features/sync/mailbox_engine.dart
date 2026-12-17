@@ -22,6 +22,8 @@
 //   4. retryPending；每个够得着的位置写 cursors.yxs（对端进度有变化时）；
 //   5. 至少一个位置成功才记 lastSyncAt；所有位置都连不上连续 3 轮 → 黄色状态。
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueNotifier, debugPrint, listEquals;
@@ -58,6 +60,9 @@ const kSegmentRows = 500;
 /// §19.10.5：老用户第一次启用时，change_log 里同步实体的行数超过这个数就先发
 /// 一份快照（别的设备不用从第一段追起）。
 const kFirstPublishSnapshotRows = 2000;
+
+/// 拉取对端目录列表与分段文件时的最大并发路数（同时受具体网盘 caps.maxConcurrent 限制）。
+const kPullConcurrency = 4;
 
 /// 还没创建 / 加入同步库（或密钥没存下来）。调度器、设置页按「同步没开」处理。
 class MailboxNotSetUp implements Exception {
@@ -527,6 +532,29 @@ class MailboxEngine implements SyncRunner {
     }
     final ids = byPeer.keys.toList()..sort();
     _log('投递箱：发现对端设备 ${ids.length} 台');
+
+    // 多台对端设备时先并发预列每个对端首个同步位置的目录，减少串行往返耗时。
+    final prefetchedDirs = <String, List<({RemoteEntry entry, String name})>>{};
+    if (ids.length > 1) {
+      await _runBounded(ids.length, kPullConcurrency, (idx) async {
+        final peer = ids[idx];
+        final loc = byPeer[peer]!.first;
+        final provider = loc.provider!;
+        final dir = MailboxLayout.deviceDir(
+            MailboxLayout.libraryDir(loc.home, libraryId), peer);
+        try {
+          final entries = await listMailboxDir(provider, dir);
+          prefetchedDirs['${loc.id}\n$peer'] = [
+            for (final e in entries)
+              if (!e.isDir)
+                (entry: e, name: MailboxLayout.nameOf(dir, e.path) ?? ''),
+          ];
+        } on Object {
+          // 预列失败留给 _pullPeer 正常走错误上报路径。
+        }
+      });
+    }
+
     for (var idx = 0; idx < ids.length; idx++) {
       final peer = ids[idx];
       _setProgress(yxTr(
@@ -536,7 +564,17 @@ class MailboxEngine implements SyncRunner {
           [for (final l in byPeer[peer]!) l.id], checked);
       try {
         await _pullPeer(
-            peer, byPeer[peer]!, merged, libraryId, me, known, tally);
+          peer,
+          byPeer[peer]!,
+          merged,
+          libraryId,
+          me,
+          known,
+          tally,
+          peerIndex: idx + 1,
+          peerTotal: ids.length,
+          prefetchedDirs: prefetchedDirs,
+        );
       } on Object catch (e) {
         _log('投递箱：读对端 $peer 失败：$e');
       }
@@ -544,13 +582,18 @@ class MailboxEngine implements SyncRunner {
   }
 
   Future<void> _pullPeer(
-      String peer,
-      List<SyncLocation> locs,
-      List<String> locations,
-      String libraryId,
-      String me,
-      SyncPeer? known,
-      _Tally tally) async {
+    String peer,
+    List<SyncLocation> locs,
+    List<String> locations,
+    String libraryId,
+    String me,
+    SyncPeer? known,
+    _Tally tally, {
+    required int peerIndex,
+    required int peerTotal,
+    Map<String, List<({RemoteEntry entry, String name})>> prefetchedDirs =
+        const {},
+  }) async {
     final last = known?.lastSeq ?? 0;
     var metaRead = false;
     List<({RemoteEntry entry, String name, int from, int to})>? gapSegments;
@@ -559,11 +602,12 @@ class MailboxEngine implements SyncRunner {
       final provider = loc.provider!;
       final dir = MailboxLayout.deviceDir(
           MailboxLayout.libraryDir(loc.home, libraryId), peer);
-      final files = [
-        for (final e in await listMailboxDir(provider, dir))
-          if (!e.isDir)
-            (entry: e, name: MailboxLayout.nameOf(dir, e.path) ?? ''),
-      ];
+      final files = prefetchedDirs['${loc.id}\n$peer'] ??
+          [
+            for (final e in await listMailboxDir(provider, dir))
+              if (!e.isDir)
+                (entry: e, name: MailboxLayout.nameOf(dir, e.path) ?? ''),
+          ];
       if (files.isEmpty) continue;
       if (!metaRead) {
         metaRead = true;
@@ -610,27 +654,87 @@ class MailboxEngine implements SyncRunner {
         gapLoc = loc;
         continue;
       }
-      for (final seg in fresh.where((s) => s.to > upTo)) {
-        if (!await _ingest(provider, seg.entry, peer, seg.name, tally)) return;
-      }
+      final remaining = fresh.where((s) => s.to > upTo).toList();
+      await _ingestSegments(
+        provider,
+        remaining,
+        peer,
+        tally,
+        peerIndex: peerIndex,
+        peerTotal: peerTotal,
+      );
       return;
     }
     if (gapSegments != null) {
       _log('投递箱：对端 $peer 在「${gapLoc!.displayName}」上有缺口又没有快照，'
           '跳过空洞应用后面的分段');
-      for (final seg in gapSegments) {
-        if (!await _ingest(
-            gapLoc.provider!, seg.entry, peer, seg.name, tally)) {
-          return;
-        }
+      await _ingestSegments(
+        gapLoc.provider!,
+        gapSegments,
+        peer,
+        tally,
+        peerIndex: peerIndex,
+        peerTotal: peerTotal,
+      );
+    }
+  }
+
+  /// 分批并发下载多个分段，但严格按分段序依次合并进核心（保证回滚语义与有界内存）。
+  Future<bool> _ingestSegments(
+    StorageProvider provider,
+    List<({RemoteEntry entry, String name, int from, int to})> segments,
+    String peer,
+    _Tally tally, {
+    required int peerIndex,
+    required int peerTotal,
+  }) async {
+    if (segments.isEmpty) return true;
+    if (segments.length == 1) {
+      return _ingest(
+          provider, segments.first.entry, peer, segments.first.name, tally);
+    }
+    final batchSize = provider.caps.maxConcurrent.clamp(1, kPullConcurrency);
+    var done = 0;
+    for (var start = 0; start < segments.length; start += batchSize) {
+      final end = math.min(start + batchSize, segments.length);
+      final batch = segments.sublist(start, end);
+      _setProgress(yxTr(
+        '正在拉取对端数据（{done}/{total} · 第 {segDone}/{segTotal} 段）…',
+        {
+          'done': peerIndex,
+          'total': peerTotal,
+          'segDone': done + 1,
+          'segTotal': segments.length,
+        },
+      ));
+      final downloaded = await Future.wait([
+        for (final seg in batch)
+          readRemoteFile(provider, seg.entry)
+              .then<({Uint8List? bytes, Object? error})>(
+            (b) => (bytes: b, error: null),
+            onError: (Object e) => (bytes: null, error: e),
+          ),
+      ]);
+      for (var i = 0; i < batch.length; i++) {
+        final item = downloaded[i];
+        if (item.error != null) throw item.error!;
+        final ok = await _ingestBytes(item.bytes!, peer, batch[i].name, tally);
+        done++;
+        if (!ok) return false;
       }
     }
+    return true;
   }
 
   /// 合并一份文件。返回 false = 这份整份回滚（有行应用失败），这个对端本轮到此为止。
   Future<bool> _ingest(StorageProvider provider, RemoteEntry entry, String peer,
       String name, _Tally tally) async {
     final bytes = await readRemoteFile(provider, entry);
+    return _ingestBytes(bytes, peer, name, tally);
+  }
+
+  Future<bool> _ingestBytes(
+      Uint8List bytes, String peer, String name, _Tally tally) async {
     try {
       final r = await _repo.ingest(
           author: peer, name: name, data: base64Encode(bytes));
@@ -655,15 +759,35 @@ class MailboxEngine implements SyncRunner {
       String me,
       List<({RemoteEntry entry, String name})> files,
       List<String> locations) async {
+    final metaFiles = [
+      for (final f in files)
+        if (f.name == MailboxLayout.deviceMeta ||
+            f.name == MailboxLayout.cursorsMeta)
+          f,
+    ];
+    if (metaFiles.isEmpty) return;
+
+    // 并发下载 device.yxs 与 cursors.yxs，减少每台对端的串行往返。
+    final fetched = await Future.wait([
+      for (final f in metaFiles)
+        readRemoteFile(provider, f.entry)
+            .then<({Uint8List? bytes, Object? error})>(
+          (b) => (bytes: b, error: null),
+          onError: (Object e) => (bytes: null, error: e),
+        ),
+    ]);
+
     String? name, platform;
     int? lastSeenAt, ackedSeq;
-    for (final f in files) {
-      if (f.name != MailboxLayout.deviceMeta &&
-          f.name != MailboxLayout.cursorsMeta) {
+    for (var i = 0; i < metaFiles.length; i++) {
+      final f = metaFiles[i];
+      final result = fetched[i];
+      if (result.error != null) {
+        _log('投递箱：读 $peer/${f.name} 失败：${result.error}');
         continue;
       }
       try {
-        final data = base64Encode(await readRemoteFile(provider, f.entry));
+        final data = base64Encode(result.bytes!);
         final body =
             await _repo.openMeta(author: peer, name: f.name, data: data);
         if (f.name == MailboxLayout.deviceMeta) {
@@ -733,4 +857,24 @@ bool _samePeers(Map<String, int>? a, Map<String, int> b) {
     if (b[entry.key] != entry.value) return false;
   }
   return true;
+}
+
+Future<void> _runBounded(
+  int count,
+  int concurrency,
+  Future<void> Function(int index) work,
+) async {
+  if (count <= 0) return;
+  final workers = math.min(count, math.max(1, concurrency));
+  var next = 0;
+  await Future.wait([
+    for (var w = 0; w < workers; w++)
+      () async {
+        while (true) {
+          final idx = next++;
+          if (idx >= count) break;
+          await work(idx);
+        }
+      }(),
+  ]);
 }

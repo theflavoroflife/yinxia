@@ -1482,12 +1482,20 @@ class _FakeMailboxCleanup implements MailboxCleanupApi {
     return plan;
   }
 
+  final removedPeers = <String>[];
+
   @override
   Future<CleanupReport> run(CleanupPlan plan) async {
     runs++;
     return CleanupReport(
         deleted: plan.targets.fold(0, (n, t) => n + t.paths.length),
         failed: const []);
+  }
+
+  @override
+  Future<CleanupReport> removePeer(String peerDeviceId) async {
+    removedPeers.add(peerDeviceId);
+    return const CleanupReport(deleted: 1, failed: []);
   }
 }
 

@@ -268,5 +268,34 @@ void main() {
       expect(nas.names(myDir).where((n) => n.startsWith('seg-')), hasLength(1));
       expect(nas.names(myDir), contains('device.yxs'));
     });
+
+    test('removePeer：删除同步位置上旧对端设备目录并在本机隐藏，不影响本机已合并数据',
+        skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () async {
+      final nas = FakeStorageProvider();
+      final loc = _loc('acct-nas', nas);
+      final fixture = await CoreFixture.open();
+      final repo = MailboxRepository(fixture.core);
+      final keys = _MemoryKeys();
+      final config = AppConfig.forTesting();
+      final setup = MailboxSetup(repo: repo, keys: keys, config: config);
+
+      final libraryId = await setup.create(_passphrase, [loc]);
+      const stalePeer = 'dev-old-phone';
+      final staleDir = MailboxLayout.deviceDir(
+          MailboxLayout.libraryDir('.yinxia-sync', libraryId), stalePeer);
+      nas.files['$staleDir/device.yxs'] = Uint8List.fromList([1, 2, 3]);
+      nas.files['$staleDir/seg-000000000001-000000000002.yxs'] =
+          Uint8List.fromList([4, 5, 6]);
+      await repo.touchPeer(stalePeer, name: '旧手机', platform: 'android');
+
+      final cleanup = MailboxCleanup(
+          repo: repo, setup: setup, locations: _FixedLocations([loc]));
+      final report = await cleanup.removePeer(stalePeer);
+      expect(report.clean, isTrue);
+      expect(report.deleted, 1);
+      expect(nas.names(staleDir), isEmpty);
+      final peers = await repo.peers();
+      expect(peers.singleWhere((p) => p.deviceId == stalePeer).hidden, isTrue);
+    });
   });
 }

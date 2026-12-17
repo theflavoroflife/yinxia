@@ -228,10 +228,13 @@ Future<CleanupReport> runMailboxCleanup(CleanupPlan plan) async {
   return CleanupReport(deleted: deleted, failed: failed);
 }
 
-/// 设置卡用的那两个动作。抽成接口只为用例能换成不碰网的。
+/// 设置卡用的清理动作。抽成接口只为用例能换成不碰网的。
 abstract interface class MailboxCleanupApi {
   Future<CleanupPlan> scan();
   Future<CleanupReport> run(CleanupPlan plan);
+
+  /// 从所有可用同步位置删除某台不再使用的旧设备目录，并在本机隐藏它。
+  Future<CleanupReport> removePeer(String peerDeviceId);
 }
 
 class MailboxCleanup implements MailboxCleanupApi {
@@ -265,6 +268,52 @@ class MailboxCleanup implements MailboxCleanupApi {
     // 清进度不管删没删干净都是安全的：大不了以后从快照重新发布一遍。
     if (plan.clearsPublishCursors) await _repo.clearPubCursors();
     return report;
+  }
+
+  @override
+  Future<CleanupReport> removePeer(String peerDeviceId) async {
+    final status = await _repo.status();
+    if (status.libraryId.isEmpty || peerDeviceId.isEmpty) {
+      return const CleanupReport(deleted: 0, failed: []);
+    }
+    final locs = await _locations.locations();
+    var deleted = 0;
+    final failed = <CleanupSkip>[];
+    for (final loc in locs) {
+      final unusable = _unusableReason(loc);
+      if (unusable != null) {
+        failed.add(CleanupSkip(
+          displayName: loc.displayName,
+          reason: yxTr('没删掉：{reason}', {'reason': unusable}),
+        ));
+        continue;
+      }
+      final provider = loc.provider!;
+      final dir = MailboxLayout.deviceDir(
+        MailboxLayout.libraryDir(loc.home, status.libraryId),
+        peerDeviceId,
+      );
+      try {
+        final exists = await provider.stat(dir) != null ||
+            (await listMailboxDir(provider, dir)).isNotEmpty;
+        if (!exists) continue;
+        if (await _removeTree(provider, dir)) {
+          deleted++;
+        } else {
+          failed.add(CleanupSkip(
+            displayName: loc.displayName,
+            reason: yxTr('没删掉：删了之后还在'),
+          ));
+        }
+      } on Object catch (e) {
+        failed.add(CleanupSkip(
+          displayName: loc.displayName,
+          reason: yxTr('没删掉：{reason}', {'reason': _describe(e)}),
+        ));
+      }
+    }
+    await _repo.hidePeer(peerDeviceId, true);
+    return CleanupReport(deleted: deleted, failed: failed);
   }
 }
 

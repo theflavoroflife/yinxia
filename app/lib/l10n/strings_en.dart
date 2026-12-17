@@ -1274,4 +1274,9 @@ const Map<String, String> kStringsEn = <String, String>{
   '正在拉取对端数据（{done}/{total}）…': 'Pulling peer data ({done}/{total})…',
   '正在合并待处理变更…': 'Merging pending changes…',
   '正在收尾同步状态…': 'Finalizing sync state…',
+  '正在拉取对端数据（{done}/{total} · 第 {segDone}/{segTotal} 段）…': 'Pulling peer data ({done}/{total} · segment {segDone}/{segTotal})…',
+  '清理云端同步目录': 'Delete cloud sync folder',
+  '清理旧设备数据？': 'Delete old device data?',
+  '将从同步位置删除「{name}」的同步目录，并在本机隐藏该设备。已同步到本机的收藏与歌单不受影响；若该设备仍在使用，下次同步会自动重建。': 'Delete the sync folder for "{name}" from sync locations and hide this device locally. Favorites and playlists already synced here are unaffected; if the device is still active, it will recreate its folder on its next sync.',
+  '已清理「{name}」的云端同步目录': 'Deleted cloud sync folder for "{name}"',
 };

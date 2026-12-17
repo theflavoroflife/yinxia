@@ -1274,4 +1274,9 @@ const Map<String, String> kStringsVi = <String, String>{
   '正在拉取对端数据（{done}/{total}）…': 'Đang tải dữ liệu từ thiết bị khác ({done}/{total})…',
   '正在合并待处理变更…': 'Đang hợp nhất các thay đổi đang chờ…',
   '正在收尾同步状态…': 'Đang hoàn tất trạng thái đồng bộ…',
+  '正在拉取对端数据（{done}/{total} · 第 {segDone}/{segTotal} 段）…': 'Đang tải dữ liệu thiết bị ({done}/{total} · phần {segDone}/{segTotal})…',
+  '清理云端同步目录': 'Xóa thư mục đồng bộ đám mây',
+  '清理旧设备数据？': 'Xóa dữ liệu thiết bị cũ?',
+  '将从同步位置删除「{name}」的同步目录，并在本机隐藏该设备。已同步到本机的收藏与歌单不受影响；若该设备仍在使用，下次同步会自动重建。': 'Sẽ xóa thư mục đồng bộ của "{name}" khỏi các vị trí đồng bộ và ẩn thiết bị này trên máy. Mục yêu thích và danh sách phát đã đồng bộ không bị ảnh hưởng; nếu thiết bị vẫn đang dùng, thư mục sẽ tự tạo lại ở lần đồng bộ tiếp theo.',
+  '已清理「{name}」的云端同步目录': 'Đã xóa thư mục đồng bộ đám mây của "{name}"',
 };

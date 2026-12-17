@@ -482,6 +482,41 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     ref.invalidate(mailboxPeersProvider);
   }
 
+  Future<void> _removePeerCloud(SyncPeer peer) async {
+    final label = peer.name.isEmpty ? context.tr('未命名设备') : peer.name;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(dialogContext.tr('清理旧设备数据？')),
+        content: Text(dialogContext.tr(
+          '将从同步位置删除「{name}」的同步目录，并在本机隐藏该设备。已同步到本机的收藏与歌单不受影响；若该设备仍在使用，下次同步会自动重建。',
+          {'name': label},
+        )),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(dialogContext.tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(dialogContext.tr('删除')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(() async {
+      final report =
+          await ref.read(mailboxCleanupProvider).removePeer(peer.deviceId);
+      ref.invalidate(mailboxPeersProvider);
+      if (!mounted) return;
+      _toast(report.failed.isEmpty
+          ? context.tr('已清理「{name}」的云端同步目录', {'name': label})
+          : _cleanupSummary(
+              report, const CleanupPlan(targets: [], skipped: [])));
+    });
+  }
+
   Future<void> _leave() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -941,16 +976,27 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                           Text(hint, style: warning),
                       ],
                     ),
-                    trailing: IconButton(
-                      tooltip: p.hidden
-                          ? context.tr('取消隐藏')
-                          : context.tr('不再显示这台设备'),
-                      icon: Icon(
-                          p.hidden
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 18),
-                      onPressed: () => _hidePeer(p, !p.hidden),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: p.hidden
+                              ? context.tr('取消隐藏')
+                              : context.tr('不再显示这台设备'),
+                          icon: Icon(
+                              p.hidden
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              size: 18),
+                          onPressed:
+                              _busy ? null : () => _hidePeer(p, !p.hidden),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('清理云端同步目录'),
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          onPressed: _busy ? null : () => _removePeerCloud(p),
+                        ),
+                      ],
                     ),
                   ),
                 if (hidden.isNotEmpty)
