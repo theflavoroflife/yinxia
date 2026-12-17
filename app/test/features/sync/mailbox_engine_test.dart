@@ -556,6 +556,42 @@ void main() {
       expect(engineB.progress.value, isNull);
       engineB.dispose();
     });
+
+    test('对端只有空快照 snap-000000000000.yxs 时不重复下载与合入', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      final libraryId = await a.setup.create(_passphrase, [loc]);
+      await a.engine([loc]).syncOnce();
+      final devA = (await a.repo.status()).deviceId;
+      final dirA = _deviceDir(libraryId, devA);
+
+      // 模拟空设备（seq == 0）打出的 snap-000000000000.yxs（放不可解占位字节，
+      // 一旦引擎尝试读取或合入就会报错或打「使用快照」日志）。
+      nas.files['$dirA/snap-000000000000.yxs'] =
+          Uint8List.fromList([0, 1, 2, 3]);
+
+      final logs = <String>[];
+      final b = await _Device.open();
+      await b.setup.join(_passphrase, [loc]);
+      final engineB = MailboxEngine(
+        repo: b.repo,
+        locations: _FixedLocations([loc]),
+        keys: b.keys,
+        config: b.config,
+        platform: 'android',
+        onLog: logs.add,
+      );
+
+      final r1 = await engineB.syncOnce();
+      final r2 = await engineB.syncOnce();
+      expect(r1.pulled, 0);
+      expect(r1.applied, 0);
+      expect(r2.pulled, 0);
+      expect(r2.applied, 0);
+      expect(logs.any((l) => l.contains('使用快照')), isFalse);
+      engineB.dispose();
+    });
   });
 
   group('mergePeerLocations', () {

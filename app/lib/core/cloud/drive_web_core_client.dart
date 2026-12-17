@@ -767,20 +767,100 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
 
       store.peerCursors[plan.author] = cursor;
 
-      // 本浏览器的目录如果已经积累了较多零散分段（例如之前每 5 秒刷盘留下的），
+      // 本浏览器的目录如果已经积累了较多零散分段（例如长期使用或每分钟刷盘留下的），
       // 后台合并成单个 snap-*.yxs 并清理旧分段，不阻塞主界面进入。
+      // 即使命中了本地缓存（initialCursor > 0）也要触发压缩，避免碎片无限堆积。
       if (plan.author == _deviceId &&
-          plan.initialCursor == 0 &&
           plan.allOwnSegs.length >= _compactSegmentThreshold &&
-          plan.maxPublished > 0 &&
-          ownAccumulated.isNotEmpty) {
-        unawaited(_compactOwnMailbox(
-          upTo: plan.maxPublished,
-          rawChanges: ownAccumulated,
-          oldSegs: plan.allOwnSegs,
-          oldSnaps: plan.allOwnSnaps,
-        ));
+          plan.maxPublished > 0) {
+        final allFetchedOk = (plan.snapToFetch == null ||
+                decodedByFileId.containsKey(plan.snapToFetch!.id)) &&
+            plan.segsToFetch.every((f) => decodedByFileId.containsKey(f.id));
+        if (plan.initialCursor == 0 &&
+            allFetchedOk &&
+            ownAccumulated.isNotEmpty) {
+          unawaited(_compactOwnMailbox(
+            upTo: plan.maxPublished,
+            rawChanges: ownAccumulated,
+            oldSegs: plan.allOwnSegs,
+            oldSnaps: plan.allOwnSnaps,
+          ));
+        } else {
+          unawaited(_compactOwnMailboxFromDrive(
+            upTo: plan.maxPublished,
+            allOwnSegs: plan.allOwnSegs,
+            allOwnSnaps: plan.allOwnSnaps,
+            alreadyDecoded: decodedByFileId,
+          ));
+        }
       }
+    }
+  }
+
+  /// 命中本地缓存后（initialCursor > 0）的后台压缩：先从远端补齐最新快照及其后的
+  /// 全部分段，全部校验成功后再写出单个新快照并清理旧分段与旧快照（任一文件读取失败
+  /// 则中止且不删任何旧文件，确保零数据丢失）。
+  Future<void> _compactOwnMailboxFromDrive({
+    required int upTo,
+    required List<DriveFileEntry> allOwnSegs,
+    required List<DriveFileEntry> allOwnSnaps,
+    required Map<String, DecodedMailboxFile> alreadyDecoded,
+  }) async {
+    final syncKey = _syncKey;
+    if (_disposed || _compacting || syncKey == null || _libraryId.isEmpty) {
+      return;
+    }
+    _compacting = true;
+    try {
+      final baseSnap = allOwnSnaps.isNotEmpty ? allOwnSnaps.first : null;
+      final baseUpTo = baseSnap == null
+          ? 0
+          : (MailboxLayout.parseSnapshot(baseSnap.name) ?? 0);
+      final filesToRead = <DriveFileEntry>[
+        if (baseSnap != null && baseUpTo > 0) baseSnap,
+        for (final f in allOwnSegs)
+          if ((MailboxLayout.parseSegment(f.name)?.to ?? 0) > baseUpTo) f,
+      ];
+      if (filesToRead.isEmpty) return;
+
+      final decodedList = await _mapParallel(
+        filesToRead,
+        (file) async {
+          final cached = alreadyDecoded[file.id];
+          if (cached != null) return cached;
+          try {
+            final blob = await _drive.downloadFileBytes(file.id);
+            return await openMailboxFileYxs(
+              _crypto,
+              key: syncKey,
+              libraryId: _libraryId,
+              author: _deviceId,
+              fileName: file.name,
+              blob: blob,
+            );
+          } on Object {
+            return null;
+          }
+        },
+        concurrency: 6,
+      );
+
+      // 只要有任一必要文件没读到或解不开，立刻中止且不删旧文件，等下次再压缩。
+      if (_disposed || decodedList.any((d) => d == null)) return;
+      final rawChanges = <Map<String, dynamic>>[
+        for (final d in decodedList) ...d!.changes,
+      ];
+      await _writeCompactedSnapshotAndPrune(
+        syncKey: syncKey,
+        upTo: upTo,
+        rawChanges: rawChanges,
+        oldSegs: allOwnSegs,
+        oldSnaps: allOwnSnaps,
+      );
+    } on Object {
+      // 压缩失败不影响正常使用，下次再试。
+    } finally {
+      _compacting = false;
     }
   }
 
@@ -797,50 +877,66 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     }
     _compacting = true;
     try {
-      // 同一个 (entity, entityId) 只保留 seq 最大的一条，极大缩小快照体积。
-      final latestByKey = <String, Map<String, dynamic>>{};
-      for (final c in rawChanges) {
-        final entity = asString(c['entity']);
-        final entityId = asString(c['entityId']);
-        final key = '$entity:$entityId';
-        final prev = latestByKey[key];
-        if (prev == null || asInt(c['seq']) >= asInt(prev['seq'])) {
-          latestByKey[key] = c;
-        }
-      }
-      final compacted = latestByKey.values.toList()
-        ..sort((a, b) => asInt(a['seq']).compareTo(asInt(b['seq'])));
-      if (compacted.isEmpty) return;
-
-      final nowMs = _now().millisecondsSinceEpoch;
-      final snap = await buildSnapshotYxs(
-        _crypto,
-        key: syncKey,
-        libraryId: _libraryId,
-        author: _deviceId,
-        appVersion: appVersion,
-        nowMs: nowMs,
+      await _writeCompactedSnapshotAndPrune(
+        syncKey: syncKey,
         upTo: upTo,
-        changes: compacted,
-      );
-      final myDir = MailboxLayout.deviceDir(_libraryDir, _deviceId);
-      await _drive.writeAppDataBytes('$myDir/${snap.name}', snap.data);
-
-      final toDelete = <DriveFileEntry>[
-        ...oldSegs,
-        for (final s in oldSnaps)
-          if (s.name != snap.name) s,
-      ];
-      await _mapParallel(
-        toDelete,
-        (f) => _drive.deleteFile(f.id).catchError((Object _) {}),
-        concurrency: 4,
+        rawChanges: rawChanges,
+        oldSegs: oldSegs,
+        oldSnaps: oldSnaps,
       );
     } on Object {
       // 压缩失败不影响正常使用，下次再试。
     } finally {
       _compacting = false;
     }
+  }
+
+  Future<void> _writeCompactedSnapshotAndPrune({
+    required Uint8List syncKey,
+    required int upTo,
+    required List<Map<String, dynamic>> rawChanges,
+    required List<DriveFileEntry> oldSegs,
+    required List<DriveFileEntry> oldSnaps,
+  }) async {
+    // 同一个 (entity, entityId) 只保留 seq 最大的一条，极大缩小快照体积。
+    final latestByKey = <String, Map<String, dynamic>>{};
+    for (final c in rawChanges) {
+      final entity = asString(c['entity']);
+      final entityId = asString(c['entityId']);
+      final key = '$entity:$entityId';
+      final prev = latestByKey[key];
+      if (prev == null || asInt(c['seq']) >= asInt(prev['seq'])) {
+        latestByKey[key] = c;
+      }
+    }
+    final compacted = latestByKey.values.toList()
+      ..sort((a, b) => asInt(a['seq']).compareTo(asInt(b['seq'])));
+    if (compacted.isEmpty) return;
+
+    final nowMs = _now().millisecondsSinceEpoch;
+    final snap = await buildSnapshotYxs(
+      _crypto,
+      key: syncKey,
+      libraryId: _libraryId,
+      author: _deviceId,
+      appVersion: appVersion,
+      nowMs: nowMs,
+      upTo: upTo,
+      changes: compacted,
+    );
+    final myDir = MailboxLayout.deviceDir(_libraryDir, _deviceId);
+    await _drive.writeAppDataBytes('$myDir/${snap.name}', snap.data);
+
+    final toDelete = <DriveFileEntry>[
+      ...oldSegs,
+      for (final s in oldSnaps)
+        if (s.name != snap.name) s,
+    ];
+    await _mapParallel(
+      toDelete,
+      (f) => _drive.deleteFile(f.id).catchError((Object _) {}),
+      concurrency: 6,
+    );
   }
 
   /// 有限并发异步映射（保持与输入相同的顺序）。

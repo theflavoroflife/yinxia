@@ -628,16 +628,18 @@ class MailboxEngine implements SyncRunner {
           'segments=${segments.length} snapshots=${snapshots.length} '
           'fresh=${fresh.length}');
       var upTo = 0;
-      // 新设备首次同步（last == 0）且对端已有快照时直接从最新快照起步，跳过大量旧分段；
+      // 新设备首次同步（last == 0）且对端已有非空快照（upTo > 0）时直接从最新快照起步，
+      // 跳过大量旧分段；忽略 upTo == 0 的空快照，防止每轮同步都重复下载它。
       // 增量同步时只在有缺口（旧分段已被对端合进快照删掉）时用快照补齐。
       final hole = fresh.isEmpty || (last > 0 && fresh.first.from > last + 1);
-      final snap = last == 0 && snapshots.isNotEmpty
+      final snap = last == 0 && snapshots.isNotEmpty && snapshots.first.upTo > 0
           ? snapshots.first
           : (hole
               ? snapshots
                   .where((s) =>
+                      s.upTo > last &&
                       s.upTo >=
-                      (fresh.isEmpty ? last + 1 : fresh.first.from - 1))
+                          (fresh.isEmpty ? last + 1 : fresh.first.from - 1))
                   .firstOrNull
               : null);
       if (snap != null && (hole || last == 0)) {

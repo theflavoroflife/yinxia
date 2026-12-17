@@ -555,6 +555,205 @@ void main() {
     await client.dispose();
   });
 
+  test('命中本地缓存（initialCursor > 0）时仍能后台压缩旧快照与零散分段，合并出完整新快照并清理旧文件', () async {
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 12));
+    final http = _FakeCloudHttp();
+    const libId = 'lib-compact-cached';
+
+    final home = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(home, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final webDir = http.addFolder(devDir, 'web-me');
+
+    // 先放一份历史快照（覆盖 seq 1..2，含两个歌单）。
+    final oldSnap = await buildSnapshotYxs(
+      crypto,
+      key: key,
+      libraryId: libId,
+      author: 'web-me',
+      appVersion: '0.7.2',
+      nowMs: 1700000002000,
+      upTo: 2,
+      changes: [
+        {
+          'seq': 1,
+          'entity': 'playlists',
+          'entityId': 'pl-keep',
+          'op': 'upsert',
+          'rev': 1,
+          'updatedAt': 1700000001000,
+          'deviceId': 'web-me',
+          'payload': {'name': '老快照里的歌单', 'sortKey': 'A', 'createdAt': 1000},
+        },
+        {
+          'seq': 2,
+          'entity': 'playlists',
+          'entityId': 'pl-edit',
+          'op': 'upsert',
+          'rev': 1,
+          'updatedAt': 1700000002000,
+          'deviceId': 'web-me',
+          'payload': {'name': '初版歌单', 'sortKey': 'B', 'createdAt': 2000},
+        },
+      ],
+    );
+    http.addFile(webDir, oldSnap.name, oldSnap.data);
+
+    // 再叠加 4 个零散分段（seq 3..6），模拟长期缓存后不断增量发布。
+    for (var i = 3; i <= 6; i++) {
+      final seg = await buildSegmentYxs(
+        crypto,
+        key: key,
+        libraryId: libId,
+        author: 'web-me',
+        appVersion: '0.7.2',
+        nowMs: 1700000000000 + i * 5000,
+        from: i,
+        to: i,
+        changes: [
+          {
+            'seq': i,
+            'entity': 'playlists',
+            'entityId': i == 6 ? 'pl-new' : 'pl-edit',
+            'op': 'upsert',
+            'rev': i,
+            'updatedAt': 1700000000000 + i * 5000,
+            'deviceId': 'web-me',
+            'payload': {
+              'name': i == 6 ? '最新新增歌单' : '改名第 $i 版',
+              'sortKey': i == 6 ? 'C' : 'B',
+              'createdAt': 2000,
+            },
+          },
+        ],
+      );
+      http.addFile(webDir, seg.name, seg.data);
+    }
+
+    // 模拟浏览器从本地缓存恢复后已有游标（initialCursor = 6 > 0）。
+    final client = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-me',
+      compactSegmentThreshold: 4,
+    );
+    client.store.peerCursors['web-me'] = 6;
+
+    await client.syncFromDrive();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    final remainingNames = [
+      for (final n in http.nodes.values)
+        if (n.parentId == webDir) n.name,
+    ];
+    expect(remainingNames, ['snap-000000000006.yxs']);
+
+    // 全新设备只拉这 1 个新快照，必须完整包含老快照与后续分段的全部结果。
+    final fresh = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-other',
+    );
+    await fresh.syncFromDrive();
+    final pls = await fresh.call(CoreMethods.playlistList);
+    final byId = {
+      for (final p in (pls['items'] as List).cast<Map<String, dynamic>>())
+        p['id'] as String: p['name'] as String,
+    };
+    expect(byId, {
+      'pl-keep': '老快照里的歌单',
+      'pl-edit': '改名第 5 版',
+      'pl-new': '最新新增歌单',
+    });
+
+    await fresh.dispose();
+    await client.dispose();
+  });
+
+  test('命中本地缓存的后台压缩遇到分段损坏或读失败时中止，不删任何旧文件', () async {
+    final crypto = FakeCloudCrypto();
+    final key = Uint8List.fromList(List.generate(32, (i) => i + 13));
+    final http = _FakeCloudHttp();
+    const libId = 'lib-compact-abort';
+
+    final home = http.addFolder('appDataFolder', 'yinxia-sync');
+    final v1 = http.addFolder(home, 'v1');
+    final libDir = http.addFolder(v1, 'lib-$libId');
+    final devDir = http.addFolder(libDir, 'devices');
+    final webDir = http.addFolder(devDir, 'web-me');
+
+    for (var i = 1; i <= 4; i++) {
+      final seg = await buildSegmentYxs(
+        crypto,
+        key: key,
+        libraryId: libId,
+        author: 'web-me',
+        appVersion: '0.7.2',
+        nowMs: 1700000000000 + i * 5000,
+        from: i,
+        to: i,
+        changes: [
+          {
+            'seq': i,
+            'entity': 'playlists',
+            'entityId': 'pl-$i',
+            'op': 'upsert',
+            'rev': 1,
+            'updatedAt': 1700000000000 + i * 5000,
+            'deviceId': 'web-me',
+            'payload': {'name': '歌单 $i', 'sortKey': 'A', 'createdAt': 1000},
+          },
+        ],
+      );
+      // 故意损坏第 3 段密文，触发读取/校验失败。
+      http.addFile(
+        webDir,
+        seg.name,
+        i == 3 ? Uint8List.fromList([0xde, 0xad, 0xbe, 0xef]) : seg.data,
+      );
+    }
+
+    final client = DriveWebCoreClient(
+      drive: DriveWebApi(
+        http: http,
+        accessToken: ({bool forceRefresh = false}) async => 'tok',
+      ),
+      http: http,
+      crypto: crypto,
+      syncKey: key,
+      libraryId: libId,
+      deviceId: 'web-me',
+      compactSegmentThreshold: 4,
+    );
+    client.store.peerCursors['web-me'] = 4;
+
+    await client.syncFromDrive();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    final remainingNames = [
+      for (final n in http.nodes.values)
+        if (n.parentId == webDir) n.name,
+    ]..sort();
+    expect(remainingNames, hasLength(4));
+    expect(remainingNames.any((n) => n.startsWith('snap-')), isFalse);
+
+    await client.dispose();
+  });
+
   test('exportLocalCache / loadLocalCache 零请求恢复曲库与收藏，且跳过未变更的 catalog.yxs',
       () async {
     final crypto = FakeCloudCrypto();
