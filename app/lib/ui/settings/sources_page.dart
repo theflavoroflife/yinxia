@@ -73,11 +73,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     return hint == null ? message : '$message\n$hint';
   }
 
-  /// Google Drive 的入口只在有授权实现、且这台设备能走通时露出：Windows 和
-  /// iOS 恒可以；Android 要有 Google Play 服务（查完之前先不显示）。
+  /// Google Drive 的入口在 Windows / Android / iOS 均露出（统一走桌面 OAuth JSON +
+  /// PKCE，Android 走系统浏览器，不再依赖 Google Play 服务）。
   bool _googleSupported() =>
       ref.watch(googleDriveSupportedProvider).valueOrNull ??
-      (YxPlatform.isWindows || YxPlatform.isIOS);
+      (YxPlatform.isWindows || YxPlatform.isAndroid || YxPlatform.isIOS);
 
   Future<void> _connect() async {
     final repo = ref.read(accountRepositoryProvider);
@@ -95,6 +95,16 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     });
     var step = context.tr('读取授权文件');
     Future<void> openBrowser(Uri uri) async {
+      if (YxPlatform.isAndroid) {
+        final opened = await ref.read(desktopHostProvider).openUrl(uri);
+        if (!opened) {
+          throw StorageException(
+            StorageErrorCode.authRequired,
+            yxTr('无法打开系统浏览器，请确认设备已安装浏览器'),
+          );
+        }
+        return;
+      }
       try {
         await const MethodChannel('yinxia/desktop')
             .invokeMethod<void>('openGoogleAuthorization', {'url': '$uri'});
@@ -108,24 +118,32 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       }
     }
 
-    // 授权页在 App 里的那两个平台（Android 的 Google Play 服务、iOS 的系统授权窗口）
-    // 提示一样；桌面开的是浏览器。
+    // 授权页在 App 里的那两个平台（iOS 的系统授权窗口，或旧 GMS 模式）提示一样；
+    // Windows / Android 开的是系统浏览器。
     final String notice = repo.onDeviceGoogle || repo.inAppGoogle
         ? context.tr('请在弹出的 Google 窗口中完成授权')
         : context.tr('请在浏览器中完成 Google 授权');
     try {
       if (repo.onDeviceGoogle) {
-        // Android：Google Play 服务弹账号选择和授权页，不用选 JSON 文件。
+        // 兼容显式注入 GooglePlayAuth 的场景（测试或可选 GMS 路径）。
         step = account == null ? context.tr('Google 授权') : context.tr('重新授权');
         _notice(context.tr('请在弹出的 Google 窗口中完成授权'));
         await repo.connectGoogleOnDevice(reconnect: account);
-      } else if (account != null) {
-        step = context.tr('重新授权');
+      } else if (account != null &&
+          await repo.hasDesktopGoogleClient(account.id)) {
+        step = yxTr('重新授权');
+        _notice(notice);
         await repo.reconnectGoogle(account, openBrowser);
       } else {
-        final file = await openFile(acceptedTypeGroups: [
-          googleOAuthJsonType,
-        ]);
+        // Android（尤其是 Android 9 及以下旧机型/国产 ROM）在 EXTRA_MIME_TYPES 下常把
+        // .json 置灰无法点选，放宽为 */*，选完后由 googleDesktopClient 严格校验内容。
+        final file = await openFile(
+          acceptedTypeGroups: YxPlatform.isAndroid
+              ? const [
+                  XTypeGroup(label: 'JSON', mimeTypes: ['*/*'])
+                ]
+              : [googleOAuthJsonType],
+        );
         if (file == null || !mounted) return;
         final GoogleClient client;
         try {
@@ -134,9 +152,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           _notice(yxTr('请选择 Google Cloud 导出的桌面应用 OAuth JSON'));
           return;
         }
-        step = yxTr('Google 授权');
+        step = account == null ? yxTr('Google 授权') : yxTr('重新授权');
         _notice(notice);
-        await repo.connectGoogle(client, openBrowser);
+        await repo.connectGoogle(client, openBrowser, reconnect: account);
       }
       if (mounted) {
         ref.invalidate(storageAccountsProvider);

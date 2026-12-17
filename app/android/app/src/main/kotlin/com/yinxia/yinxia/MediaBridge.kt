@@ -127,11 +127,10 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 activity.moveTaskToBack(true)
                 result.success(null)
             }
-            // 在浏览器里打开一个已知的页面（design.md §19.5.3 落地注：百度网盘的设备码
-            // 授权页；§7.2「发现」页的「查看来源」：Jamendo / Internet Archive 的曲目页）。
+            // 在浏览器里打开一个已知的页面（Google 授权页、百度网盘设备码授权页、发现页曲源页）。
             // 只放行已知的地址前缀，别把这个通道变成「打开任意网址」；没有浏览器能接时
-            // 回 false，Dart 侧提示手动打开。
-            "openUrl" -> {
+            // 回 false，Dart 侧提示手动打开。同时兼容 openGoogleAuthorization 别名。
+            "openUrl", "openGoogleAuthorization" -> {
                 val url = (call.arguments as? Map<String, Any?>)?.get("url") as? String
                 val allowed = url != null && ALLOWED_URL_PREFIXES.any { url.startsWith(it) } &&
                     !url.contains('\n') && !url.contains('\r')

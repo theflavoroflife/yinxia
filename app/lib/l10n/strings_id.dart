@@ -651,6 +651,7 @@ const Map<String, String> kStringsId = <String, String>{
   '无法开始扫描，请稍后重试。': 'Tidak dapat memulai pemindaian, silakan coba lagi nanti.',
   '无法弹出 Google 授权窗口': 'Tidak dapat membuka jendela otorisasi Google',
   '无法打开本机 Google 授权回调端口': 'Tidak dapat membuka port callback otorisasi Google lokal',
+  '无法打开系统浏览器，请确认设备已安装浏览器': 'Tidak dapat membuka browser sistem. Pastikan browser telah terpasang di perangkat ini',
   '无法播放 {target}（{reason}），已跳到下一首': 'Tidak dapat memutar {target} ({reason}), melompat ke lagu berikutnya',
   '无法更改下载目录，请检查目录写入权限': 'Tidak dapat mengubah folder unduhan, periksa izin tulis folder',
   '无法更改离线缓存目录，请检查写入权限': 'Tidak dapat mengubah folder cache offline, periksa izin tulis',

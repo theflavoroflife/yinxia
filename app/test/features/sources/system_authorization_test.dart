@@ -108,10 +108,14 @@ void main() {
     await expectLater(presenting, throwsA(isA<StorageException>()));
   });
 
-  test('选 OAuth JSON 的类型组带着 UTI：iOS 的文件选择器只认它', () {
-    // file_selector_ios 遇到只有 extensions 的类型组会抛 ArgumentError；Google 的
-    // 「桌面应用」JSON 在「文件」App 里按扩展名 .json 归成 public.json。
+  test('选 OAuth JSON 的类型组带着 UTI 和 MIME：兼容 iOS 与旧版 Android 文件选择器', () {
+    // file_selector_ios 遇到只有 extensions 的类型组会抛 ArgumentError；
+    // 旧版 Android 的 MimeTypeMap 缺少 json 映射，同时给出常用 MIME。
     expect(googleOAuthJsonType.extensions, ['json']);
+    expect(
+        googleOAuthJsonType.mimeTypes,
+        containsAll(
+            ['application/json', 'text/plain', 'application/octet-stream']));
     expect(googleOAuthJsonType.uniformTypeIdentifiers, ['public.json']);
     expect(googleOAuthJsonType.allowsAny, isFalse);
   });

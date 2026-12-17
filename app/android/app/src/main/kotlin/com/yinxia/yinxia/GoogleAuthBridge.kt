@@ -157,13 +157,20 @@ class GoogleAuthBridge(private val activity: Activity, messenger: BinaryMessenge
         if (requestCode != REQUEST_AUTHORIZE) return false
         val result = pendingAuthorize ?: return true
         pendingAuthorize = null
-        if (resultCode != Activity.RESULT_OK || data == null) {
+        if (data == null) {
             result.error("cancelled", "Google authorization was not completed", null)
             return true
         }
         try {
+            // 先让 Google Play 服务解析 Intent：即便 resultCode 为 RESULT_CANCELED，
+            // data 里也可能携带 DEVELOPER_ERROR / NETWORK_ERROR 等真实 ApiException，
+            // 不能在解析前直接归类成 cancelled 吞掉报错原因。
             val authorization = Identity.getAuthorizationClient(activity)
                 .getAuthorizationResultFromIntent(data)
+            if (resultCode != Activity.RESULT_OK) {
+                result.error("cancelled", "Google authorization was not completed", null)
+                return true
+            }
             val token = authorization.accessToken
             if (token.isNullOrEmpty()) {
                 result.error("failed", "no access token", null)

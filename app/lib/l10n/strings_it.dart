@@ -651,6 +651,7 @@ const Map<String, String> kStringsIt = <String, String>{
   '无法开始扫描，请稍后重试。': 'Impossibile avviare la scansione, riprova più tardi.',
   '无法弹出 Google 授权窗口': 'Impossibile aprire la finestra di autorizzazione Google',
   '无法打开本机 Google 授权回调端口': 'Impossibile aprire la porta locale per il callback di autorizzazione Google',
+  '无法打开系统浏览器，请确认设备已安装浏览器': 'Impossibile aprire il browser di sistema. Assicurati che sul dispositivo sia installato un browser',
   '无法播放 {target}（{reason}），已跳到下一首': 'Impossibile riprodurre {target} ({reason}), passaggio al brano successivo',
   '无法更改下载目录，请检查目录写入权限': 'Impossibile cambiare la cartella di download; controlla i permessi di scrittura',
   '无法更改离线缓存目录，请检查写入权限': 'Impossibile cambiare la cartella cache offline; controlla i permessi di scrittura',

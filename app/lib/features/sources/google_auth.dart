@@ -113,13 +113,19 @@ abstract class GoogleTokenSource {
   Future<bool> available() async => true;
 }
 
-/// 选 Google OAuth JSON 时交给文件选择器的类型组。iOS 的选择器**只认**
-/// uniformTypeIdentifiers（`file_selector_ios` 不拿扩展名去猜，只有 extensions 的组会
-/// 直接抛 ArgumentError——类型检查和 Windows 上的用例都发现不了），所以两个都写；
-/// Google Cloud 导出的「桌面应用」JSON 扩展名是 .json，对应的 UTI 是 public.json。
+/// 选 Google OAuth JSON 时交给文件选择器的类型组：
+///  · Windows 用 extensions；
+///  · iOS 只认 uniformTypeIdentifiers（`file_selector_ios` 只有 extensions 会抛 ArgumentError）；
+///  · Android（尤其是 Android 9 及以下旧系统）的 MimeTypeMap 缺少 `json` 映射，必须同时给出
+///    mimeTypes，否则文件选择器会把 `.json` 过滤掉。
 XTypeGroup get googleOAuthJsonType => XTypeGroup(
       label: yxTr('Google 桌面 OAuth JSON'),
       extensions: const ['json'],
+      mimeTypes: const [
+        'application/json',
+        'text/plain',
+        'application/octet-stream',
+      ],
       uniformTypeIdentifiers: const ['public.json'],
     );
 

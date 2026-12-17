@@ -651,6 +651,7 @@ const Map<String, String> kStringsEn = <String, String>{
   '无法开始扫描，请稍后重试。': 'Could not start scan. Please try again later.',
   '无法弹出 Google 授权窗口': 'Could not open Google authorization window',
   '无法打开本机 Google 授权回调端口': 'Could not open local callback port for Google authorization',
+  '无法打开系统浏览器，请确认设备已安装浏览器': 'Could not open the system browser. Please make sure a browser is installed on this device',
   '无法播放 {target}（{reason}），已跳到下一首': 'Could not play {target} ({reason}); skipped to next track',
   '无法更改下载目录，请检查目录写入权限': 'Could not change download folder. Check write permissions',
   '无法更改离线缓存目录，请检查写入权限': 'Could not change offline cache folder. Check write permissions',

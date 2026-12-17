@@ -651,6 +651,7 @@ const Map<String, String> kStringsVi = <String, String>{
   '无法开始扫描，请稍后重试。': 'Không thể bắt đầu quét, vui lòng thử lại sau.',
   '无法弹出 Google 授权窗口': 'Không thể mở cửa sổ ủy quyền Google',
   '无法打开本机 Google 授权回调端口': 'Không thể mở cổng gọi lại ủy quyền Google cục bộ',
+  '无法打开系统浏览器，请确认设备已安装浏览器': 'Không thể mở trình duyệt hệ thống. Vui lòng kiểm tra xem thiết bị đã cài đặt trình duyệt chưa',
   '无法播放 {target}（{reason}），已跳到下一首': 'Không thể phát {target} ({reason}), đã chuyển sang bài tiếp theo',
   '无法更改下载目录，请检查目录写入权限': 'Không thể đổi thư mục tải xuống, vui lòng kiểm tra quyền ghi',
   '无法更改离线缓存目录，请检查写入权限': 'Không thể đổi thư mục bộ nhớ đệm ngoại tuyến, vui lòng kiểm tra quyền ghi',

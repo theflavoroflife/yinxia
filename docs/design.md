@@ -5921,6 +5921,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - `HtmlAudioBackend`（`playback/html_audio_backend.dart`）接入浏览器原生 Web Audio API：`AudioContext` + `MediaElementAudioSourceNode` + 7 级串联 peaking `BiquadFilterNode`（频点 `kEqBands` 与 `Q=1.0` 对齐 `libmpv`），切预设与开关采用 15 ms `setTargetAtTime` 平滑过渡防爆音；
   - `AudioContext` 保持惰性创建：未开均衡器时不接管 `<audio>` 原生输出；启动恢复已开状态时延迟到 `play()` 用户手势内建图并 `resume()`，兼容 Chrome / Safari 自动播放策略；若浏览器初始化 Web Audio 失败则通过 `equalizerSupported` 降级，不影响正常出声；
   - 从 `playback_settings_card.dart` 抽出共用 `EqualizerControls` 并挂入 `web_settings_page.dart` 的「播放」分区，GitHub Pages 云端版与电脑本地网页访问均可用同一套 11 组预设与 0.5 dB 滑块（配置存 `localStorage`）。
+- **2026-12-17 Android Google Drive 切换为桌面 OAuth JSON + 系统浏览器授权（摆脱 GMS 与 SHA-1 限制）**：
+  - `AccountRepository.production` 移除 Android 默认的 `GooglePlayAuth()` 绑定，改为和 Windows / iOS 一致走 `GoogleDesktopAuth`（选桌面 OAuth JSON + 系统浏览器 + `127.0.0.1` 回环 PKCE + `refresh_token`），`googleDriveSupportedProvider` 对 Android 恒返回 `true`（无 GMS 国产机与老版本安卓均可用）；
+  - `sources_page.dart` 在 Android 上走 `desktopHostProvider.openUrl` 拉起系统浏览器（`MediaBridge.kt` 同时兼容 `openUrl` / `openGoogleAuthorization`），并将 Android 选 JSON 文件时的 MIME 放宽为 `*/*`（同时为 `googleOAuthJsonType` 补齐 `application/json`、`text/plain`、`application/octet-stream`），避免 Android 9 及以下旧系统把 `.json` 置灰无法点选；新增 `AccountRepository.hasDesktopGoogleClient` 使旧 GMS 迁移账号点「重新授权」时可直接选 JSON 升级；
+  - 顺带修复 `GoogleAuthBridge.kt` `onActivityResult` 在 `resultCode != RESULT_OK` 时未先解析 `data` 就吞掉 `ApiException`（一律误报为「已取消 Google 授权」）的问题；同步补齐 14 语言词条。
 - **2026-12-16 Cloudflare Worker 快速探活与受限网络自动降级 GIS**：
   - `cloud_mode.dart` 新增 `buildWorkerHealthUri` 与 `isWorkerHealthResponseOk`；`BrowserGoogleAuth` 新增 `probeWorkerReachable()`（`GET /health`，2.2 秒 `AbortController` 超时，本会话缓存结果）与 `canUseWorker`；
   - `_startCloudMode` 启动时若配了 Worker 即在后台预探活，同时 `_refreshViaWorker` 缩短至 5 秒超时并在网络异常时标记本会话降级；

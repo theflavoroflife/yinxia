@@ -1,9 +1,9 @@
-// design.md §19.4：账号查库、凭证访问和每个账号的连接池。Google 账号有两条
-// 授权路：桌面和 iOS 是 OAuth JSON + refresh token（§19.6 桌面流程；iOS 的授权页
-// 换成系统授权窗口，§20.4 落地注），Android 是 Google Play 服务现发访问令牌
-// （§19.6 AuthorizationClient）——构造时传不传 googlePlay 决定走哪条，文件夹选择、
-// 扫描、媒体代理两边共用。百度网盘是设备码授权（§19.5.3 落地注），三个平台同一条
-// 路，应用配置来自构建期。
+// design.md §19.4：账号查库、凭证访问和每个账号的连接池。Google 账号全平台
+// （Windows / Android / iOS）统一走 OAuth JSON + PKCE + refresh token（§19.6
+// 桌面流程；iOS 授权页用系统授权窗口，§20.4 落地注；Android 切为系统浏览器 + 本机
+// 回环回调，彻底摆脱 Google Play 服务版本和 APK 签名 SHA-1 限制）。构造仍保留可选
+// `googlePlay` 参数以兼容老测试与显式接入。百度网盘是设备码授权（§19.5.3 落地注），
+// 三个平台同一条路，应用配置来自构建期。
 // 代理（design.md §19.2 #23，FR-7.7）：每个账号的连接走不走代理看它自己的
 // useProxy（StorageAccount.useProxy），走的话按全局的「网络代理」设置走
 //（ProxyRules，每次建连接时现读配置）。这里建的连接池一律自己指定 findProxy，
@@ -56,8 +56,9 @@ class AccountRepository {
         _baiduEndpoint = baiduEndpoint,
         _baiduLocateEndpoint = baiduLocateEndpoint;
 
-  /// 生产环境用的那一份：Android 上 Google 授权走 Google Play 服务；iOS 上授权页
-  /// 用系统的授权窗口弹（不用 openBrowser）；其他平台走桌面 OAuth（系统浏览器）。
+  /// 生产环境用的那一份：Windows 与 Android 均走桌面 OAuth JSON + 系统浏览器 +
+  /// 本机回环回调（不依赖 Google Play 服务与签名 SHA-1）；iOS 走同一份 OAuth JSON，
+  /// 授权页用系统授权窗口弹（不用 openBrowser）。
   /// 百度网盘的应用配置来自构建期 dart-define。[proxySettings] 现读配置里的
   /// 「网络代理」，系统代理读 Windows 的注册表。
   factory AccountRepository.production(
@@ -66,7 +67,6 @@ class AccountRepository {
       AccountRepository(core, credentials,
           proxyRules:
               ProxyRules(settings: proxySettings, system: readSystemProxy),
-          googlePlay: YxPlatform.isAndroid ? GooglePlayAuth() : null,
           authorizationPrompt:
               YxPlatform.isIOS ? SystemAuthorization().present : null);
 
@@ -309,6 +309,24 @@ class AccountRepository {
     _providers[id] = _googlePlayProvider(id, source,
         session: session, useProxy: existing?.useProxy ?? true);
     return id;
+  }
+
+  /// 这个账号是否已保存了桌面 OAuth JSON 的客户端信息（client_id / secret）：
+  /// 有的话「重新授权」可直接拉起授权页，无需再选一次 JSON 文件；没有（如从旧版
+  /// Google Play 授权或另一台设备迁移过来的账号）则需要先选一次 OAuth JSON。
+  Future<bool> hasDesktopGoogleClient(String accountId) async {
+    final credential = await _credentials.read(accountId);
+    if (credential == null || credential.username == googlePlayUser) {
+      return false;
+    }
+    try {
+      final saved = jsonDecode(credential.password);
+      return saved is Map<String, dynamic> &&
+          saved['secret'] is String &&
+          (saved['secret'] as String).isNotEmpty;
+    } on FormatException {
+      return false;
+    }
   }
 
   Future<void> reconnectGoogle(
