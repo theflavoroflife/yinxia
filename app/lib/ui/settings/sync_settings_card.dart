@@ -964,8 +964,13 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       ..sort();
     return Row(
       children: [
-        Text(context.tr('自动同步')),
-        const Spacer(),
+        Expanded(
+          child: Text(
+            context.tr('自动同步'),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
         DropdownButton<int>(
           value: config.syncAutoSyncMinutes,
           onChanged: _busy ? null : _setAutoSyncMinutes,
@@ -1015,7 +1020,10 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         const SizedBox(height: 12),
         _discoveryList(secondary),
         const SizedBox(height: 12),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
               width: 120,
@@ -1027,8 +1035,8 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                     labelText: context.tr('配对码'), isDense: true),
               ),
             ),
-            const SizedBox(width: 8),
-            Expanded(
+            SizedBox(
+              width: 160,
               child: TextField(
                 controller: _deviceName,
                 enabled: !_busy,
@@ -1036,7 +1044,6 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                     labelText: context.tr('本机名称'), isDense: true),
               ),
             ),
-            const SizedBox(width: 8),
             FilledButton.icon(
               onPressed: _busy ? null : _pair,
               icon: const Icon(Icons.link, size: 18),
@@ -1060,7 +1067,9 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
           ),
           const SizedBox(height: 12),
         ],
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             FilledButton.icon(
               onPressed: _busy ? null : _syncNow,
@@ -1072,7 +1081,6 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
                   : const Icon(Icons.sync, size: 18),
               label: Text(context.tr('立即同步')),
             ),
-            const SizedBox(width: 8),
             OutlinedButton(
               onPressed: _busy ? null : _unpair,
               child: Text(context.tr('解除配对')),

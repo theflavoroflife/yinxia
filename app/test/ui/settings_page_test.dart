@@ -655,6 +655,58 @@ void main() {
           ?.stop();
     });
 
+    testWidgets('手机窄屏（360px）下网盘同步卡片「立即同步」按钮换行可见且无溢出', (tester) async {
+      config.syncMode = SyncMode.mailbox;
+      await config.save();
+      final engine = _FakeMailboxEngine(config);
+
+      // 模拟老安卓 / iPhone SE 360px 竖屏宽度，和 SettingsPage 相同的 24px 边距。
+      tester.view.physicalSize = const Size(360, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          ...fakePlayerOverrides(),
+          appConfigProvider.overrideWithValue(config),
+          mailboxEngineProvider.overrideWithValue(engine),
+          mailboxSetupProvider.overrideWithValue(_FakeMailboxSetup(config)
+            ..libraryJson = '{"format":"yinxia-sync","libraryId":"lib-x"}'),
+          mailboxPeersProvider.overrideWith((ref) async => const []),
+          mailboxAllLocationsProvider.overrideWith((ref) async => const []),
+          mailboxLeftBehindProvider.overrideWith((ref) async => false),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: EdgeInsets.all(24),
+              child: SyncSettingsCard(),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final syncBtn = find.widgetWithText(FilledButton, '立即同步');
+      expect(syncBtn, findsOneWidget);
+      final rect = tester.getRect(syncBtn);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(360),
+          reason: '「立即同步」按钮必须落在 360px 手机屏幕内，不能被挤出右侧');
+
+      // 点一次触发带错误文案的位置状态行，同样不得溢出。
+      await tester.tap(syncBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(engine.calls, 1);
+      expect(find.text('连不上：网盘离线'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      ProviderScope.containerOf(tester.element(find.byType(SyncSettingsCard)))
+          .read(syncSchedulerProvider)
+          ?.stop();
+    });
+
     testWidgets('设备只在别的同步位置上：那一行下面和列表前面各有一句提醒', (tester) async {
       config.syncMode = SyncMode.mailbox;
       await config.save();

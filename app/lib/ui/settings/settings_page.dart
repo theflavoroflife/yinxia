@@ -1200,28 +1200,31 @@ class _AppearanceTile extends ConsumerWidget {
             runSpacing: 8,
             children: [
               Text(context.tr('主题')),
-              SegmentedButton<AppThemeMode>(
-                segments: [
-                  ButtonSegment(
-                      value: AppThemeMode.dark,
-                      label: Text(context.tr('深色')),
-                      icon: const Icon(Icons.dark_mode_outlined, size: 18)),
-                  ButtonSegment(
-                      value: AppThemeMode.light,
-                      label: Text(context.tr('浅色')),
-                      icon: const Icon(Icons.light_mode_outlined, size: 18)),
-                  ButtonSegment(
-                      value: AppThemeMode.system,
-                      label: Text(context.tr('跟随系统'))),
-                ],
-                selected: {mode},
-                onSelectionChanged: (selection) async {
-                  final next = selection.first;
-                  ref.read(themeModeProvider.notifier).state = next;
-                  final config = ref.read(appConfigProvider);
-                  config.theme = next;
-                  await config.save();
-                },
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<AppThemeMode>(
+                  segments: [
+                    ButtonSegment(
+                        value: AppThemeMode.dark,
+                        label: Text(context.tr('深色')),
+                        icon: const Icon(Icons.dark_mode_outlined, size: 18)),
+                    ButtonSegment(
+                        value: AppThemeMode.light,
+                        label: Text(context.tr('浅色')),
+                        icon: const Icon(Icons.light_mode_outlined, size: 18)),
+                    ButtonSegment(
+                        value: AppThemeMode.system,
+                        label: Text(context.tr('跟随系统'))),
+                  ],
+                  selected: {mode},
+                  onSelectionChanged: (selection) async {
+                    final next = selection.first;
+                    ref.read(themeModeProvider.notifier).state = next;
+                    final config = ref.read(appConfigProvider);
+                    config.theme = next;
+                    await config.save();
+                  },
+                ),
               ),
             ],
           ),
