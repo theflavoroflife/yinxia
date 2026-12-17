@@ -713,42 +713,55 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            SizedBox(
-              width: 220,
-              child: TextField(
-                controller: _mailboxName,
-                enabled: !_busy,
-                decoration: InputDecoration(
-                    labelText: context.tr('本机名称'), isDense: true),
-                onSubmitted: (_) {
-                  if (nameDirty) _saveMailboxName();
-                },
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 200,
+                  child: TextField(
+                    controller: _mailboxName,
+                    enabled: !_busy,
+                    decoration: InputDecoration(
+                        labelText: context.tr('本机名称'), isDense: true),
+                    onSubmitted: (_) {
+                      if (nameDirty) _saveMailboxName();
+                    },
+                  ),
+                ),
+                if (nameDirty) ...[
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: _saveMailboxName,
+                    child: Text(context.tr('保存')),
+                  ),
+                ],
+              ],
             ),
-            if (nameDirty) ...[
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: _saveMailboxName,
-                child: Text(context.tr('保存')),
-              ),
-            ],
-            const Spacer(),
-            Text(
-                context.tr('上次同步：{time}',
-                    {'time': _lastSyncText(config.syncLastSyncAt)}),
-                style: secondary),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: _busy ? null : _mailboxSyncNow,
-              icon: _busy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.sync, size: 18),
-              label: Text(context.tr('立即同步')),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                    context.tr('上次同步：{time}',
+                        {'time': _lastSyncText(config.syncLastSyncAt)}),
+                    style: secondary),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _mailboxSyncNow,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.sync, size: 18),
+                  label: Text(context.tr('立即同步')),
+                ),
+              ],
             ),
           ],
         ),
@@ -765,19 +778,34 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
           Text(context.tr('还没有同步位置。到「音乐源」里把一个账号设为「用作同步位置」。'), style: secondary)
         else
           for (final loc in report.locations)
-            Row(
-              children: [
-                Icon(loc.ok ? Icons.check_circle_outline : Icons.error_outline,
-                    size: 16, color: loc.ok ? colors.link : colors.danger),
-                const SizedBox(width: 6),
-                Text(loc.displayName),
-                const SizedBox(width: 6),
-                Text(
-                    loc.ok
-                        ? context.tr('正常')
-                        : context.tr('连不上：{error}', {'error': loc.error ?? ''}),
-                    style: secondary),
-              ],
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(
+                        loc.ok
+                            ? Icons.check_circle_outline
+                            : Icons.error_outline,
+                        size: 16,
+                        color: loc.ok ? colors.link : colors.danger),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(loc.displayName),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      loc.ok
+                          ? context.tr('正常')
+                          : context
+                              .tr('连不上：{error}', {'error': loc.error ?? ''}),
+                      style: secondary,
+                    ),
+                  ),
+                ],
+              ),
             ),
         const SizedBox(height: 4),
         _peersSection(secondary),
