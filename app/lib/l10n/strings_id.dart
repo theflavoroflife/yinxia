@@ -1282,4 +1282,11 @@ const Map<String, String> kStringsId = <String, String>{
   '正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…': 'Memindai \'{name}\': ditemukan {audioFiles} file audio ({folders} folder)...',
   '正在解析「{name}」：{parsed}/{total} 首…': 'Membaca tag \'{name}\': {parsed}/{total}...',
   '正在拉取「{name}」目录封面…': 'Mengambil sampul folder \'{name}\'...',
+  '请在 Google 授权页勾选「查看和下载您的所有 Google 云端硬盘文件」权限后重试': 'Harap centang \'Lihat dan unduh semua file Google Drive Anda\' di halaman izin Google lalu coba lagi',
+  '搜索文件夹（含「电脑」/ 共享目录）': 'Cari folder (termasuk Komputer / Dibagikan)',
+  '没有找到包含「{query}」的文件夹': 'Tidak ada folder yang cocok dengan \'{query}\'',
+  '添加此文件夹': 'Tambahkan folder ini',
+  '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Tidak ada subfolder di sini. Ketuk tombol di bawah untuk langsung menambahkan.',
+  '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Tidak ada folder ditampilkan. Jika musik ada di Komputer atau Dibagikan kepada saya, cari namanya di atas atau tempel tautan di bawah.',
+  '电脑同步 / 共享文件夹': 'Sinkron Komputer / Folder Bersama',
 };

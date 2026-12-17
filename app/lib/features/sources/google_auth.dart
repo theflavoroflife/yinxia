@@ -336,6 +336,20 @@ class GoogleDesktopAuth {
         throw StorageException(
             StorageErrorCode.protocol, yxTr('Google 返回的令牌不完整'));
       }
+      // Google 细粒度权限页允许用户取消勾选单条权限；若漏勾 drive.readonly，
+      // 后续列目录会静默返回空列表而非 403，这里在授权完成时立刻明确拦截提示。
+      final grantedScope = json['scope'];
+      if (fields['grant_type'] == 'authorization_code' &&
+          grantedScope is String &&
+          grantedScope.trim().isNotEmpty) {
+        final granted = grantedScope.split(RegExp(r'\s+')).toSet();
+        if (!granted.contains(googleDriveScopes.first)) {
+          throw StorageException(
+            StorageErrorCode.authRequired,
+            yxTr('请在 Google 授权页勾选「查看和下载您的所有 Google 云端硬盘文件」权限后重试'),
+          );
+        }
+      }
       return (
         accessToken: accessToken,
         refreshToken: refreshToken,

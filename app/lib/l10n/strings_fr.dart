@@ -1282,4 +1282,11 @@ const Map<String, String> kStringsFr = <String, String>{
   '正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…': 'Analyse de « {name} » : {audioFiles} fichiers audio trouvés ({folders} dossiers)…',
   '正在解析「{name}」：{parsed}/{total} 首…': 'Lecture des métadonnées de « {name} » : {parsed}/{total}…',
   '正在拉取「{name}」目录封面…': 'Récupération des pochettes de « {name} »…',
+  '请在 Google 授权页勾选「查看和下载您的所有 Google 云端硬盘文件」权限后重试': 'Veuillez cocher « Afficher et télécharger tous vos fichiers Google Drive » sur la page d\'autorisation Google puis réessayer',
+  '搜索文件夹（含「电脑」/ 共享目录）': 'Rechercher un dossier (Ordinateurs / Partagés)',
+  '没有找到包含「{query}」的文件夹': 'Aucun dossier contenant « {query} »',
+  '添加此文件夹': 'Ajouter ce dossier',
+  '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Aucun sous-dossier ici. Appuyez ci-dessous pour ajouter ce dossier.',
+  '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Aucun dossier listé. Si votre musique est dans Ordinateurs ou Partagés avec moi, recherchez-la ci-dessus ou collez un lien ci-dessous.',
+  '电脑同步 / 共享文件夹': 'Ordinateurs / Dossiers partagés',
 };

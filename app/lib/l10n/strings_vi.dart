@@ -1282,4 +1282,11 @@ const Map<String, String> kStringsVi = <String, String>{
   '正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…': 'Đang quét \'{name}\': tìm thấy {audioFiles} tệp âm thanh ({folders} thư mục)...',
   '正在解析「{name}」：{parsed}/{total} 首…': 'Đang đọc thẻ \'{name}\': {parsed}/{total}...',
   '正在拉取「{name}」目录封面…': 'Đang tải ảnh bìa thư mục \'{name}\'...',
+  '请在 Google 授权页勾选「查看和下载您的所有 Google 云端硬盘文件」权限后重试': 'Vui lòng chọn quyền \'Xem và tải xuống tất cả tệp trên Google Drive của bạn\' trên trang cấp quyền Google rồi thử lại',
+  '搜索文件夹（含「电脑」/ 共享目录）': 'Tìm thư mục (gồm Máy tính / Được chia sẻ)',
+  '没有找到包含「{query}」的文件夹': 'Không tìm thấy thư mục chứa \'{query}\'',
+  '添加此文件夹': 'Thêm thư mục này',
+  '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Không có thư mục con nào. Nhấn nút bên dưới để thêm trực tiếp.',
+  '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Không có thư mục nào hiển thị. Nếu nhạc nằm trong Máy tính hoặc Được chia sẻ với tôi, hãy tìm tên ở trên hoặc dán liên kết bên dưới.',
+  '电脑同步 / 共享文件夹': 'Máy tính / Thư mục chia sẻ',
 };

@@ -551,6 +551,120 @@ void main() {
     expect(track.locator, 'song-id');
     expect(track.path, '王菲/歌.mp3');
   }, skip: coreLibraryAvailable ? null : kNoCoreLibraryReason);
+
+  test(
+      'Drive listOtherRootFolders 发现 Computers 顶层目录、过滤 My Drive 与嵌套子目录，searchFolders 按名全局检索',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final queries = <String>[];
+    server.listen((request) async {
+      final response = request.response;
+      response.headers.contentType = ContentType.json;
+      final q = request.uri.queryParameters['q'] ?? '';
+      if (q.isNotEmpty) queries.add(q);
+      if (request.uri.path.endsWith('/files/root')) {
+        response.write(jsonEncode({'id': 'my-drive-root-id'}));
+      } else if (request.uri.path.endsWith('/files') &&
+          q.contains("name contains")) {
+        response.write(jsonEncode({
+          'files': [
+            {
+              'id': 'pc-music-id',
+              'name': "Bob's Music",
+              'mimeType': 'application/vnd.google-apps.folder',
+              'modifiedTime': '2026-12-17T00:00:00Z',
+            },
+          ],
+        }));
+      } else if (request.uri.path.endsWith('/files') &&
+          q.contains("'root' in parents")) {
+        // My Drive 根含一个普通目录和一个文件夹快捷方式。
+        response.write(jsonEncode({
+          'files': [
+            {
+              'id': 'mydrive-sub',
+              'name': 'Docs',
+              'mimeType': 'application/vnd.google-apps.folder',
+              'modifiedTime': '2026-12-17T00:00:00Z',
+            },
+            {
+              'id': 'shortcut-entry',
+              'name': 'Music Shortcut',
+              'mimeType': 'application/vnd.google-apps.shortcut',
+              'modifiedTime': '2026-12-17T00:00:00Z',
+              'shortcutDetails': {
+                'targetId': 'pc-music-id',
+                'targetMimeType': 'application/vnd.google-apps.folder',
+              },
+            },
+          ],
+        }));
+      } else if (request.uri.path.endsWith('/files')) {
+        // 全部文件夹：含 My Drive 根子目录、Computers 顶层目录及其嵌套子目录。
+        response.write(jsonEncode({
+          'files': [
+            {
+              'id': 'mydrive-sub',
+              'name': 'Docs',
+              'mimeType': 'application/vnd.google-apps.folder',
+              'parents': ['my-drive-root-id'],
+              'modifiedTime': '2026-12-17T00:00:00Z',
+            },
+            {
+              'id': 'pc-container',
+              'name': '我的电脑',
+              'mimeType': 'application/vnd.google-apps.folder',
+              'parents': ['hidden-computers-root'],
+              'modifiedTime': '2026-12-17T00:00:00Z',
+            },
+            {
+              'id': 'pc-music-id',
+              'name': 'Music',
+              'mimeType': 'application/vnd.google-apps.folder',
+              'parents': ['pc-container'],
+              'modifiedTime': '2026-12-17T00:00:00Z',
+            },
+            {
+              'id': 'shared-top',
+              'name': '共享歌单库',
+              'mimeType': 'application/vnd.google-apps.folder',
+              'modifiedTime': '2026-12-17T00:00:00Z',
+            },
+          ],
+        }));
+      } else {
+        response.statusCode = 404;
+      }
+      await response.close();
+    });
+
+    final provider = GoogleDriveProvider(
+      ({required forceRefresh}) async => 'token',
+      endpoint: Uri.http(InternetAddress.loopbackIPv4.address, '/drive/v3')
+          .replace(port: server.port),
+    );
+    addTearDown(provider.close);
+
+    // 1. list('') 也能解析文件夹快捷方式。
+    final rootItems = await provider.list('');
+    expect(rootItems.map((e) => (e.name, e.locator, e.isDir)), [
+      ('Docs', 'mydrive-sub', true),
+      ('Music Shortcut', 'pc-music-id', true),
+    ]);
+
+    // 2. listOtherRootFolders 只返回 Computers 顶层与共享顶层，不重复列 My Drive 也不泄漏嵌套子目录。
+    final others = await provider.listOtherRootFolders();
+    expect(others.map((e) => (e.name, e.locator)).toSet(), {
+      ('我的电脑', 'pc-container'),
+      ('共享歌单库', 'shared-top'),
+    });
+
+    // 3. searchFolders 转义单引号并按名检索。
+    final found = await provider.searchFolders("Bob's");
+    expect(found.single.locator, 'pc-music-id');
+    expect(queries.last, contains(r"name contains 'Bob\'s'"));
+  });
 }
 
 class _DriveAccountRepository extends AccountRepository {

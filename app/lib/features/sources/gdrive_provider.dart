@@ -59,7 +59,10 @@ class GoogleDriveProvider extends StorageProvider {
   final _limiter = StorageRateLimiter(20);
   static const _timeout = Duration(seconds: 20);
   static const _folder = 'application/vnd.google-apps.folder';
+  static const _shortcut = 'application/vnd.google-apps.shortcut';
   static const _fields = 'id,name,mimeType,size,modifiedTime,trashed';
+  static const _listFields =
+      'id,name,mimeType,size,modifiedTime,trashed,shortcutDetails(targetId,targetMimeType)';
   static final _id = RegExp(r'^[A-Za-z0-9_-]+$');
   static final _random = Random.secure();
 
@@ -151,7 +154,7 @@ class GoogleDriveProvider extends StorageProvider {
         'spaces': 'drive',
         'supportsAllDrives': 'true',
         'includeItemsFromAllDrives': 'true',
-        'fields': 'nextPageToken,incompleteSearch,files($_fields)',
+        'fields': 'nextPageToken,incompleteSearch,files($_listFields)',
         'pageSize': '1000',
         if (page != null) 'pageToken': page,
       });
@@ -164,6 +167,20 @@ class GoogleDriveProvider extends StorageProvider {
         if (mime == _folder ||
             !mime.startsWith('application/vnd.google-apps.')) {
           files.add(file);
+        } else if (mime == _shortcut) {
+          final shortcut = file['shortcutDetails'];
+          final targetId = shortcut is Map ? shortcut['targetId'] : null;
+          final targetMime =
+              shortcut is Map ? shortcut['targetMimeType'] : null;
+          if (targetMime == _folder &&
+              targetId is String &&
+              _id.hasMatch(targetId)) {
+            files.add({
+              ...file,
+              'id': targetId,
+              'mimeType': _folder,
+            });
+          }
         }
       }
       page = data['nextPageToken'] as String?;
@@ -184,6 +201,107 @@ class GoogleDriveProvider extends StorageProvider {
             '${dir.isEmpty ? '' : '$dir/'}'
             '${_segment(file, duplicate: names[file['name']]! > 1)}'),
     ];
+  }
+
+  /// 发现不在 `My Drive` 根目录下的顶层文件夹（例如 Google Drive 桌面版同步的
+  /// 「Computers / 电脑」目录与「与我共享」顶层目录）。
+  ///
+  /// Google Drive API v3 没有专门列举 `Computers` 根的端点；这里查出可见文件夹集合
+  /// 并拿到 `My Drive` 真实根 ID，把父节点既不是 `My Drive` 根、也不在已知文件夹集合中
+  /// 的节点作为顶层入口（子目录仍挂在父文件夹下逐层进入）。
+  Future<List<RemoteEntry>> listOtherRootFolders() async {
+    String? myDriveRootId;
+    try {
+      final rootMeta = await _json('GET', 'files/root', {'fields': 'id'});
+      final rid = rootMeta['id'];
+      if (rid is String && _id.hasMatch(rid)) myDriveRootId = rid;
+    } on Object {
+      // 取不到真实 root ID 时退回只看无 parents 节点，不阻断浏览。
+    }
+
+    final all = <Map<String, dynamic>>[];
+    final tokens = <String>{};
+    String? page;
+    var pages = 0;
+    const maxPages = 3;
+    do {
+      final data = await _json('GET', 'files', {
+        'q': "mimeType='$_folder' and trashed=false",
+        'spaces': 'drive',
+        'supportsAllDrives': 'true',
+        'includeItemsFromAllDrives': 'true',
+        'fields': 'nextPageToken,files(id,name,mimeType,parents,modifiedTime)',
+        'pageSize': '1000',
+        if (page != null) 'pageToken': page,
+      });
+      final items = data['files'];
+      if (items is! List) break;
+      for (final raw in items) {
+        if (raw is Map<String, dynamic> &&
+            raw['id'] is String &&
+            raw['name'] is String) {
+          all.add(raw);
+        }
+      }
+      page = data['nextPageToken'] as String?;
+      pages++;
+    } while (page != null && pages < maxPages && tokens.add(page));
+
+    final truncated = page != null;
+    final knownIds = {for (final f in all) f['id'] as String};
+    final out = <RemoteEntry>[];
+    final seen = <String>{};
+
+    for (final f in all) {
+      final id = f['id'] as String;
+      if (!seen.add(id)) continue;
+      if (id == myDriveRootId) continue;
+      final rawParents = f['parents'];
+      final parents = rawParents is List
+          ? [
+              for (final p in rawParents)
+                if (p is String) p
+            ]
+          : const <String>[];
+      final inMyDriveRoot =
+          myDriveRootId != null && parents.contains(myDriveRootId);
+      if (inMyDriveRoot) continue;
+      final hasKnownParent = parents.any(knownIds.contains);
+      if (hasKnownParent) continue;
+      // 如果文件夹总数超过 3000 被截断，仅保留真正无父节点的顶层目录，避免把深层子目录误列在根上。
+      if (truncated && parents.isNotEmpty) continue;
+      out.add(_entry(f, _segment(f, duplicate: false)));
+    }
+
+    out.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return out;
+  }
+
+  /// 按名称全局搜索 Google Drive 文件夹（覆盖 My Drive、Computers 电脑同步目录与共享文件夹）。
+  Future<List<RemoteEntry>> searchFolders(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    final escaped = trimmed.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+    final data = await _json('GET', 'files', {
+      'q': "mimeType='$_folder' and trashed=false and name contains '$escaped'",
+      'spaces': 'drive',
+      'supportsAllDrives': 'true',
+      'includeItemsFromAllDrives': 'true',
+      'fields': 'files($_fields)',
+      'pageSize': '50',
+      'orderBy': 'modifiedTime desc',
+    });
+    final items = data['files'];
+    if (items is! List) return const [];
+    final out = <RemoteEntry>[];
+    for (final raw in items) {
+      if (raw is Map<String, dynamic> &&
+          raw['id'] is String &&
+          raw['name'] is String) {
+        out.add(_entry(raw, _segment(raw, duplicate: false)));
+      }
+    }
+    return out;
   }
 
   static String _segment(Map<String, dynamic> file, {required bool duplicate}) {

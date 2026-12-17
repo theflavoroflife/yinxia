@@ -9,6 +9,7 @@
 // 网络代理（design.md §19.2 #23，FR-7.7）：页尾的「网络代理」卡片三选一，账号
 // 的「⋯」菜单里有每个账号的「走代理」开关；连不上 Google 时在错误后面接一句
 // 代理方面的说明。怎么判、提示怎么说都在 core/net/proxy.dart。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -1060,14 +1061,50 @@ class _FolderDialog extends StatefulWidget {
 
 class _FolderDialogState extends State<_FolderDialog> {
   final _trail = <RemoteEntry>[];
+  final _search = TextEditingController();
+  Timer? _debounce;
+  String _query = '';
+  bool _fromExternalRoot = false;
   String get _path => _trail.lastOrNull?.path ?? '';
   String? get _locator => _trail.lastOrNull?.locator;
-  late var _entries = widget.provider.list(_path, dirLocator: _locator);
+  GoogleDriveProvider? get _gdrive => widget.provider is GoogleDriveProvider
+      ? widget.provider as GoogleDriveProvider
+      : null;
+
+  late Future<List<RemoteEntry>> _entries;
+  Future<List<RemoteEntry>>? _otherRoots;
+  Future<List<RemoteEntry>>? _searchResults;
+
+  @override
+  void initState() {
+    super.initState();
+    _entries = widget.provider.list(_path, dirLocator: _locator);
+    _loadOtherRoots();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _loadOtherRoots() {
+    final gdrive = _gdrive;
+    if (gdrive == null || _trail.isNotEmpty) {
+      _otherRoots = null;
+      return;
+    }
+    // 发现「Computers / 电脑」同步目录与「与我共享」顶层目录；失败时静默降级为空，不影响 My Drive。
+    _otherRoots = gdrive
+        .listOtherRootFolders()
+        .catchError((Object _) => const <RemoteEntry>[]);
+  }
 
   /// 路径栏最前面那一段：Drive 是「My Drive」，百度是「我的应用数据/<应用名>」
   /// （开放平台只让看这一层），WebDAV 是服务器根。
   String _origin(BuildContext context) => switch (widget.provider.kind) {
-        'gdrive' => 'My Drive',
+        'gdrive' => _fromExternalRoot ? '' : 'My Drive',
         'baidu' =>
           context.tr('我的应用数据/{appName}', {'appName': widget.appName ?? ''}),
         _ => '',
@@ -1075,8 +1112,55 @@ class _FolderDialogState extends State<_FolderDialog> {
 
   void _browse(void Function() move) => setState(() {
         move();
+        if (_trail.isEmpty) _fromExternalRoot = false;
         _entries = widget.provider.list(_path, dirLocator: _locator);
+        _loadOtherRoots();
       });
+
+  void _enterExternalFolder(RemoteEntry dir) => setState(() {
+        _debounce?.cancel();
+        _search.clear();
+        _query = '';
+        _searchResults = null;
+        _fromExternalRoot = true;
+        _trail
+          ..clear()
+          ..add(dir);
+        _entries = widget.provider.list(_path, dirLocator: _locator);
+        _otherRoots = null;
+      });
+
+  void _onSearchChanged(String raw) {
+    final gdrive = _gdrive;
+    if (gdrive == null) return;
+    _debounce?.cancel();
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _query = '';
+        _searchResults = null;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      setState(() {
+        _query = trimmed;
+        _searchResults = gdrive.searchFolders(trimmed);
+      });
+    });
+  }
+
+  void _submitSearch(String raw) {
+    final gdrive = _gdrive;
+    if (gdrive == null) return;
+    _debounce?.cancel();
+    final trimmed = raw.trim();
+    setState(() {
+      _query = trimmed;
+      _searchResults = trimmed.isEmpty ? null : gdrive.searchFolders(trimmed);
+    });
+  }
 
   Future<void> _pasteDriveLink() async {
     final id = await showDialog<String>(
@@ -1086,59 +1170,216 @@ class _FolderDialogState extends State<_FolderDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(context.tr('选择远程文件夹')),
-        content: SizedBox(
-            width: 420,
-            height: 320,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildSearchBody(BuildContext context) {
+    return FutureBuilder<List<RemoteEntry>>(
+      future: _searchResults,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => _submitSearch(_query),
+              child: Text(context.tr('打不开文件夹，重试')),
+            ),
+          );
+        }
+        final dirs = snapshot.requireData;
+        if (dirs.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                context.tr('没有找到包含「{query}」的文件夹', {'query': _query}),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+        return ListView.builder(
+          itemCount: dirs.length,
+          itemBuilder: (context, i) {
+            final dir = dirs[i];
+            return ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title:
+                  Text(dir.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: IconButton(
+                tooltip: context.tr('添加此文件夹'),
+                icon: const Icon(Icons.add_circle_outline),
+                onPressed: () => Navigator.pop(
+                    context, (path: dir.path, locator: dir.locator)),
+              ),
+              onTap: () => _enterExternalFolder(dir),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildBrowseBody(BuildContext context) {
+    final isDriveRoot = _gdrive != null && _trail.isEmpty;
+    return FutureBuilder<List<RemoteEntry>>(
+      future: _entries,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: TextButton(
+                onPressed: () => _browse(() {}),
+                child: Text(context.tr('打不开文件夹，重试'))),
+          );
+        }
+        final dirs = snapshot.requireData.where((e) => e.isDir).toList();
+        if (!isDriveRoot) {
+          if (dirs.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  context.tr('此文件夹下没有子文件夹，可点下方按钮直接添加。'),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+          return ListView.builder(
+              itemCount: dirs.length,
+              itemBuilder: (context, i) {
+                final dir = dirs[i];
+                return ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: Text(dir.name),
+                    onTap: () => _browse(() => _trail.add(dir)));
+              });
+        }
+        return FutureBuilder<List<RemoteEntry>>(
+          future: _otherRoots,
+          builder: (context, otherSnap) {
+            final otherLoading =
+                otherSnap.connectionState != ConnectionState.done;
+            final otherDirs = otherSnap.data ?? const <RemoteEntry>[];
+            if (dirs.isEmpty && otherDirs.isEmpty) {
+              if (otherLoading) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    context.tr('没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。'),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+            return ListView(
               children: [
-                Text(
-                    '${_origin(context)}/${_trail.map((dir) => dir.name).join('/')}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis),
+                if (dirs.isNotEmpty) ...[
+                  for (final dir in dirs)
+                    ListTile(
+                      leading: const Icon(Icons.folder_outlined),
+                      title: Text(dir.name),
+                      onTap: () => _browse(() => _trail.add(dir)),
+                    ),
+                ],
+                if (otherDirs.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                    child: Text(
+                      context.tr('电脑同步 / 共享文件夹'),
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                  for (final dir in otherDirs)
+                    ListTile(
+                      leading: const Icon(Icons.computer_outlined),
+                      title: Text(dir.name),
+                      onTap: () => _enterExternalFolder(dir),
+                    ),
+                ] else if (otherLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(
+                      child: SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final origin = _origin(context);
+    final trailText = _trail.map((dir) => dir.name).join('/');
+    final breadcrumb = origin.isEmpty ? trailText : '$origin/$trailText';
+    return AlertDialog(
+      title: Text(context.tr('选择远程文件夹')),
+      content: SizedBox(
+          width: 420,
+          height: 360,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_gdrive != null) ...[
+                TextField(
+                  controller: _search,
+                  onChanged: _onSearchChanged,
+                  onSubmitted: _submitSearch,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    hintText: context.tr('搜索文件夹（含「电脑」/ 共享目录）'),
+                    suffixIcon: _search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () {
+                              _search.clear();
+                              _submitSearch('');
+                            },
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (_query.isEmpty) ...[
+                Text(breadcrumb, maxLines: 2, overflow: TextOverflow.ellipsis),
                 if (_trail.isNotEmpty)
                   TextButton.icon(
                       onPressed: () => _browse(_trail.removeLast),
                       icon: const Icon(Icons.arrow_upward),
                       label: Text(context.tr('上一级'))),
-                Expanded(
-                    child: FutureBuilder(
-                  future: _entries,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (snapshot.hasError) {
-                      return TextButton(
-                          onPressed: () => _browse(() {}),
-                          child: Text(context.tr('打不开文件夹，重试')));
-                    }
-                    final dirs =
-                        snapshot.requireData.where((e) => e.isDir).toList();
-                    return ListView.builder(
-                        itemCount: dirs.length,
-                        itemBuilder: (context, i) {
-                          final dir = dirs[i];
-                          return ListTile(
-                              leading: const Icon(Icons.folder_outlined),
-                              title: Text(dir.name),
-                              onTap: () => _browse(() => _trail.add(dir)));
-                        });
-                  },
-                )),
               ],
-            )),
-        actions: [
+              Expanded(
+                child: _query.isNotEmpty
+                    ? _buildSearchBody(context)
+                    : _buildBrowseBody(context),
+              ),
+            ],
+          )),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr('取消'))),
+        if (widget.provider.kind == 'gdrive')
           TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(context.tr('取消'))),
-          if (widget.provider.kind == 'gdrive')
-            TextButton(
-                onPressed: _pasteDriveLink,
-                child: Text(context.tr('粘贴 Drive 文件夹链接'))),
+              onPressed: _pasteDriveLink,
+              child: Text(context.tr('粘贴 Drive 文件夹链接'))),
+        if (_query.isEmpty)
           FilledButton(
               onPressed: () =>
                   Navigator.pop(context, (path: _path, locator: _locator)),
@@ -1147,8 +1388,9 @@ class _FolderDialogState extends State<_FolderDialog> {
                 'baidu' when _trail.isEmpty => context.tr('添加整个应用目录'),
                 _ => context.tr('添加当前文件夹'),
               })),
-        ],
-      );
+      ],
+    );
+  }
 }
 
 /// 百度网盘的授权对话框（design.md §19.5.3 落地注）：打开就申请设备码，把

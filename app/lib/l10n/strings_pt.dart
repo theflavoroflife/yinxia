@@ -1282,4 +1282,11 @@ const Map<String, String> kStringsPt = <String, String>{
   '正在扫描「{name}」：已发现 {audioFiles} 首音频（{folders} 个目录）…': 'Verificando \'{name}\': {audioFiles} faixas encontradas ({folders} pastas)...',
   '正在解析「{name}」：{parsed}/{total} 首…': 'Lendo tags de \'{name}\': {parsed}/{total}...',
   '正在拉取「{name}」目录封面…': 'Baixando capas de \'{name}\'...',
+  '请在 Google 授权页勾选「查看和下载您的所有 Google 云端硬盘文件」权限后重试': 'Marque \'Ver e fazer download de todos os seus arquivos do Google Drive\' na página de permissão do Google e tente novamente',
+  '搜索文件夹（含「电脑」/ 共享目录）': 'Buscar pastas (Computadores / Compartilhados)',
+  '没有找到包含「{query}」的文件夹': 'Nenhuma pasta encontrada com \'{query}\'',
+  '添加此文件夹': 'Adicionar esta pasta',
+  '此文件夹下没有子文件夹，可点下方按钮直接添加。': 'Não há subpastas aqui. Toque no botão abaixo para adicionar esta pasta.',
+  '没有列出文件夹。如果音乐在「电脑」或「与我共享」中，请在上方搜索名称或点下方粘贴链接。': 'Nenhuma pasta listada. Se sua música estiver em Computadores ou Compartilhados comigo, pesquise acima ou cole um link abaixo.',
+  '电脑同步 / 共享文件夹': 'Computadores / Pastas compartilhadas',
 };

@@ -5941,6 +5941,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
 - **2026-12-17 远程扫描全链路并发提速、实时进度展示与跨设备 `catalog.yxs` 自动导入免全量重扫**：
   - `StorageProvider.walk` 改为按 `caps.maxConcurrent` 并发列子目录；`GoogleDriveProvider` 并发与限速提升至 `8 并发 / 20 req/s`（保留 429 指数退避重试）；`RemoteScanner` 改为滑动窗口并发池、单曲 head/tail 及多段 range 并发读取、文件夹封面并发下载，新增 `RemoteScanProgress` 回调并在 `sources_page.dart` 实时显示目录与解析进度（补齐 14 语言）；Web 端 `DriveWebCoreClient.scanDriveFolders` 并发同步提至 8；
   - C++ 核心新增 `library.remote.importCatalog`（`repo_tracks::upsertFromCatalog` + `handlers_sources.cpp`），按 `(root_id, path)` 幂等导入 Google Drive 远程目录与曲目元数据（含 `group_key`、`locator`、`size`、`mtime`，不回声进 `change_log`、保留本机已有 `cover_id`）；`MailboxEngine` 同步 Google Drive 位置时自动消费对端 `catalog.yxs` 并按 `(mtime, size, etag)` 去重，随后 `retryPending` 立刻挂回收藏与歌单，新设备连上同步即可秒出全量云端曲库。
+- **2026-12-17 Google Drive 远程文件夹选择器支持「Computers / 电脑同步」目录自动发现、全局搜索与快捷方式解析**：
+  - `GoogleDriveProvider.list` 新增文件夹快捷方式（`application/vnd.google-apps.shortcut`）解析；新增 `listOtherRootFolders()`（对照 `files/root` 真实 ID 与可见文件夹父链，自动发现不在 `My Drive` 下的 `Computers` 电脑同步顶层目录与共享顶层目录）及 `searchFolders(query)`（跨全盘按名搜索文件夹）；
+  - `GoogleAuth._exchange` 校验 Google 细粒度权限页返回的 `scope`，漏勾 `drive.readonly` 时即时报错提示；`_FolderDialog` 新增顶部搜索框、「电脑同步 / 共享文件夹」分区与空状态引导，彻底摆脱手工复制粘贴链接（补齐 14 语言与单测）。
 - **2026-12-17 曲目列表滚动位置持久化（刷新网页/重启回到上次浏览位置）**：
   - `AppConfig` 新增 `scrollOffsetFor` / `setScrollOffset`（存入 `ui.scrollOffsets`，LRU 最多保留 24 个键），自动随网页 `localStorage` 与原生 `config.json` 持久化；
   - 新增共用 [persistent_scroll.dart](file:///G:/EvolMusic/app/lib/ui/common/persistent_scroll.dart)（`ScrollPositionKeeper` + `PersistentScrollView`），接入歌曲页、我喜欢的、歌单详情页与最近播放页：滚动停止/点击播放立刻落盘、重载后自动跳回上次位置（歌曲页若目标在 200 首之后会自动 `loadMore` 补页到位）；无滚动记录时自动定位到上次播放曲目附近；用户主动滚动立即取消待恢复任务，切换排序时自动回顶。
