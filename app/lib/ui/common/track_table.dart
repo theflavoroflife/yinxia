@@ -295,8 +295,10 @@ class _TrackRowState extends ConsumerState<TrackRow> {
     final radius = BorderRadius.circular(8);
 
     // 双击播放只盖「内容」这一段，不含行尾按钮：对着红心 / ⋯ 连点两下是
-    // 在点按钮，不该把歌唱起来。
+    // 在点按钮，不该把歌唱起来。behavior 必须 opaque：Row 里大量列宽是空白，
+    // 默认 deferToChild 会导致双击落在文字右侧空白处时完全不触发播放。
     Widget doubleTapArea(Widget child) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
           supportedDevices: const {PointerDeviceKind.mouse},
           onDoubleTap: widget.onTap,
           child: child,

@@ -267,6 +267,23 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('双击行内空白区域（不在文字上）：同样触发播放', (tester) async {
+      var plays = 0;
+      await pumpTable(tester, const Size(1280, 720), onTap: () => plays++);
+      final titleRect = tester.getRect(find.text('夜曲'));
+      // 标题文字右侧 160px 处：仍在标题列内、但完全没有文字或封面子节点。
+      final blankAt = Offset(titleRect.right + 160, titleRect.center.dy);
+
+      await click(tester, blankAt);
+      await tester.pump(const Duration(milliseconds: 100));
+      await click(tester, blankAt);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      expect(plays, 1);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('行尾按钮上连点两下：是点按钮，不播放', (tester) async {
       var plays = 0;
       var pressed = 0;
