@@ -53,6 +53,24 @@ void main() {
       expect(File(p(dest, 'debug-notes.txt')).existsSync(), isFalse);
     });
 
+    test('appendSyncLog 落盘且 exportLogs 一并导出 sync.log', () async {
+      final logs = p(dir.path, 'logs');
+      appendSyncLog(logs, '投递箱：开始同步');
+      appendSyncLog(logs, '投递箱：本轮完成');
+      final dest = p(dir.path, 'out');
+
+      final copied = await exportLogs(
+        logsDir: logs,
+        crashDir: p(dir.path, 'nope-crash'),
+        destDir: dest,
+      );
+
+      expect(copied, ['sync.log']);
+      final text = File(p(dest, 'sync.log')).readAsStringSync();
+      expect(text, contains('投递箱：开始同步'));
+      expect(text, contains('投递箱：本轮完成'));
+    });
+
     test('两边目录都没有 → 空表，不在用户盘上留空壳目录', () async {
       final dest = p(dir.path, 'out');
       final copied = await exportLogs(
@@ -127,8 +145,7 @@ void main() {
         library: 'diagnostics test',
       ));
 
-      final files =
-          Directory(crashDir).listSync().whereType<File>().toList();
+      final files = Directory(crashDir).listSync().whereType<File>().toList();
       expect(files, isNotEmpty);
       final text = File(files.first.path).readAsStringSync();
       expect(text, contains('kind: flutter-error'));
@@ -154,13 +171,11 @@ void main() {
         'core-20261130-101010-03.txt',
         'notes.txt', // 不是崩溃记录，不触发提示。
       ]);
-      expect(
-          previousCrashes(d.path),
-          [
-            'core-20261130-101010-03.txt',
-            'flutter-20261129-235959-01.txt',
-            'flutter-20261130-101010-02.txt',
-          ]);
+      expect(previousCrashes(d.path), [
+        'core-20261130-101010-03.txt',
+        'flutter-20261129-235959-01.txt',
+        'flutter-20261130-101010-02.txt',
+      ]);
       // 目录不存在 → 空表（启动路径常见形态）。
       expect(previousCrashes(p(dir.path, 'nope')), isEmpty);
     });
@@ -173,8 +188,7 @@ void main() {
       // 下次会话又崩了一份：只报这一份。
       File(p(d.path, 'flutter-20261130-202020-01.txt'))
           .writeAsStringSync('again');
-      expect(
-          previousCrashes(d.path), ['flutter-20261130-202020-01.txt']);
+      expect(previousCrashes(d.path), ['flutter-20261130-202020-01.txt']);
       acknowledgeCrashes(d.path, previousCrashes(d.path));
       expect(previousCrashes(d.path), isEmpty);
     });

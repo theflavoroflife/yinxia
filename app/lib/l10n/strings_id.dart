@@ -1269,4 +1269,9 @@ const Map<String, String> kStringsId = <String, String>{
   '现场氛围': 'Suasana Live',
   'WASAPI 独占直通': 'Mode Eksklusif WASAPI',
   '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': 'Lewati mixer dan resampling Windows untuk output langsung ke kartu suara (berlaku pada lagu berikutnya; aplikasi lain sementara senyap)',
+  '正在连接同步位置…': 'Menghubungkan ke lokasi sinkronisasi…',
+  '正在上传本机变更（{name}）…': 'Mengunggah perubahan lokal ({name})…',
+  '正在拉取对端数据（{done}/{total}）…': 'Mengambil data perangkat lain ({done}/{total})…',
+  '正在合并待处理变更…': 'Menggabungkan perubahan tertunda…',
+  '正在收尾同步状态…': 'Menyelesaikan status sinkronisasi…',
 };

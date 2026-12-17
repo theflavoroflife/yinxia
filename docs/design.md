@@ -5928,6 +5928,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
 - **2026-12-17 构建期可选内置 Google 桌面 OAuth 客户端（一键授权）与粘贴 JSON 兜底**：
   - `build_secrets.dart` 新增 `builtInGoogleDesktopClient`（读 `YINXIA_GOOGLE_CLIENT_ID` / `YINXIA_GOOGLE_CLIENT_SECRET`，不进仓库）；`AccountRepository` 透出 `builtInGoogleClient`，`android.yml` / `windows.yml` / `ios.yml` 均支持从同名 GitHub Secrets 注入；
   - `sources_page.dart` 点「连接 Google Drive」时若构建期已内置客户端，全端直接一步拉起 Google 登录页（零选文件步骤）；未内置时改为弹出 `_GoogleOAuthClientDialog`，清晰提供「选择 JSON 文件」与「直接粘贴 OAuth JSON 内容」两种方式，补齐 14 语言词条与用例。
+- **2026-12-17 网盘投递箱同步死循环/超时修复、首次快照加速与 `sync.log` 诊断落盘**：
+  - 修复 `MailboxEngine._publish` 多分段发布循环中未递增 `cur.seq` 导致的死循环（变更数达到 `kSegmentRows` 时会无限重发同一段）；修复 `GoogleDriveProvider._send` / `_json` 未捕获 `TimeoutException` 导致超时直接透传为未归类异常；`storageHttpClient` 设 `idleTimeout = 15s` 避免老版本 Android VPN 复用已失效半开长连接挂死；
+  - 优化新设备首次拉取（`last == 0`）：对端存在快照时直接消费最新快照，跳过历史旧分段逐个下载；
+  - `MailboxEngine` 新增实时阶段 `progress`（`ValueNotifier<String?>`）并在 `SyncSettingsCard` 绑定展示（切页回来仍可看到当前阶段与转圈状态）；新增 `onLog` 回调并在 `mailboxEngineProvider` 中接入 `diagnostics.dart` 的 `appendSyncLog` 写入 `<dataDir>/logs/sync.log`（自动滚动截断至 128–256 KB），`exportLogs` 放宽 `_logName` 使其一并导出，补齐 14 语言词条与单测。
 - **2026-12-16 Cloudflare Worker 快速探活与受限网络自动降级 GIS**：
   - `cloud_mode.dart` 新增 `buildWorkerHealthUri` 与 `isWorkerHealthResponseOk`；`BrowserGoogleAuth` 新增 `probeWorkerReachable()`（`GET /health`，2.2 秒 `AbortController` 超时，本会话缓存结果）与 `canUseWorker`；
   - `_startCloudMode` 启动时若配了 Worker 即在后台预探活，同时 `_refreshViaWorker` 缩短至 5 秒超时并在网络异常时标记本会话降级；

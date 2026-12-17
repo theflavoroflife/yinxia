@@ -3,17 +3,22 @@
 // AppConfig 是可变对象、appConfigProvider 是值 provider：配对之后 token 变了，
 // 这里不会自己重建——设置页在配对 / 解除配对 / 切换同步模式 / 创建或加入同步库
 // 之后要 `ref.invalidate` 这组 provider（sync_engine 的注释里有写）。
+import 'dart:async' show unawaited;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/app_config.dart';
 import '../../config/providers.dart' show appConfigProvider;
+import '../../core/ffi/core_methods.dart';
 import '../../core/models/sync.dart' show SyncPeer;
 import '../../platform/android_storage.dart' show meteredNetworkProvider;
+import '../../platform/yx_platform.dart';
 
 import '../downloads/providers.dart' show downloadRepositoryProvider;
 import '../library/providers.dart'
     show coreClientProvider, libraryRepositoryProvider;
 import '../playlist/providers.dart' show playlistRepositoryProvider;
+import '../settings/diagnostics.dart' show appendSyncLog;
 import '../sources/credential_store.dart';
 import '../sources/providers.dart' show accountRepositoryProvider;
 import 'data/mailbox_key_store.dart';
@@ -128,6 +133,46 @@ final syncLocationToggleProvider =
 final mailboxEngineProvider = Provider<MailboxEngine?>((ref) {
   final config = ref.watch(appConfigProvider);
   if (config.syncMode != SyncMode.mailbox) return null;
+  String? logsDir;
+  var resolvingLogsDir = false;
+  var disposed = false;
+  final pendingLogs = <String>[];
+
+  void onSyncLog(String line) {
+    if (disposed) return;
+    final dir = logsDir;
+    if (dir != null) {
+      appendSyncLog(dir, line);
+      return;
+    }
+    if (pendingLogs.length < 64) pendingLogs.add(line);
+    if (resolvingLogsDir) return;
+    resolvingLogsDir = true;
+    try {
+      final client = ref.read(coreClientProvider);
+      unawaited(
+        client.call(CoreMethods.appInfo).then((info) {
+          if (disposed) return;
+          final dataDir = info['dataDir']?.toString() ?? '';
+          if (dataDir.isEmpty) {
+            pendingLogs.clear();
+            return;
+          }
+          final resolved = '$dataDir${YxPlatform.pathSeparator}logs';
+          logsDir = resolved;
+          for (final entry in pendingLogs) {
+            appendSyncLog(resolved, entry);
+          }
+          pendingLogs.clear();
+        }).catchError((Object _) {
+          pendingLogs.clear();
+        }),
+      );
+    } on Object {
+      pendingLogs.clear();
+    }
+  }
+
   final engine = MailboxEngine(
     repo: ref.watch(mailboxRepositoryProvider),
     locations: ref.watch(mailboxLocationsProvider),
@@ -138,8 +183,13 @@ final mailboxEngineProvider = Provider<MailboxEngine?>((ref) {
       accountId: accountId,
       nowMs: nowMs,
     ),
+    onLog: onSyncLog,
   );
-  ref.onDispose(engine.dispose);
+  ref.onDispose(() {
+    disposed = true;
+    pendingLogs.clear();
+    engine.dispose();
+  });
   return engine;
 });
 

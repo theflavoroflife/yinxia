@@ -4,6 +4,7 @@
 // 路径的约定分两种：音乐文件夹那边第一段是文件夹 id（`<folderId>/<名字>/…`），
 // 只读；`appDataFolder/<名字>/…` 是应用数据目录，按名字一层层找 / 建，可以写。
 // 两种都是「相对账号根」的正斜杠路径（StorageProvider 的约定）。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -517,8 +518,13 @@ class GoogleDriveProvider extends StorageProvider {
       Set<int> ok = const {200}}) async {
     final response = await _send(method, path, query,
         body: body, contentType: contentType, upload: upload, ok: ok);
-    final text =
-        await response.timeout(_timeout).transform(utf8.decoder).join();
+    final String text;
+    try {
+      text = await response.timeout(_timeout).transform(utf8.decoder).join();
+    } on TimeoutException {
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('连接 Google Drive 超时'));
+    }
     return text.isEmpty ? const {} : jsonDecode(text) as Map<String, dynamic>;
   }
 
@@ -564,6 +570,9 @@ class GoogleDriveProvider extends StorageProvider {
             throw _failure(status, reason);
           }
           throw StateError('Google Drive 请求未完成');
+        } on TimeoutException {
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('连接 Google Drive 超时'));
         } on SocketException {
           throw StorageException(
               StorageErrorCode.offline, yxTr('无法连接 Google Drive'));

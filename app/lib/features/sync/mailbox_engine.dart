@@ -24,7 +24,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, debugPrint, listEquals;
+    show ChangeNotifier, ValueNotifier, debugPrint, listEquals;
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../app_version.dart';
@@ -102,6 +102,7 @@ class MailboxEngine implements SyncRunner {
     required AppConfig config,
     Future<DriveCatalogPayload?> Function(String accountId, int nowMs)?
         buildCatalog,
+    void Function(String line)? onLog,
     String? platform,
     DateTime Function()? now,
   })  : _repo = repo,
@@ -109,6 +110,7 @@ class MailboxEngine implements SyncRunner {
         _keys = keys,
         _config = config,
         _buildCatalog = buildCatalog,
+        _onLog = onLog,
         _platform = platform ?? YxPlatform.operatingSystem,
         _now = now ?? DateTime.now;
 
@@ -118,12 +120,16 @@ class MailboxEngine implements SyncRunner {
   final AppConfig _config;
   final Future<DriveCatalogPayload?> Function(String accountId, int nowMs)?
       _buildCatalog;
+  final void Function(String line)? _onLog;
   final String _platform;
   final DateTime Function() _now;
 
   /// 每跑完一轮通知一次（设置卡的「上次同步 / 各位置状态」据此刷新；定时
   /// 跑的那几轮 widget 本来不会重建）。[lastReport] 是最近一轮的账。
   final rounds = _RoundNotifier();
+
+  /// 当前正在跑的同步阶段提示（null = 空闲）。切页回来也能看到实时阶段。
+  final progress = ValueNotifier<String?>(null);
   SyncReport? lastReport;
 
   /// 建过目录的 `<位置, 目录>`，同一个目录只 mkdirs 一次。
@@ -167,10 +173,20 @@ class MailboxEngine implements SyncRunner {
     return status;
   }
 
+  void _log(String msg) {
+    debugPrint(msg);
+    _onLog?.call(msg);
+  }
+
+  void _setProgress(String? text) {
+    if (!_disposed) progress.value = text;
+  }
+
   void dispose() {
     _disposed = true;
     _inFlight = null;
     rounds.dispose();
+    progress.dispose();
   }
 
   /// 和 `SyncEngine` 一样：手动和定时重叠时共用同一轮。
@@ -183,82 +199,102 @@ class MailboxEngine implements SyncRunner {
   }
 
   Future<SyncReport> _round() async {
-    final status = await unlock();
-    final exclude = _excludeEntities;
-    final locations = await _locations.locations();
-    final results = <SyncLocationStatus>[];
-    final reachable = <SyncLocation>[];
-    var pushed = 0;
-    var me = status.deviceId;
-    for (final loc in locations) {
-      try {
-        final r = await _publish(loc, status, deviceId: me, exclude: exclude);
-        pushed += r.pushed;
-        me = r.deviceId;
-        results.add(SyncLocationStatus(
-            accountId: loc.id, displayName: loc.displayName, ok: true));
-        reachable.add(loc);
-      } on Object catch (e) {
-        debugPrint('投递箱：位置「${loc.displayName}」本轮失败：$e');
-        results.add(SyncLocationStatus(
-          accountId: loc.id,
-          displayName: loc.displayName,
-          ok: false,
-          error: _describe(e),
-        ));
-      }
-    }
-
-    final tally = _Tally();
-    if (reachable.isNotEmpty) {
-      // 发布途中换过设备 id 的话，状态里的 deviceId / retiredDeviceIds 已经过期。
-      final current = me == status.deviceId ? status : await _repo.status();
-      try {
-        await _pull(reachable,
-            libraryId: current.libraryId,
-            me: me,
-            retired: current.retiredDeviceIds,
-            peers: {for (final p in await _repo.peers()) p.deviceId: p},
-            tally: tally);
-        final cursors = {
-          for (final p in await _repo.peers()) p.deviceId: p.lastSeq,
-        };
-        for (final loc in reachable) {
-          try {
-            await _writeCursors(loc, current.libraryId, me, cursors);
-          } on Object catch (e) {
-            debugPrint('投递箱：写「${loc.displayName}」的 cursors.yxs 失败：$e');
-          }
+    final startedAt = _now();
+    _setProgress(yxTr('正在连接同步位置…'));
+    _log('投递箱：开始同步');
+    try {
+      final status = await unlock();
+      final exclude = _excludeEntities;
+      final locations = await _locations.locations();
+      _log('投递箱：已解锁 library=${status.libraryId} device=${status.deviceId} '
+          'locations=${locations.length}');
+      final results = <SyncLocationStatus>[];
+      final reachable = <SyncLocation>[];
+      var pushed = 0;
+      var me = status.deviceId;
+      for (final loc in locations) {
+        _setProgress(yxTr('正在上传本机变更（{name}）…', {'name': loc.displayName}));
+        try {
+          final r = await _publish(loc, status, deviceId: me, exclude: exclude);
+          pushed += r.pushed;
+          me = r.deviceId;
+          results.add(SyncLocationStatus(
+              accountId: loc.id, displayName: loc.displayName, ok: true));
+          reachable.add(loc);
+          _log('投递箱：发布「${loc.displayName}」成功 pushed=${r.pushed}');
+        } on Object catch (e) {
+          _log('投递箱：位置「${loc.displayName}」本轮失败：$e');
+          results.add(SyncLocationStatus(
+            accountId: loc.id,
+            displayName: loc.displayName,
+            ok: false,
+            error: _describe(e),
+          ));
         }
-      } on Object catch (e) {
-        debugPrint('投递箱：拉取失败：$e');
       }
-    }
 
-    final pending = await _repo.retryPending();
-    if (locations.isNotEmpty && reachable.isEmpty) {
-      _failedRounds++;
-    } else {
-      _failedRounds = 0;
+      final tally = _Tally();
+      if (reachable.isNotEmpty) {
+        // 发布途中换过设备 id 的话，状态里的 deviceId / retiredDeviceIds 已经过期。
+        final current = me == status.deviceId ? status : await _repo.status();
+        try {
+          await _pull(reachable,
+              libraryId: current.libraryId,
+              me: me,
+              retired: current.retiredDeviceIds,
+              peers: {for (final p in await _repo.peers()) p.deviceId: p},
+              tally: tally);
+          _setProgress(yxTr('正在收尾同步状态…'));
+          final cursors = {
+            for (final p in await _repo.peers()) p.deviceId: p.lastSeq,
+          };
+          for (final loc in reachable) {
+            try {
+              await _writeCursors(loc, current.libraryId, me, cursors);
+            } on Object catch (e) {
+              _log('投递箱：写「${loc.displayName}」的 cursors.yxs 失败：$e');
+            }
+          }
+        } on Object catch (e) {
+          _log('投递箱：拉取失败：$e');
+        }
+      }
+
+      _setProgress(yxTr('正在合并待处理变更…'));
+      final pending = await _repo.retryPending();
+      if (locations.isNotEmpty && reachable.isEmpty) {
+        _failedRounds++;
+      } else {
+        _failedRounds = 0;
+      }
+      if (reachable.isNotEmpty) {
+        _config.syncLastSyncAt = _now().millisecondsSinceEpoch;
+        await _config.save();
+      }
+      final report = SyncReport(
+        pulled: tally.pulled,
+        pushed: pushed,
+        applied: tally.applied,
+        stale: tally.stale,
+        duplicate: tally.duplicate,
+        unresolved: tally.unresolved,
+        failed: tally.failed,
+        pending: pending.pending,
+        locations: results,
+      );
+      lastReport = report;
+      final elapsed = _now().difference(startedAt).inMilliseconds;
+      _log('投递箱：本轮完成（${elapsed}ms）pushed=$pushed pulled=${tally.pulled} '
+          'applied=${tally.applied} pending=${pending.pending} '
+          'failed=${tally.failed} reachable=${reachable.length}/${locations.length}');
+      if (!_disposed) rounds.tick();
+      return report;
+    } on Object catch (e) {
+      _log('投递箱：本轮异常中止：$e');
+      rethrow;
+    } finally {
+      _setProgress(null);
     }
-    if (reachable.isNotEmpty) {
-      _config.syncLastSyncAt = _now().millisecondsSinceEpoch;
-      await _config.save();
-    }
-    final report = SyncReport(
-      pulled: tally.pulled,
-      pushed: pushed,
-      applied: tally.applied,
-      stale: tally.stale,
-      duplicate: tally.duplicate,
-      unresolved: tally.unresolved,
-      failed: tally.failed,
-      pending: pending.pending,
-      locations: results,
-    );
-    lastReport = report;
-    if (!_disposed) rounds.tick();
-    return report;
   }
 
   static String _describe(Object e) => switch (e) {
@@ -300,7 +336,7 @@ class MailboxEngine implements SyncRunner {
         .fold(0, (m, s) => s.to > m ? s.to : m);
     if (cur.seq > cur.latestSeq || (cur.seq == 0 && maxTo > cur.latestSeq)) {
       final rotated = await _repo.rotateDeviceId();
-      debugPrint('投递箱：本机库比「${loc.displayName}」上已发布的旧，'
+      _log('投递箱：本机库比「${loc.displayName}」上已发布的旧，'
           '换设备 id ${rotated.previous} → ${rotated.deviceId}');
       me = rotated.deviceId;
       myDir = dirOf(me);
@@ -332,6 +368,8 @@ class MailboxEngine implements SyncRunner {
       await _write(provider, loc, myDir, seg.name!, data);
       // 写成功才推进度；写失败这个位置本轮到此为止，下一段也不会跳过去。
       await _repo.setPubCursor(loc.id, seg.to);
+      cur = SyncPubCursor(
+          seq: seg.to, latestSeq: cur.latestSeq, logRows: cur.logRows);
       pushed += seg.count;
       if (seg.count < kSegmentRows) break;
     }
@@ -370,7 +408,7 @@ class MailboxEngine implements SyncRunner {
           _catalogWritten[key] = payload.fingerprint;
         }
       } on Object catch (e) {
-        debugPrint('投递箱：写「${loc.displayName}」的 catalog.yxs 失败：$e');
+        _log('投递箱：写「${loc.displayName}」的 catalog.yxs 失败：$e');
       }
     }
     return (pushed: pushed, deviceId: me);
@@ -430,7 +468,7 @@ class MailboxEngine implements SyncRunner {
       if (everyoneRead || e.mtimeSec * 1000 < cutoff) {
         await provider.delete(e.path);
       } else {
-        debugPrint('投递箱：「${loc.displayName}」上 seg ${seg.from}-${seg.to} '
+        _log('投递箱：「${loc.displayName}」上 seg ${seg.from}-${seg.to} '
             '还有对端没读到，先留着');
       }
     }
@@ -458,7 +496,7 @@ class MailboxEngine implements SyncRunner {
       try {
         entries = await listMailboxDir(loc.provider!, devicesDir);
       } on Object catch (e) {
-        debugPrint('投递箱：列「${loc.displayName}」的设备目录失败：$e');
+        _log('投递箱：列「${loc.displayName}」的设备目录失败：$e');
         continue;
       }
       checked.add(loc.id);
@@ -484,11 +522,15 @@ class MailboxEngine implements SyncRunner {
         await _repo.touchPeer(peer, locations: merged);
       } on Object catch (e) {
         // 只是记不下来这一条，不该连带这一轮的拉取都不做。
-        debugPrint('投递箱：记对端 $peer 出现在哪些位置上失败：$e');
+        _log('投递箱：记对端 $peer 出现在哪些位置上失败：$e');
       }
     }
     final ids = byPeer.keys.toList()..sort();
-    for (final peer in ids) {
+    _log('投递箱：发现对端设备 ${ids.length} 台');
+    for (var idx = 0; idx < ids.length; idx++) {
+      final peer = ids[idx];
+      _setProgress(yxTr(
+          '正在拉取对端数据（{done}/{total}）…', {'done': idx + 1, 'total': ids.length}));
       final known = peers[peer];
       final merged = mergePeerLocations(known?.locations ?? const [],
           [for (final l in byPeer[peer]!) l.id], checked);
@@ -496,7 +538,7 @@ class MailboxEngine implements SyncRunner {
         await _pullPeer(
             peer, byPeer[peer]!, merged, libraryId, me, known, tally);
       } on Object catch (e) {
-        debugPrint('投递箱：读对端 $peer 失败：$e');
+        _log('投递箱：读对端 $peer 失败：$e');
       }
     }
   }
@@ -538,18 +580,24 @@ class MailboxEngine implements SyncRunner {
             (entry: f.entry, name: f.name, upTo: upTo),
       ]..sort((a, b) => b.upTo.compareTo(a.upTo));
       final fresh = segments.where((s) => s.to > last).toList();
+      _log('投递箱：对端 $peer（${loc.displayName}）last=$last '
+          'segments=${segments.length} snapshots=${snapshots.length} '
+          'fresh=${fresh.length}');
       var upTo = 0;
-      // 有缺口（旧分段被对方合进快照删了）：先用快照把游标对齐到新分段之前。
-      // 第一次读这个作者（last = 0）时第一段不从 1 开始不算缺口——seq 1 可能是
-      // 扫描写的 tracks 行，本来就不可发布。
+      // 新设备首次同步（last == 0）且对端已有快照时直接从最新快照起步，跳过大量旧分段；
+      // 增量同步时只在有缺口（旧分段已被对端合进快照删掉）时用快照补齐。
       final hole = fresh.isEmpty || (last > 0 && fresh.first.from > last + 1);
-      final snap = hole
-          ? snapshots
-              .where((s) =>
-                  s.upTo >= (fresh.isEmpty ? last + 1 : fresh.first.from - 1))
-              .firstOrNull
-          : null;
-      if (hole && snap != null) {
+      final snap = last == 0 && snapshots.isNotEmpty
+          ? snapshots.first
+          : (hole
+              ? snapshots
+                  .where((s) =>
+                      s.upTo >=
+                      (fresh.isEmpty ? last + 1 : fresh.first.from - 1))
+                  .firstOrNull
+              : null);
+      if (snap != null && (hole || last == 0)) {
+        _log('投递箱：对端 $peer 使用快照 ${snap.name}（跳过历史分段）');
         if (!await _ingest(provider, snap.entry, peer, snap.name, tally)) {
           return;
         }
@@ -568,7 +616,7 @@ class MailboxEngine implements SyncRunner {
       return;
     }
     if (gapSegments != null) {
-      debugPrint('投递箱：对端 $peer 在「${gapLoc!.displayName}」上有缺口又没有快照，'
+      _log('投递箱：对端 $peer 在「${gapLoc!.displayName}」上有缺口又没有快照，'
           '跳过空洞应用后面的分段');
       for (final seg in gapSegments) {
         if (!await _ingest(
@@ -588,12 +636,12 @@ class MailboxEngine implements SyncRunner {
           author: peer, name: name, data: base64Encode(bytes));
       tally.add(r);
       if (r.failed > 0) {
-        debugPrint('投递箱：「$peer/$name」有 ${r.failed} 条应用失败，整份回滚，下一轮重试');
+        _log('投递箱：「$peer/$name」有 ${r.failed} 条应用失败，整份回滚，下一轮重试');
         return false;
       }
       return true;
     } on CoreException catch (e) {
-      debugPrint('投递箱：「$peer/$name」解不开或头不对（${e.code}），跳过');
+      _log('投递箱：「$peer/$name」解不开或头不对（${e.code}），跳过');
       return true;
     }
   }
@@ -633,7 +681,7 @@ class MailboxEngine implements SyncRunner {
           if (acked is int) ackedSeq = acked;
         }
       } on Object catch (e) {
-        debugPrint('投递箱：读 $peer/${f.name} 失败：$e');
+        _log('投递箱：读 $peer/${f.name} 失败：$e');
       }
     }
     if (name != null ||

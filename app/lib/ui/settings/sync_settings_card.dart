@@ -710,61 +710,82 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     final report = engine?.lastReport;
     final nameDirty = _mailboxName.text.trim() != config.syncDeviceName &&
         _mailboxName.text.trim().isNotEmpty;
+    Widget buildSyncControls(String? stage) {
+      final syncing = _busy || stage != null;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 200,
+                    child: TextField(
+                      controller: _mailboxName,
+                      enabled: !syncing,
+                      decoration: InputDecoration(
+                          labelText: context.tr('本机名称'), isDense: true),
+                      onSubmitted: (_) {
+                        if (nameDirty) _saveMailboxName();
+                      },
+                    ),
+                  ),
+                  if (nameDirty) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: syncing ? null : _saveMailboxName,
+                      child: Text(context.tr('保存')),
+                    ),
+                  ],
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                      context.tr('上次同步：{time}',
+                          {'time': _lastSyncText(config.syncLastSyncAt)}),
+                      style: secondary),
+                  FilledButton.icon(
+                    onPressed: syncing ? null : _mailboxSyncNow,
+                    icon: syncing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.sync, size: 18),
+                    label: Text(context.tr('立即同步')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (stage != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(stage, style: TextStyle(color: colors.link)),
+            ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 200,
-                  child: TextField(
-                    controller: _mailboxName,
-                    enabled: !_busy,
-                    decoration: InputDecoration(
-                        labelText: context.tr('本机名称'), isDense: true),
-                    onSubmitted: (_) {
-                      if (nameDirty) _saveMailboxName();
-                    },
-                  ),
-                ),
-                if (nameDirty) ...[
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: _saveMailboxName,
-                    child: Text(context.tr('保存')),
-                  ),
-                ],
-              ],
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                    context.tr('上次同步：{time}',
-                        {'time': _lastSyncText(config.syncLastSyncAt)}),
-                    style: secondary),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _mailboxSyncNow,
-                  icon: _busy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.sync, size: 18),
-                  label: Text(context.tr('立即同步')),
-                ),
-              ],
-            ),
-          ],
-        ),
+        if (engine != null)
+          ValueListenableBuilder<String?>(
+            valueListenable: engine.progress,
+            builder: (context, stage, _) => buildSyncControls(stage),
+          )
+        else
+          buildSyncControls(null),
         const SizedBox(height: 8),
         if (engine?.unreachable == true)
           Padding(

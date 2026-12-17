@@ -1269,4 +1269,9 @@ const Map<String, String> kStringsIt = <String, String>{
   '现场氛围': 'Dal vivo',
   'WASAPI 独占直通': 'Modalità esclusiva WASAPI',
   '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': 'Bypassa il mixer e il ricampionamento di Windows per uscita diretta (attivo dal brano successivo; silenzia le altre app)',
+  '正在连接同步位置…': 'Connessione alle posizioni di sincronizzazione…',
+  '正在上传本机变更（{name}）…': 'Caricamento modifiche locali ({name})…',
+  '正在拉取对端数据（{done}/{total}）…': 'Recupero dati dagli altri dispositivi ({done}/{total})…',
+  '正在合并待处理变更…': 'Unione delle modifiche in sospeso…',
+  '正在收尾同步状态…': 'Completamento stato di sincronizzazione…',
 };

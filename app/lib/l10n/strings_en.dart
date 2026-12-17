@@ -1269,4 +1269,9 @@ const Map<String, String> kStringsEn = <String, String>{
   '现场氛围': 'Live Stage',
   'WASAPI 独占直通': 'WASAPI Exclusive Mode',
   '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': 'Bypass Windows mixer and system resampling for bit-perfect output (takes effect on next track; mutes other apps while playing)',
+  '正在连接同步位置…': 'Connecting to sync locations…',
+  '正在上传本机变更（{name}）…': 'Uploading local changes ({name})…',
+  '正在拉取对端数据（{done}/{total}）…': 'Pulling peer data ({done}/{total})…',
+  '正在合并待处理变更…': 'Merging pending changes…',
+  '正在收尾同步状态…': 'Finalizing sync state…',
 };

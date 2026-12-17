@@ -14,6 +14,8 @@ HttpClient storageHttpClient({
   final client = HttpClient(
       context: verify ? SecurityContext(withTrustedRoots: false) : null)
     ..connectionTimeout = const Duration(seconds: 10)
+    // 老安卓/移动 VPN 代理下长连接容易静默半开卡死：缩短空闲保活时间。
+    ..idleTimeout = const Duration(seconds: 15)
     ..autoUncompress = false;
   client.findProxy = findProxy ?? (_) => 'DIRECT';
   if (verify) {

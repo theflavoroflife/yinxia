@@ -93,9 +93,40 @@ class CrashLog {
   static String _pad2(int v) => v.toString().padLeft(2, '0');
 }
 
-/// §8.1 的日志文件名：yinxia.log + 轮转出来的 yinxia.N.log（N 上限 5，
-/// 正则不锁上限——核心哪天调了轮转份数，这里别跟着僵）。
-final RegExp _logName = RegExp(r'^yinxia(\.\d+)?\.log$');
+/// §8.1 的日志文件名：核心的 yinxia.log + 轮转出来的 yinxia.N.log（N 上限 5，
+/// 正则不锁上限——核心哪天调了轮转份数，这里别跟着僵），加上 Dart 侧投递箱
+/// 同步写的 sync.log（导出日志时一并带上，方便真机排障）。
+final RegExp _logName = RegExp(r'^(?:yinxia(\.\d+)?|sync)\.log$');
+
+const _syncLogMaxBytes = 256 * 1024;
+const _syncLogKeepBytes = 128 * 1024;
+
+/// 往 `<logsDir>/sync.log` 追加一行带时间戳的同步诊断日志。
+/// 超出 256 KB 时保留尾部 128 KB（从下一行起截断），绝不无限膨胀；
+/// 任何 IO 失败静默吞掉，绝不拖累同步本体。
+void appendSyncLog(String logsDir, String line) {
+  try {
+    Directory(logsDir).createSync(recursive: true);
+    final file = File('$logsDir${YxPlatform.pathSeparator}sync.log');
+    final stamp = DateTime.now().toIso8601String();
+    file.writeAsStringSync('[$stamp] $line\n',
+        mode: FileMode.append, flush: false);
+    final size = file.lengthSync();
+    if (size > _syncLogMaxBytes) {
+      final bytes = file.readAsBytesSync();
+      var start = bytes.length - _syncLogKeepBytes;
+      if (start < 0) start = 0;
+      // 跳过半截 UTF-8 / 半行，从下一个换行之后保留。
+      while (start < bytes.length && bytes[start] != 0x0A) {
+        start++;
+      }
+      if (start < bytes.length) start++;
+      file.writeAsBytesSync(bytes.sublist(start), flush: false);
+    }
+  } on Object {
+    // 落盘失败不影响同步。
+  }
+}
 
 /// 把诊断文件拷进 [destDir]：logs\ 的轮转日志 → 目标根，crash\ 的崩溃
 /// 记录 → 目标 crash\ 子目录。返回拷出来的相对名（给 SnackBar 报数）；

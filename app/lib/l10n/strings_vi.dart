@@ -1269,4 +1269,9 @@ const Map<String, String> kStringsVi = <String, String>{
   '现场氛围': 'Không gian Live',
   'WASAPI 独占直通': 'Chế độ độc quyền WASAPI',
   '绕过 Windows 混音器与系统重采样，源码直通声卡（切歌后生效；开启时其他软件暂时无法出声）': 'Bỏ qua bộ trộn và lấy mẫu lại của Windows để xuất trực tiếp (áp dụng từ bài tiếp theo; tạm tắt tiếng ứng dụng khác)',
+  '正在连接同步位置…': 'Đang kết nối tới vị trí đồng bộ…',
+  '正在上传本机变更（{name}）…': 'Đang tải lên thay đổi cục bộ ({name})…',
+  '正在拉取对端数据（{done}/{total}）…': 'Đang tải dữ liệu từ thiết bị khác ({done}/{total})…',
+  '正在合并待处理变更…': 'Đang hợp nhất các thay đổi đang chờ…',
+  '正在收尾同步状态…': 'Đang hoàn tất trạng thái đồng bộ…',
 };

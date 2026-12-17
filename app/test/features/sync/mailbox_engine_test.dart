@@ -458,6 +458,67 @@ void main() {
       final engine = a.engine([_location('acct', FakeStorageProvider())]);
       await expectLater(engine.syncOnce(), throwsA(isA<MailboxNotSetUp>()));
       expect(a.config.syncLastSyncAt, 0);
+      expect(engine.progress.value, isNull);
+    });
+
+    test('同步过程通过 progress 与 onLog 报告阶段，结束或失败后 progress 归零', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      await a.setup.create(_passphrase, [loc]);
+      await a.playlists.setFavorite(a.song, true);
+
+      final stages = <String?>[];
+      final logs = <String>[];
+      final engine = MailboxEngine(
+        repo: a.repo,
+        locations: _FixedLocations([loc]),
+        keys: a.keys,
+        config: a.config,
+        platform: 'android',
+        onLog: logs.add,
+      );
+      engine.progress.addListener(() => stages.add(engine.progress.value));
+
+      await engine.syncOnce();
+      expect(engine.progress.value, isNull);
+      expect(stages.whereType<String>(), isNotEmpty);
+      expect(stages.last, isNull);
+      expect(logs.any((l) => l.contains('开始同步')), isTrue);
+      expect(logs.any((l) => l.contains('本轮完成')), isTrue);
+      engine.dispose();
+    });
+
+    test('新设备首次拉取（last == 0）若对端已有快照，直接走快照而非逐段下载旧分段', () async {
+      final nas = FakeStorageProvider();
+      final loc = _location('acct-nas', nas);
+      final a = await _Device.open();
+      final libraryId = await a.setup.create(_passphrase, [loc]);
+      await a.playlists.setFavorite(a.song, true);
+      await a.engine([loc]).syncOnce();
+      final devA = (await a.repo.status()).deviceId;
+      final dirA = _deviceDir(libraryId, devA);
+      // 额外放一份涵盖当前 seq 的快照，验证新设备直接消费快照而非历史分段。
+      final snap = await a.repo.snapshot();
+      nas.files['$dirA/${snap.name}'] = base64Decode(snap.data);
+
+      final logs = <String>[];
+      final b = await _Device.open();
+      await b.setup.join(_passphrase, [loc]);
+      final engineB = MailboxEngine(
+        repo: b.repo,
+        locations: _FixedLocations([loc]),
+        keys: b.keys,
+        config: b.config,
+        platform: 'android',
+        onLog: logs.add,
+      );
+      final report = await engineB.syncOnce();
+      expect(report.applied, greaterThanOrEqualTo(1));
+      expect((await b.playlists.favorites()).items.map((f) => f.trackId),
+          [b.song]);
+      expect(logs.any((l) => l.contains('使用快照 ${snap.name}')), isTrue);
+      engineB.dispose();
     });
   });
 
