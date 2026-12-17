@@ -9,30 +9,31 @@
 //    16–64 是经典 32 位 DIB 条目（老 API 只认这个），256 是 PNG 条目
 //    （Vista 起的约定，体积小一个量级）。
 //  · android/app/src/main/res/mipmap-*/ic_launcher.png —— 五档密度。
+//  · ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-*.png —— iOS 全套
+//    15 张不透明直角方图（24 位 RGB，无 alpha 通道；iOS 系统自裁圆角，透明角会
+//    被填黑且会被商店拒审）。
 //  · web/icons/Icon-192.png、Icon-512.png —— 网页端加到桌面 / 书签用的图标
-//    （design.md §23.5），和 Windows 同一个红色渐变圆角方块。
+//    （design.md §23.5），和桌面/移动端同一个红色渐变圆角方块。
 //  · web/icons/Icon-maskable-192.png、Icon-maskable-512.png —— maskable 版：
 //    满铺的直角方块（系统自己裁圆角），竖条缩到中间安全区里。
 //  · web/favicon.png —— 浏览器标签页上的图标，32px。
 //
-// 造型：Windows 和网页用红色渐变圆角方块，Android 保留绿色渐变。各端都用
-// 白色均衡器竖条，和侧边栏 leading 的 Icons.graphic_eq 一个意思。≤24px
-// 只画 3 根粗条——5 根在 16px 上每根不到 1.5px，糊成一片。
-// 抗锯齿靠每像素 8×8 超采样，形状都是解析式（圆角矩形），不需要光栅库。
+// 造型：全端（Windows / Android / iOS / Web）统一红色渐变背景 + 白色均衡器
+// 竖条，和侧边栏 leading 的 Icons.graphic_eq 一个意思。≤24px 只画 3 根粗条
+// ——5 根在 16px 上每根不到 1.5px，糊成一片。
+// 抗锯齿靠每像素超采样（<512px 8×8，≥512px 4×4），形状都是解析式（圆角矩形），
+// 不需要光栅库。
 import 'dart:io';
 import 'dart:typed_data';
 
-const _windowsBackground =
-    (top: [0xFF, 0x3A, 0x3A], bottom: [0xC7, 0x19, 0x37]);
-const _androidBackground =
-    (top: [0x3D, 0xD6, 0x8C], bottom: [0x26, 0xA8, 0x69]);
+const _brandBackground = (top: [0xFF, 0x3A, 0x3A], bottom: [0xC7, 0x19, 0x37]);
 
 void main() {
   final root = File.fromUri(Platform.script).parent.parent.path;
 
   const icoSizes = [16, 20, 24, 32, 40, 48, 64, 256];
-  final ico = _buildIco(
-      [for (final size in icoSizes) _render(size, _windowsBackground)]);
+  final ico =
+      _buildIco([for (final size in icoSizes) _render(size, _brandBackground)]);
   _write('$root/windows/runner/resources/app_icon.ico', ico);
 
   const android = {
@@ -44,17 +45,49 @@ void main() {
   };
   for (final e in android.entries) {
     _write('$root/android/app/src/main/res/mipmap-${e.key}/ic_launcher.png',
-        _encodePng(_render(e.value, _androidBackground)));
+        _encodePng(_render(e.value, _brandBackground)));
+  }
+
+  // iOS 全套 AppIcon：满铺直角方图 + 无 alpha 通道 RGB PNG，竖条略缩到 0.90 留足呼吸感。
+  const iosIcons = {
+    'Icon-App-20x20@1x.png': 20,
+    'Icon-App-20x20@2x.png': 40,
+    'Icon-App-20x20@3x.png': 60,
+    'Icon-App-29x29@1x.png': 29,
+    'Icon-App-29x29@2x.png': 58,
+    'Icon-App-29x29@3x.png': 87,
+    'Icon-App-40x40@1x.png': 40,
+    'Icon-App-40x40@2x.png': 80,
+    'Icon-App-40x40@3x.png': 120,
+    'Icon-App-60x60@2x.png': 120,
+    'Icon-App-60x60@3x.png': 180,
+    'Icon-App-76x76@1x.png': 76,
+    'Icon-App-76x76@2x.png': 152,
+    'Icon-App-83.5x83.5@2x.png': 167,
+    'Icon-App-1024x1024@1x.png': 1024,
+  };
+  final iosDir = '$root/ios/Runner/Assets.xcassets/AppIcon.appiconset';
+  final iosCache = <int, List<int>>{};
+  for (final e in iosIcons.entries) {
+    final bytes = iosCache.putIfAbsent(
+      e.value,
+      () => _encodePng(
+        _render(e.value, _brandBackground, fullBleed: true, barScale: 0.90),
+        opaque: true,
+      ),
+    );
+    _write('$iosDir/${e.key}', bytes);
   }
 
   for (final size in [192, 512]) {
     _write('$root/web/icons/Icon-$size.png',
-        _encodePng(_render(size, _windowsBackground)));
-    _write('$root/web/icons/Icon-maskable-$size.png',
-        _encodePng(_render(size, _windowsBackground, maskable: true)));
+        _encodePng(_render(size, _brandBackground)));
+    _write(
+        '$root/web/icons/Icon-maskable-$size.png',
+        _encodePng(
+            _render(size, _brandBackground, fullBleed: true, barScale: 0.78)));
   }
-  _write('$root/web/favicon.png',
-      _encodePng(_render(32, _windowsBackground)));
+  _write('$root/web/favicon.png', _encodePng(_render(32, _brandBackground)));
 }
 
 void _write(String path, List<int> bytes) {
@@ -83,23 +116,22 @@ class _RRect {
   }
 }
 
-/// [maskable]：网页端 maskable 图标（PWA 规范）——背景满铺成直角方块，由系统
-/// 按自己的形状裁；可见的安全区是中间直径 80% 的圆，竖条整体缩到 0.78 倍
-/// 才不会被裁掉边。
+/// [fullBleed]：满铺直角方块（无透明圆角），用于 iOS AppIcon 和网页 maskable
+/// 图标——系统按自己的形状裁圆角。
+/// [barScale]：竖条整体缩放（maskable 需缩到 0.78 留在 80% 安全圆内，iOS 用 0.90）。
 _Image _render(int size, ({List<int> top, List<int> bottom}) background,
-    {bool maskable = false}) {
+    {bool fullBleed = false, double barScale = 1.0}) {
   // 背景：小尺寸满铺（16px 上留边就只剩 14px 了），大尺寸留一点边，和
   // 系统图标的视觉重量对齐。
-  final inset = maskable || size <= 32 ? 0.0 : 0.04;
-  final bg = _RRect(inset, inset, 1 - inset, 1 - inset, maskable ? 0 : 0.22);
+  final inset = fullBleed || size <= 32 ? 0.0 : 0.04;
+  final bg = _RRect(inset, inset, 1 - inset, 1 - inset, fullBleed ? 0 : 0.22);
 
   // 均衡器竖条：以中线为轴上下对称，高度是背景边长的比例。
-  final scale = maskable ? 0.78 : 1.0;
+  final scale = barScale;
   final heights = [
-    for (final h
-        in size <= 24
-            ? const [0.40, 0.66, 0.50]
-            : const [0.32, 0.58, 0.44, 0.68, 0.38])
+    for (final h in size <= 24
+        ? const [0.40, 0.66, 0.50]
+        : const [0.32, 0.58, 0.44, 0.68, 0.38])
       h * scale,
   ];
   final barWidth = (size <= 24 ? 0.16 : 0.085) * scale;
@@ -113,7 +145,7 @@ _Image _render(int size, ({List<int> top, List<int> bottom}) background,
   }
 
   final (:top, :bottom) = background;
-  const ss = 8;
+  final ss = size >= 512 ? 4 : 8;
   final img = _Image(size);
   for (var py = 0; py < size; py++) {
     for (var px = 0; px < size; px++) {
@@ -213,19 +245,35 @@ List<int> _encodeDib(_Image img) {
 
 // —— PNG ——
 
-List<int> _encodePng(_Image img) {
+/// [opaque] 为 true 时输出 24 位 RGB（colorType = 2，无 alpha 通道），满足 iOS
+/// AppIcon 规范；否则输出 32 位 RGBA（colorType = 6）。
+List<int> _encodePng(_Image img, {bool opaque = false}) {
   final s = img.size;
   // 每行前缀一个 filter 字节（0 = None）。图标就几十 KB，不值得挑滤波器。
   final raw = BytesBuilder();
-  for (var y = 0; y < s; y++) {
-    raw.addByte(0);
-    raw.add(Uint8List.sublistView(img.rgba, y * s * 4, (y + 1) * s * 4));
+  if (opaque) {
+    final row = Uint8List(s * 3);
+    for (var y = 0; y < s; y++) {
+      raw.addByte(0);
+      for (var x = 0; x < s; x++) {
+        final o = (y * s + x) * 4;
+        row[x * 3] = img.rgba[o];
+        row[x * 3 + 1] = img.rgba[o + 1];
+        row[x * 3 + 2] = img.rgba[o + 2];
+      }
+      raw.add(row);
+    }
+  } else {
+    for (var y = 0; y < s; y++) {
+      raw.addByte(0);
+      raw.add(Uint8List.sublistView(img.rgba, y * s * 4, (y + 1) * s * 4));
+    }
   }
   final ihdr = ByteData(13)
     ..setUint32(0, s)
     ..setUint32(4, s)
     ..setUint8(8, 8) // bit depth
-    ..setUint8(9, 6) // RGBA
+    ..setUint8(9, opaque ? 2 : 6) // RGB / RGBA
     ..setUint8(10, 0)
     ..setUint8(11, 0)
     ..setUint8(12, 0);
