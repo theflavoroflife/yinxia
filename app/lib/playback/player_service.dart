@@ -286,7 +286,12 @@ class PlayerService extends ChangeNotifier {
   /// 返回、网络/解码错误稍后异步到达（此时仍在 `loading` 态），靠它区分「等会儿
   /// open 链会来收」还是「open 链已经退出了，得在这里立刻走失败分支」。
   int? _openInFlightToken;
+  bool _openAutoPlay = true;
   bool _waitingForRestoreSeek = false;
+
+  /// 恢复远程 HTTP 会话（或暂停态旧连接失效）时先不向后端建连接，等用户点 ▶
+  /// 再用新鲜连接打开并跳回 [_positionMs]，避免冷启动并发抢令牌/超时或静默误跳下一首。
+  bool _deferredResumeOpen = false;
 
   /// 连续打开失败的次数。真开始播了（或用户手动换曲）清零；够到队列
   /// 长度说明整队都坏——repeatAll/shuffle 下 next 永远有下一首，不设
@@ -345,6 +350,17 @@ class PlayerService extends ChangeNotifier {
       case PlayerStatus.playing:
         await _pauseWithFade();
       case PlayerStatus.paused:
+        if (_deferredResumeOpen && _queue.currentId != null) {
+          _deferredResumeOpen = false;
+          _userAction();
+          await _openCurrent(
+            seekToMs: _positionMs > 0 ? _positionMs : null,
+            autoPlay: true,
+            fadePrevious: false,
+            interactiveAuth: true,
+          );
+          return;
+        }
         if (_receivesBackendEvents) {
           final token = _openToken;
           await _runBackend(token, () async {
@@ -434,7 +450,17 @@ class PlayerService extends ChangeNotifier {
   /// [persist] 为 false 时只跳不落盘：拖进度条的过程中每一格都写库 +
   /// 写 config.json 没意义，拖完（onChangeEnd）再带 persist 调一次。
   Future<void> seek(int positionMs, {bool persist = true}) async {
-    if (!_receivesBackendEvents) return;
+    if (!_receivesBackendEvents) {
+      if (_deferredResumeOpen && _status == PlayerStatus.paused) {
+        final id = currentId;
+        _positionMs = positionMs;
+        notifyListeners();
+        if (persist && id != null) {
+          await _writePosition(id, positionMs);
+        }
+      }
+      return;
+    }
     final token = _openToken;
     final id = currentId;
     _positionMs = positionMs;
@@ -850,6 +876,7 @@ class PlayerService extends ChangeNotifier {
     _fadeStartedAt = null;
     _positionMs = positionMs;
     _waitingForRestoreSeek = positionMs > 0;
+    _deferredResumeOpen = false;
     _durationMs = 0;
     _lastSaveMs = 0;
     _recordedId = null;
@@ -1173,6 +1200,12 @@ class PlayerService extends ChangeNotifier {
     return result;
   }
 
+  static bool _isDeferredRestoreUri(String uri) =>
+      uri.startsWith('http://') ||
+      uri.startsWith('https://') ||
+      uri.startsWith('/api/audio/') ||
+      uri.startsWith('/drive-audio/');
+
   /// token 已在调用方取好，这里只管「拿到地址之后」的落地；open 落地后
   /// 再核对一次——试听连点时慢的那次 open 回来不能覆盖新状态。
   Future<void> _openUriResolved(
@@ -1185,6 +1218,19 @@ class PlayerService extends ChangeNotifier {
   }) async {
     if (uri == null || uri.isEmpty) {
       await _reportFailure(id, yxTr('曲目不在库里（可能刚被移出）'), autoPlay: autoPlay);
+      return;
+    }
+    _openAutoPlay = autoPlay;
+    // 远程流在启动恢复（autoPlay == false）时不提前向本机代理 / 网盘建连接：
+    // 一来省流量，二来避免冷启动令牌/TLS/seek 竞态或闲置超时导致一开软件就报错跳下一首。
+    if (!autoPlay && _isDeferredRestoreUri(uri)) {
+      _waitingForRestoreSeek = false;
+      _deferredResumeOpen = true;
+      _status = PlayerStatus.paused;
+      if (id != null) {
+        unawaited(_writePosition(id, seekToMs ?? 0, saveToLibrary: false));
+      }
+      notifyListeners();
       return;
     }
     _openInFlightToken = token;
@@ -1352,13 +1398,21 @@ class PlayerService extends ChangeNotifier {
       }
       final token = _openToken;
       final id = _queue.currentId;
+      final shouldAutoPlay = _openAutoPlay;
       _status = PlayerStatus.error;
       notifyListeners();
       unawaited(Future<void>(() async {
         if (_isCurrent(token)) {
-          await _reportFailure(id, message, autoPlay: true);
+          await _reportFailure(id, message, autoPlay: shouldAutoPlay);
         }
       }));
+      return;
+    }
+    // 暂停态下后端旧连接过期/断开：绝不能弹报错并擅自开始播下一首，记下延迟重开，
+    // 等用户再次点 ▶ 时用新鲜连接从原断点续播。
+    if (_status == PlayerStatus.paused) {
+      _deferredResumeOpen = true;
+      _backendToken = null;
       return;
     }
     // libmpv 一次解码失败常连发好几条 error，再跟一个 end-file。

@@ -98,8 +98,12 @@ class MediaProxy {
       }
       final body = request.method == 'HEAD' || file.size == 0
           ? null
-          : await media.provider
-              .openRead(file, start: bounds?.start, endInclusive: bounds?.end);
+          : await _openReadWithRetry(
+              media.provider,
+              file,
+              start: bounds?.start,
+              endInclusive: bounds?.end,
+            );
       response.headers.set(
           HttpHeaders.contentTypeHeader, body?.contentType ?? _mime(file.name));
       response.contentLength =
@@ -180,6 +184,34 @@ class MediaProxy {
         _streams.remove(socket);
         socket.destroy();
       }
+    }
+  }
+
+  /// 远端音频首包遇到瞬时断连 / 超时 / 代理冷启动抖动时退避重试一次，
+  /// 减少播放器直接收到 502 跳下一首的概率。
+  Future<RemoteBody> _openReadWithRetry(
+    StorageProvider provider,
+    RemoteEntry file, {
+    int? start,
+    int? endInclusive,
+  }) async {
+    try {
+      return await provider.openRead(
+        file,
+        start: start,
+        endInclusive: endInclusive,
+      );
+    } on StorageException catch (e) {
+      if (e.code != StorageErrorCode.offline &&
+          e.code != StorageErrorCode.protocol) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      return provider.openRead(
+        file,
+        start: start,
+        endInclusive: endInclusive,
+      );
     }
   }
 

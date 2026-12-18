@@ -1280,5 +1280,55 @@ void main() {
       expect(got.single, contains('无法播放 Fly Away'));
       expect(got.single, isNot(contains('uuid-1')));
     });
+
+    test('恢复远程 HTTP 会话：启动时不提前拉流建连接，点播放才用新鲜连接打开并跳回断点', () async {
+      resolveOverride = (id) async => 'http://127.0.0.1:8765/tok/t/$id';
+      await service.restoreSession('a', 145799,
+          queueIds: ['a', 'b'], queueIndex: 0);
+      await pumpEventQueue();
+
+      expect(service.status, PlayerStatus.paused);
+      expect(service.currentId, 'a');
+      expect(service.positionMs, 145799);
+      expect(backend.opened, isEmpty, reason: '启动恢复远程曲目不该在点播放前向代理拉流');
+      expect(notices, isEmpty);
+
+      // 暂停态拖动进度条仍能更新断点。
+      await service.seek(60000);
+      expect(service.positionMs, 60000);
+      expect(backend.opened, isEmpty);
+
+      // 点播放才打开新鲜连接并跳到断点。
+      await service.toggle();
+      await pumpEventQueue();
+      expect(backend.opened, ['http://127.0.0.1:8765/tok/t/a']);
+      expect(backend.seeks, [60000]);
+      expect(service.status, PlayerStatus.playing);
+      expect(service.currentId, 'a');
+    });
+
+    test('暂停态收到后端连接断开错误：不弹报错、不擅自跳下一首，点播放从原断点重开', () async {
+      await startPlaying(['a', 'b']);
+      backend.tick(52000);
+      await pumpEventQueue();
+      await service.toggle(); // 暂停
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.paused);
+
+      // 模拟暂停期间旧远程流连接过期/断开，后端异步抛出错误。
+      backend.fail('http stream closed');
+      await pumpEventQueue();
+      expect(notices, isEmpty);
+      expect(service.currentId, 'a');
+      expect(service.status, PlayerStatus.paused);
+
+      // 用户再点播放：用新鲜连接重开当前曲并回到原断点。
+      await service.toggle();
+      await pumpEventQueue();
+      expect(service.currentId, 'a');
+      expect(service.status, PlayerStatus.playing);
+      expect(backend.opened, ['/music/a.mp3', '/music/a.mp3']);
+      expect(backend.seeks.last, 52000);
+    });
   });
 }
