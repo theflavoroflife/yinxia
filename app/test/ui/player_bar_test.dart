@@ -4,6 +4,7 @@
 //
 // 假后端的事件是纯 Dart 流（微任务投递），tester.pump 就能收到——
 // §15.7 陷阱 3 只发生在 NativeCallable 的原生端口事件上，这里没有。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -296,11 +297,72 @@ void main() {
     expect(find.textContaining('已下载：'), findsOneWidget);
 
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 650);
+    tester.view.physicalSize = const Size(360, 760);
     addTearDown(tester.view.reset);
     await tester.pumpAndSettle();
-    expectActionsBesideQueue();
-    expect(buttonY('播放队列'), greaterThan(buttonY('播放')));
+    // 手机沉浸式布局：5 键主播控栏（含播放队列）严格水平居中，
+    // 收藏在曲名行右侧，下载在底排工具栏，唱片和播放键中心都对齐屏幕中轴（180px）。
+    expect(buttonY('播放队列'), closeTo(buttonY('播放'), 1));
+    expect(buttonY('收藏'), lessThan(buttonY('播放')));
+    expect(buttonY('下载'), greaterThan(buttonY('播放')));
+    expect(tester.getCenter(find.byTooltip('播放')).dx, closeTo(180, 2));
+    expect(tester.getCenter(find.byType(VinylDisc)).dx, closeTo(180, 2));
+  });
+
+  testWidgets('播放页点击下一首时，曲目加载过渡期间不闪现原始 UUID', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    addTearDown(tester.view.reset);
+
+    final player = playablePlayer();
+    final t1 = Track.fromJson({
+      'id': 'uuid-track-1',
+      'rootId': 'r',
+      'title': '骑士精神',
+      'artist': '蔡依林',
+      'album': '看我72变',
+    });
+    final t2 = Track.fromJson({
+      'id': 'uuid-track-2',
+      'rootId': 'r',
+      'title': '布拉格广场',
+      'artist': '蔡依林',
+      'album': '看我72变',
+    });
+    final secondTrackGate = Completer<Track?>();
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        ...player.overrides,
+        nowPlayingProvider.overrideWith((ref) async {
+          final id = ref.watch(
+            playerServiceProvider.select((s) => s.currentId),
+          );
+          if (id == 'uuid-track-1') return t1;
+          if (id == 'uuid-track-2') return secondTrackGate.future;
+          return null;
+        }),
+      ],
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await player.service.playQueue(['uuid-track-1', 'uuid-track-2']);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('骑士精神'), findsOneWidget);
+
+    // 点下一首：currentId 已切到 uuid-track-2，但异步查库尚未返回。
+    await tester.tap(find.byTooltip('下一首'));
+    await tester.pump();
+    expect(player.service.currentId, 'uuid-track-2');
+    expect(find.text('uuid-track-2'), findsNothing, reason: '不得闪现原始曲目 ID');
+    expect(find.text('骑士精神'), findsOneWidget, reason: '过渡帧保持上一首标题防跳动');
+
+    // 新曲目元数据返回后平滑切换为新歌名。
+    secondTrackGate.complete(t2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('布拉格广场'), findsOneWidget);
+    expect(find.text('uuid-track-2'), findsNothing);
   });
 
   testWidgets('倍速：播放页标题栏选 1.5×，播放器和 config 都跟上（FR-5.3）', (tester) async {

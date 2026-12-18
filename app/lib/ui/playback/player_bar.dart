@@ -670,9 +670,16 @@ class _QueueTitle extends ConsumerWidget {
 /// 🔁/🔀 循环切换：顺序 → 列表循环 → 单曲循环 → 洗牌 → 顺序。
 /// 播放栏和全屏播放页（player_page.dart）共用。
 class PlayerModeButton extends ConsumerWidget {
-  const PlayerModeButton({super.key, required this.mode});
+  const PlayerModeButton({
+    super.key,
+    required this.mode,
+    this.iconSize = 18,
+    this.color,
+  });
 
   final PlayMode mode;
+  final double iconSize;
+  final Color? color;
 
   static const _next = {
     PlayMode.sequential: PlayMode.repeatAll,
@@ -700,7 +707,8 @@ class PlayerModeButton extends ConsumerWidget {
     return IconButton(
       tooltip: _label(context),
       isSelected: mode != PlayMode.sequential,
-      iconSize: 18,
+      iconSize: iconSize,
+      color: color,
       icon: Icon(_icon[mode]),
       onPressed: () => ref.read(playerServiceProvider).setMode(_next[mode]!),
     );

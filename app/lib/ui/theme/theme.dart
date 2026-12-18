@@ -217,11 +217,31 @@ abstract final class YxColors {
 
 /// 播放页的唱片材质。浅色主题里唱片也保留深色纹理。
 abstract final class YxVinyl {
-  static const shell = Color(0xFF191A22);
-  static const edge = Color(0xFF363743);
-  static const shadow = Color(0x4D080810);
-  static const groove = Color(0x665A5C70);
-  static const reflection = Color(0x325F657F);
+  static const shell = Color(0xFF121318);
+  static const edge = Color(0xFF2D2E38);
+  static const shadow = Color(0x6606060C);
+  static const groove = Color(0x555A5C70);
+  static const reflection = Color(0x36747A96);
+  static const halo = Color(0x1CFFFFFF);
+  static const armWhite = Color(0xFFF3F4F7);
+  static const armShadow = Color(0x55000000);
+  static const armPin = Color(0xFF2A2B36);
+  static const labelFallback = Color(0xFF2A2630);
+}
+
+/// 移动窄屏沉浸式播放页（仿网易云黑胶氛围底色）令牌。
+abstract final class YxPlayerAtmosphere {
+  static const bgTop = Color(0xFF4F2229);
+  static const bgMid = Color(0xFF34181E);
+  static const bgBottom = Color(0xFF1A1015);
+  static const radialGlow = Color(0x28FF5C5C);
+  static const textPrimary = Colors.white;
+  static const textSecondary = Color(0xA8FFFFFF);
+  static const textTertiary = Color(0x78FFFFFF);
+  static const sliderActive = Color(0xF0FFFFFF);
+  static const sliderInactive = Color(0x38FFFFFF);
+  static const playRingBorder = Color(0x52FFFFFF);
+  static const playRingFill = Color(0x18FFFFFF);
 }
 
 /// 手机端「我的」页那一排图标入口的圆底色（design.md §7.1 落地注「手机端

@@ -5953,6 +5953,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - `SyncScheduler.start` 支持传入 `lastSyncAtMs`：距上次同步未满一个周期时跳过启动立即同步，改为在剩余时间到期时触发；`app_shell.dart` 回前台 `onResume` 在投递箱模式下同样按周期节流，超过一天再打开或切回前台时自动同步一轮。
 - **2026-12-17 修复多设备同步同一 Google Drive 文件夹时网页端歌曲数量翻倍**：
   - PC 与 Android 等设备各自添加或导入同一个 Google Drive 目录后会生成不同的本地 `rootId` 并分别发布 `devices/<id>/catalog.yxs`；此前 `CloudLibraryStore.loadCatalog` 仅按 `rootId` 建索引，导致两台设备的清单叠加使曲库翻倍。现改为按 Google Drive 文件夹 `locator` / `path` 归并主 `rootId`，并叠加 `fileId`（`_byDriveFileId`）二次去重且复用已有 `trackId` 保持收藏/歌单引用稳定；`localStorage` 缓存重放也一并自动去重。
+- **2026-12-18 手机播放页网易云风格沉浸式视觉升级、居中对齐与切歌防 UUID 闪现**：
+  - `theme.dart` 新增 `YxPlayerAtmosphere` 令牌与 `YxVinyl` 光环/白色唱臂令牌；`VinylDeck` 将黑胶本体与外圈光环改为绝对水平居中（消除此前 `left: 3.2%` 导致的整体偏左）、唱臂移至顶部正中并改用带柔和投影的珍珠白唱臂，封面直径比提升至 `0.62`；
+  - `PlayerPage` 窄屏（`<720px`）改为沉浸式深酒红渐变背景 + 透明顶栏 + 左对齐曲名与红心收藏行 + 2.5px 纤细进度条与居中音质徽章 + 5 键严格水平居中对称的主控栏（模式 · 上一首 · 圆环播放/暂停 · 下一首 · 队列）+ 底排轻量化工具栏（歌词/下载/编辑歌词）；
+  - 修复点击「下一首」时因 `nowPlayingProvider` 异步查库 1–2 帧导致 `track == null`、标题短暂闪现原始曲目 UUID 的缺陷：在 `_PlayerPageState` 缓存 `_lastTrack` 过渡并改由 `_DiscLabel` 内部 `AnimatedSwitcher` 淡入淡出封面（不再重建 `VinylDeck`）。
 - **2026-12-17 曲目列表滚动位置持久化（刷新网页/重启回到上次浏览位置）**：
   - `AppConfig` 新增 `scrollOffsetFor` / `setScrollOffset`（存入 `ui.scrollOffsets`，LRU 最多保留 24 个键），自动随网页 `localStorage` 与原生 `config.json` 持久化；
   - 新增共用 [persistent_scroll.dart](file:///G:/EvolMusic/app/lib/ui/common/persistent_scroll.dart)（`ScrollPositionKeeper` + `PersistentScrollView`），接入歌曲页、我喜欢的、歌单详情页与最近播放页：滚动停止/点击播放立刻落盘、重载后自动跳回上次位置（歌曲页若目标在 200 首之后会自动 `loadMore` 补页到位）；无滚动记录时自动定位到上次播放曲目附近；用户主动滚动立即取消待恢复任务，切换排序时自动回顶。

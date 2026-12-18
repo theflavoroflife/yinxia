@@ -42,4 +42,19 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(angle(), reducedAt);
   });
+
+  testWidgets('黑胶唱片在唱盘容器内严格水平居中', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Center(
+        child: SizedBox(
+          width: 300,
+          child: VinylDeck(playing: false, label: SizedBox.expand()),
+        ),
+      ),
+    ));
+    await tester.pump();
+    final deckCenter = tester.getCenter(find.byType(VinylDeck));
+    final discCenter = tester.getCenter(find.byType(VinylDisc));
+    expect(discCenter.dx, closeTo(deckCenter.dx, 0.5));
+  });
 }

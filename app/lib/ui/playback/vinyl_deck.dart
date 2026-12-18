@@ -8,8 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 
-/// 封面占唱片直径的比例。
-const double _labelRatio = .5;
+/// 封面占唱片直径的比例（参照网易云黑胶唱盘，封面大气居中）。
+const double _labelRatio = .62;
 
 /// 唱片本体：一圈圈纹路 + 中间跟着转的封面（[label]），没有唱针。铺满调用方
 /// 给它的方块。播放时转，暂停停在当时的角度，系统「减少动态效果」时不转。
@@ -104,19 +104,6 @@ class _VinylDiscState extends State<VinylDisc>
                   ),
                 ),
               ),
-              IgnorePointer(
-                child: Center(
-                  child: Container(
-                    width: size * .03,
-                    height: size * .03,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: YxVinyl.shell,
-                      border: Border.all(color: YxVinyl.edge),
-                    ),
-                  ),
-                ),
-              ),
             ],
           ),
         ),
@@ -142,53 +129,71 @@ class VinylDeck extends StatefulWidget {
 class _VinylDeckState extends State<VinylDeck> {
   @override
   Widget build(BuildContext context) {
-    final colors = YxColors.of(context);
+    final darkSurface = Theme.of(context).brightness == Brightness.dark;
+    final armColor =
+        darkSurface ? YxVinyl.armWhite : YxColors.of(context).textSecondary;
+    final pivotRingColor =
+        darkSurface ? YxVinyl.armWhite : YxColors.of(context).fill;
+    final pivotBorderColor =
+        darkSurface ? const Color(0x33FFFFFF) : YxColors.of(context).divider;
+    final pivotPinColor =
+        darkSurface ? YxVinyl.armPin : YxColors.of(context).textTertiary;
+
     return AspectRatio(
       aspectRatio: 1,
       child: LayoutBuilder(builder: (context, available) {
         final size = available.maxWidth;
-        final disc = size * .83;
-        final pivot = size * .073;
+        final halo = size * .83;
+        final disc = size * .78;
+        final pivot = size * .078;
+        final discTop = size * .165;
+        final haloTop = discTop - (halo - disc) / 2;
         return Stack(
           clipBehavior: Clip.none,
           children: [
+            // 唱片外圈半透明光环（绝对水平居中）。
             Positioned(
-              top: size * .105,
-              left: size * .032,
+              top: haloTop,
+              left: (size - halo) / 2,
+              width: halo,
+              height: halo,
+              child: const IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: YxVinyl.halo,
+                  ),
+                ),
+              ),
+            ),
+            // 黑胶唱片本体：严格水平居中。
+            Positioned(
+              top: discTop,
+              left: (size - disc) / 2,
               width: disc,
               height: disc,
               child: VinylDisc(playing: widget.playing, label: widget.label),
             ),
+            // 顶部正中唱臂：播放时自然落到黑胶盘面右侧纹路，暂停时抬起离开盘面。
             Positioned(
-              right: size * .075,
-              top: size * .04,
+              left: (size - pivot) / 2,
+              top: size * .018,
               child: IgnorePointer(
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    SizedBox.square(
-                      dimension: pivot,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: colors.fill,
-                          border: Border.all(color: colors.divider),
-                        ),
-                      ),
-                    ),
                     Positioned(
                       top: pivot / 2,
                       left: pivot / 2,
                       child: TweenAnimationBuilder<double>(
-                        tween: Tween(end: widget.playing ? .78 : -.2),
+                        tween: Tween(end: widget.playing ? -.16 : -.58),
                         duration: MediaQuery.disableAnimationsOf(context)
                             ? Duration.zero
                             : const Duration(milliseconds: 380),
                         curve: Curves.easeInOutCubic,
                         child: CustomPaint(
-                          size: Size(size * .106, size * .46),
-                          painter:
-                              _ArmPainter(colors.textSecondary, colors.primary),
+                          size: Size(size * .28, size * .36),
+                          painter: _ArmPainter(armColor, darkSurface),
                         ),
                         builder: (context, angle, child) => Transform.rotate(
                           angle: angle,
@@ -197,14 +202,32 @@ class _VinylDeckState extends State<VinylDeck> {
                         ),
                       ),
                     ),
+                    SizedBox.square(
+                      dimension: pivot,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: pivotRingColor,
+                          border:
+                              Border.all(color: pivotBorderColor, width: 1.5),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: YxVinyl.armShadow,
+                              blurRadius: 6,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                     Positioned.fill(
                       child: Center(
                         child: Container(
-                          width: pivot * .37,
-                          height: pivot * .37,
+                          width: pivot * .38,
+                          height: pivot * .38,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: colors.textTertiary,
+                            color: pivotPinColor,
                           ),
                         ),
                       ),
@@ -233,9 +256,9 @@ class _DiscPainter extends CustomPainter {
     final groove = Paint()
       ..color = YxVinyl.groove
       ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(.35, size.width / 620);
-    for (var i = 0; i < 36; i++) {
-      canvas.drawCircle(center, radius * (.52 + .45 * i / 36), groove);
+      ..strokeWidth = math.max(.35, size.width / 640);
+    for (var i = 0; i < 28; i++) {
+      canvas.drawCircle(center, radius * (.64 + .33 * i / 28), groove);
     }
     const transparent = Colors.transparent;
     final highlights = Paint()
@@ -259,39 +282,80 @@ class _DiscPainter extends CustomPainter {
 }
 
 class _ArmPainter extends CustomPainter {
-  const _ArmPainter(this.metal, this.accent);
+  const _ArmPainter(this.metal, this.withShadow);
   final Color metal;
-  final Color accent;
+  final bool withShadow;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
+    final strokeW = math.max(3.0, w * .068);
+    // 顶部正中垂下后向右下方弯折的经典黑胶唱臂轮廓。
     final arm = Path()
       ..moveTo(0, 0)
-      ..lineTo(0, h * .62)
-      ..quadraticBezierTo(0, h * .74, w * .38, h * .83)
-      ..lineTo(w * .65, h * .92);
-    canvas.drawPath(
+      ..lineTo(w * .18, h * .58)
+      ..quadraticBezierTo(w * .23, h * .70, w * .42, h * .79)
+      ..lineTo(w * .74, h * .92);
+
+    if (withShadow) {
+      canvas.save();
+      canvas.translate(2, 4);
+      canvas.drawPath(
         arm,
         Paint()
-          ..color = metal
+          ..color = YxVinyl.armShadow
           ..style = PaintingStyle.stroke
-          ..strokeWidth = w * .12
-          ..strokeCap = StrokeCap.round);
-    canvas.drawRRect(
-        RRect.fromRectAndRadius(
-            Rect.fromCenter(
-                center: Offset(w * .67, h * .92),
-                width: w * .36,
-                height: h * .17),
-            Radius.circular(w * .10)),
-        Paint()..color = metal);
-    canvas.drawCircle(
-        Offset(w * .68, h * .967), w * .065, Paint()..color = accent);
+          ..strokeWidth = strokeW + 1.5
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
+      canvas.restore();
+    }
+
+    canvas.drawPath(
+      arm,
+      Paint()
+        ..color = metal
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeW
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // 唱头外壳（沿唱臂末端倾角略微偏转）。
+    canvas.save();
+    canvas.translate(w * .74, h * .92);
+    canvas.rotate(0.42);
+    final head = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset.zero,
+        width: w * .28,
+        height: h * .11,
+      ),
+      Radius.circular(strokeW * .6),
+    );
+    if (withShadow) {
+      canvas.drawRRect(
+        head.shift(const Offset(1.5, 3)),
+        Paint()
+          ..color = YxVinyl.armShadow
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+      );
+    }
+    canvas.drawRRect(head, Paint()..color = metal);
+    // 唱头饰条。
+    canvas.drawLine(
+      Offset(-w * .08, -h * .018),
+      Offset(w * .08, -h * .018),
+      Paint()
+        ..color = YxVinyl.armPin.withValues(alpha: .35)
+        ..strokeWidth = math.max(1.0, strokeW * .25)
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _ArmPainter oldDelegate) =>
-      oldDelegate.metal != metal || oldDelegate.accent != accent;
+      oldDelegate.metal != metal || oldDelegate.withShadow != withShadow;
 }
