@@ -100,9 +100,8 @@ class OfflineCache {
     if (_inFlight.containsKey(track.id) || _streamTees.contains(track.id)) {
       return null;
     }
-    if (YxPlatform.isAndroid && wifiOnly && await isMetered()) {
-      return null;
-    }
+    // 边播边写缓存复用的是当前播放已经下载下来的同一条流，不产生任何额外流量，
+    // 所以即便处于移动网络 + 「仅 Wi-Fi 下载」也照常落盘，确保重听同一首时 0 流量。
     final existing = await cachedFile(track);
     if (existing != null) return null;
 
@@ -206,7 +205,9 @@ class OfflineCache {
         if (pinned) await pin([trackId], true);
         return true;
       }
-      if (YxPlatform.isAndroid && wifiOnly && await isMetered()) {
+      if ((YxPlatform.isAndroid || YxPlatform.isIOS) &&
+          wifiOnly &&
+          await isMetered()) {
         throw StorageException(
             StorageErrorCode.offline, yxTr('当前为移动网络，已按“仅 Wi-Fi 下载”跳过'));
       }
