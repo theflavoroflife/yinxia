@@ -29,6 +29,8 @@ import '../../features/sources/gdrive_provider.dart';
 import '../../features/sources/google_auth.dart';
 import '../../features/sources/providers.dart';
 import '../../features/sources/storage_provider.dart';
+import '../../features/sources/stream_variant_auto.dart'
+    show maybeAutoBuildStreamVariants;
 import '../../features/sync/providers.dart';
 import '../../platform/desktop_host.dart';
 import '../../platform/yx_platform.dart';
@@ -283,6 +285,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           setState(() => _scanMessage = text);
         },
       );
+      if (result['state'] == 'done' && root.kind == 'gdrive' && mounted) {
+        final container = ProviderScope.containerOf(context, listen: false);
+        unawaited(maybeAutoBuildStreamVariants(container, account));
+      }
       final message = switch (result['state']) {
         'cancelled' => yxTr('扫描已取消'),
         'done' when result['audioFiles'] == 0 => yxTr(

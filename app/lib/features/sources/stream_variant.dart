@@ -134,6 +134,8 @@ class StreamVariantStats {
     required this.builtBytes,
     required this.totalOriginalBytes,
     required this.totalCloudFiles,
+    this.orphanCount = 0,
+    this.orphanBytes = 0,
   });
 
   final int eligibleCount;
@@ -141,6 +143,10 @@ class StreamVariantStats {
   final int builtBytes;
   final int totalOriginalBytes;
   final int totalCloudFiles;
+
+  /// 原曲已从 Google Drive / 曲库中移除的失效省流副本数量与体积。
+  final int orphanCount;
+  final int orphanBytes;
 
   int get pendingCount =>
       eligibleCount > builtCount ? eligibleCount - builtCount : 0;
@@ -156,6 +162,7 @@ class StreamVariantBuildProgress {
     required this.uploadedBytes,
     required this.originalBytes,
     required this.currentTitle,
+    this.pruned = 0,
     this.lastError,
   });
 
@@ -166,6 +173,9 @@ class StreamVariantBuildProgress {
   final int uploadedBytes;
   final int originalBytes;
   final String currentTitle;
+
+  /// 本次运行顺手清理掉的失效省流副本数量。
+  final int pruned;
   final String? lastError;
 
   int get processed => completed + skipped + failed;
@@ -271,10 +281,12 @@ class StreamVariantCatalog {
     var builtBytes = 0;
     var totalOriginalBytes = 0;
     final seen = <String>{};
+    final allValidLocators = <String>{};
     for (final track in driveTracks) {
+      final loc = track.locator;
+      if (loc != null && loc.isNotEmpty) allValidLocators.add(loc);
       if (!needsStreamVariant(track)) continue;
-      final loc = track.locator!;
-      if (!seen.add(loc)) continue;
+      if (!seen.add(loc!)) continue;
       eligibleCount++;
       totalOriginalBytes += track.size;
       final hit = map[loc];
@@ -284,8 +296,15 @@ class StreamVariantCatalog {
       }
     }
     var allCloudBytes = 0;
-    for (final entry in map.values) {
-      allCloudBytes += entry.size;
+    var orphanCount = 0;
+    var orphanBytes = 0;
+    for (final e in map.entries) {
+      allCloudBytes += e.value.size;
+      // 仅在确认当前已扫描出非空 Drive 曲库时才识别失效副本，防止空库误判。
+      if (allValidLocators.isNotEmpty && !allValidLocators.contains(e.key)) {
+        orphanCount++;
+        orphanBytes += e.value.size;
+      }
     }
     return StreamVariantStats(
       eligibleCount: eligibleCount,
@@ -293,7 +312,48 @@ class StreamVariantCatalog {
       builtBytes: allCloudBytes > builtBytes ? allCloudBytes : builtBytes,
       totalOriginalBytes: totalOriginalBytes,
       totalCloudFiles: map.length,
+      orphanCount: orphanCount,
+      orphanBytes: orphanBytes,
     );
+  }
+
+  /// 清理原曲已不在 [validSourceIds] 内的失效云端省流副本。
+  /// 安全兜底：[validSourceIds] 为空时不做任何删除，防止曲库尚未扫描时误清空。
+  Future<({int deleted, int freedBytes})> pruneOrphans(
+    String accountId,
+    StorageProvider provider,
+    Set<String> validSourceIds,
+  ) async {
+    if (validSourceIds.isEmpty) return (deleted: 0, freedBytes: 0);
+    final map = await refresh(accountId, provider);
+    final orphans = [
+      for (final e in map.entries)
+        if (!validSourceIds.contains(e.key)) e.value,
+    ];
+    if (orphans.isEmpty) return (deleted: 0, freedBytes: 0);
+    var deleted = 0;
+    var freedBytes = 0;
+    var cursor = 0;
+    const concurrency = 4;
+    await Future.wait([
+      for (var i = 0; i < concurrency; i++)
+        () async {
+          while (true) {
+            final idx = cursor++;
+            if (idx >= orphans.length) break;
+            final entry = orphans[idx];
+            try {
+              await provider.delete(entry.path);
+              deleted++;
+              freedBytes += entry.size;
+            } on StorageException catch (e) {
+              if (e.code != StorageErrorCode.notFound) rethrow;
+            }
+          }
+        }(),
+    ]);
+    invalidate(accountId);
+    return (deleted: deleted, freedBytes: freedBytes);
   }
 
   /// 清空该账号下云端 `appDataFolder/yinxia-stream/v1` 中的所有省流副本。

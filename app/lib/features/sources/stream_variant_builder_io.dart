@@ -74,6 +74,9 @@ class StreamVariantBuilder {
   final TranscodeRepository? _transcode;
   final String? Function()? _ffmpegPath;
   final SingleTrackTranscoder? _transcoder;
+  final _activeAccounts = <String>{};
+
+  bool isRunning(String accountId) => _activeAccounts.contains(accountId);
 
   /// 拉取某账号下全部 Google Drive 曲目（遍历所有已启用的 Drive 音乐源）。
   Future<List<Track>> listDriveTracks(String accountId) async {
@@ -102,9 +105,57 @@ class StreamVariantBuilder {
     return all;
   }
 
-  /// 增量生成并上传省流副本：已存在的自动跳过，本机已有原文件时零下载直接转码。
+  /// 清理该账号下原曲已删除的失效云端省流副本。
+  Future<({int deleted, int freedBytes})> pruneOrphansForAccount(
+    String accountId,
+  ) async {
+    final provider = await _accounts.providerFor(accountId);
+    await provider.ensureAuthorized();
+    final blocked = provider.writeBlocked;
+    if (blocked != null) throw blocked;
+
+    final driveTracks = await listDriveTracks(accountId);
+    final validIds = {
+      for (final t in driveTracks)
+        if (t.locator != null && t.locator!.isNotEmpty) t.locator!,
+    };
+    return _catalog.pruneOrphans(accountId, provider, validIds);
+  }
+
+  /// 增量生成并上传省流副本：已存在的自动跳过，本机已有原文件时零下载直接转码；
+  /// [pruneOrphans] 为真时，会在确认曲库非空后顺手删除原曲已移除的失效副本。
   Future<StreamVariantBuildProgress> buildForAccount({
     required String accountId,
+    bool pruneOrphans = true,
+    void Function(StreamVariantBuildProgress progress)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    if (!_activeAccounts.add(accountId)) {
+      return const StreamVariantBuildProgress(
+        total: 0,
+        completed: 0,
+        skipped: 0,
+        failed: 0,
+        uploadedBytes: 0,
+        originalBytes: 0,
+        currentTitle: '',
+      );
+    }
+    try {
+      return await _buildForAccountInternal(
+        accountId: accountId,
+        pruneOrphans: pruneOrphans,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+      );
+    } finally {
+      _activeAccounts.remove(accountId);
+    }
+  }
+
+  Future<StreamVariantBuildProgress> _buildForAccountInternal({
+    required String accountId,
+    required bool pruneOrphans,
     void Function(StreamVariantBuildProgress progress)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -120,11 +171,13 @@ class StreamVariantBuilder {
 
     final pending = <Track>[];
     final seenLocators = <String>{};
+    final validLocators = <String>{};
     var skipped = 0;
     for (final track in driveTracks) {
+      final loc = track.locator;
+      if (loc != null && loc.isNotEmpty) validLocators.add(loc);
       if (!needsStreamVariant(track)) continue;
-      final loc = track.locator!;
-      if (!seenLocators.add(loc)) continue;
+      if (!seenLocators.add(loc!)) continue;
       if (existing.containsKey(loc)) {
         skipped++;
       } else {
@@ -136,6 +189,7 @@ class StreamVariantBuilder {
     var failed = 0;
     var uploadedBytes = 0;
     var originalBytes = 0;
+    var pruned = 0;
     String? lastError;
 
     StreamVariantBuildProgress snapshot(String title) =>
@@ -147,73 +201,84 @@ class StreamVariantBuilder {
           uploadedBytes: uploadedBytes,
           originalBytes: originalBytes,
           currentTitle: title,
+          pruned: pruned,
           lastError: lastError,
         );
 
     onProgress?.call(snapshot(''));
-    if (pending.isEmpty) {
-      return snapshot('');
-    }
-
-    OfflineCache? offlineCache;
-    try {
-      offlineCache = await _cache;
-    } on Object {
-      offlineCache = null;
-    }
-
-    final workRoot = Directory('$_tempRootDir/yinxia-stream-build');
-    await workRoot.create(recursive: true);
-
-    try {
-      for (final track in pending) {
-        if (isCancelled?.call() ?? false) break;
-        onProgress?.call(snapshot(track.title));
-        final jobDir = await workRoot.createTemp('job-');
-        try {
-          final inputFile = await _resolveSourceFile(
-            track: track,
-            root: rootById[track.rootId]!,
-            roots: roots,
-            provider: provider,
-            cache: offlineCache,
-            jobDir: jobDir,
-          );
-          if (isCancelled?.call() ?? false) break;
-
-          final outDir = Directory('${jobDir.path}/out');
-          await outDir.create(recursive: true);
-          final encoded = await _encodeToAac192(inputFile, outDir);
-          if (isCancelled?.call() ?? false) break;
-
-          final bytes = await encoded.readAsBytes();
-          await provider.writeFile(
-            streamVariantAppDataPath(track.locator!),
-            bytes,
-          );
-          completed++;
-          uploadedBytes += bytes.length;
-          originalBytes +=
-              track.size > 0 ? track.size : await inputFile.length();
-        } on Object catch (e) {
-          failed++;
-          lastError = '${track.title}: $e';
-        } finally {
-          try {
-            await jobDir.delete(recursive: true);
-          } on Object {
-            // 临时目录清理失败不影响后续曲目。
-          }
-        }
-        onProgress?.call(snapshot(track.title));
-      }
-    } finally {
+    if (pending.isNotEmpty) {
+      OfflineCache? offlineCache;
       try {
-        await workRoot.delete(recursive: true);
+        offlineCache = await _cache;
       } on Object {
-        // 忽略。
+        offlineCache = null;
       }
-      _catalog.invalidate(accountId);
+
+      final workRoot = Directory('$_tempRootDir/yinxia-stream-build');
+      await workRoot.create(recursive: true);
+
+      try {
+        for (final track in pending) {
+          if (isCancelled?.call() ?? false) break;
+          onProgress?.call(snapshot(track.title));
+          final jobDir = await workRoot.createTemp('job-');
+          try {
+            final inputFile = await _resolveSourceFile(
+              track: track,
+              root: rootById[track.rootId]!,
+              roots: roots,
+              provider: provider,
+              cache: offlineCache,
+              jobDir: jobDir,
+            );
+            if (isCancelled?.call() ?? false) break;
+
+            final outDir = Directory('${jobDir.path}/out');
+            await outDir.create(recursive: true);
+            final encoded = await _encodeToAac192(inputFile, outDir);
+            if (isCancelled?.call() ?? false) break;
+
+            final bytes = await encoded.readAsBytes();
+            await provider.writeFile(
+              streamVariantAppDataPath(track.locator!),
+              bytes,
+            );
+            completed++;
+            uploadedBytes += bytes.length;
+            originalBytes +=
+                track.size > 0 ? track.size : await inputFile.length();
+          } on Object catch (e) {
+            failed++;
+            lastError = '${track.title}: $e';
+          } finally {
+            try {
+              await jobDir.delete(recursive: true);
+            } on Object {
+              // 临时目录清理失败不影响后续曲目。
+            }
+          }
+          onProgress?.call(snapshot(track.title));
+        }
+      } finally {
+        try {
+          await workRoot.delete(recursive: true);
+        } on Object {
+          // 忽略。
+        }
+        _catalog.invalidate(accountId);
+      }
+    }
+
+    if (pruneOrphans &&
+        !(isCancelled?.call() ?? false) &&
+        validLocators.isNotEmpty) {
+      try {
+        final res =
+            await _catalog.pruneOrphans(accountId, provider, validLocators);
+        pruned = res.deleted;
+      } on Object catch (e) {
+        lastError ??= '$e';
+      }
     }
 
     final finalSnapshot = snapshot('');

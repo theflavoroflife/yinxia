@@ -617,19 +617,31 @@ class _CloudStreamVariantsSectionState
       await _loadStats(accountId, forceRefresh: true);
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
-      if (summary.total == 0) {
+      if (summary.total == 0 && summary.pruned == 0) {
         messenger.showSnackBar(
           SnackBar(content: Text(context.tr('所有无损/高码率曲目都已生成省流副本'))),
         );
+      } else if (summary.total == 0 && summary.pruned > 0) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              context.tr('已清理 {pruned} 个失效省流副本', {'pruned': summary.pruned}),
+            ),
+          ),
+        );
       } else {
+        final prunedSuffix = summary.pruned > 0
+            ? context.tr('，清理失效 {pruned} 首', {'pruned': summary.pruned})
+            : '';
         messenger.showSnackBar(
           SnackBar(
             content: Text(
               context.tr(
-                '省流副本完成：新增 {done} 首，失败 {failed} 首（预计每次播放可省 {saved}）',
+                '省流副本完成：新增 {done} 首，失败 {failed} 首{pruned}（预计每次播放可省 {saved}）',
                 {
                   'done': summary.completed,
                   'failed': summary.failed,
+                  'pruned': prunedSuffix,
                   'saved': _formatBytes(summary.savedBytes),
                 },
               ),
@@ -643,6 +655,40 @@ class _CloudStreamVariantsSectionState
         _building = false;
         _error = '$e';
       });
+    }
+  }
+
+  Future<void> _pruneOrphans(String accountId) async {
+    if (_clearing || _building) return;
+    setState(() {
+      _clearing = true;
+      _error = null;
+    });
+    try {
+      final builder = await ref.read(streamVariantBuilderProvider.future);
+      final res = await builder.pruneOrphansForAccount(accountId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.deleted == 0
+                ? context.tr('没有需要清理的失效省流副本')
+                : context.tr(
+                    '已清理 {count} 个失效省流副本，释放 {bytes}',
+                    {
+                      'count': res.deleted,
+                      'bytes': _formatBytes(res.freedBytes),
+                    },
+                  ),
+          ),
+        ),
+      );
+      await _loadStats(accountId, forceRefresh: true);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _clearing = false);
     }
   }
 
@@ -700,6 +746,7 @@ class _CloudStreamVariantsSectionState
     if (gdriveAccount == null) return const SizedBox.shrink();
 
     final accountId = gdriveAccount.id;
+    final config = ref.watch(appConfigProvider);
     final colors = YxColors.of(context);
     final stats = _statsAccountId == accountId ? _stats : null;
     final progress = _progress;
@@ -764,6 +811,22 @@ class _CloudStreamVariantsSectionState
                       .bodySmall
                       ?.copyWith(color: colors.textPrimary),
                 ),
+                if (stats.orphanCount > 0) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    context.tr(
+                      '检测到 {count} 个原曲已删除的失效副本（占 {bytes}），生成或点「清理失效副本」可释放空间。',
+                      {
+                        'count': stats.orphanCount,
+                        'bytes': _formatBytes(stats.orphanBytes),
+                      },
+                    ),
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: colors.warning),
+                  ),
+                ],
               ],
               if (_building && progress != null) ...[
                 const SizedBox(height: 10),
@@ -803,7 +866,22 @@ class _CloudStreamVariantsSectionState
                 ),
               ],
               if (transcodeAvailable) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(context.tr('扫描网盘后自动增量生成并清理失效副本')),
+                  subtitle: Text(
+                    context.tr('开启后，每次扫描 Google Drive 结束会在后台自动转码新歌并删除失效副本'),
+                  ),
+                  value: config.cacheAutoBuildStreamVariants,
+                  onChanged: (v) async {
+                    config.cacheAutoBuildStreamVariants = v;
+                    await config.save();
+                    if (mounted) setState(() {});
+                  },
+                ),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -831,13 +909,24 @@ class _CloudStreamVariantsSectionState
                           _cancelled ? context.tr('正在取消…') : context.tr('取消'),
                         ),
                       ),
+                    if (!_building && stats != null && stats.orphanCount > 0)
+                      OutlinedButton(
+                        onPressed:
+                            _clearing ? null : () => _pruneOrphans(accountId),
+                        child: Text(
+                          context.tr(
+                            '清理失效副本（{n}）',
+                            {'n': stats.orphanCount},
+                          ),
+                        ),
+                      ),
                     if (!_building &&
                         (stats == null || stats.totalCloudFiles > 0))
                       TextButton(
                         onPressed:
                             _clearing ? null : () => _clearAll(accountId),
                         child: Text(
-                          _clearing ? context.tr('清理中…') : context.tr('清理云端副本'),
+                          _clearing ? context.tr('清理中…') : context.tr('清空全部副本'),
                         ),
                       ),
                   ],

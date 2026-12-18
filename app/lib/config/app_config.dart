@@ -537,6 +537,16 @@ class AppConfig {
 
   set cacheAutoOnPlay(bool value) => _group('cache')['autoCacheOnPlay'] = value;
 
+  /// PC 端扫描完 Google Drive 后是否自动后台增量生成省流副本并清理已删除歌曲的失效副本。
+  /// 缺省关（避免未开启时静默占用 CPU 与上传带宽），用户在设置里按需打开。
+  bool get cacheAutoBuildStreamVariants {
+    final v = _group('cache')['autoBuildStreamVariants'];
+    return v is bool ? v : false;
+  }
+
+  set cacheAutoBuildStreamVariants(bool value) =>
+      _group('cache')['autoBuildStreamVariants'] = value;
+
   // —— 歌词（§8.2 lyrics，design.md §6.2「在线歌词」）——
 
   /// 本地没有带时间轴的歌词时，拿歌名 / 歌手去网上找。缺省开——放上就有

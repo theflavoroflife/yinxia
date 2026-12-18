@@ -320,6 +320,101 @@ void main() {
       expect(afterClear.builtCount, 0);
       expect(afterClear.totalCloudFiles, 0);
     });
+
+    test('删除云端原曲后：stats 识别失效副本，空库保护不误删，build/pruneOrphans 精准清理', () async {
+      final fixture = await CoreFixture.open();
+      final flacBytes = _fakeFlacBytes(20 * 1024);
+      final aacBytes =
+          Uint8List.fromList(List<int>.generate(2048, (i) => i % 251));
+      final provider = _FakeGDriveStorage(
+        files: {
+          'folder1/keep.flac': _MemFile(id: 'drive-keep', bytes: flacBytes),
+        },
+      );
+      // 预先放入一份「原曲已删除」的孤立省流副本与一份现存曲目的省流副本。
+      await provider.writeFile(
+        streamVariantAppDataPath('drive-keep'),
+        aacBytes,
+      );
+      await provider.writeFile(
+        streamVariantAppDataPath('drive-deleted-song'),
+        aacBytes,
+      );
+
+      final setup = await _setupDriveTrack(
+        fixture,
+        provider,
+        fileName: 'keep.flac',
+        fileId: 'drive-keep',
+        bytes: flacBytes,
+      );
+      final catalog = StreamVariantCatalog();
+      final cache = OfflineCache(
+        core: fixture.core,
+        library: setup.library,
+        accounts: setup.accounts,
+        dataDir: fixture.dir.path,
+        maxBytes: 64 * 1024 * 1024,
+        wifiOnly: false,
+        isMetered: () async => false,
+        resolveProvider: (_) async => provider,
+      );
+      final builder = StreamVariantBuilder(
+        library: setup.library,
+        accounts: setup.accounts,
+        catalog: catalog,
+        cache: Future.value(cache),
+        tempRootDir: fixture.dir.path,
+        transcoder: (input, outDir) async {
+          final out = File('${outDir.path}/encoded.m4a');
+          await out.writeAsBytes(aacBytes);
+          return out;
+        },
+      );
+
+      // 1. stats 精准识别 1 首有效 + 1 首失效副本。
+      final driveTracks = await builder.listDriveTracks(setup.accountId);
+      final stats = await catalog.stats(
+        setup.accountId,
+        provider,
+        driveTracks,
+        forceRefresh: true,
+      );
+      expect(stats.builtCount, 1);
+      expect(stats.orphanCount, 1);
+      expect(stats.orphanBytes, aacBytes.length);
+
+      // 2. 空库安全保护：传入空 validSourceIds 拒绝删除任何副本。
+      final emptyGuard =
+          await catalog.pruneOrphans(setup.accountId, provider, const {});
+      expect(emptyGuard.deleted, 0);
+
+      // 3. buildForAccount(pruneOrphans: true) 自动清理孤立副本，保留现存歌曲副本。
+      final summary = await builder.buildForAccount(
+        accountId: setup.accountId,
+        pruneOrphans: true,
+      );
+      expect(summary.total, 0);
+      expect(summary.pruned, 1);
+
+      final after = await catalog.stats(
+        setup.accountId,
+        provider,
+        driveTracks,
+        forceRefresh: true,
+      );
+      expect(after.builtCount, 1);
+      expect(after.orphanCount, 0);
+      expect(after.totalCloudFiles, 1);
+      expect(
+        await catalog.lookup(setup.accountId, provider, 'drive-keep'),
+        isNotNull,
+      );
+      expect(
+        await catalog.lookup(setup.accountId, provider, 'drive-deleted-song'),
+        isNull,
+      );
+    });
   });
 }
 
