@@ -3,6 +3,7 @@
 // 不从 `features/sources/providers.dart` 引入，确保不增加 web_compat_test 基线。
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -103,6 +104,7 @@ class StreamVariantBuilder {
     bool isMobileNative = false,
     Future<bool> Function()? isMetered,
     bool Function()? wifiOnly,
+    int? concurrency,
   })  : _library = library,
         _accounts = accounts,
         _catalog = catalog,
@@ -113,7 +115,8 @@ class StreamVariantBuilder {
         _transcoder = transcoder,
         _isMobileNative = isMobileNative,
         _isMetered = isMetered ?? (() async => false),
-        _wifiOnly = wifiOnly ?? (() => true);
+        _wifiOnly = wifiOnly ?? (() => true),
+        _concurrency = concurrency ?? (isMobileNative ? 2 : 6);
 
   final LibraryRepository _library;
   final AccountRepository _accounts;
@@ -126,6 +129,7 @@ class StreamVariantBuilder {
   final bool _isMobileNative;
   final Future<bool> Function() _isMetered;
   final bool Function() _wifiOnly;
+  final int _concurrency;
   final _activeFutures = <String, Future<StreamVariantBuildProgress>>{};
   final _cancelFlags = <String>{};
 
@@ -412,58 +416,77 @@ class StreamVariantBuilder {
       await workRoot.create(recursive: true);
 
       try {
-        for (final track in pending) {
-          if (isCancelled?.call() ?? false) break;
-          onProgress?.call(snapshot(track.title));
-          final jobDir = await workRoot.createTemp('job-');
-          try {
-            final inputFile = await _resolveSourceFile(
-              track: track,
-              root: rootById[track.rootId]!,
-              roots: roots,
-              provider: provider,
-              cache: offlineCache,
-              jobDir: jobDir,
-            );
-            if (isCancelled?.call() ?? false) break;
+        var nextIndex = 0;
+        Object? fatalError;
+        StackTrace? fatalStack;
+        final workers = math.max(1, math.min(_concurrency, pending.length));
 
-            final outDir = Directory('${jobDir.path}/out');
-            await outDir.create(recursive: true);
-            final encoded = await _encodeToAac192(inputFile, outDir);
-            if (isCancelled?.call() ?? false) break;
-
-            final bytes = await encoded.readAsBytes();
-            await provider.writeFile(
-              streamVariantAppDataPath(track.locator!),
-              bytes,
-            );
-            completed++;
-            uploadedBytes += bytes.length;
-            originalBytes +=
-                track.size > 0 ? track.size : await inputFile.length();
-          } on StorageException catch (e) {
-            failed++;
-            lastError = '${track.title}: ${e.message}';
-            // 登录失效或网盘空间不足是全局致命错误，立刻中止，不再空跑剩余曲目。
-            if (e.code == StorageErrorCode.authRequired ||
-                e.code == StorageErrorCode.quota) {
-              rethrow;
-            }
-          } on Object catch (e) {
-            failed++;
-            final msg = '$e';
-            lastError = '${track.title}: $msg';
-            if (msg.contains('ffmpeg') || msg.contains('找不到')) {
-              rethrow;
-            }
-          } finally {
+        Future<void> runWorker() async {
+          while (true) {
+            if (fatalError != null || (isCancelled?.call() ?? false)) return;
+            final idx = nextIndex++;
+            if (idx >= pending.length) return;
+            final track = pending[idx];
+            onProgress?.call(snapshot(track.title));
+            final jobDir = await workRoot.createTemp('job-');
             try {
-              await jobDir.delete(recursive: true);
-            } on Object {
-              // 临时目录清理失败不影响后续曲目。
+              final inputFile = await _resolveSourceFile(
+                track: track,
+                root: rootById[track.rootId]!,
+                roots: roots,
+                provider: provider,
+                cache: offlineCache,
+                jobDir: jobDir,
+              );
+              if (fatalError != null || (isCancelled?.call() ?? false)) return;
+
+              final outDir = Directory('${jobDir.path}/out');
+              await outDir.create(recursive: true);
+              final encoded = await _encodeToAac192(track, inputFile, outDir);
+              if (fatalError != null || (isCancelled?.call() ?? false)) return;
+
+              final bytes = await encoded.readAsBytes();
+              await provider.writeFile(
+                streamVariantAppDataPath(track.locator!),
+                bytes,
+              );
+              completed++;
+              uploadedBytes += bytes.length;
+              originalBytes +=
+                  track.size > 0 ? track.size : await inputFile.length();
+            } on StorageException catch (e, st) {
+              failed++;
+              lastError = '${track.title}: ${e.message}';
+              // 登录失效或网盘空间不足是全局致命错误，通知所有并发 worker 立刻收手。
+              if (e.code == StorageErrorCode.authRequired ||
+                  e.code == StorageErrorCode.quota) {
+                fatalError ??= e;
+                fatalStack ??= st;
+                return;
+              }
+            } on Object catch (e, st) {
+              failed++;
+              final msg = '$e';
+              lastError = '${track.title}: $msg';
+              if (msg.contains('ffmpeg') || msg.contains('找不到')) {
+                fatalError ??= e;
+                fatalStack ??= st;
+                return;
+              }
+            } finally {
+              try {
+                await jobDir.delete(recursive: true);
+              } on Object {
+                // 临时目录清理失败不影响后续曲目。
+              }
             }
+            onProgress?.call(snapshot(track.title));
           }
-          onProgress?.call(snapshot(track.title));
+        }
+
+        await Future.wait([for (var i = 0; i < workers; i++) runWorker()]);
+        if (fatalError != null) {
+          Error.throwWithStackTrace(fatalError!, fatalStack!);
         }
       } finally {
         try {
@@ -551,16 +574,60 @@ class StreamVariantBuilder {
     return dest;
   }
 
-  Future<File> _encodeToAac192(File inputFile, Directory outDir) async {
+  Future<File> _encodeToAac192(
+    Track track,
+    File inputFile,
+    Directory outDir,
+  ) async {
     final transcoder = _transcoder;
     if (transcoder != null) {
       return transcoder(inputFile, outDir);
     }
+    final resolvedFfmpeg = _resolveFfmpegForRun();
+    if (resolvedFfmpeg != null && resolvedFfmpeg.isNotEmpty) {
+      // 直接并发拉起 ffmpeg（绕开核心单队列，省掉每首额外 ffprobe 开销，
+      // 跳过内嵌大图封面并开启 +faststart 保证云端秒播）。
+      final outFile = File(
+        '${outDir.path}${Platform.pathSeparator}encoded.$kStreamVariantExt',
+      );
+      final sr = track.sampleRate ?? 0;
+      final args = <String>[
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        inputFile.path,
+        '-vn',
+        '-map',
+        '0:a:0',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        if (sr > 48000) ...['-ar', sr % 44100 == 0 ? '44100' : '48000'],
+        '-movflags',
+        '+faststart',
+        outFile.path,
+      ];
+      final result = await Process.run(resolvedFfmpeg, args, runInShell: false)
+          .timeout(const Duration(minutes: 5));
+      if (result.exitCode != 0) {
+        final stderr = '${result.stderr}'.trim();
+        throw StateError(
+          stderr.isNotEmpty ? stderr : 'ffmpeg 转码失败（退出码 ${result.exitCode}）',
+        );
+      }
+      if (!await outFile.exists() || await outFile.length() == 0) {
+        throw StateError('转码未生成 .$kStreamVariantExt 输出文件');
+      }
+      return outFile;
+    }
+
     final repo = _transcode;
     if (repo == null) {
       throw StateError('转码服务未初始化');
     }
-    final resolvedFfmpeg = _resolveFfmpegForRun();
     final done = await repo.run(
       TranscodeRequest(
         inputs: [inputFile.path],
@@ -570,9 +637,6 @@ class StreamVariantBuilder {
         structure: TranscodeStructure.flat,
         overwrite: true,
         jobs: 1,
-        ffmpeg: (resolvedFfmpeg != null && resolvedFfmpeg.isNotEmpty)
-            ? resolvedFfmpeg
-            : null,
       ),
       timeout: const Duration(minutes: 10),
     );
