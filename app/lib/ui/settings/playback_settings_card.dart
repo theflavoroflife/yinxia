@@ -161,6 +161,45 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                 },
               ),
             ],
+            const Divider(height: 24),
+            Text(
+              context.tr('云端播放音质'),
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              context.tr(
+                '在电脑端生成 Google Drive 省流副本（AAC 192k）后，移动网络或省流模式下可省约 80% 流量；未生成时自动回退原文件。',
+              ),
+              style: Theme.of(context).textTheme.bodySmall?.merge(secondary),
+            ),
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<StreamQualityMode>(
+                segments: [
+                  ButtonSegment(
+                    value: StreamQualityMode.auto,
+                    label: Text(context.tr('自动（流量省流）')),
+                  ),
+                  ButtonSegment(
+                    value: StreamQualityMode.saver,
+                    label: Text(context.tr('省流优先')),
+                  ),
+                  ButtonSegment(
+                    value: StreamQualityMode.original,
+                    label: Text(context.tr('原音质')),
+                  ),
+                ],
+                selected: {config.playbackStreamQuality},
+                onSelectionChanged: (selection) async {
+                  config.playbackStreamQuality = selection.first;
+                  setState(() {});
+                  await config.save();
+                },
+              ),
+            ),
+            const Divider(height: 24),
             const EqualizerControls(),
           ],
         ),

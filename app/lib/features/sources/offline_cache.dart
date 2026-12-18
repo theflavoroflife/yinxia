@@ -5,12 +5,15 @@ import 'dart:io';
 
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import '../../core/atomic_file.dart';
 import '../../core/core_client.dart';
 import '../../core/ffi/core_methods.dart';
+import '../../core/models/library.dart';
 import '../../core/models/track.dart';
 import '../../platform/yx_platform.dart';
 import '../library/data/library_repository.dart';
 import 'account_repository.dart';
+import 'media_proxy.dart' show MediaStreamTee;
 import 'storage_provider.dart';
 
 class CacheStats {
@@ -30,6 +33,7 @@ class OfflineCache {
     required this.wifiOnly,
     required this.isMetered,
     Future<StorageProvider> Function(String accountId)? resolveProvider,
+    this.resolveDownloadRemote,
   })  : _core = core,
         _library = library,
         _resolveProvider = resolveProvider ?? accounts.providerFor,
@@ -40,11 +44,17 @@ class OfflineCache {
   final CoreClient _core;
   final LibraryRepository _library;
   final Future<StorageProvider> Function(String accountId) _resolveProvider;
+
+  /// 可选钩子：下载缓存时按当前音质策略优先解析云端省流副本（返回 null 则下载原文件）。
+  final Future<RemoteEntry?> Function(
+          Track track, LibraryRoot root, StorageProvider provider)?
+      resolveDownloadRemote;
   final Directory _directory;
   int maxBytes;
   bool wifiOnly;
   final Future<bool> Function() isMetered;
   final _inFlight = <String, Future<bool>>{};
+  final _streamTees = <String>{};
   final _waiters = Queue<Completer<void>>();
   int _active = 0;
 
@@ -77,6 +87,104 @@ class OfflineCache {
       return file;
     }
     return null;
+  }
+
+  /// 开启一条「边播边写缓存」分流：由 [MediaProxy] 在同一条上游 HTTP 流上直接
+  /// 写入临时文件，流读完后原子更名并登记 SQLite 缓存索引，不产生第二条重复下载流量。
+  Future<MediaStreamTee?> openStreamTee(
+    Track track, {
+    String? extOverride,
+    void Function()? onCommitted,
+  }) async {
+    if (maxBytes <= 0) return null;
+    if (_inFlight.containsKey(track.id) || _streamTees.contains(track.id)) {
+      return null;
+    }
+    if (YxPlatform.isAndroid && wifiOnly && await isMetered()) {
+      return null;
+    }
+    final existing = await cachedFile(track);
+    if (existing != null) return null;
+
+    await _directory.create(recursive: true);
+    final ext = _safeExtension(extOverride) ?? _extension(track);
+    final name = '${track.id}.$ext';
+    final finalFile =
+        File('${_directory.path}${YxPlatform.pathSeparator}$name');
+    final partFile = File('${finalFile.path}.stream.part');
+    if (await partFile.exists()) {
+      try {
+        await partFile.delete();
+      } on Object {
+        return null;
+      }
+    }
+
+    _streamTees.add(track.id);
+    final sink = partFile.openWrite();
+    var written = 0;
+    var failed = false;
+    var finalized = false;
+
+    Future<void> cleanupPart() async {
+      try {
+        await sink.close();
+      } on Object {
+        // 忽略关闭错误。
+      }
+      await _deletePath(partFile.path);
+      _streamTees.remove(track.id);
+    }
+
+    return MediaStreamTee(
+      onChunk: (chunk) {
+        if (failed || finalized) return;
+        try {
+          sink.add(chunk);
+          written += chunk.length;
+        } on Object {
+          failed = true;
+        }
+      },
+      commit: (expectedSize) async {
+        if (finalized) return;
+        finalized = true;
+        try {
+          await sink.flush();
+          await sink.close();
+          if (failed ||
+              written <= 0 ||
+              (expectedSize > 0 && written != expectedSize)) {
+            await _deletePath(partFile.path);
+            return;
+          }
+          await renameOver(partFile, finalFile);
+          final result = await _core.call(CoreMethods.cachePut, {
+            'trackId': track.id,
+            'file': name,
+            'size': written,
+            'srcMtime': track.mtime,
+            'maxBytes': maxBytes,
+            'pinned': false,
+          });
+          await _deleteRows(result['evicted']);
+          if (result['stored'] != true) {
+            await _deletePath(finalFile.path);
+            return;
+          }
+          onCommitted?.call();
+        } on Object {
+          await _deletePath(partFile.path);
+        } finally {
+          _streamTees.remove(track.id);
+        }
+      },
+      abort: () async {
+        if (finalized) return;
+        finalized = true;
+        await cleanupPart();
+      },
+    );
   }
 
   Future<bool> download(String trackId, {bool pinned = false}) {
@@ -115,18 +223,31 @@ class OfflineCache {
       await provider.ensureAuthorized();
       final base = root.locator ?? '';
       final remotePath = base.isEmpty ? track.path : '$base/${track.path}';
-      final remote = track.size > 0
-          ? RemoteEntry(remotePath,
-              size: track.size,
-              mtimeSec: track.mtime ~/ 1000,
-              locator: track.locator)
-          : await provider.stat(remotePath);
+      RemoteEntry? variant;
+      if (resolveDownloadRemote != null) {
+        try {
+          variant = await resolveDownloadRemote!(track, root, provider);
+        } on Object {
+          variant = null;
+        }
+      }
+      final remote = variant ??
+          (track.size > 0
+              ? RemoteEntry(remotePath,
+                  size: track.size,
+                  mtimeSec: track.mtime ~/ 1000,
+                  locator: track.locator)
+              : await provider.stat(remotePath));
       if (remote == null) {
         throw StorageException(StorageErrorCode.notFound, yxTr('远程文件不存在'));
       }
 
       await _directory.create(recursive: true);
-      final name = '${track.id}.${_extension(track)}';
+      final ext = (variant != null
+              ? _safeExtension(variant.name.split('.').last)
+              : null) ??
+          _extension(track);
+      final name = '${track.id}.$ext';
       final finalFile =
           File('${_directory.path}${YxPlatform.pathSeparator}$name');
       final partFile = File('${finalFile.path}.part');
@@ -151,8 +272,7 @@ class OfflineCache {
       if (expected > 0 && size != expected) {
         throw StorageException(StorageErrorCode.protocol, yxTr('缓存文件长度不符'));
       }
-      if (await finalFile.exists()) await finalFile.delete();
-      await partFile.rename(finalFile.path);
+      await renameOver(partFile, finalFile);
       final result = await _core.call(CoreMethods.cachePut, {
         'trackId': track.id,
         'file': name,
@@ -193,9 +313,11 @@ class OfflineCache {
     }
     await for (final entity in _directory.list(followLinks: false)) {
       final name = entity.uri.pathSegments.last;
-      final audioName = name.endsWith('.part')
-          ? name.substring(0, name.length - '.part'.length)
-          : name;
+      final audioName = name.endsWith('.stream.part')
+          ? name.substring(0, name.length - '.stream.part'.length)
+          : name.endsWith('.part')
+              ? name.substring(0, name.length - '.part'.length)
+              : name;
       if (entity is File &&
           _cacheName.hasMatch(audioName) &&
           !indexed.contains(name)) {
@@ -250,11 +372,16 @@ class OfflineCache {
   static final _cacheName =
       RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.[a-z0-9]+$');
 
+  String? _safeExtension(String? raw) {
+    if (raw == null) return null;
+    final safe = raw.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+    return safe.isEmpty ? null : safe;
+  }
+
   String _extension(Track track) {
     final raw =
         track.format?.toLowerCase() ?? track.path.split('.').last.toLowerCase();
-    final safe = raw.replaceAll(RegExp('[^a-z0-9]'), '');
-    return safe.isEmpty ? 'audio' : safe;
+    return _safeExtension(raw) ?? 'audio';
   }
 
   Future<void> _deleteRows(dynamic rows) async {

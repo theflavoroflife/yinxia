@@ -173,6 +173,21 @@ class AppConfig {
   set playbackCrossfade(int seconds) =>
       _group('playback')['crossfade'] = math.max(0, seconds);
 
+  /// 远程网盘（Google Drive）流媒体播放音质策略：
+  ///   · `auto`（默认）：Wi-Fi / 桌面优先原音质，移动流量或手机网页自动走云端省流副本；
+  ///   · `saver`：始终优先播放云端省流副本（AAC 192k，省约 80%–85% 流量）；
+  ///   · `original`：始终播放原始文件（无损 FLAC 等）。
+  StreamQualityMode get playbackStreamQuality {
+    final v = _group('playback')['streamQuality'];
+    for (final m in StreamQualityMode.values) {
+      if (m.name == v) return m;
+    }
+    return StreamQualityMode.auto;
+  }
+
+  set playbackStreamQuality(StreamQualityMode value) =>
+      _group('playback')['streamQuality'] = value.name;
+
   /// 均衡器开关。缺省关：默认声音就是录音师给的。
   bool get eqEnabled {
     final v = _group('playback')['eqEnabled'];
@@ -884,6 +899,9 @@ class AppConfig {
 
 /// 主题模式（§8.2 `theme`）。名字就是线上值。
 enum AppThemeMode { dark, light, system }
+
+/// 远程流媒体音质策略（`playback.streamQuality`）。名字就是线上值。
+enum StreamQualityMode { auto, saver, original }
 
 /// 界面语言模式（`locale`）：跟随系统 + 14 种内建主流语言。
 enum AppLocaleMode {

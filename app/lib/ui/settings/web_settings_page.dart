@@ -10,7 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_version.dart';
-import '../../config/app_config.dart' show AppLocaleMode, AppThemeMode;
+import '../../config/app_config.dart'
+    show AppLocaleMode, AppThemeMode, StreamQualityMode;
 import '../../config/providers.dart';
 import '../../core/cloud/web_audio_cache_index.dart'
     show
@@ -52,13 +53,22 @@ class SettingsPage extends ConsumerWidget {
         _SectionTitle(context.tr('外观')),
         const Card(child: _AppearanceTile()),
         const SizedBox(height: 24),
-        // 播放 / 均衡器（FR-5.8）：浏览器通过 Web Audio API 7 段峰值滤波器实时处理，
+        // 播放 / 云端音质与均衡器（FR-5.8）：浏览器通过 Web Audio API 7 段峰值滤波器实时处理，
         // 预设与配置结构与桌面/移动端一致，保存在当前浏览器 localStorage 中。
         _SectionTitle(context.tr('播放')),
-        const Card(
+        Card(
           child: Padding(
-            padding: EdgeInsets.all(16),
-            child: EqualizerControls(),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (webCloud != null) ...[
+                  const _WebStreamQualityTile(),
+                  const Divider(height: 24),
+                ],
+                const EqualizerControls(),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 24),
@@ -758,6 +768,64 @@ class _AboutTile extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 网页端云端播放音质设置（自动 / 省流优先 / 原音质）。
+class _WebStreamQualityTile extends ConsumerStatefulWidget {
+  const _WebStreamQualityTile();
+
+  @override
+  ConsumerState<_WebStreamQualityTile> createState() =>
+      _WebStreamQualityTileState();
+}
+
+class _WebStreamQualityTileState extends ConsumerState<_WebStreamQualityTile> {
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          context.tr('云端播放音质'),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          context.tr(
+              '在电脑端生成 Google Drive 省流副本（AAC 192k）后，手机浏览器或省流模式下可省约 80% 流量；未生成时自动回退原文件。'),
+          style: Theme.of(context).textTheme.bodySmall?.merge(secondary),
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SegmentedButton<StreamQualityMode>(
+            segments: [
+              ButtonSegment(
+                value: StreamQualityMode.auto,
+                label: Text(context.tr('自动')),
+              ),
+              ButtonSegment(
+                value: StreamQualityMode.saver,
+                label: Text(context.tr('省流优先')),
+              ),
+              ButtonSegment(
+                value: StreamQualityMode.original,
+                label: Text(context.tr('原音质')),
+              ),
+            ],
+            selected: {config.playbackStreamQuality},
+            onSelectionChanged: (sel) async {
+              config.playbackStreamQuality = sel.first;
+              setState(() {});
+              await config.save();
+            },
+          ),
+        ),
+      ],
     );
   }
 }

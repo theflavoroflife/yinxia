@@ -28,10 +28,17 @@ import '../../../features/library/providers.dart';
 import '../../features/sources/offline_cache.dart' show OfflineCache;
 import '../../../features/sources/providers.dart'
     show
+        accountRepositoryProvider,
         activeOfflineCacheDirProvider,
         cachedTrackIdsProvider,
         offlineCacheProvider,
-        offlineCacheStatsProvider;
+        offlineCacheStatsProvider,
+        storageAccountsProvider,
+        streamVariantCatalogProvider;
+import '../../features/sources/stream_variant.dart'
+    show StreamVariantBuildProgress, StreamVariantStats;
+import '../../features/sources/stream_variant_builder_io.dart'
+    show streamVariantBuilderProvider;
 import '../../../features/settings/providers.dart';
 import '../../../features/webservice/web_access.dart' show webAccessSupported;
 import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
@@ -487,7 +494,7 @@ class _OfflineCacheSettingsCardState
           ),
           SwitchListTile(
             title: Text(context.tr('播放时自动缓存远程歌曲')),
-            subtitle: Text(context.tr('播放期间在后台下载完整音频，之后可离线播放')),
+            subtitle: Text(context.tr('边播边把同一条流写入缓存，不重复消耗流量；之后可离线秒播')),
             value: config.cacheAutoOnPlay,
             onChanged: (value) => _save(autoCache: value),
           ),
@@ -524,8 +531,322 @@ class _OfflineCacheSettingsCardState
               child: Text(context.tr('超出上限时优先清理较久未使用且未钉住的缓存。')),
             ),
           ),
+          const _CloudStreamVariantsSection(),
         ],
       ),
+    );
+  }
+}
+
+/// Google Drive 云端省流副本（AAC 192k）管理块：
+/// 仅在已连接 Google Drive 账号时显示；PC 端可一键增量生成或清理，移动端只展示状态。
+class _CloudStreamVariantsSection extends ConsumerStatefulWidget {
+  const _CloudStreamVariantsSection();
+
+  @override
+  ConsumerState<_CloudStreamVariantsSection> createState() =>
+      _CloudStreamVariantsSectionState();
+}
+
+class _CloudStreamVariantsSectionState
+    extends ConsumerState<_CloudStreamVariantsSection> {
+  StreamVariantStats? _stats;
+  String? _statsAccountId;
+  bool _loadingStats = false;
+  bool _building = false;
+  bool _cancelled = false;
+  bool _clearing = false;
+  StreamVariantBuildProgress? _progress;
+  String? _error;
+
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    const gib = 1024 * 1024 * 1024;
+    const mib = 1024 * 1024;
+    if (bytes >= gib) return '${(bytes / gib).toStringAsFixed(2)} GB';
+    return '${(bytes / mib).toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _loadStats(String accountId, {bool forceRefresh = false}) async {
+    if (_loadingStats) return;
+    setState(() {
+      _loadingStats = true;
+      _statsAccountId = accountId;
+      _error = null;
+    });
+    try {
+      final accounts = ref.read(accountRepositoryProvider);
+      final provider = await accounts.providerFor(accountId);
+      final builder = await ref.read(streamVariantBuilderProvider.future);
+      final tracks = await builder.listDriveTracks(accountId);
+      final stats = await ref
+          .read(streamVariantCatalogProvider)
+          .stats(accountId, provider, tracks, forceRefresh: forceRefresh);
+      if (!mounted) return;
+      setState(() => _stats = stats);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _loadingStats = false);
+    }
+  }
+
+  Future<void> _startBuild(String accountId) async {
+    if (_building) return;
+    setState(() {
+      _building = true;
+      _cancelled = false;
+      _progress = null;
+      _error = null;
+    });
+    try {
+      final builder = await ref.read(streamVariantBuilderProvider.future);
+      final summary = await builder.buildForAccount(
+        accountId: accountId,
+        isCancelled: () => _cancelled,
+        onProgress: (p) {
+          if (mounted) setState(() => _progress = p);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _building = false;
+        _progress = summary;
+      });
+      await _loadStats(accountId, forceRefresh: true);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      if (summary.total == 0) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(context.tr('所有无损/高码率曲目都已生成省流副本'))),
+        );
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              context.tr(
+                '省流副本完成：新增 {done} 首，失败 {failed} 首（预计每次播放可省 {saved}）',
+                {
+                  'done': summary.completed,
+                  'failed': summary.failed,
+                  'saved': _formatBytes(summary.savedBytes),
+                },
+              ),
+            ),
+          ),
+        );
+      }
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _building = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _clearAll(String accountId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ctx.tr('清理云端省流副本？')),
+        content: Text(
+          ctx.tr('这会删除 Google Drive 应用数据目录里生成的 AAC 省流副本，不会影响你的原始无损音乐文件。'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(ctx.tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(ctx.tr('清理')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _clearing = true;
+      _error = null;
+    });
+    try {
+      final provider =
+          await ref.read(accountRepositoryProvider).providerFor(accountId);
+      final removed = await ref
+          .read(streamVariantCatalogProvider)
+          .clearAll(accountId, provider);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('已清理 {count} 个云端省流副本', {'count': removed})),
+        ),
+      );
+      await _loadStats(accountId, forceRefresh: true);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accountsAsync = ref.watch(storageAccountsProvider);
+    final gdriveAccount =
+        accountsAsync.valueOrNull?.where((a) => a.kind == 'gdrive').firstOrNull;
+    if (gdriveAccount == null) return const SizedBox.shrink();
+
+    final accountId = gdriveAccount.id;
+    final colors = YxColors.of(context);
+    final stats = _statsAccountId == accountId ? _stats : null;
+    final progress = _progress;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.tr('Google Drive 云端省流副本（AAC 192k）'),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _loadingStats || _building
+                        ? null
+                        : () => _loadStats(accountId, forceRefresh: true),
+                    child: Text(
+                      _loadingStats
+                          ? context.tr('检查中…')
+                          : (stats == null
+                              ? context.tr('查看状态')
+                              : context.tr('刷新')),
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                transcodeAvailable
+                    ? context.tr(
+                        '将云端无损 FLAC 增量转码为 192k AAC 存入隐藏应用目录，手机流量或网页省流播放可省约 80%–85% 流量；不产生重复曲目。',
+                      )
+                    : context.tr(
+                        '在电脑端音匣「设置 → 离线缓存」中一键生成后，手机移动网络播放将自动切换省流版本，省约 80% 流量。',
+                      ),
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: colors.textSecondary),
+              ),
+              if (stats != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  context.tr(
+                    '已生成 {built} / {eligible} 首高码率曲目 · 占用云端 {bytes}',
+                    {
+                      'built': stats.builtCount,
+                      'eligible': stats.eligibleCount,
+                      'bytes': _formatBytes(stats.builtBytes),
+                    },
+                  ),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.textPrimary),
+                ),
+              ],
+              if (_building && progress != null) ...[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: progress.total > 0
+                      ? (progress.completed + progress.failed) / progress.total
+                      : null,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  progress.currentTitle.isEmpty
+                      ? context.tr('正在扫描待生成曲目…')
+                      : context.tr(
+                          '正在转码并上传 ({done}/{total})：{title}',
+                          {
+                            'done': progress.completed + progress.failed,
+                            'total': progress.total,
+                            'title': progress.currentTitle,
+                          },
+                        ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.textSecondary),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _error!,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.danger),
+                ),
+              ],
+              if (transcodeAvailable) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (!_building)
+                      FilledButton.tonalIcon(
+                        onPressed:
+                            _clearing ? null : () => _startBuild(accountId),
+                        icon: const Icon(Icons.compress_rounded, size: 18),
+                        label: Text(
+                          stats != null && stats.pendingCount > 0
+                              ? context.tr(
+                                  '增量生成剩余 {n} 首',
+                                  {'n': stats.pendingCount},
+                                )
+                              : context.tr('生成 / 补齐省流副本'),
+                        ),
+                      )
+                    else
+                      OutlinedButton(
+                        onPressed: _cancelled
+                            ? null
+                            : () => setState(() => _cancelled = true),
+                        child: Text(
+                          _cancelled ? context.tr('正在取消…') : context.tr('取消'),
+                        ),
+                      ),
+                    if (!_building &&
+                        (stats == null || stats.totalCloudFiles > 0))
+                      TextButton(
+                        onPressed:
+                            _clearing ? null : () => _clearAll(accountId),
+                        child: Text(
+                          _clearing ? context.tr('清理中…') : context.tr('清理云端副本'),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

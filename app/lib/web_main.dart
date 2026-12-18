@@ -42,6 +42,8 @@ import 'core/web/browser_transport.dart';
 import 'core/web/web_core_client.dart';
 import 'core/web/web_session.dart';
 import 'features/library/providers.dart' show coreClientProvider;
+import 'features/sources/stream_variant.dart'
+    show kStreamVariantExt, shouldUseStreamVariant;
 import 'features/sync/mailbox_layout.dart';
 import 'features/webcloud/web_cloud_session.dart';
 import 'playback/html_audio_backend.dart' show HtmlAudioBackend;
@@ -695,6 +697,7 @@ Future<void> _startCloudMode(
     navigatorKey: navigatorKey,
     session: session,
     actions: actions,
+    isMobileBrowser: webEnv.isMobile,
     shouldPreferBlob: () => preferBlobFallback,
     ensureCloudReadyForPlayback: ensureCloudReadyForPlayback,
     onManualSync: () => syncConnectedLibrary(silent: false),
@@ -865,6 +868,7 @@ Widget _cloudApp({
   required GlobalKey<NavigatorState> navigatorKey,
   required WebCloudSessionController session,
   required WebCloudActions actions,
+  required bool isMobileBrowser,
   required bool Function() shouldPreferBlob,
   required Future<bool> Function() ensureCloudReadyForPlayback,
   required Future<void> Function() onManualSync,
@@ -889,24 +893,70 @@ Widget _cloudApp({
         final localUrl = client.localAudioUrlOf(trackId);
         if (localUrl != null && localUrl.isNotEmpty) return localUrl;
 
-        // 2. Google Drive 云端音频：先查浏览器本地 Cache Storage，命中则免登录 0 流量秒播。
+        // 2. Google Drive 云端音频：按音质策略决定目标文件（原文件或省流 .m4a），
+        //    并优先命中浏览器本地 Cache Storage（免登录 0 流量秒播）。
         final fileId = client.fileIdOf(trackId);
         if (fileId == null || fileId.isEmpty) return null;
         final format = client.formatOf(trackId);
         final size = client.sizeOf(trackId);
+        final qualityMode = config.playbackStreamQuality;
+        final useVariant = shouldUseStreamVariant(
+          mode: qualityMode,
+          isMetered: isMobileBrowser,
+        );
+        final variant = client.streamVariantOf(fileId);
+        final targetFileId =
+            (useVariant && variant != null) ? variant.id : fileId;
+        final targetFormat =
+            (useVariant && variant != null) ? kStreamVariantExt : format;
+        final targetSize = (useVariant && variant != null && variant.size > 0)
+            ? variant.size
+            : size;
         final preferBlob = shouldPreferBlob();
-        if (audioCache.mayHaveCached(fileId) &&
-            await audioCache.hasCachedFile(fileId)) {
+
+        Future<String?> tryCached(
+          String candidateId, {
+          String? candidateFormat,
+          int candidateSize = 0,
+        }) async {
+          if (!audioCache.mayHaveCached(candidateId) ||
+              !await audioCache.hasCachedFile(candidateId)) {
+            return null;
+          }
           if (!preferBlob) {
             final swUrl = await auth.buildCachedSwAudioUrl(
-              fileId,
-              format: format,
-              size: size,
+              candidateId,
+              format: candidateFormat,
+              size: candidateSize,
             );
             if (swUrl != null) return swUrl;
           }
-          final blobUrl = await audioCache.readCachedBlobUrl(fileId);
-          if (blobUrl != null) return blobUrl;
+          return audioCache.readCachedBlobUrl(candidateId);
+        }
+
+        // 先查目标版本缓存；若未命中且允许复用另一版本缓存（非强制原音质时可复
+        // 用已缓存的原文件或省流副本），做到「听过即 0 流量」。
+        final directHit = await tryCached(
+          targetFileId,
+          candidateFormat: targetFormat,
+          candidateSize: targetSize,
+        );
+        if (directHit != null) return directHit;
+        if (targetFileId != fileId) {
+          final origHit = await tryCached(
+            fileId,
+            candidateFormat: format,
+            candidateSize: size,
+          );
+          if (origHit != null) return origHit;
+        } else if (qualityMode != StreamQualityMode.original &&
+            variant != null) {
+          final varHit = await tryCached(
+            variant.id,
+            candidateFormat: kStreamVariantExt,
+            candidateSize: variant.size,
+          );
+          if (varHit != null) return varHit;
         }
 
         // 3. 未命中本地缓存：
@@ -943,13 +993,13 @@ Widget _cloudApp({
         }
         unawaited(audioCache.syncConfigToSw());
         return auth.resolveAudioUrl(
-          fileId,
+          targetFileId,
           drive,
-          format: format,
-          size: size,
+          format: targetFormat,
+          size: targetSize,
           preferBlob: preferBlob,
           onDownloadedFallback: (bytes, mime) =>
-              audioCache.putBytes(fileId, bytes, mime),
+              audioCache.putBytes(targetFileId, bytes, mime),
         );
       }),
       webCloudSyncNowProvider.overrideWithValue(onManualSync),

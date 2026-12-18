@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/app_config.dart' show StreamQualityMode;
 import '../../core/ffi/core_methods.dart';
 import '../../config/providers.dart' show appConfigProvider;
 import '../../platform/yx_platform.dart';
@@ -12,6 +13,7 @@ import 'account_repository.dart';
 import 'credential_store.dart';
 import 'offline_cache.dart';
 import 'remote_scanner.dart';
+import 'stream_variant.dart';
 import 'track_resolver.dart';
 
 final accountRepositoryProvider = Provider<AccountRepository>((ref) {
@@ -51,12 +53,17 @@ final activeOfflineCacheDirProvider = Provider<String>(
   (ref) => ref.watch(appConfigProvider).offlineCacheDir,
 );
 
+final streamVariantCatalogProvider = Provider<StreamVariantCatalog>(
+  (ref) => StreamVariantCatalog(),
+);
+
 final offlineCacheProvider = FutureProvider<OfflineCache>((ref) async {
   final info = ref.watch(appInfoProvider.future);
   final config = ref.watch(appConfigProvider);
   final core = ref.watch(coreClientProvider);
   final library = ref.watch(libraryRepositoryProvider);
   final accounts = ref.watch(accountRepositoryProvider);
+  final variants = ref.watch(streamVariantCatalogProvider);
   final isMetered = ref.read(meteredNetworkProvider);
   final parentDirectory = ref.watch(activeOfflineCacheDirProvider);
   final dataDir = (await info)['dataDir'] as String;
@@ -69,6 +76,19 @@ final offlineCacheProvider = FutureProvider<OfflineCache>((ref) async {
     maxBytes: config.cacheMaxBytes,
     wifiOnly: config.downloadWifiOnly,
     isMetered: isMetered,
+    resolveDownloadRemote: (track, root, provider) async {
+      if (root.kind != 'gdrive' ||
+          root.accountId == null ||
+          track.locator == null ||
+          track.locator!.isEmpty) {
+        return null;
+      }
+      final mode = ref.read(appConfigProvider).playbackStreamQuality;
+      final metered =
+          mode == StreamQualityMode.auto ? await isMetered() : false;
+      if (!shouldUseStreamVariant(mode: mode, isMetered: metered)) return null;
+      return variants.lookup(root.accountId!, provider, track.locator!);
+    },
   );
   await cache.reconcile();
   return cache;
@@ -88,10 +108,14 @@ final offlineCacheStatsProvider = FutureProvider.autoDispose((ref) async {
 });
 
 final trackResolverProvider = Provider<TrackResolver>((ref) {
+  final isMetered = ref.read(meteredNetworkProvider);
   final resolver = TrackResolver(
       ref.watch(libraryRepositoryProvider),
       ref.watch(accountRepositoryProvider),
       ref.watch(offlineCacheProvider.future),
+      variants: ref.watch(streamVariantCatalogProvider),
+      qualityMode: () => ref.read(appConfigProvider).playbackStreamQuality,
+      isMetered: isMetered,
       autoCacheOnPlay: () => ref.read(appConfigProvider).cacheAutoOnPlay,
       onCacheChanged: () {
         ref.invalidate(cachedTrackIdsProvider);

@@ -1,0 +1,320 @@
+// PC 端增量生成云端省流副本（AAC 192k `.m4a`）并上传到 Google Drive `appDataFolder`。
+// 仅原生设置页（`settings_page.dart`，位于 dart.library.io 分支）与单测引入，
+// 不从 `features/sources/providers.dart` 引入，确保不增加 web_compat_test 基线。
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../config/providers.dart' show appConfigProvider;
+import '../../core/models/library.dart';
+import '../../core/models/track.dart';
+import '../../core/models/transcode.dart';
+import '../library/data/library_repository.dart';
+import '../library/providers.dart' show libraryRepositoryProvider;
+import '../settings/providers.dart' show appInfoProvider;
+import '../transcode/data/transcode_repository.dart';
+import '../transcode/providers.dart' show transcodeRepositoryProvider;
+import 'account_repository.dart';
+import 'offline_cache.dart';
+import 'providers.dart'
+    show
+        accountRepositoryProvider,
+        offlineCacheProvider,
+        streamVariantCatalogProvider;
+import 'storage_provider.dart';
+import 'stream_variant.dart';
+
+/// 单首音频转码函数签名（默认走核心 TranscodeRepository，单测可注入假实现）。
+typedef SingleTrackTranscoder = Future<File> Function(
+  File inputFile,
+  Directory outDir,
+);
+
+/// PC 端一键增量生成云端省流副本服务。
+final streamVariantBuilderProvider =
+    FutureProvider<StreamVariantBuilder>((ref) async {
+  final info = await ref.watch(appInfoProvider.future);
+  final config = ref.watch(appConfigProvider);
+  return StreamVariantBuilder(
+    library: ref.watch(libraryRepositoryProvider),
+    accounts: ref.watch(accountRepositoryProvider),
+    catalog: ref.watch(streamVariantCatalogProvider),
+    cache: ref.watch(offlineCacheProvider.future),
+    tempRootDir: info['dataDir'] as String,
+    transcode: ref.watch(transcodeRepositoryProvider),
+    ffmpegPath: () => config.transcodeFfmpeg,
+  );
+});
+
+class StreamVariantBuilder {
+  StreamVariantBuilder({
+    required LibraryRepository library,
+    required AccountRepository accounts,
+    required StreamVariantCatalog catalog,
+    required Future<OfflineCache> cache,
+    required String tempRootDir,
+    TranscodeRepository? transcode,
+    String? Function()? ffmpegPath,
+    SingleTrackTranscoder? transcoder,
+  })  : _library = library,
+        _accounts = accounts,
+        _catalog = catalog,
+        _cache = cache,
+        _tempRootDir = tempRootDir,
+        _transcode = transcode,
+        _ffmpegPath = ffmpegPath,
+        _transcoder = transcoder;
+
+  final LibraryRepository _library;
+  final AccountRepository _accounts;
+  final StreamVariantCatalog _catalog;
+  final Future<OfflineCache> _cache;
+  final String _tempRootDir;
+  final TranscodeRepository? _transcode;
+  final String? Function()? _ffmpegPath;
+  final SingleTrackTranscoder? _transcoder;
+
+  /// 拉取某账号下全部 Google Drive 曲目（遍历所有已启用的 Drive 音乐源）。
+  Future<List<Track>> listDriveTracks(String accountId) async {
+    final roots = await _library.roots();
+    final driveRootIds = {
+      for (final r in roots)
+        if (r.enabled && r.kind == 'gdrive' && r.accountId == accountId) r.id,
+    };
+    if (driveRootIds.isEmpty) return const [];
+    final all = <Track>[];
+    const pageSize = 500;
+    for (final rootId in driveRootIds) {
+      var offset = 0;
+      while (true) {
+        final page = await _library.queryTracks(
+          filter: TrackFilter(rootId: rootId),
+          limit: pageSize,
+          offset: offset,
+        );
+        if (page.items.isEmpty) break;
+        all.addAll(page.items);
+        offset += page.items.length;
+        if (offset >= page.total) break;
+      }
+    }
+    return all;
+  }
+
+  /// 增量生成并上传省流副本：已存在的自动跳过，本机已有原文件时零下载直接转码。
+  Future<StreamVariantBuildProgress> buildForAccount({
+    required String accountId,
+    void Function(StreamVariantBuildProgress progress)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final provider = await _accounts.providerFor(accountId);
+    await provider.ensureAuthorized();
+    final blocked = provider.writeBlocked;
+    if (blocked != null) throw blocked;
+
+    final roots = await _library.roots();
+    final rootById = {for (final r in roots) r.id: r};
+    final driveTracks = await listDriveTracks(accountId);
+    final existing = await _catalog.refresh(accountId, provider);
+
+    final pending = <Track>[];
+    final seenLocators = <String>{};
+    var skipped = 0;
+    for (final track in driveTracks) {
+      if (!needsStreamVariant(track)) continue;
+      final loc = track.locator!;
+      if (!seenLocators.add(loc)) continue;
+      if (existing.containsKey(loc)) {
+        skipped++;
+      } else {
+        pending.add(track);
+      }
+    }
+
+    var completed = 0;
+    var failed = 0;
+    var uploadedBytes = 0;
+    var originalBytes = 0;
+    String? lastError;
+
+    StreamVariantBuildProgress snapshot(String title) =>
+        StreamVariantBuildProgress(
+          total: pending.length,
+          completed: completed,
+          skipped: skipped,
+          failed: failed,
+          uploadedBytes: uploadedBytes,
+          originalBytes: originalBytes,
+          currentTitle: title,
+          lastError: lastError,
+        );
+
+    onProgress?.call(snapshot(''));
+    if (pending.isEmpty) {
+      return snapshot('');
+    }
+
+    OfflineCache? offlineCache;
+    try {
+      offlineCache = await _cache;
+    } on Object {
+      offlineCache = null;
+    }
+
+    final workRoot = Directory('$_tempRootDir/yinxia-stream-build');
+    await workRoot.create(recursive: true);
+
+    try {
+      for (final track in pending) {
+        if (isCancelled?.call() ?? false) break;
+        onProgress?.call(snapshot(track.title));
+        final jobDir = await workRoot.createTemp('job-');
+        try {
+          final inputFile = await _resolveSourceFile(
+            track: track,
+            root: rootById[track.rootId]!,
+            roots: roots,
+            provider: provider,
+            cache: offlineCache,
+            jobDir: jobDir,
+          );
+          if (isCancelled?.call() ?? false) break;
+
+          final outDir = Directory('${jobDir.path}/out');
+          await outDir.create(recursive: true);
+          final encoded = await _encodeToAac192(inputFile, outDir);
+          if (isCancelled?.call() ?? false) break;
+
+          final bytes = await encoded.readAsBytes();
+          await provider.writeFile(
+            streamVariantAppDataPath(track.locator!),
+            bytes,
+          );
+          completed++;
+          uploadedBytes += bytes.length;
+          originalBytes +=
+              track.size > 0 ? track.size : await inputFile.length();
+        } on Object catch (e) {
+          failed++;
+          lastError = '${track.title}: $e';
+        } finally {
+          try {
+            await jobDir.delete(recursive: true);
+          } on Object {
+            // 临时目录清理失败不影响后续曲目。
+          }
+        }
+        onProgress?.call(snapshot(track.title));
+      }
+    } finally {
+      try {
+        await workRoot.delete(recursive: true);
+      } on Object {
+        // 忽略。
+      }
+      _catalog.invalidate(accountId);
+    }
+
+    final finalSnapshot = snapshot('');
+    onProgress?.call(finalSnapshot);
+    return finalSnapshot;
+  }
+
+  /// 优先复用本机同曲原文件（本地曲库副本或原音质离线缓存），零下载流量直接转码；
+  /// 本机没有时再从 Google Drive 临时下载到 [jobDir]。
+  Future<File> _resolveSourceFile({
+    required Track track,
+    required LibraryRoot root,
+    required List<LibraryRoot> roots,
+    required StorageProvider provider,
+    required OfflineCache? cache,
+    required Directory jobDir,
+  }) async {
+    final alternates = await _library.alternates(track.id);
+    for (final alt in alternates) {
+      final altRoot = roots.where((r) => r.id == alt.rootId).firstOrNull;
+      if (altRoot == null || altRoot.isRemote) continue;
+      final localPath = absoluteTrackPath(alt, roots);
+      final f = File(localPath);
+      if (f.existsSync()) return f;
+    }
+
+    if (cache != null) {
+      final cached = await cache.cachedFile(track);
+      if (cached != null) {
+        final ext = cached.path.split('.').last.toLowerCase();
+        if (ext != kStreamVariantExt) return cached;
+      }
+    }
+
+    final base = root.locator ?? '';
+    final remotePath = base.isEmpty ? track.path : '$base/${track.path}';
+    final remote = track.size > 0
+        ? RemoteEntry(
+            remotePath,
+            size: track.size,
+            mtimeSec: track.mtime ~/ 1000,
+            locator: track.locator,
+          )
+        : await provider.stat(remotePath);
+    if (remote == null) {
+      throw const StorageException(StorageErrorCode.notFound, '远程原文件不存在');
+    }
+
+    final ext = normalizedTrackFormat(track);
+    final safeExt = ext.isEmpty ? 'audio' : ext;
+    final dest = File('${jobDir.path}/source.$safeExt');
+    final body = await provider.openRead(remote);
+    final sink = dest.openWrite();
+    try {
+      await for (final chunk in body.stream) {
+        sink.add(chunk);
+      }
+      await sink.flush();
+      await sink.close();
+    } on Object {
+      await sink.close();
+      rethrow;
+    }
+    return dest;
+  }
+
+  Future<File> _encodeToAac192(File inputFile, Directory outDir) async {
+    final transcoder = _transcoder;
+    if (transcoder != null) {
+      return transcoder(inputFile, outDir);
+    }
+    final repo = _transcode;
+    if (repo == null) {
+      throw StateError('转码服务未初始化');
+    }
+    final ffmpeg = _ffmpegPath?.call();
+    final done = await repo.run(
+      TranscodeRequest(
+        inputs: [inputFile.path],
+        outDir: outDir.path,
+        format: TranscodeFormat.aac,
+        quality: TranscodeQuality.k192,
+        structure: TranscodeStructure.flat,
+        overwrite: true,
+        jobs: 1,
+        ffmpeg: (ffmpeg != null && ffmpeg.isNotEmpty) ? ffmpeg : null,
+      ),
+      timeout: const Duration(minutes: 10),
+    );
+    if (!done.allSucceeded) {
+      final detail = done.error.isNotEmpty
+          ? done.error
+          : (done.errors.isNotEmpty ? done.errors.first.message : '转码失败');
+      throw StateError(detail);
+    }
+    await for (final entity in outDir.list(followLinks: false)) {
+      if (entity is File &&
+          entity.path.toLowerCase().endsWith('.$kStreamVariantExt')) {
+        return entity;
+      }
+    }
+    throw StateError('转码未生成 .$kStreamVariantExt 输出文件');
+  }
+}

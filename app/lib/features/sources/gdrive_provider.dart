@@ -58,6 +58,11 @@ class GoogleDriveProvider extends StorageProvider {
   // 留足 10 倍安全余量，且下方保留 429 指数退避重试，大幅加快海量曲库首次扫描。
   final _limiter = StorageRateLimiter(20);
   static const _timeout = Duration(seconds: 20);
+  static const _uploadTimeout = Duration(seconds: 120);
+
+  /// Drive v3 `uploadType=multipart` / `media` 单次上限 5 MB；超过 4 MB 自动走
+  /// `uploadType=resumable`，确保较长的 192k AAC 省流副本也能稳定上传。
+  static const _resumableThreshold = 4 * 1024 * 1024;
   static const _folder = 'application/vnd.google-apps.folder';
   static const _shortcut = 'application/vnd.google-apps.shortcut';
   static const _fields = 'id,name,mimeType,size,modifiedTime,trashed';
@@ -592,8 +597,20 @@ class GoogleDriveProvider extends StorageProvider {
     return data['id'] as String;
   }
 
-  /// 新建文件：元数据和内容一个请求（multipart/related）发上去。
+  /// 新建文件：4 MB 以内走单次 multipart/related，超出则自动走 resumable 上传。
   Future<void> _createFile(String parent, String name, List<int> data) async {
+    if (data.length > _resumableThreshold) {
+      await _resumableUpload(
+        method: 'POST',
+        path: 'files',
+        metadata: {
+          'name': name,
+          'parents': [parent]
+        },
+        data: data,
+      );
+      return;
+    }
     final boundary =
         'yinxia-${base64Url.encode(List.generate(12, (_) => _random.nextInt(256))).replaceAll('=', '')}';
     final body = BytesBuilder(copy: false)
@@ -614,10 +631,82 @@ class GoogleDriveProvider extends StorageProvider {
         ok: const {200, 201});
   }
 
-  /// 覆盖已有文件的内容（uploadType=media）。
-  Future<void> _media(String method, String id, List<int> data) =>
-      _json(method, 'files/${_checkId(id)}', const {'uploadType': 'media'},
-          body: data, upload: true);
+  /// 覆盖已有文件的内容：4 MB 以内走 uploadType=media，超出则走 resumable 上传。
+  Future<void> _media(String method, String id, List<int> data) async {
+    if (data.length > _resumableThreshold) {
+      await _resumableUpload(
+        method: method,
+        path: 'files/${_checkId(id)}',
+        data: data,
+      );
+      return;
+    }
+    await _json(method, 'files/${_checkId(id)}', const {'uploadType': 'media'},
+        body: data, upload: true);
+  }
+
+  /// Google Drive v3 断点续传协议（两步：初始化会话拿 Location → PUT 上传内容）。
+  Future<void> _resumableUpload({
+    required String method,
+    required String path,
+    Map<String, dynamic>? metadata,
+    required List<int> data,
+  }) async {
+    final initResponse = await _send(
+      method,
+      path,
+      const {'uploadType': 'resumable'},
+      body:
+          metadata == null ? const <int>[] : utf8.encode(jsonEncode(metadata)),
+      contentType: 'application/json; charset=UTF-8',
+      extraHeaders: {
+        'X-Upload-Content-Type': 'application/octet-stream',
+        'X-Upload-Content-Length': '${data.length}',
+      },
+      upload: true,
+      ok: const {200, 201},
+    );
+    final location = initResponse.headers.value(HttpHeaders.locationHeader);
+    await initResponse.drain<void>();
+    if (location == null || location.isEmpty) {
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Drive 未返回上传会话地址'));
+    }
+    final uploadUri = Uri.parse(location);
+    try {
+      final request = await _client.openUrl('PUT', uploadUri).timeout(_timeout);
+      request.followRedirects = false;
+      request.headers
+          .set(HttpHeaders.contentTypeHeader, 'application/octet-stream');
+      request.contentLength = data.length;
+      request.add(data);
+      final response =
+          await request.close().timeout(_uploadTimeout, onTimeout: () {
+        request.abort();
+        throw StorageException(
+            StorageErrorCode.offline, yxTr('上传到 Google Drive 超时'));
+      });
+      final status = response.statusCode;
+      if (status == 200 || status == 201) {
+        await response.drain<void>();
+        return;
+      }
+      final reason = await _errorReason(response);
+      throw _failure(status, reason);
+    } on TimeoutException {
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('上传到 Google Drive 超时'));
+    } on SocketException {
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法连接 Google Drive'));
+    } on HandshakeException {
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法验证 Google Drive 的 HTTPS 连接'));
+    } on HttpException {
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Drive 的 HTTP 连接中断'));
+    }
+  }
 
   Future<void> _tryDelete(String id) async {
     try {
@@ -653,12 +742,14 @@ class GoogleDriveProvider extends StorageProvider {
           {List<int>? body,
           String? contentType,
           String? range,
+          Map<String, String>? extraHeaders,
           bool upload = false,
           Set<int> ok = const {200}}) =>
       _limiter.run(() async {
         final base = upload ? _uploadEndpoint : _endpoint;
         final uri =
             base.replace(path: '${base.path}/$path', queryParameters: query);
+        final reqTimeout = upload ? _uploadTimeout : _timeout;
         try {
           for (final refresh in [false, true]) {
             final token = await _token(forceRefresh: refresh);
@@ -671,6 +762,9 @@ class GoogleDriveProvider extends StorageProvider {
             if (range != null) {
               request.headers.set(HttpHeaders.rangeHeader, range);
             }
+            if (extraHeaders != null) {
+              extraHeaders.forEach(request.headers.set);
+            }
             if (body != null) {
               request.headers.set(HttpHeaders.contentTypeHeader,
                   contentType ?? 'application/octet-stream');
@@ -678,7 +772,7 @@ class GoogleDriveProvider extends StorageProvider {
               request.add(body);
             }
             final response =
-                await request.close().timeout(_timeout, onTimeout: () {
+                await request.close().timeout(reqTimeout, onTimeout: () {
               request.abort();
               throw StorageException(
                   StorageErrorCode.offline, yxTr('连接 Google Drive 超时'));

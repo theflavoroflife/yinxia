@@ -7,9 +7,30 @@ import 'storage_provider.dart';
 
 typedef RemoteMedia = ({RemoteEntry file, StorageProvider provider});
 
+/// 边播边写本地离线缓存的分流回调（由 OfflineCache 提供）。
+/// 只有完整流（`0 .. size-1`）顺利读到 EOF 时才调用 [commit]，
+/// 播放器中途切歌、拖动断开或上游出错时调用 [abort] 清理临时文件。
+class MediaStreamTee {
+  const MediaStreamTee({
+    required this.onChunk,
+    required this.commit,
+    required this.abort,
+  });
+
+  final void Function(List<int> chunk) onChunk;
+  final Future<void> Function(int expectedSize) commit;
+  final Future<void> Function() abort;
+}
+
+typedef MediaStreamTeeFactory = Future<MediaStreamTee?> Function(
+  String trackId,
+  RemoteEntry file,
+);
+
 class MediaProxy {
-  MediaProxy(this._lookup);
+  MediaProxy(this._lookup, {this.openCacheTee});
   final Future<RemoteMedia?> Function(String) _lookup;
+  final MediaStreamTeeFactory? openCacheTee;
   final String _secret = List.generate(16, (_) => Random.secure().nextInt(256))
       .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
       .join();
@@ -55,6 +76,8 @@ class MediaProxy {
     }
     StreamIterator<List<int>>? stream;
     Socket? socket;
+    MediaStreamTee? tee;
+    var teeFinalized = false;
     try {
       final media = await _lookup(parts.last);
       if (media == null) {
@@ -89,17 +112,48 @@ class MediaProxy {
       if (body != null) {
         final input = stream = StreamIterator(body.stream);
         if (!await input.moveNext()) throw StateError('上游没有返回音频数据');
+        // 仅完整顺序流（无 Range 或 bytes=0-<size-1>）尝试边播边写离线缓存，
+        // 避免单连接外再发起第二条重复下载连接消耗双倍流量。
+        final isFullStream = bounds == null ||
+            (bounds.start == 0 && bounds.end == file.size - 1);
+        if (isFullStream && openCacheTee != null) {
+          try {
+            tee = await openCacheTee!(parts.last, file);
+          } on Object {
+            tee = null;
+          }
+        }
         // dart:io 的 HttpServer 在响应期间暂停读请求。接管 Socket 后，
         // 即使远端暂时没发数据也能收到播放器断开，及时取消上游。
         response.persistentConnection = false;
         final output = socket = await response.detachSocket();
         _streams.add(output);
-        void cancel() => unawaited(input.cancel().catchError((Object _) {}));
+        var bytesSent = 0;
+        var clientClosed = false;
+        void cancel() {
+          clientClosed = true;
+          unawaited(input.cancel().catchError((Object _) {}));
+        }
+
         output.listen((_) {}, onError: (Object _) => cancel(), onDone: cancel);
         do {
-          output.add(input.current);
+          final chunk = input.current;
+          bytesSent += chunk.length;
+          tee?.onChunk(chunk);
+          output.add(chunk);
           await output.flush();
         } while (await input.moveNext());
+        final expected = body.totalLength ?? body.contentLength ?? file.size;
+        final reachedEnd =
+            (expected > 0 && bytesSent == expected) || !clientClosed;
+        if (tee != null && reachedEnd) {
+          teeFinalized = true;
+          try {
+            await tee.commit(expected);
+          } on Object {
+            // 缓存落盘异常不影响当前正常播放。
+          }
+        }
         await output.close();
       }
     } on Object {
@@ -109,6 +163,13 @@ class MediaProxy {
         response.contentLength = 0;
       }
     } finally {
+      if (tee != null && !teeFinalized) {
+        try {
+          await tee.abort();
+        } on Object {
+          // 清理临时缓存文件失败时忽略，reconcile 下次启动会兜底回收。
+        }
+      }
       try {
         await stream?.cancel();
         if (socket == null) await response.close();

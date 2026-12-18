@@ -19,6 +19,8 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../app_version.dart';
 import '../../features/lyrics/lyric_match.dart';
+import '../../features/sources/stream_variant.dart'
+    show kStreamVariantRelativeDir, parseStreamVariantSourceId;
 import '../../features/sync/mailbox_catalog.dart' show encodeDriveCatalog;
 import '../../features/sync/mailbox_layout.dart';
 import '../core_client.dart';
@@ -102,7 +104,16 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   final _cachedCatalogs =
       <String, ({int modifiedMs, Map<String, dynamic> body})>{};
   final _cachedChangesByKey = <String, Map<String, dynamic>>{};
+
+  /// 云端省流副本索引（源 Drive fileId → 省流 .m4a 的 Drive fileId 与字节数）。
+  final _streamVariants = <String, ({String id, int size})>{};
   Timer? _flushTimer;
+
+  /// 查询某首云端曲目（按源 fileId）是否已有对应的省流副本。
+  ({String id, int size})? streamVariantOf(String sourceFileId) =>
+      _streamVariants[sourceFileId];
+
+  int get streamVariantCount => _streamVariants.length;
   int _flushDeadlineMs = 0;
   Future<void>? _flushInFlight;
   bool _compacting = false;
@@ -127,6 +138,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       _cachedCatalogs.clear();
       _cachedChangesByKey.clear();
       _lyricsCache.clear();
+      _streamVariants.clear();
     }
     _libraryId = libraryId;
     _cachedLibraryId = libraryId;
@@ -149,6 +161,7 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       _cachedCatalogs.clear();
       _cachedChangesByKey.clear();
       _lyricsCache.clear();
+      _streamVariants.clear();
     }
     _emitLibraryChanged();
   }
@@ -203,6 +216,18 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       }
       final seq = asInt(decoded['localSeq']);
       if (seq > 0) store.seedLocalSeq(seq);
+      final variants = decoded['streamVariants'];
+      if (variants is Map) {
+        variants.forEach((k, v) {
+          if (k is String && v is List && v.length >= 2) {
+            final id = asString(v[0]);
+            final size = asInt(v[1]);
+            if (id.isNotEmpty) {
+              _streamVariants[k] = (id: id, size: size);
+            }
+          }
+        });
+      }
       store.retryPending();
       return store.cloudTrackCount > 0;
     } on Object {
@@ -228,6 +253,11 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
           },
       ],
       'changes': _cachedChangesByKey.values.toList(),
+      if (_streamVariants.isNotEmpty)
+        'streamVariants': {
+          for (final e in _streamVariants.entries)
+            e.key: [e.value.id, e.value.size],
+        },
     });
   }
 
@@ -362,6 +392,9 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       // 3. 并行下载并合入所有设备（含本设备过去发出去的）的快照和增量分段。
       await _ingestAllPeers(peerEntries);
 
+      // 4. 顺手拉取云端省流副本目录（单次列目录，目录不存在时静默忽略）。
+      await refreshStreamVariants();
+
       store.retryPending();
       lastSyncAtMs = _now().millisecondsSinceEpoch;
       lastSyncError = null;
@@ -369,6 +402,26 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
     } on Object catch (e) {
       lastSyncError = '$e';
       rethrow;
+    }
+  }
+
+  /// 刷新 `appDataFolder/yinxia-stream/v1` 下的省流副本映射表。
+  Future<void> refreshStreamVariants() async {
+    try {
+      final entries = await _drive.listAppDataDir(kStreamVariantRelativeDir);
+      final next = <String, ({String id, int size})>{};
+      for (final entry in entries) {
+        if (entry.isFolder) continue;
+        final srcId = parseStreamVariantSourceId(entry.name);
+        if (srcId != null) {
+          next[srcId] = (id: entry.id, size: entry.size);
+        }
+      }
+      _streamVariants
+        ..clear()
+        ..addAll(next);
+    } on Object {
+      // 目录尚未生成或暂时不可达时不阻断同步。
     }
   }
 
