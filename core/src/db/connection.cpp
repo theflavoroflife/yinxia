@@ -1,9 +1,11 @@
 #include "db/connection.h"
+#include "util/pinyin.h"
 
 #include <sqlite3.h>
 
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace yinxia::db {
 namespace {
@@ -33,6 +35,31 @@ void exec(sqlite3* db, const char* sql) {
     sqlite3_free(errMsg);
     throw std::runtime_error(std::string(errorCodePrefix(db)) + ": sqlite exec failed: " + msg);
   }
+}
+
+// 自定义 SQLite 确定性函数：yx_match(query, field1, [field2, ...]) -> 0 | 1。
+// 支持中文原文、大小写不敏感子串、全拼、首字母简拼、多音字以及多词跨字段匹配。
+void sqliteYxMatch(sqlite3_context* ctx, int argc, sqlite3_value** argv) {
+  if (argc < 2) {
+    sqlite3_result_int(ctx, 0);
+    return;
+  }
+  const unsigned char* qPtr = sqlite3_value_text(argv[0]);
+  const int qBytes = sqlite3_value_bytes(argv[0]);
+  const std::string_view query(
+      qPtr ? reinterpret_cast<const char*>(qPtr) : "",
+      qPtr && qBytes > 0 ? static_cast<size_t>(qBytes) : 0);
+
+  std::vector<std::string_view> fields;
+  fields.reserve(static_cast<size_t>(argc - 1));
+  for (int i = 1; i < argc; ++i) {
+    const unsigned char* fPtr = sqlite3_value_text(argv[i]);
+    const int fBytes = sqlite3_value_bytes(argv[i]);
+    if (fPtr && fBytes > 0) {
+      fields.emplace_back(reinterpret_cast<const char*>(fPtr), static_cast<size_t>(fBytes));
+    }
+  }
+  sqlite3_result_int(ctx, yinxia::util::matchesSearchFields(fields, query) ? 1 : 0);
 }
 
 } // namespace
@@ -165,6 +192,15 @@ Database Database::open(const std::string& path) {
   // foreign_keys：SQLite 默认关闭外键约束检查，§5.2 的 schema 依赖它们生效
   // （比如 playlist_items.track_id 引用 tracks.id）。
   exec(db, "PRAGMA foreign_keys=ON");
+
+  // 注册拼音/多词搜索函数 yx_match(query, field1, ...)，供歌曲/专辑/艺术家检索使用。
+  if (sqlite3_create_function_v2(
+          db, "yx_match", -1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr,
+          &sqliteYxMatch, nullptr, nullptr, nullptr) != SQLITE_OK) {
+    std::string msg = sqlite3_errmsg(db);
+    sqlite3_close(db);
+    throw std::runtime_error("register yx_match failed: " + msg);
+  }
 
   return Database(db);
 }

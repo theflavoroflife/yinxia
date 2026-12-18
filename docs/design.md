@@ -5978,6 +5978,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
 - **2026-12-18 LRCLIB 港台/华语歌跨语种歌手别名与回退搜索**：
   - `lyric_match.dart` 内置高频华语/港台/日系歌手中英简繁别名组（如 `王菲 ↔ Faye Wong`、`周杰伦 ↔ Jay Chou`、`陈奕迅 ↔ Eason Chan` 等），拆分括号内别名并兼容「姓, 名」倒装，导出 `artistSearchAliases` 与 `needsCrossLanguageArtistFallback`；
   - `DriveWebCoreClient._fetchLrclibLyrics` 与 `LrclibSource.candidates` 在中文/非 ASCII 歌手首搜无果时自动回退「仅主干歌名 + 英文别名」搜索，并经标题 + 歌手别名 + 时长三重打分严格排除同名翻唱（如《笑忘书》命中王菲 269.88s、淘汰张敬轩 273.3s）。
+- **2026-12-18 全端中文拼音搜索（全拼 / 首字母简拼 / 混拼前缀 / 繁体 / 多音字 / 跨字段多词）**：
+  - 从 CC0 权威码表 `mozillazg/pinyin-data v0.16.2` 同源生成零依赖紧凑静态表：`core/src/util/pinyin_table.h` + `pinyin.{h,cpp}`（覆盖 `U+4E00..U+9FA5` 全部 20,892 个简繁汉字与 6,502 条多音字及 `v↔u` 兼容）和纯 Dart `app/lib/core/pinyin_table.dart` + `pinyin.dart`（Base64 紧凑编码，兼容 WASM）；
+  - C++ 核心在 `Database::open` 注册确定性 SQLite 函数 `yx_match(query, field1, ...)`，接入 `repo_tracks::queryPage`（歌名/歌手/专辑）、`repo_library::queryAlbums`（专辑/专辑艺术家）与 `repo_library::queryArtists`（艺术家）；Web 云端模式 `CloudLibraryStore` 同步接入同一套算法，支持如 `xws`、`xiaowangshu`、`wf xws`、`zjl qt`、`lvse/luse`、`feyt` 等查询，补齐 `core/tests/test_pinyin.cpp` 与 `app/test/core/pinyin_test.dart`。
 - **2026-12-18 云端省流副本（方案 1）与单连接边播边缓存复用（方案 2）**：
   - **配置与纯规则**：`AppConfig` 新增 `playback.streamQuality`（`StreamQualityMode`：`auto` / `saver` / `original`，默认 `auto`）；新增纯 Dart [stream_variant.dart](file:///G:/EvolMusic/app/lib/features/sources/stream_variant.dart) 定义 Google Drive `appDataFolder/yinxia-stream/v1/<sourceDriveFileId>.m4a` 目录约定、无损/高码率筛选（`needsStreamVariant`）、音质决策（`shouldUseStreamVariant`）与单账号 10 分钟 TTL 内存索引（`StreamVariantCatalog`）；
   - **单连接边播边缓存（方案 2）**：改造 [media_proxy.dart](file:///G:/EvolMusic/app/lib/features/sources/media_proxy.dart)、[offline_cache.dart](file:///G:/EvolMusic/app/lib/features/sources/offline_cache.dart) 与 [track_resolver.dart](file:///G:/EvolMusic/app/lib/features/sources/track_resolver.dart)，移除此前「拉流同时另起后台 `cache.download`」导致的双倍流量，改为同一条完整顺序流通过 `MediaStreamTee` 边播边落盘（`.stream.part` 原子更名并登记 SQLite 缓存，中途断开自动清理）；

@@ -22,6 +22,7 @@ import '../core_client.dart' show CoreErrorCodes, CoreException;
 import '../models/json.dart';
 import '../models/library.dart';
 import '../models/track.dart';
+import '../pinyin.dart' show matchesSearchFields;
 
 /// 浏览器免登录导入的本机音频描述（由 `browser_local_files.dart` 解析并传入）。
 class LocalBrowserTrackInput {
@@ -895,7 +896,7 @@ class CloudLibraryStore {
     final limit = asInt(args['limit'], 200);
 
     final rootId = asStringOrNull(filter['rootId']);
-    final search = asStringOrNull(filter['search'])?.trim().toLowerCase();
+    final search = asStringOrNull(filter['search'])?.trim();
     final hasAlbum = filter.containsKey('album') && filter['album'] != null;
     final album = asString(filter['album']);
     final hasAlbumArtist =
@@ -911,10 +912,9 @@ class CloudLibraryStore {
       if (hasAlbumArtist && t.albumArtist != albumArtist) continue;
       if (hasArtist && t.artist != artist) continue;
       if (search != null && search.isNotEmpty) {
-        final hit = t.title.toLowerCase().contains(search) ||
-            t.artist.toLowerCase().contains(search) ||
-            t.album.toLowerCase().contains(search);
-        if (!hit) continue;
+        if (!matchesSearchFields([t.title, t.artist, t.album], search)) {
+          continue;
+        }
       }
       matched.add(t);
     }
@@ -983,7 +983,7 @@ class CloudLibraryStore {
     final filter = args['filter'] is Map<String, dynamic>
         ? args['filter'] as Map<String, dynamic>
         : const <String, dynamic>{};
-    final search = asStringOrNull(filter['search'])?.trim().toLowerCase();
+    final search = asStringOrNull(filter['search'])?.trim();
     final offset = asInt(args['offset']);
     final limit = asInt(args['limit'], 200);
 
@@ -997,9 +997,9 @@ class CloudLibraryStore {
     for (final list in groups.values) {
       final first = list.first;
       if (search != null && search.isNotEmpty) {
-        final hit = first.album.toLowerCase().contains(search) ||
-            first.albumArtist.toLowerCase().contains(search);
-        if (!hit) continue;
+        if (!matchesSearchFields([first.album, first.albumArtist], search)) {
+          continue;
+        }
       }
       int? minYear;
       var durationMs = 0;
@@ -1039,7 +1039,7 @@ class CloudLibraryStore {
     final filter = args['filter'] is Map<String, dynamic>
         ? args['filter'] as Map<String, dynamic>
         : const <String, dynamic>{};
-    final search = asStringOrNull(filter['search'])?.trim().toLowerCase();
+    final search = asStringOrNull(filter['search'])?.trim();
     final offset = asInt(args['offset']);
     final limit = asInt(args['limit'], 200);
 
@@ -1051,7 +1051,7 @@ class CloudLibraryStore {
     for (final entry in groups.entries) {
       if (search != null &&
           search.isNotEmpty &&
-          !entry.key.toLowerCase().contains(search)) {
+          !matchesSearchFields([entry.key], search)) {
         continue;
       }
       final albums = <String>{};

@@ -6,13 +6,6 @@
 namespace yinxia::db {
 namespace {
 
-// LIKE 的通配符目前不转义（同 repo_tracks::queryPage 的 search）：用户输入里的
-// '%' / '_' 会被当成通配符。等 FTS5 落地时这块一起换掉，不在这里单独补一套
-// 转义逻辑——两处行为不一致比两处都朴素更难排查。
-std::string likePattern(std::string_view search) {
-  return "%" + std::string(search) + "%";
-}
-
 // 在 tree 下按 segments 逐层下钻，不存在就建；返回最后一层节点。
 FolderNode* descend(FolderNode& root, const std::vector<std::string>& segments) {
   FolderNode* node = &root;
@@ -93,7 +86,7 @@ AlbumPage queryAlbums(Database& db,
       : "tracks";
   const std::string where =
       std::string("WHERE deleted_at IS NULL") +
-      (search ? " AND (album LIKE ? OR album_artist LIKE ?)" : "");
+      (search ? " AND yx_match(?, album, album_artist) = 1" : "");
 
   AlbumPage page;
   {
@@ -101,9 +94,7 @@ AlbumPage queryAlbums(Database& db,
     auto st = db.prepare("SELECT COUNT(*) FROM (SELECT 1 FROM " + source + " " + where +
                          " GROUP BY album_artist, album)");
     if (search) {
-      auto pat = likePattern(*search);
-      st.bindText(1, pat);
-      st.bindText(2, pat);
+      st.bindText(1, *search);
     }
     if (st.step()) page.total = st.columnInt64(0);
   }
@@ -114,9 +105,7 @@ AlbumPage queryAlbums(Database& db,
       " GROUP BY album_artist, album ORDER BY album_artist ASC, album ASC LIMIT ? OFFSET ?");
   int idx = 1;
   if (search) {
-    auto pat = likePattern(*search);
-    st.bindText(idx++, pat);
-    st.bindText(idx++, pat);
+    st.bindText(idx++, *search);
   }
   st.bindInt64(idx++, limit);
   st.bindInt64(idx, offset);
@@ -147,12 +136,13 @@ ArtistPage queryArtists(Database& db,
         "LEFT JOIN roots r ON r.id=t.root_id WHERE t.deleted_at IS NULL) WHERE __row=1)"
       : "tracks";
   const std::string where =
-      std::string("WHERE deleted_at IS NULL") + (search ? " AND artist LIKE ?" : "");
+      std::string("WHERE deleted_at IS NULL") +
+      (search ? " AND yx_match(?, artist) = 1" : "");
 
   ArtistPage page;
   {
     auto st = db.prepare("SELECT COUNT(DISTINCT artist) FROM " + source + " " + where);
-    if (search) st.bindText(1, likePattern(*search));
+    if (search) st.bindText(1, *search);
     if (st.step()) page.total = st.columnInt64(0);
   }
 
@@ -161,7 +151,7 @@ ArtistPage queryArtists(Database& db,
       "       COALESCE(SUM(duration_ms), 0) "
       "FROM " + source + " " + where + " GROUP BY artist ORDER BY artist ASC LIMIT ? OFFSET ?");
   int idx = 1;
-  if (search) st.bindText(idx++, likePattern(*search));
+  if (search) st.bindText(idx++, *search);
   st.bindInt64(idx++, limit);
   st.bindInt64(idx, offset);
 
