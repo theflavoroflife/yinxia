@@ -39,7 +39,7 @@ class RelayNotice {
 
 /// 退出前把没发出去的播放状态推出去，最多等这么久（design.md §21.4）：等不到
 /// 也照常退出，别的设备那边时间窗过了会自动降成「上次播放到」。
-const kRelayQuitSyncTimeout = Duration(seconds: 5);
+const kRelayQuitSyncTimeout = Duration(seconds: 2);
 
 class RelayController extends ChangeNotifier {
   RelayController({

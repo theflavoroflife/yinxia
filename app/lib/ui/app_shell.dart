@@ -860,6 +860,16 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 几秒——反过来的话，网速慢的时候退出要多听好几秒歌。
   /// 每一步单独兜：前一步炸了也要让后面的有机会跑，退出本身不能被拦住。
   Future<void> _shutdown() => _shutdownFuture ??= () async {
+        // 先立刻隐藏主窗口 / 悬浮歌词并撤下托盘与媒体卡片：用户点 × 或 Ctrl+Q 时
+        // 界面瞬间关闭无卡顿感，断点落盘、播放器释放与后台收尾在隐藏后安全跑完。
+        final host = ref.read(desktopHostProvider);
+        if (host.supported) {
+          unawaited(host.hideWindow());
+          unawaited(host.hideFloatingLyrics());
+        }
+        unawaited(_tray.dispose());
+        unawaited(_media.dispose());
+
         final player = ref.read(playerServiceProvider);
         final relay = ref.read(relayControllerProvider);
         try {
@@ -868,7 +878,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           debugPrint('退出：接力的播放状态没写下来：$e');
         }
         try {
-          await player.shutdown();
+          await player.shutdown().timeout(const Duration(seconds: 2));
         } on Object catch (e) {
           debugPrint('退出：播放器收尾失败：$e');
         }
@@ -880,12 +890,15 @@ class _AppShellState extends ConsumerState<AppShell> {
         // 网页服务要在核心之前收掉：它拿的是这个核心，浏览器还连着的时候核心
         // 先没了，那头的请求会撞上「核心已经关了」。没开过网页访问时不做事。
         try {
-          await stopWebAccessOnQuit(ref);
+          await stopWebAccessOnQuit(ref).timeout(const Duration(seconds: 2));
         } on Object catch (e) {
           debugPrint('退出：网页服务没收住：$e');
         }
         try {
-          await ref.read(coreClientProvider).dispose();
+          await ref
+              .read(coreClientProvider)
+              .dispose()
+              .timeout(const Duration(seconds: 2));
         } on Object catch (e) {
           debugPrint('退出：核心收尾失败：$e');
         }
