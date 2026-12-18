@@ -271,7 +271,8 @@ class StreamVariantBuilder {
     final driveTracks = await listDriveTracks(accountId);
     final validIds = {
       for (final t in driveTracks)
-        if (t.locator != null && t.locator!.isNotEmpty) t.locator!,
+        if (needsStreamVariant(t) && t.locator != null && t.locator!.isNotEmpty)
+          t.locator!,
     };
     return _catalog.pruneOrphans(accountId, provider, validIds);
   }
@@ -365,11 +366,9 @@ class StreamVariantBuilder {
 
     final pending = <Track>[];
     final seenLocators = <String>{};
-    final validLocators = <String>{};
     var skipped = 0;
     for (final track in driveTracks) {
       final loc = track.locator;
-      if (loc != null && loc.isNotEmpty) validLocators.add(loc);
       if (!needsStreamVariant(track)) continue;
       if (!seenLocators.add(loc!)) continue;
       if (existing.containsKey(loc)) {
@@ -516,10 +515,10 @@ class StreamVariantBuilder {
 
     if (pruneOrphans &&
         !(isCancelled?.call() ?? false) &&
-        validLocators.isNotEmpty) {
+        seenLocators.isNotEmpty) {
       try {
         final res =
-            await _catalog.pruneOrphans(accountId, provider, validLocators);
+            await _catalog.pruneOrphans(accountId, provider, seenLocators);
         pruned = res.deleted;
       } on Object catch (e) {
         lastError ??= '$e';

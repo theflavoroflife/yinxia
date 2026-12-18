@@ -36,6 +36,18 @@ const kLosslessFormats = <String>{
   'wv',
 };
 
+/// 明确属于有损编码的小写扩展名/格式集合（含 320k MP3）：
+/// 不再二次有损转码成 192k AAC，避免音质代际劣化且浪费云端空间。
+/// 注意不把 `m4a` 放进来：`.m4a` 容器既可能是 AAC 也可能是高码率无损 ALAC，
+/// 交由下方的码率阈值（> 320 kbps）区分。
+const kLossyFormats = <String>{
+  'mp3',
+  'aac',
+  'ogg',
+  'opus',
+  'wma',
+};
+
 /// 根据源文件 ID 拼出省流副本文件名（如 `1AbCdEf.m4a`）。
 String streamVariantFileName(String sourceFileId) =>
     '$sourceFileId.$kStreamVariantExt';
@@ -63,17 +75,19 @@ String normalizedTrackFormat(Track track) {
 }
 
 /// 这首曲目是否值得生成省流副本（AAC 192k）：
-///   · 必须是无损格式（FLAC / WAV / ALAC / APE / AIFF / DSD 等），
-///     或码率明显高于 256 kbps（例如 320k+ 无损容器或高码率音频），
-///     或码率缺失但按「体积/时长」估算 > 320 kbps；
-///   · 已经是 128k–256k 的 MP3 / M4A / OGG / Opus 直接跳过，避免二次有损劣化。
+///   · 无损格式（FLAC / WAV / ALAC / APE / AIFF / DSD / WV 等）一律生成；
+///   · 明确有损格式（MP3 / AAC / OGG / Opus / WMA，含 320k MP3）一律跳过，
+///     避免二次有损压缩劣化音质；
+///   · 其余混合容器（如可能封装 ALAC 无损的 `.m4a`）仅在码率 > 320 kbps
+///     （或按体积/时长估算 > 320 kbps）时才生成。
 bool needsStreamVariant(Track track) {
   final loc = track.locator;
   if (loc == null || loc.isEmpty) return false;
   final fmt = normalizedTrackFormat(track);
   if (kLosslessFormats.contains(fmt)) return true;
+  if (kLossyFormats.contains(fmt)) return false;
   final br = track.bitrate;
-  if (br != null && br > 256) return true;
+  if (br != null && br > 320) return true;
   if (br == null && track.durationMs > 10000 && track.size > 0) {
     final estKbps = (track.size * 8) / track.durationMs;
     if (estKbps > 320) return true;
@@ -304,8 +318,9 @@ class StreamVariantCatalog {
     var orphanBytes = 0;
     for (final e in map.entries) {
       allCloudBytes += e.value.size;
-      // 仅在确认当前已扫描出非空 Drive 曲库时才识别失效副本，防止空库误判。
-      if (allValidLocators.isNotEmpty && !allValidLocators.contains(e.key)) {
+      // 仅在确认当前已扫描出非空 Drive 曲库时才识别失效/多余副本（原曲已删除或
+      // 不再需要省流转码的 MP3 等），防止空库误判。
+      if (allValidLocators.isNotEmpty && !seen.contains(e.key)) {
         orphanCount++;
         orphanBytes += e.value.size;
       }

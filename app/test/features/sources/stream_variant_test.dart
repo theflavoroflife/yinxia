@@ -56,15 +56,16 @@ Track _fakeTrack({
 
 void main() {
   group('stream_variant 纯规则', () {
-    test('无损与高码率曲目需要生成省流副本，普通 192k mp3/m4a 跳过', () {
+    test('无损与超高码率曲目需要生成省流副本，MP3（含 320k）与普通有损跳过', () {
       expect(
           needsStreamVariant(_fakeTrack(format: 'flac', bitrate: 950)), isTrue);
       expect(
           needsStreamVariant(_fakeTrack(format: 'wav', bitrate: null)), isTrue);
+      // MP3（即使 320k）不再二次有损转码。
       expect(
           needsStreamVariant(
               _fakeTrack(format: 'mp3', path: 'a.mp3', bitrate: 320)),
-          isTrue);
+          isFalse);
       expect(
           needsStreamVariant(
               _fakeTrack(format: 'mp3', path: 'a.mp3', bitrate: 192)),
@@ -73,6 +74,11 @@ void main() {
           needsStreamVariant(
               _fakeTrack(format: 'm4a', path: 'a.m4a', bitrate: 256)),
           isFalse);
+      // .m4a 封装的 ALAC 无损（码率 > 320k）仍需要生成省流副本。
+      expect(
+          needsStreamVariant(
+              _fakeTrack(format: 'm4a', path: 'alac.m4a', bitrate: 920)),
+          isTrue);
       // 没有 locator（非云端 Drive 文件）不参与。
       expect(needsStreamVariant(_fakeTrack(locator: null)), isFalse);
     });
