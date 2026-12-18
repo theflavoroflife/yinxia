@@ -163,6 +163,8 @@ class HtmlAudioBackend implements AudioBackend {
     _retriedFallback = false;
     _stopPolling();
     _metadata = Completer<void>();
+    // 换曲先停掉旧音频，避免浏览器加载新地址期间继续吐出旧曲缓冲区里的声音。
+    _element.pause();
     // 新的一曲：时长和位置都还不知道，先归零。
     _duration.add(0);
     _position.add(0);

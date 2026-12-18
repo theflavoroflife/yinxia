@@ -755,8 +755,30 @@ class PlayerService extends ChangeNotifier {
       await _stopPlayback(pauseBackend: true);
       return;
     }
-    final fadePlaying = fadePrevious && _status == PlayerStatus.playing;
+    final hadSource = _backendToken != null;
+    final wasPlaying = _status == PlayerStatus.playing;
+    final wasLoading = _status == PlayerStatus.loading;
+    final fadePlaying = fadePrevious && wasPlaying;
     final token = _beginOpen(restorePositionMs: seekToMs ?? 0);
+    // 切歌时旧曲若仍在播（或已打开待出声），不等异步解析新曲地址（如网页/云端
+    // 查缓存、续期令牌或拉取 Blob）回来才停旧曲，避免界面已经切到下一首而后台
+    // 仍在继续播放上一首。
+    var resolved = false;
+    var fadedOut = false;
+    if (hadSource && fadePrevious && (wasPlaying || wasLoading)) {
+      if (fadePlaying && _fade) {
+        fadedOut = true;
+        unawaited(_runBackend(token, () async {
+          await _fadeToSilence(() => _isCurrent(token));
+          // 若淡出完成时新曲地址还没解析回来，立刻暂停旧曲，避免静音空跑或漏音。
+          if (_isCurrent(token) && !resolved) {
+            await _backend.pause();
+          }
+        }));
+      } else {
+        unawaited(_runBackend(token, _backend.pause));
+      }
+    }
     final String? uri;
     try {
       uri = await _resolveForPlayback(id, interactive: interactiveAuth);
@@ -803,6 +825,7 @@ class PlayerService extends ChangeNotifier {
       if (_isCurrent(token)) await _reportFailure(id, '$e', autoPlay: autoPlay);
       return;
     }
+    resolved = true;
     if (!_isCurrent(token)) return;
     _authSkipStreak = 0;
     await _openUriResolved(uri,
@@ -810,7 +833,7 @@ class PlayerService extends ChangeNotifier {
         token: token,
         seekToMs: seekToMs,
         autoPlay: autoPlay,
-        fadePrevious: fadePlaying);
+        fadePrevious: fadePlaying && !fadedOut);
   }
 
   int _beginOpen({int restorePositionMs = 0}) =>

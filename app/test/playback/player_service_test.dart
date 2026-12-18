@@ -1199,4 +1199,60 @@ void main() {
       expect(soloBackend.opened, ['/music/a.mp3', '/music/b.mp3']);
     });
   });
+
+  group('切歌时立刻停止旧曲（防网页/云端异步解析期间旧曲继续播）', () {
+    test('新曲解析耗时期间，旧曲在切歌瞬间立刻暂停而不是继续播放', () async {
+      final gate = Completer<String?>();
+      resolveOverride = (id) async {
+        if (id == 'b') return gate.future;
+        return '/music/$id.mp3';
+      };
+
+      await startPlaying(['a', 'b']);
+      expect(service.currentId, 'a');
+      expect(service.status, PlayerStatus.playing);
+      expect(backend.volumesAtPause, isEmpty);
+
+      // 点下一首：b 的地址还在异步解析（如网页拉取 Blob / 查缓存 / 续期）。
+      final switching = service.next();
+      await pumpEventQueue();
+
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.loading);
+      // 关键断言：b 还没解析出来之前，旧曲 a 必须已经立刻暂停。
+      expect(backend.volumesAtPause, hasLength(1));
+      expect(backend.opened, ['/music/a.mp3']);
+
+      // b 解析完成后正常开播。
+      gate.complete('/music/b.mp3');
+      await switching;
+      await pumpEventQueue();
+      expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+      expect(service.status, PlayerStatus.playing);
+    });
+
+    test('开启淡入淡出且新曲解析耗时：旧曲先淡出到静音再暂停，不持续出声', () async {
+      final gate = Completer<String?>();
+      resolveOverride = (id) async {
+        if (id == 'b') return gate.future;
+        return '/music/$id.mp3';
+      };
+
+      await service.setFade(true);
+      await startPlaying(['a', 'b']);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      final switching = service.next();
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      expect(service.currentId, 'b');
+      expect(service.status, PlayerStatus.loading);
+      expect(backend.volumesAtPause, [0.0]);
+
+      gate.complete('/music/b.mp3');
+      await switching;
+      await pumpEventQueue();
+      expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
+      expect(service.status, PlayerStatus.playing);
+    });
+  });
 }
