@@ -120,6 +120,7 @@ class PlayerService extends ChangeNotifier {
     required Future<String?> Function(String trackId) resolvePath,
     Future<String?> Function(String trackId, {required bool interactive})?
         resolvePathInteractive,
+    Future<String?> Function(String trackId)? resolveTitle,
   })  : _primary = backend,
         _backend = backend,
         _createStandby = createStandby,
@@ -127,7 +128,8 @@ class PlayerService extends ChangeNotifier {
         _savePosition = savePosition,
         _persistSession = persistSession,
         _resolvePath = resolvePath,
-        _resolvePathInteractive = resolvePathInteractive {
+        _resolvePathInteractive = resolvePathInteractive,
+        _resolveTitle = resolveTitle {
     _attach(backend);
   }
 
@@ -153,6 +155,7 @@ class PlayerService extends ChangeNotifier {
   final Future<String?> Function(String trackId) _resolvePath;
   final Future<String?> Function(String trackId, {required bool interactive})?
       _resolvePathInteractive;
+  final Future<String?> Function(String trackId)? _resolveTitle;
 
   Future<String?> _resolveForPlayback(
     String trackId, {
@@ -1238,10 +1241,7 @@ class PlayerService extends ChangeNotifier {
     _cancelHandover();
     // 一串连败只报第一条：一队坏文件不该刷出几百条 SnackBar。
     if (_failStreak == 0) {
-      _notices.add(yxTr(
-        '无法播放 {target}（{reason}），已跳到下一首',
-        {'target': id ?? yxTr('在线流'), 'reason': reason},
-      ));
+      _emitFailureNotice(id, reason);
     }
     _status = PlayerStatus.error;
     _failStreak++;
@@ -1369,14 +1369,43 @@ class PlayerService extends ChangeNotifier {
     _status = PlayerStatus.error;
     notifyListeners();
     if (!_isCurrent(token)) return;
-    _notices.add(yxTr(
-      '无法播放 {target}（{reason}），已跳到下一首',
-      {'target': id ?? yxTr('在线流'), 'reason': message},
-    ));
+    _emitFailureNotice(id, message);
     // 先让已排队的这批事件送完，避免它们被下一首当成自己的打开错误。
     unawaited(Future<void>(() async {
       if (_isCurrent(token)) await _advance(auto: false);
     }));
+  }
+
+  /// 发出「无法播放」提示：优先展示歌名而不是内部 UUID，查不到时回退原 id。
+  void _emitFailureNotice(String? id, String reason) {
+    final resolver = _resolveTitle;
+    if (resolver == null || id == null || id.isEmpty) {
+      if (!_notices.isClosed) {
+        _notices.add(yxTr(
+          '无法播放 {target}（{reason}），已跳到下一首',
+          {'target': id ?? yxTr('在线流'), 'reason': reason},
+        ));
+      }
+      return;
+    }
+    unawaited(() async {
+      var target = id;
+      try {
+        final title =
+            await resolver(id).timeout(const Duration(milliseconds: 300));
+        if (title != null && title.trim().isNotEmpty) {
+          target = title.trim();
+        }
+      } on Object {
+        // 查不到歌名时静默回退到 id，不阻断错误提示。
+      }
+      if (!_notices.isClosed) {
+        _notices.add(yxTr(
+          '无法播放 {target}（{reason}），已跳到下一首',
+          {'target': target, 'reason': reason},
+        ));
+      }
+    }());
   }
 
   /// 立即写断点 + lastSession（切歌/暂停/退出时，§6.3）。

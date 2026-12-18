@@ -47,6 +47,7 @@ import 'features/sources/stream_variant.dart'
 import 'features/sync/mailbox_layout.dart';
 import 'features/webcloud/web_cloud_session.dart';
 import 'playback/html_audio_backend.dart' show HtmlAudioBackend;
+import 'playback/html_media_errors.dart' show htmlHttpAudioErrorMessage;
 import 'playback/player_service.dart' show PlaybackAuthRequiredException;
 import 'playback/track_path_resolver.dart' show trackPathResolverProvider;
 import 'ui/app.dart';
@@ -666,25 +667,114 @@ Future<void> _startCloudMode(
     clearAudioCache: audioCache.clearAll,
   );
 
-  // 当 Service Worker 代理路径在 iOS WKWebView（如 iPhone Chrome）上因媒体进程绕过 SW
-  // 而报错时，原地无缝降级为本地 Cache / fetch Blob URL，并记住该会话优先走 Blob。
+  // Service Worker 音频代理播放失败时的分级自愈（不再任何报错就永久锁死 Blob 降级，
+  // 也不把 401/403/404/502 统统误报为「不支持格式」）：
+  //   1. SW 上报 HTTP 401（令牌过期）：先强制静默续期并同步新 token 给 SW，原流式地址重试；
+  //   2. 失败的是省流 .m4a 副本（如 404 或损坏）：自动无缝回退到对应的 Google Drive 原文件；
+  //   3. SW 上报明确 403/404/429/5xx：直接返回对应人话错误，不误导为格式不支持；
+  //   4. 其余情形（如 iOS WKWebView 媒体进程绕过 SW）：回退本地 Cache / Blob URL 重试；
+  //      仅移动端才记住 preferBlobFallback，PC Chrome 保持流式秒播。
   HtmlAudioBackend.fallbackUriResolver = (failedUri) async {
     final parsed = _parseDriveSwAudioUri(failedUri);
     if (parsed == null) return null;
-    preferBlobFallback = true;
+    final swError = audioCache.consumeRecentSwError(parsed.fileId);
+
+    // 1. 401 令牌失效：优先静默续期并重新推给 SW，继续走流式播放。
+    if (swError?.status == 401) {
+      auth.clearCachedToken();
+      var refreshed = false;
+      if (auth.canAutoRestore) {
+        refreshed = await auth.tryRestoreSession(forceProbe: true);
+      }
+      if (!refreshed) {
+        try {
+          await auth.getAccessToken(forceRefresh: true, interactive: false);
+          refreshed = auth.hasValidToken;
+        } on Object {
+          refreshed = false;
+        }
+      }
+      if (refreshed && auth.hasValidToken) {
+        final retryUrl = await auth.resolveAudioUrl(
+          parsed.fileId,
+          drive,
+          format: parsed.format,
+          preferBlob: preferBlobFallback,
+          onDownloadedFallback: (bytes, mime) =>
+              audioCache.putBytes(parsed.fileId, bytes, mime),
+        );
+        if (retryUrl != null && retryUrl.isNotEmpty) {
+          final sep = retryUrl.contains('?') ? '&' : '?';
+          return (
+            uri: retryUrl.startsWith('blob:')
+                ? retryUrl
+                : '$retryUrl${sep}retry=1',
+            error: null,
+          );
+        }
+      }
+      return (uri: null, error: htmlHttpAudioErrorMessage(401));
+    }
+
+    // 2. 若失败的是省流 .m4a 副本，自动无缝回退到对应的原始音频文件重试一次。
+    final original = client.originalInfoForVariant(parsed.fileId);
+    if (original != null) {
+      console.warn(
+          '[Yinxia Audio] stream variant failed (${swError?.status ?? 'decode'}), falling back to original ${original.fileId}'
+              .toJS);
+      final cachedOrig = await audioCache.readCachedBlobUrl(original.fileId);
+      if (cachedOrig != null && cachedOrig.isNotEmpty) {
+        return (uri: cachedOrig, error: null);
+      }
+      if (client.isCloudConnected && auth.hasValidToken) {
+        try {
+          final origUrl = await auth.resolveAudioUrl(
+            original.fileId,
+            drive,
+            format: original.format,
+            size: original.size,
+            preferBlob: preferBlobFallback,
+            onDownloadedFallback: (bytes, mime) =>
+                audioCache.putBytes(original.fileId, bytes, mime),
+          );
+          if (origUrl != null && origUrl.isNotEmpty) {
+            return (uri: origUrl, error: null);
+          }
+        } on Object {
+          // 继续走下方错误回传。
+        }
+      }
+    }
+
+    // 3. SW 明确上报了上游 HTTP 错误（403 / 404 / 429 / 5xx）：直接反馈真实原因，
+    //    既不误导成「格式不支持」，也不永久污染 preferBlobFallback。
+    if (swError != null) {
+      return (uri: null, error: htmlHttpAudioErrorMessage(swError.status));
+    }
+
+    // 4. 无上游 HTTP 错误（多为 iOS WKWebView 绕过 SW 或流式 206 兼容问题）：
+    //    仅在移动端记住 preferBlobFallback，PC 桌面浏览器只对当前曲目单次降级 Blob。
+    if (webEnv.isMobile) {
+      preferBlobFallback = true;
+    }
     final fromCache = await audioCache.readCachedBlobUrl(parsed.fileId);
-    if (fromCache != null && fromCache.isNotEmpty) return fromCache;
+    if (fromCache != null && fromCache.isNotEmpty) {
+      return (uri: fromCache, error: null);
+    }
     if (!client.isCloudConnected || !auth.hasValidToken) {
       final ready = await ensureCloudReadyForPlayback();
-      if (!ready) return null;
+      if (!ready) {
+        return (uri: null, error: htmlHttpAudioErrorMessage(401));
+      }
     }
-    return auth.downloadAudioAsBlobUrl(
+    final blobUrl = await auth.downloadAudioAsBlobUrl(
       parsed.fileId,
       drive,
       format: parsed.format,
       onDownloaded: (bytes, mime) =>
           audioCache.putBytes(parsed.fileId, bytes, mime),
     );
+    return (uri: blobUrl, error: null);
   };
 
   // 立刻进入音匣主界面：零登录墙、零启动阻塞。

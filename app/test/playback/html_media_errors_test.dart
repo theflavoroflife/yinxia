@@ -25,4 +25,13 @@ void main() {
         htmlMediaErrorMessage(kMediaErrSrcNotSupported));
     expect(htmlMediaErrorMessage(99), contains('99'));
   });
+
+  test('SW 上游 HTTP 状态码转成明确人话，不再误报格式不支持', () {
+    expect(htmlHttpAudioErrorMessage(401), contains('登录已失效'));
+    expect(htmlHttpAudioErrorMessage(403), contains('拒绝访问'));
+    expect(htmlHttpAudioErrorMessage(404), contains('不存在'));
+    expect(htmlHttpAudioErrorMessage(429), contains('频繁'));
+    expect(htmlHttpAudioErrorMessage(502), contains('502'));
+    expect(htmlHttpAudioErrorMessage(418), contains('418'));
+  });
 }

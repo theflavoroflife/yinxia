@@ -366,6 +366,15 @@ async function proxyDriveAudio(event, encodedId, hintMime, hintSize) {
   const token = await loadPersistedToken();
   if (!token) {
     console.error('[Yinxia SW] missing Drive access token for', encodedId);
+    const fileId = safeDecodeId(encodedId);
+    event.waitUntil(
+      notifyClients({
+        type: 'audioError',
+        fileId,
+        status: 401,
+        detail: 'missing_token',
+      })
+    );
     return new Response('Google Drive 登录已失效，请重新授权', { status: 401 });
   }
   const driveUrl =
@@ -387,10 +396,23 @@ async function proxyDriveAudio(event, encodedId, hintMime, hintSize) {
       cache: 'no-store',
     });
     if (!upstream.ok && upstream.status !== 206) {
+      const fileId = safeDecodeId(encodedId);
       console.error(
         '[Yinxia SW] Drive upstream HTTP',
         upstream.status,
         encodedId
+      );
+      if (upstream.status === 401) {
+        driveAccessToken = '';
+        event.waitUntil(persistToken(''));
+      }
+      event.waitUntil(
+        notifyClients({
+          type: 'audioError',
+          fileId,
+          status: upstream.status,
+          detail: upstream.statusText || '',
+        })
       );
       return new Response(upstream.body, {
         status: upstream.status,
@@ -542,6 +564,14 @@ async function proxyDriveAudio(event, encodedId, hintMime, hintSize) {
     });
   } catch (err) {
     console.error('[Yinxia SW] fetch failed:', err);
+    event.waitUntil(
+      notifyClients({
+        type: 'audioError',
+        fileId: safeDecodeId(encodedId),
+        status: 502,
+        detail: String(err),
+      })
+    );
     return new Response('无法从 Google Drive 读取音频：' + String(err), {
       status: 502,
     });

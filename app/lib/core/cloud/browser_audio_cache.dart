@@ -84,6 +84,20 @@ class BrowserAudioCache {
     }
   }
 
+  final Map<String, ({int status, String detail, int atMs})> _recentSwErrors =
+      {};
+
+  /// 消费最近 15 秒内 Service Worker 为该 fileId 上报的上游 HTTP 错误，
+  /// 让播放失败回退层能够区分「令牌过期 401」「频控 403」「文件缺失 404」「网络 502」，
+  /// 而不是被浏览器一律误报成「不支持这个格式」。
+  ({int status, String detail})? consumeRecentSwError(String fileId) {
+    final entry = _recentSwErrors.remove(fileId);
+    if (entry == null) return null;
+    final ageMs = DateTime.now().millisecondsSinceEpoch - entry.atMs;
+    if (ageMs > 15000) return null;
+    return (status: entry.status, detail: entry.detail);
+  }
+
   /// 初始化：挂 SW 缓存消息监听、查询浏览器可用配额、与真实 Cache Storage 对齐、
   /// 并把缓存上限同步给 SW。全部容错，永不阻断应用启动。
   Future<void> init() async {
@@ -245,6 +259,16 @@ class BrowserAudioCache {
           } else if (type == 'audioCacheHit') {
             if (_index.touch(fileId)) {
               _persistIndex();
+            }
+          } else if (type == 'audioError') {
+            final status = _jsInt(obj, 'status');
+            final detail = _jsString(obj, 'detail');
+            if (status > 0) {
+              _recentSwErrors[fileId] = (
+                status: status,
+                detail: detail,
+                atMs: DateTime.now().millisecondsSinceEpoch,
+              );
             }
           }
         }).toJS,

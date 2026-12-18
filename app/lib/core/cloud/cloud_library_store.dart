@@ -209,6 +209,12 @@ class CloudLibraryStore {
   String? localCoverUrlOf(String trackId) => _localCoverUrls[trackId];
   String? localLrcOf(String trackId) => _localLrcTexts[trackId];
 
+  /// 按 Google Drive 文件 ID O(1) 反查对应曲目（供省流副本回退原文件用）。
+  Track? trackByDriveFileId(String fileId) {
+    final trackId = _byDriveFileId[fileId];
+    return trackId == null ? null : _tracks[trackId];
+  }
+
   /// 当前已关联的 Google Drive 音乐根目录（带 Drive folderId）。
   List<LibraryRoot> get driveRoots => [
         for (final r in _roots.values)

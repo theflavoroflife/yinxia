@@ -1254,5 +1254,31 @@ void main() {
       expect(backend.opened, ['/music/a.mp3', '/music/b.mp3']);
       expect(service.status, PlayerStatus.playing);
     });
+
+    test('播放失败提示优先展示歌名而不是内部 UUID', () async {
+      final titledBackend = FakeAudioBackend();
+      final titled = PlayerService(
+        backend: titledBackend,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_) async {},
+        resolvePath: (id) async => id == 'uuid-1' ? null : '/music/$id.mp3',
+        resolveTitle: (id) async => id == 'uuid-1' ? 'Fly Away' : id,
+      );
+      addTearDown(() async {
+        await titled.shutdown();
+        titled.dispose();
+        await titledBackend.close();
+      });
+
+      final got = <String>[];
+      final sub = titled.notices.listen(got.add);
+      addTearDown(sub.cancel);
+
+      await titled.playQueue(['uuid-1', 'uuid-2']);
+      await pumpEventQueue();
+      expect(got.single, contains('无法播放 Fly Away'));
+      expect(got.single, isNot(contains('uuid-1')));
+    });
   });
 }

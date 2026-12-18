@@ -113,6 +113,31 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
   ({String id, int size})? streamVariantOf(String sourceFileId) =>
       _streamVariants[sourceFileId];
 
+  /// 反向查找某个省流副本 fileId 对应的源 Google Drive 文件信息（用于省流副本
+  /// 损坏或缺失时自动回退到原文件播放）。
+  ({String fileId, String? format, int size})? originalInfoForVariant(
+    String variantFileId,
+  ) {
+    if (variantFileId.isEmpty) return null;
+    String? sourceFileId;
+    for (final entry in _streamVariants.entries) {
+      if (entry.value.id == variantFileId) {
+        sourceFileId = entry.key;
+        break;
+      }
+    }
+    if (sourceFileId == null) return null;
+    final track = store.trackByDriveFileId(sourceFileId);
+    if (track != null) {
+      return (
+        fileId: sourceFileId,
+        format: track.format,
+        size: track.size,
+      );
+    }
+    return (fileId: sourceFileId, format: null, size: 0);
+  }
+
   int get streamVariantCount => _streamVariants.length;
   int _flushDeadlineMs = 0;
   Future<void>? _flushInFlight;

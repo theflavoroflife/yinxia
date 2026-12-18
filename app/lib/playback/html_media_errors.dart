@@ -32,3 +32,14 @@ String? htmlMediaErrorMessage(int code) => switch (code) {
       kMediaErrSrcNotSupported => yxTr('浏览器放不了这首歌：多半是它不支持这个格式，在电脑上的音匣里能放'),
       _ => yxTr('浏览器放不了这首歌（错误码 {code}）', {'code': code}),
     };
+
+/// 网页端 Service Worker 明确拿到上游 HTTP 状态码时，把真实原因翻成人话，
+/// 避免 Chrome 把 401/403/404/502 一律归进 MEDIA_ERR_SRC_NOT_SUPPORTED 误导为格式不支持。
+String htmlHttpAudioErrorMessage(int status) => switch (status) {
+      401 => yxTr('Google Drive 登录已失效，请重新登录后再试'),
+      403 => yxTr('Google Drive 暂时拒绝访问（权限不足或触发频控），请稍后再试'),
+      404 => yxTr('云端音频文件不存在或已被移除'),
+      429 => yxTr('Google Drive 请求过于频繁，请稍后再试'),
+      >= 500 => yxTr('云端音频暂时连接失败（HTTP {status}），请稍后重试', {'status': status}),
+      _ => yxTr('读取音频失败（HTTP {status}）', {'status': status}),
+    };

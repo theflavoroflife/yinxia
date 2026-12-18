@@ -29,9 +29,11 @@ import 'audio_backend.dart';
 import 'html_media_errors.dart';
 
 class HtmlAudioBackend implements AudioBackend {
-  /// 可选（静态云端模式注入）：当 Service Worker 音频路径在 iOS WKWebView 等环境
-  /// 首次起播即报错时，原地无缝降级为 Blob URL 再试一次。
-  static Future<String?> Function(String failedUri)? fallbackUriResolver;
+  /// 可选（静态云端模式注入）：当 Service Worker 音频路径播放失败时，先按真实上游
+  /// 状态（401 强制续期令牌、省流副本回退原文件、iOS WKWebView 降级 Blob）尝试恢复；
+  /// 恢复不了时可返回更准确的人话 `error`，避免统一误报成「不支持这个格式」。
+  static Future<({String? uri, String? error})?> Function(String failedUri)?
+      fallbackUriResolver;
 
   HtmlAudioBackend() : _element = HTMLAudioElement() {
     // 只先取时长这些信息，不预取整段：每首歌都从头流着取。
@@ -82,8 +84,8 @@ class HtmlAudioBackend implements AudioBackend {
             _element.currentSrc.isNotEmpty ? _element.currentSrc : _currentUri;
         console.error(
             '[Yinxia Audio] error code=$code message=$detail src=$src'.toJS);
-        // 若走 SW 代理首播即失败且未尝试过降级，原地自动切 Blob URL 重试一次（兼容
-        // iOS Chrome WKWebView 绕过 SW 或个别流式 206 兼容问题）。
+        // 若走 SW 代理首播即失败且未尝试过降级，先尝试按真实原因恢复（401 续期重试、
+        // 省流副本回退原文件、或单次 Blob 降级）。
         final resolver = fallbackUriResolver;
         if (!_retriedFallback &&
             resolver != null &&
@@ -92,23 +94,31 @@ class HtmlAudioBackend implements AudioBackend {
           final expectedSerial = _serial;
           final shouldAutoPlay = _lastAutoPlay;
           unawaited(() async {
+            String? explicitError;
             try {
-              final nextUri = await resolver(src);
+              final outcome = await resolver(src);
               if (expectedSerial != _serial || _errors.isClosed) return;
+              final nextUri = outcome?.uri;
+              explicitError = outcome?.error;
               if (nextUri != null && nextUri.isNotEmpty) {
                 console.warn(
-                    '[Yinxia Audio] SW playback failed, retrying via Blob fallback'
+                    '[Yinxia Audio] SW playback failed, retrying via fallback URI'
                         .toJS);
                 _currentUri = nextUri;
+                _element.pause();
                 _element.src = nextUri;
                 _element.load();
                 if (shouldAutoPlay) await play();
                 return;
               }
             } on Object catch (e) {
-              console.error('[Yinxia Audio] Blob fallback failed: $e'.toJS);
+              console.error('[Yinxia Audio] fallback recovery failed: $e'.toJS);
             }
             if (expectedSerial != _serial || _errors.isClosed) return;
+            if (explicitError != null && explicitError.isNotEmpty) {
+              _errors.add(explicitError);
+              return;
+            }
             final base = code == null ? null : htmlMediaErrorMessage(code);
             if (base != null) {
               _errors.add(detail.isNotEmpty ? '$base [$detail]' : base);

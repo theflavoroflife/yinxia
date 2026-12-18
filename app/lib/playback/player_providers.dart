@@ -51,6 +51,14 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
     resolvePath: (id) => resolvePath(id),
     resolvePathInteractive: (id, {required interactive}) =>
         resolvePath(id, interactive: interactive),
+    resolveTitle: (id) async {
+      try {
+        final track = await ref.read(libraryRepositoryProvider).getTrack(id);
+        return track.title.trim().isNotEmpty ? track.title.trim() : null;
+      } on Object {
+        return null;
+      }
+    },
   );
   // 接上 config 里保存的音量滑块位置、倍速和播放模式。
   unawaited(service.setVolume(config.volume));
