@@ -34,9 +34,6 @@ import 'features/settings/diagnostics.dart';
 import 'features/sources/account_repository.dart';
 import 'features/sources/credential_store.dart';
 import 'features/sources/providers.dart';
-import 'features/sources/remote_scanner.dart';
-import 'features/sources/stream_variant_auto.dart'
-    show maybeAutoBuildStreamVariantsDirect;
 import 'features/sync/data/sync_repository.dart';
 import 'platform/yx_platform.dart';
 import 'ui/app.dart';
@@ -101,7 +98,7 @@ Future<void> main() async {
     }
     // 代理设置每次建连接时现读（FR-7.7），这里只要把配置对象交给它。
     final startupConfig = appConfig;
-    final accounts = storageAccounts = AccountRepository.production(
+    storageAccounts = AccountRepository.production(
         core, SecureCredentialStore(),
         proxySettings: () => startupConfig.proxySettings);
     try {
@@ -122,22 +119,12 @@ Future<void> main() async {
       downloadSettings = null;
       debugPrint('启动：download.configure 失败：$e');
     }
-    // §8.2 scanOnStart（缺省开）：库里已有根目录就开扫——App 关着期间
+    // §8.2 scanOnStart（缺省开）：库里已有本地根目录就开扫——App 关着期间
     // 外部动过文件的情况靠这一下追平（核心按 mtime 增量，很快）。空库
     // 不扫：首启引导（§7.4 的「添加音乐文件夹」）自己会带起第一次扫描。
+    // 远程音乐源的启动后补扫与周期自动扫描由 RemoteScanScheduler 统一接管。
     if (appConfig.scanOnStart) {
-      unawaited(_scanOnStart(
-        LibraryRepository(core),
-        accounts,
-        RemoteScanner(core, startupDataDir!),
-        onGdriveScanned: (accountId) => maybeAutoBuildStreamVariantsDirect(
-          core: core!,
-          accounts: accounts,
-          config: appConfig!,
-          dataDir: startupDataDir!,
-          accountId: accountId,
-        ),
-      ));
+      unawaited(_scanOnStart(LibraryRepository(core)));
     }
     // design.md §6.7：配对过的设备每次扫描完成后重试一遍同步的挂起队列——
     // 别的设备收藏的歌这时才刚进本机库。不挡启动，失败只记一行。启动 / 定时
@@ -216,12 +203,7 @@ Future<void> _rebaseIosPaths(
   if (moved) debugPrint('启动：iOS 的 App 容器换了，库里的路径已经搬到新容器下。');
 }
 
-Future<void> _scanOnStart(
-  LibraryRepository library,
-  AccountRepository accounts,
-  RemoteScanner scanner, {
-  Future<void> Function(String accountId)? onGdriveScanned,
-}) async {
+Future<void> _scanOnStart(LibraryRepository library) async {
   try {
     final roots = await library.roots();
     if (roots.any((root) => !root.isRemote && root.enabled)) {
@@ -243,31 +225,6 @@ Future<void> _scanOnStart(
         }
       } finally {
         await subscription.cancel();
-      }
-    }
-    final cutoff = DateTime.now()
-        .subtract(const Duration(hours: 6))
-        .millisecondsSinceEpoch;
-    final scannedGdriveAccounts = <String>{};
-    for (final root in roots) {
-      final account = root.accountId;
-      if (!root.isRemote ||
-          !root.enabled ||
-          root.state != 'ready' ||
-          account == null ||
-          root.lastScanAt >= cutoff) {
-        continue;
-      }
-      try {
-        await scanner.scan(root, await accounts.providerFor(account));
-        if (root.kind == 'gdrive') scannedGdriveAccounts.add(account);
-      } on Object catch (error) {
-        debugPrint('启动：远程扫描失败：$error');
-      }
-    }
-    if (onGdriveScanned != null) {
-      for (final account in scannedGdriveAccounts) {
-        unawaited(onGdriveScanned(account));
       }
     }
   } on Object catch (error) {

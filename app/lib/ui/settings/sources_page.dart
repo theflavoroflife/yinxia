@@ -28,6 +28,8 @@ import '../../features/sources/account_repository.dart';
 import '../../features/sources/gdrive_provider.dart';
 import '../../features/sources/google_auth.dart';
 import '../../features/sources/providers.dart';
+import '../../features/sources/remote_scan_scheduler_provider.dart'
+    show remoteScanSchedulerProvider;
 import '../../features/sources/storage_provider.dart';
 import '../../features/sources/stream_variant_auto.dart'
     show maybeAutoBuildStreamVariants;
@@ -243,6 +245,61 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   Future<void> _scan(LibraryRoot root) async {
     final account = root.accountId;
     if (account == null || _scanning != null) return;
+    final scheduler = ref.read(remoteScanSchedulerProvider);
+    if (scheduler != null && scheduler.isScanning) {
+      _notice(context.tr('正在后台自动扫描远程文件夹，请稍候再试'));
+      return;
+    }
+    Future<void> run() => _scanSingleRoot(root, account);
+    if (scheduler != null) {
+      final ran = await scheduler.runExclusive(() async {
+        await run();
+        return true;
+      });
+      if (ran == null) {
+        _notice(yxTr('正在后台自动扫描远程文件夹，请稍候再试'));
+      }
+    } else {
+      await run();
+    }
+  }
+
+  Future<void> _scanAll(List<LibraryRoot> roots) async {
+    if (_scanning != null) return;
+    final targets = roots
+        .where((r) =>
+            r.isRemote &&
+            r.enabled &&
+            r.state == 'ready' &&
+            r.accountId != null)
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+    final scheduler = ref.read(remoteScanSchedulerProvider);
+    if (scheduler != null && scheduler.isScanning) {
+      _notice(context.tr('正在后台自动扫描远程文件夹，请稍候再试'));
+      return;
+    }
+    Future<void> run() async {
+      for (final root in targets) {
+        if (!mounted) break;
+        await _scanSingleRoot(root, root.accountId!);
+      }
+    }
+
+    if (scheduler != null) {
+      final ran = await scheduler.runExclusive(() async {
+        await run();
+        return true;
+      });
+      if (ran == null) {
+        _notice(yxTr('正在后台自动扫描远程文件夹，请稍候再试'));
+      }
+    } else {
+      await run();
+    }
+  }
+
+  Future<void> _scanSingleRoot(LibraryRoot root, String account) async {
     final accounts = ref.read(accountRepositoryProvider);
     final scanner = ref.read(remoteScannerProvider.future);
     final name = root.displayName ?? root.path;
@@ -285,9 +342,20 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           setState(() => _scanMessage = text);
         },
       );
-      if (result['state'] == 'done' && root.kind == 'gdrive' && mounted) {
-        final container = ProviderScope.containerOf(context, listen: false);
-        unawaited(maybeAutoBuildStreamVariants(container, account));
+      if (result['state'] == 'done') {
+        final config = ref.read(appConfigProvider);
+        config.remoteLastAutoScanAt = DateTime.now().millisecondsSinceEpoch;
+        unawaited(config.save().catchError((Object _) {}));
+        final added = (result['added'] as num?)?.toInt() ?? 0;
+        final updated = (result['updated'] as num?)?.toInt() ?? 0;
+        final removed = (result['removed'] as num?)?.toInt() ?? 0;
+        if (added > 0 || updated > 0 || removed > 0) {
+          ref.read(syncTriggerProvider).bump();
+        }
+        if (root.kind == 'gdrive' && mounted) {
+          final container = ProviderScope.containerOf(context, listen: false);
+          unawaited(maybeAutoBuildStreamVariants(container, account));
+        }
       }
       final message = switch (result['state']) {
         'cancelled' => yxTr('扫描已取消'),
@@ -430,11 +498,106 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
+  Future<void> _setRemoteAutoScan(bool value) async {
+    final config = ref.read(appConfigProvider);
+    config.remoteAutoScan = value;
+    await config.save();
+    ref.invalidate(remoteScanSchedulerProvider);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setRemoteAutoScanMinutes(int? value) async {
+    if (value == null) return;
+    final config = ref.read(appConfigProvider);
+    config.remoteAutoScanMinutes = value;
+    await config.save();
+    ref.invalidate(remoteScanSchedulerProvider);
+    if (mounted) setState(() {});
+  }
+
+  String _formatScanTime(int ms) {
+    if (ms <= 0) return context.tr('尚未扫描');
+    final t = DateTime.fromMillisecondsSinceEpoch(ms);
+    final now = DateTime.now();
+    final sameDay =
+        t.year == now.year && t.month == now.month && t.day == now.day;
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    return sameDay
+        ? context.tr('今天 {time}', {'time': '$hh:$mm'})
+        : '${t.year}-${t.month}-${t.day} $hh:$mm';
+  }
+
+  Widget _remoteAutoScanRow(List<LibraryRoot> remote, bool bgScanning) {
+    final config = ref.read(appConfigProvider);
+    final colors = YxColors.of(context);
+    var latestMs = config.remoteLastAutoScanAt;
+    for (final r in remote) {
+      if (r.lastScanAt > latestMs) latestMs = r.lastScanAt;
+    }
+    final items = {
+      ...const [30, 60, 180, 360, 720, 1440],
+      config.remoteAutoScanMinutes,
+    }.toList()
+      ..sort();
+    String labelFor(int m) {
+      if (m == 1440) return context.tr('每天一次');
+      if (m >= 60 && m % 60 == 0) {
+        return context.tr('每 {hours} 小时', {'hours': m ~/ 60});
+      }
+      return context.tr('每 {minutes} 分钟', {'minutes': m});
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(context.tr('自动扫描新增音乐')),
+                const SizedBox(height: 2),
+                Text(
+                  bgScanning
+                      ? context.tr('正在后台自动增量扫描远程文件夹…')
+                      : context.tr(
+                          '定期增量检查远程目录的新增与删除歌曲（仅拉取标签，不下载音频） · 上次扫描：{time}',
+                          {'time': _formatScanTime(latestMs)},
+                        ),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          DropdownButton<int>(
+            value: config.remoteAutoScanMinutes,
+            onChanged: _scanning != null ? null : _setRemoteAutoScanMinutes,
+            items: [
+              for (final m in items)
+                DropdownMenuItem(value: m, child: Text(labelFor(m))),
+            ],
+          ),
+          const SizedBox(width: 8),
+          Switch(
+            value: config.remoteAutoScan,
+            onChanged: _scanning != null ? null : _setRemoteAutoScan,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(storageAccountsProvider);
     final roots = ref.watch(libraryRootsProvider);
     final baiduConfigured = ref.watch(baiduSupportedProvider);
+    final scheduler = ref.watch(remoteScanSchedulerProvider);
     final colors = YxColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final linked = accounts.valueOrNull ?? const <StorageAccount>[];
@@ -525,24 +688,60 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                _SourceSection(
-                  title: context.tr('远程文件夹'),
-                  child: AsyncSectionView(
-                    async: roots,
-                    onRetry: () => ref.invalidate(libraryRootsProvider),
-                    data: (_) => remote.isEmpty
-                        ? _SourceEmpty(
-                            icon: Icons.folder_outlined,
-                            message: context.tr('连接账号后，点「添加文件夹」选择要扫描的目录。'),
-                          )
-                        : Column(children: [
-                            for (var i = 0; i < remote.length; i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              _folderRow(
-                                  remote[i], accountById[remote[i].accountId]),
+                ValueListenableBuilder<bool>(
+                  valueListenable: scheduler?.busy ?? _idleScanNotifier,
+                  builder: (context, schedulerBusy, _) {
+                    final bgScanning = schedulerBusy && _scanning == null;
+                    final hasReadyRemote = remote.any((r) =>
+                        r.enabled && r.state == 'ready' && r.accountId != null);
+                    return _SourceSection(
+                      title: context.tr('远程文件夹'),
+                      trailing: hasReadyRemote
+                          ? OutlinedButton.icon(
+                              onPressed: _scanning == null && !bgScanning
+                                  ? () => _scanAll(remote)
+                                  : null,
+                              icon: bgScanning
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.refresh, size: 17),
+                              label: Text(bgScanning
+                                  ? context.tr('正在自动扫描…')
+                                  : context.tr('全部重新扫描')),
+                            )
+                          : null,
+                      child: AsyncSectionView(
+                        async: roots,
+                        onRetry: () => ref.invalidate(libraryRootsProvider),
+                        data: (_) => Column(
+                          children: [
+                            if (remote.isEmpty)
+                              _SourceEmpty(
+                                icon: Icons.folder_outlined,
+                                message: context.tr('连接账号后，点「添加文件夹」选择要扫描的目录。'),
+                              )
+                            else
+                              for (var i = 0; i < remote.length; i++) ...[
+                                if (i > 0) const Divider(height: 1),
+                                _folderRow(
+                                  remote[i],
+                                  accountById[remote[i].accountId],
+                                  bgScanning: bgScanning,
+                                ),
+                              ],
+                            if (remote.isNotEmpty) ...[
+                              const Divider(height: 1),
+                              _remoteAutoScanRow(remote, bgScanning),
                             ],
-                          ]),
-                  ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 if (_scanMessage case final message?)
                   _SourceNotice(message: message),
@@ -652,8 +851,13 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     });
   }
 
-  Widget _folderRow(LibraryRoot root, StorageAccount? account) {
+  Widget _folderRow(
+    LibraryRoot root,
+    StorageAccount? account, {
+    bool bgScanning = false,
+  }) {
     final scanning = _scanning == root.id;
+    final busy = _scanning != null || bgScanning;
     final status = switch (root.state) {
       'needs_auth' => context.tr('待授权'),
       'removed_elsewhere' => context.tr('来源已移除'),
@@ -662,45 +866,59 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       _ when root.lastScanAt == 0 => context.tr('尚未扫描'),
       _ => null,
     };
-    return ListTile(
-      leading: const _SourceIcon(icon: Icons.folder_outlined),
-      title: Text(_folderName(context, root),
-          maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-          [
-            _sourceLabel(context, root.kind),
-            if (account != null) account.displayName,
-            context.tr('{count} 首', {'count': root.trackCount}),
-            if (status != null) status,
-          ].join(' · '),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            tooltip: scanning ? context.tr('取消扫描') : context.tr('重新扫描'),
-            icon: Icon(scanning ? Icons.stop_circle_outlined : Icons.refresh),
-            onPressed: scanning
-                ? () => ref.read(libraryRepositoryProvider).cancelScan()
-                : _scanning == null && root.state == 'ready' && root.enabled
-                    ? () => _scan(root)
-                    : null,
-          ),
-          PopupMenuButton<String>(
-            tooltip: context.tr('文件夹操作'),
-            enabled: _scanning == null,
-            onSelected: (_) => _removeFolder(root),
-            itemBuilder: (menuContext) => [
-              PopupMenuItem(
-                  value: 'remove', child: Text(menuContext.tr('移除文件夹'))),
-            ],
-          ),
-        ],
-      ),
-    );
+    final VoidCallback? onScanAction = scanning
+        ? () => ref.read(libraryRepositoryProvider).cancelScan()
+        : !busy && root.state == 'ready' && root.enabled
+            ? () => _scan(root)
+            : null;
+    final scanLabel = scanning ? context.tr('取消扫描') : context.tr('重新扫描');
+    final scanIcon = scanning ? Icons.stop_circle_outlined : Icons.refresh;
+    return LayoutBuilder(builder: (context, constraints) {
+      return ListTile(
+        leading: const _SourceIcon(icon: Icons.folder_outlined),
+        title: Text(_folderName(context, root),
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(
+            [
+              _sourceLabel(context, root.kind),
+              if (account != null) account.displayName,
+              context.tr('{count} 首', {'count': root.trackCount}),
+              if (status != null) status,
+            ].join(' · '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (constraints.maxWidth >= 530)
+              OutlinedButton.icon(
+                onPressed: onScanAction,
+                icon: Icon(scanIcon, size: 17),
+                label: Text(scanLabel),
+              )
+            else
+              IconButton(
+                tooltip: scanLabel,
+                icon: Icon(scanIcon),
+                onPressed: onScanAction,
+              ),
+            PopupMenuButton<String>(
+              tooltip: context.tr('文件夹操作'),
+              enabled: !busy,
+              onSelected: (_) => _removeFolder(root),
+              itemBuilder: (menuContext) => [
+                PopupMenuItem(
+                    value: 'remove', child: Text(menuContext.tr('移除文件夹'))),
+              ],
+            ),
+          ],
+        ),
+      );
+    });
   }
 }
+
+final _idleScanNotifier = ValueNotifier<bool>(false);
 
 String _sourceLabel(BuildContext context, String kind) => switch (kind) {
       'gdrive' => 'Google Drive',
@@ -719,9 +937,14 @@ String _folderName(BuildContext context, LibraryRoot root) {
 }
 
 class _SourceSection extends StatelessWidget {
-  const _SourceSection({required this.title, required this.child});
+  const _SourceSection({
+    required this.title,
+    required this.child,
+    this.trailing,
+  });
   final String title;
   final Widget child;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -729,7 +952,15 @@ class _SourceSection extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(title,
+                      style: Theme.of(context).textTheme.titleMedium),
+                ),
+                if (trailing != null) trailing!,
+              ],
+            ),
           ),
           Card(margin: EdgeInsets.zero, child: child),
         ],

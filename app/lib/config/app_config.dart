@@ -303,6 +303,37 @@ class AppConfig {
   bool get watchFoldersEffective =>
       watchFolders ?? !(YxPlatform.isAndroid || YxPlatform.isIOS);
 
+  // —— 远程音乐源自动扫描（Google Drive / WebDAV / 百度网盘增量发现新歌） ——
+
+  /// 是否在后台定期增量扫描远程音乐源目录。缺省开：仅列目录并读取新增/变更
+  /// 曲目的头尾标签，不下载音频文件，让云盘里新增的歌自动出现在曲库中。
+  bool get remoteAutoScan {
+    final v = _group('library')['remoteAutoScan'];
+    return v is bool ? v : true;
+  }
+
+  set remoteAutoScan(bool value) => _group('library')['remoteAutoScan'] = value;
+
+  /// 远程音乐源自动扫描间隔（分钟，夹在 [15, 1440]）。缺省 360（每 6 小时）。
+  int get remoteAutoScanMinutes {
+    final v = _group('library')['remoteAutoScanMinutes'];
+    if (v is int && v >= 15 && v <= 1440) return v;
+    return 360;
+  }
+
+  set remoteAutoScanMinutes(int value) =>
+      _group('library')['remoteAutoScanMinutes'] = value.clamp(15, 1440);
+
+  /// 上次远程自动扫描完成的时刻（unix 毫秒）。0 = 尚未记过（按远程目录的
+  /// lastScanAt 推算）。
+  int get remoteLastAutoScanAt {
+    final v = _group('library')['remoteLastAutoScanAt'];
+    return v is int && v >= 0 ? v : 0;
+  }
+
+  set remoteLastAutoScanAt(int value) =>
+      _group('library')['remoteLastAutoScanAt'] = value < 0 ? 0 : value;
+
   // —— 下载（§8.2 download）。设置页（§7.2）不含下载条目：dir /
   // concurrency 没有控件，手编 config.json 于下次启动生效；qualityTier
   // 由设置页「音质档位」写。 ——

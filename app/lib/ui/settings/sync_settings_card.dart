@@ -17,6 +17,8 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 import '../../config/app_config.dart';
 import '../../config/providers.dart';
 import '../../core/models/sync.dart' show SyncPeer;
+import '../../features/sources/remote_scan_scheduler_provider.dart'
+    show remoteScanSchedulerProvider;
 import '../../features/sync/data/sync_server.dart';
 import '../../features/sync/mailbox_cleanup.dart';
 import '../../features/sync/mailbox_engine.dart';
@@ -588,6 +590,49 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _setRemoteAutoScan(bool value) async {
+    _config.remoteAutoScan = value;
+    await _config.save();
+    ref.invalidate(remoteScanSchedulerProvider);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setRemoteAutoScanMinutes(int? value) async {
+    if (value == null) return;
+    _config.remoteAutoScanMinutes = value;
+    await _config.save();
+    ref.invalidate(remoteScanSchedulerProvider);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _scanRemoteNow() async {
+    final scheduler = ref.read(remoteScanSchedulerProvider);
+    if (scheduler == null) return;
+    if (scheduler.isScanning) {
+      _toast(context.tr('正在扫描远程文件夹，请稍候…'));
+      return;
+    }
+    await _run(() async {
+      final summary = await scheduler.tick();
+      if (!mounted) return;
+      setState(() {});
+      if (summary.skipped) {
+        _toast(context.tr('还没有可扫描的远程文件夹，请先在「音乐源」里添加文件夹'));
+      } else if (summary.scannedRoots == 0 && summary.failedRoots > 0) {
+        _toast(context.tr('远程扫描失败，请到「音乐源」检查网络或授权状态'));
+      } else {
+        _toast(context.tr(
+          '已扫描 {roots} 个远程目录：新增 {added} 首，更新 {updated} 首',
+          {
+            'roots': summary.scannedRoots,
+            'added': summary.added,
+            'updated': summary.updated,
+          },
+        ));
+      }
+    });
+  }
+
   /// 指纹只露前 4 组，够和 NAS 终端上的那串对一眼。
   String _shortFingerprint(String fp) {
     final groups = fp.split(':');
@@ -875,10 +920,18 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
           onChanged: _setShareHistory,
         ),
         _autoSyncRow(),
+        _remoteAutoScanRow(secondary),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
+            if (ref.watch(remoteScanSchedulerProvider) != null)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _scanRemoteNow,
+                icon: const Icon(Icons.refresh, size: 17),
+                label: Text(context.tr('扫描云端新歌')),
+              ),
             OutlinedButton(
               onPressed: _busy ? null : () => _startWizard(),
               child: Text(context.tr('同步位置…')),
@@ -1060,6 +1113,64 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
           onChanged: _busy ? null : _setAutoSync,
         ),
       ],
+    );
+  }
+
+  Widget _remoteAutoScanRow(TextStyle secondary) {
+    final config = _config;
+    final items = {
+      ...const [30, 60, 180, 360, 720, 1440],
+      config.remoteAutoScanMinutes,
+    }.toList()
+      ..sort();
+    String labelFor(int m) {
+      if (m == 1440) return context.tr('每天一次');
+      if (m >= 60 && m % 60 == 0) {
+        return context.tr('每 {hours} 小时', {'hours': m ~/ 60});
+      }
+      return context.tr('每 {minutes} 分钟', {'minutes': m});
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.tr('自动扫描云端新增歌曲'),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  context.tr('定期增量扫描 Google Drive 等远程文件夹（仅拉取标签，不下载音频）'),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: secondary.color),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          DropdownButton<int>(
+            value: config.remoteAutoScanMinutes,
+            onChanged: _busy ? null : _setRemoteAutoScanMinutes,
+            items: [
+              for (final m in items)
+                DropdownMenuItem(value: m, child: Text(labelFor(m))),
+            ],
+          ),
+          const SizedBox(width: 8),
+          Switch(
+            value: config.remoteAutoScan,
+            onChanged: _busy ? null : _setRemoteAutoScan,
+          ),
+        ],
+      ),
     );
   }
 

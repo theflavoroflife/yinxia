@@ -101,6 +101,9 @@ void main() {
     expect(find.text('music'), findsOneWidget);
     expect(find.text(albumRoot), findsNothing);
     expect(find.text('添加文件夹'), findsOneWidget);
+    expect(find.text('重新扫描'), findsOneWidget);
+    expect(find.text('全部重新扫描'), findsOneWidget);
+    expect(find.text('自动扫描新增音乐'), findsOneWidget);
 
     await tester.tap(find.byTooltip('返回设置'));
     await tester.pumpAndSettle();

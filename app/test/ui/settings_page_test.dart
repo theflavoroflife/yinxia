@@ -29,6 +29,9 @@ import 'package:yinxia/features/downloads/providers.dart'
 import 'package:yinxia/core/models/sync.dart';
 import 'package:yinxia/features/settings/providers.dart';
 import 'package:yinxia/features/sources/offline_cache.dart';
+import 'package:yinxia/features/sources/remote_scan_scheduler.dart';
+import 'package:yinxia/features/sources/remote_scan_scheduler_provider.dart'
+    show remoteScanSchedulerProvider;
 import 'package:yinxia/features/library/data/library_repository.dart';
 import 'package:yinxia/features/library/folder_watcher.dart';
 import 'package:yinxia/core/models/library.dart';
@@ -613,6 +616,7 @@ void main() {
       expect(find.text('显示已隐藏的设备（1）'), findsOneWidget);
       expect(find.text('本机播放记录不上传'), findsOneWidget);
       expect(find.text('自动同步'), findsOneWidget);
+      expect(find.text('自动扫描云端新增歌曲'), findsOneWidget);
       expect(find.text('清理旧同步数据'), findsOneWidget);
       expect(find.text('清理本机留下的同步数据'), findsNothing,
           reason: '还在同步库里，没有「退出后留下的」这一说');
@@ -947,6 +951,53 @@ void main() {
       expect(find.text('每 30 分钟'), findsOneWidget);
       // 调度器的周期计时器挂在 provider 上，比 widget 树活得久：测试收尾前
       // 显式停掉，不然 "A Timer is still pending" 断言挂。
+      ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
+          .read(syncSchedulerProvider)
+          ?.stop();
+    });
+
+    testWidgets('网盘同步卡：自动扫描云端新增歌曲开关落盘，点「扫描云端新歌」触发增量扫描', (tester) async {
+      config.syncMode = SyncMode.mailbox;
+      config.syncLastSyncAt = DateTime.now().millisecondsSinceEpoch;
+      await config.save();
+      var scanCalls = 0;
+      final scheduler = RemoteScanScheduler(
+        runScan: () async {
+          scanCalls++;
+          return const RemoteScanSummary(scannedRoots: 1, added: 3, updated: 1);
+        },
+      );
+      addTearDown(scheduler.dispose);
+      await pumpPage(tester, overrides: [
+        mailboxEngineProvider.overrideWithValue(_FakeMailboxEngine(config)),
+        mailboxSetupProvider.overrideWithValue(_FakeMailboxSetup(config)
+          ..libraryJson = '{"format":"yinxia-sync","libraryId":"lib-x"}'),
+        mailboxPeersProvider.overrideWith((ref) async => const []),
+        remoteScanSchedulerProvider.overrideWithValue(scheduler),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('自动扫描云端新增歌曲'), findsOneWidget);
+      final scanBtn = find.widgetWithText(OutlinedButton, '扫描云端新歌');
+      expect(scanBtn, findsOneWidget);
+
+      await tester.tap(scanBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(scanCalls, 1);
+      expect(find.text('已扫描 1 个远程目录：新增 3 首，更新 1 首'), findsOneWidget);
+
+      final scanSwitch = find.descendant(
+        of: find.ancestor(
+            of: find.text('自动扫描云端新增歌曲'), matching: find.byType(Row)),
+        matching: find.byType(Switch),
+      );
+      await tester.tap(scanSwitch);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((await loadAppConfig(dir.path)).remoteAutoScan, isFalse);
+
       ProviderScope.containerOf(tester.element(find.byType(SettingsPage)))
           .read(syncSchedulerProvider)
           ?.stop();

@@ -4174,7 +4174,10 @@ sequenceDiagram
   - 解析后若缺口非空且总缺字节 ≤ 8 MB 且轮数 < 3 → 回 `{status:"need", ranges:[[offset,length],...]}`（相邻缺口合并、按 64 KB 对齐）；否则用已得结果入库（标签全空就按文件名兜底，计 `needs_meta`），回 `ok` / `fallback`。
   - 入库复用 `meta::buildTrack` + `db::upsertFromScan`，另写 `tracks.locator`、`group_key`；每 200 条一个事务（与本地扫描一致），`finish` 时把余下的提交。
 - **finish**：`complete=true`（walk 完整跑完、没被取消、没有目录读失败）才对 `seenPaths` 之外的行打墓碑（`db::softDeleteMissing`）——**半截扫描绝不删**（与 §6.1 同一原则）。发 `scan.progress` / `scan.done`（带 `rootId`），`main.dart` 现有的 `scan.done → sync.retryPending` 照常生效。
-- **何时扫**：添加根后立刻；手动「重新扫描」（音乐源页该文件夹那一行的刷新图标，扫描中变成「取消扫描」）；启动时距上次成功扫描 > 6 小时（`main.dart` 的 `_scanOnStart`，受「启动时扫描」开关控制；`last_scan_at` 只在 `finish` 完整跑完时更新，取消 / 失败的扫描不算）。不做文件监视，**也不做运行期间的定时重扫**——2026-12-08 用户确认「有重新请求的功能已经够了，不需要定时请求」。所以 App 一直开着时往远程源里新放的歌，要点「重新扫描」或重启 App 才进本地库；这是有意的，别当成缺口来补。
+- **何时扫（2026-12-18 落地注：新增远程定时自动增量扫描 + 显式「重新扫描」按钮）**：
+  - 添加根后立刻扫一次；
+  - 手动触发：音乐源页每个远程文件夹宽屏直接显示带文字的 **「重新扫描」** 按钮（窄屏保留刷新图标，扫描中切为「取消扫描」），区标题栏提供 **「全部重新扫描」**；多端同步页网盘同步卡也提供 **「扫描云端新歌」** 快捷按钮；
+  - 定期自动增量扫描（2026-12-18 用户新增需求）：`config.json` 新增 `library.remoteAutoScan`（缺省 `true`）、`library.remoteAutoScanMinutes`（范围 `15..1440`，缺省 `360` 即每 6 小时）与 `library.remoteLastAutoScanAt`。由 `features/sources/remote_scan_scheduler.dart` + 开关文件 `remote_scan_scheduler_provider{,_io,_stub}.dart` 实现、`AppShell` 常驻 watch（无远程就绪目录时不挂定时器）；冷启动延迟 10 秒检查距上次扫描是否满一个周期，未满则顺延到剩余时间，满周期则跑一轮并在运行期间（含缩到托盘）按周期静默增量扫描。与手动扫描共用互斥锁（`runExclusive`），扫完有新增/变更时自动 `syncTriggerProvider.bump()` 通知多端同步，Google Drive 目录在开启省流副本自动同步时顺带触发增量转码。`main.dart` 的 `_scanOnStart` 收窄为只扫本地根目录，不再与调度器重复扫远程源。设置页在 **设置 → 音乐源** 与 **设置 → 同步（网盘模式）** 两处均提供开关与间隔下拉。
 - **不算 `content_id`**：远程文件不下载整首，`content_id` 保持 NULL；跨设备身份靠 `root:` 引用（§19.10.7）。
 
 ### 19.8 播放、选源与离线缓存

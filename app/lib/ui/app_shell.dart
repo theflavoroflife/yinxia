@@ -56,6 +56,8 @@ import '../features/relay/relay_controller.dart'
 import '../features/relay/relay_controller_provider.dart'
     show relayControllerProvider;
 import '../features/settings/providers.dart' show appInfoProvider;
+import '../features/sources/remote_scan_scheduler_provider.dart'
+    show remoteScanSchedulerProvider;
 import '../features/sync/sync_scheduler_provider.dart'
     show syncSchedulerProvider;
 import '../features/sync/sync_trigger_provider.dart' show syncTriggerProvider;
@@ -386,6 +388,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 定时同步（§6.7 补遗）要活到 App 退出：非 autoDispose 的 provider 读一次
     // 就常驻，壳是天然的宿主。配对了才建得出来，没配对是 null。
     ref.watch(syncSchedulerProvider);
+    // 远程音乐源定期增量扫描（Google Drive / WebDAV / 百度网盘新增歌曲自动入库）：
+    // 非 autoDispose，壳读一次活到退出。
+    ref.watch(remoteScanSchedulerProvider);
     // 监视文件夹（§13.1）同理：非 autoDispose，壳读一次活到退出。
     ref.watch(folderWatcherProvider);
     // 桌面悬浮歌词（§7.8）同理：控制器不挂在 widget 树上，壳读一次让它活到退出。
