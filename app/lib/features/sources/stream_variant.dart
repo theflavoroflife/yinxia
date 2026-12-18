@@ -162,6 +162,7 @@ class StreamVariantBuildProgress {
     required this.uploadedBytes,
     required this.originalBytes,
     required this.currentTitle,
+    this.localHits = 0,
     this.pruned = 0,
     this.lastError,
   });
@@ -173,6 +174,9 @@ class StreamVariantBuildProgress {
   final int uploadedBytes;
   final int originalBytes;
   final String currentTitle;
+
+  /// 直接命中本地原文件零下载直转的曲目数。
+  final int localHits;
 
   /// 本次运行顺手清理掉的失效省流副本数量。
   final int pruned;

@@ -526,6 +526,74 @@ void main() {
         isNotNull,
       );
     });
+
+    test('配置本地同步原目录后：零下载直接从本地硬盘转码上传', () async {
+      final fixture = await CoreFixture.open();
+      final flacBytes = _fakeFlacBytes(24 * 1024);
+      final aacBytes =
+          Uint8List.fromList(List<int>.generate(2048, (i) => i % 251));
+      final provider = _FakeGDriveStorage(
+        files: {
+          'folder1/mirror.flac':
+              _MemFile(id: 'drive-mirror-1', bytes: flacBytes),
+        },
+      );
+      final setup = await _setupDriveTrack(
+        fixture,
+        provider,
+        fileName: 'mirror.flac',
+        fileId: 'drive-mirror-1',
+        bytes: flacBytes,
+      );
+
+      // 本地硬盘已有同一首歌，但并未加入音匣曲库。
+      final localDir = Directory('${fixture.dir.path}/local-sync-music')
+        ..createSync(recursive: true);
+      final localFile = File('${localDir.path}/mirror.flac')
+        ..writeAsBytesSync(flacBytes);
+
+      final catalog = StreamVariantCatalog();
+      final cache = OfflineCache(
+        core: fixture.core,
+        library: setup.library,
+        accounts: setup.accounts,
+        dataDir: fixture.dir.path,
+        maxBytes: 64 * 1024 * 1024,
+        wifiOnly: false,
+        isMetered: () async => false,
+        resolveProvider: (_) async => provider,
+      );
+
+      String? encodedInputPath;
+      final builder = StreamVariantBuilder(
+        library: setup.library,
+        accounts: setup.accounts,
+        catalog: catalog,
+        cache: Future.value(cache),
+        tempRootDir: fixture.dir.path,
+        localMirrorDir: () => localDir.path,
+        transcoder: (input, outDir) async {
+          encodedInputPath = input.path;
+          final out = File('${outDir.path}/encoded.m4a');
+          await out.writeAsBytes(aacBytes);
+          return out;
+        },
+      );
+
+      final summary = await builder.buildForAccount(accountId: setup.accountId);
+      expect(summary.completed, 1);
+      expect(summary.localHits, 1);
+      expect(
+        encodedInputPath?.replaceAll('\\', '/'),
+        localFile.absolute.path.replaceAll('\\', '/'),
+      );
+      // 关键断言：0 次从 Google Drive 下载原 FLAC！
+      expect(provider.readsOf('drive-mirror-1'), 0);
+      expect(
+        await catalog.lookup(setup.accountId, provider, 'drive-mirror-1'),
+        isNotNull,
+      );
+    });
   });
 }
 

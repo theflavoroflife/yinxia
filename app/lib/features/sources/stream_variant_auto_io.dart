@@ -68,6 +68,7 @@ Future<void> maybeAutoBuildStreamVariantsDirect({
       tempRootDir: dataDir,
       transcode: TranscodeRepository(core),
       ffmpegPath: () => config.transcodeFfmpeg,
+      localMirrorDir: () => config.cacheStreamVariantLocalDir,
     );
     final res = await builder.buildForAccount(
       accountId: accountId,

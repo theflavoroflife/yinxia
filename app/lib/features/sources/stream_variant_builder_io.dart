@@ -69,6 +69,7 @@ final streamVariantBuilderProvider =
     tempRootDir: info['dataDir'] as String,
     transcode: isMobile ? null : ref.watch(transcodeRepositoryProvider),
     ffmpegPath: () => config.transcodeFfmpeg,
+    localMirrorDir: () => config.cacheStreamVariantLocalDir,
     isMobileNative: isMobile,
     isMetered: isMetered,
     wifiOnly: () => config.downloadWifiOnly,
@@ -100,6 +101,7 @@ class StreamVariantBuilder {
     required String tempRootDir,
     TranscodeRepository? transcode,
     String? Function()? ffmpegPath,
+    String? Function()? localMirrorDir,
     SingleTrackTranscoder? transcoder,
     bool isMobileNative = false,
     Future<bool> Function()? isMetered,
@@ -112,6 +114,7 @@ class StreamVariantBuilder {
         _tempRootDir = tempRootDir,
         _transcode = transcode,
         _ffmpegPath = ffmpegPath,
+        _localMirrorDir = localMirrorDir,
         _transcoder = transcoder,
         _isMobileNative = isMobileNative,
         _isMetered = isMetered ?? (() async => false),
@@ -125,6 +128,7 @@ class StreamVariantBuilder {
   final String _tempRootDir;
   final TranscodeRepository? _transcode;
   final String? Function()? _ffmpegPath;
+  final String? Function()? _localMirrorDir;
   final SingleTrackTranscoder? _transcoder;
   final bool _isMobileNative;
   final Future<bool> Function() _isMetered;
@@ -377,6 +381,7 @@ class StreamVariantBuilder {
 
     var completed = 0;
     var failed = 0;
+    var localHits = 0;
     var uploadedBytes = 0;
     var originalBytes = 0;
     var pruned = 0;
@@ -391,6 +396,7 @@ class StreamVariantBuilder {
           uploadedBytes: uploadedBytes,
           originalBytes: originalBytes,
           currentTitle: title,
+          localHits: localHits,
           pruned: pruned,
           lastError: lastError,
         );
@@ -403,6 +409,13 @@ class StreamVariantBuilder {
       } on Object {
         offlineCache = null;
       }
+
+      // 若用户指定了本机同步原目录，先扫一遍建立相对路径与「文件名+体积」索引，
+      // 命中后直接从本地 SSD 转码，彻底省去从 Google Drive 下载 30+ MB FLAC。
+      final mirrorPath = _localMirrorDir?.call()?.trim() ?? '';
+      final localMirror = mirrorPath.isNotEmpty
+          ? await _LocalMirrorIndex.scan(mirrorPath)
+          : null;
 
       final workRoot = Directory('$_tempRootDir/yinxia-stream-build');
       // 清理上次异常退出残留的临时 job 目录，避免占用系统盘空间。
@@ -430,19 +443,22 @@ class StreamVariantBuilder {
             onProgress?.call(snapshot(track.title));
             final jobDir = await workRoot.createTemp('job-');
             try {
-              final inputFile = await _resolveSourceFile(
+              final resolved = await _resolveSourceFile(
                 track: track,
                 root: rootById[track.rootId]!,
                 roots: roots,
                 provider: provider,
                 cache: offlineCache,
+                localMirror: localMirror,
                 jobDir: jobDir,
               );
+              if (resolved.fromLocal) localHits++;
               if (fatalError != null || (isCancelled?.call() ?? false)) return;
 
               final outDir = Directory('${jobDir.path}/out');
               await outDir.create(recursive: true);
-              final encoded = await _encodeToAac192(track, inputFile, outDir);
+              final encoded =
+                  await _encodeToAac192(track, resolved.file, outDir);
               if (fatalError != null || (isCancelled?.call() ?? false)) return;
 
               final bytes = await encoded.readAsBytes();
@@ -453,7 +469,7 @@ class StreamVariantBuilder {
               completed++;
               uploadedBytes += bytes.length;
               originalBytes +=
-                  track.size > 0 ? track.size : await inputFile.length();
+                  track.size > 0 ? track.size : await resolved.file.length();
             } on StorageException catch (e, st) {
               failed++;
               lastError = '${track.title}: ${e.message}';
@@ -515,30 +531,34 @@ class StreamVariantBuilder {
     return finalSnapshot;
   }
 
-  /// 优先复用本机同曲原文件（本地曲库副本或原音质离线缓存），零下载流量直接转码；
-  /// 本机没有时再从 Google Drive 临时下载到 [jobDir]。
-  Future<File> _resolveSourceFile({
+  /// 优先复用本机同曲原文件（本地同步目录 → 本地曲库副本 → 原音质离线缓存），
+  /// 零下载流量直接转码；本机没有时再从 Google Drive 临时下载到 [jobDir]。
+  Future<({File file, bool fromLocal})> _resolveSourceFile({
     required Track track,
     required LibraryRoot root,
     required List<LibraryRoot> roots,
     required StorageProvider provider,
     required OfflineCache? cache,
+    required _LocalMirrorIndex? localMirror,
     required Directory jobDir,
   }) async {
+    final mirrorHit = localMirror?.lookup(track);
+    if (mirrorHit != null) return (file: mirrorHit, fromLocal: true);
+
     final alternates = await _library.alternates(track.id);
     for (final alt in alternates) {
       final altRoot = roots.where((r) => r.id == alt.rootId).firstOrNull;
       if (altRoot == null || altRoot.isRemote) continue;
       final localPath = absoluteTrackPath(alt, roots);
       final f = File(localPath);
-      if (f.existsSync()) return f;
+      if (f.existsSync()) return (file: f, fromLocal: true);
     }
 
     if (cache != null) {
       final cached = await cache.cachedFile(track);
       if (cached != null) {
         final ext = cached.path.split('.').last.toLowerCase();
-        if (ext != kStreamVariantExt) return cached;
+        if (ext != kStreamVariantExt) return (file: cached, fromLocal: true);
       }
     }
 
@@ -571,7 +591,7 @@ class StreamVariantBuilder {
       await sink.close();
       rethrow;
     }
-    return dest;
+    return (file: dest, fromLocal: false);
   }
 
   Future<File> _encodeToAac192(
@@ -653,5 +673,77 @@ class StreamVariantBuilder {
       }
     }
     throw StateError('转码未生成 .$kStreamVariantExt 输出文件');
+  }
+}
+
+/// 本地同步目录快速索引：一次遍历建立「相对路径」与「文件名+精确字节数」两张表，
+/// 让 Google Drive 里的每首歌都能 O(1) 命中本地 SSD 上的同一原文件，零下载直转。
+class _LocalMirrorIndex {
+  _LocalMirrorIndex._(this._byRelPath, this._byNameSize, this._byNameOnly);
+
+  final Map<String, File> _byRelPath;
+  final Map<String, File> _byNameSize;
+  final Map<String, File?> _byNameOnly;
+
+  static String _normRel(String path) =>
+      path.replaceAll('\\', '/').replaceAll(RegExp(r'^/+'), '').toLowerCase();
+
+  static String _baseName(String path) {
+    final norm = _normRel(path);
+    final slash = norm.lastIndexOf('/');
+    return slash >= 0 ? norm.substring(slash + 1) : norm;
+  }
+
+  static Future<_LocalMirrorIndex?> scan(String rootDirPath) async {
+    final root = Directory(rootDirPath);
+    if (!await root.exists()) return null;
+    final absRoot = root.absolute.path.replaceAll('\\', '/');
+    final prefix = absRoot.endsWith('/') ? absRoot : '$absRoot/';
+    final byRel = <String, File>{};
+    final byNameSize = <String, File>{};
+    final byNameOnly = <String, File?>{};
+
+    try {
+      await for (final entity
+          in root.list(recursive: true, followLinks: false)) {
+        if (entity is! File) continue;
+        final full = entity.absolute.path.replaceAll('\\', '/');
+        final rel = full.toLowerCase().startsWith(prefix.toLowerCase())
+            ? _normRel(full.substring(prefix.length))
+            : _baseName(full);
+        final base = _baseName(rel);
+        byRel[rel] = entity;
+        try {
+          final size = await entity.length();
+          byNameSize['$base|$size'] = entity;
+        } on Object {
+          // 跳过个别无权限/已消失的文件。
+        }
+        if (byNameOnly.containsKey(base)) {
+          // 同名多文件时标记冲突，避免张冠李戴。
+          byNameOnly[base] = null;
+        } else {
+          byNameOnly[base] = entity;
+        }
+      }
+    } on Object {
+      // 目录遍历异常时返回已扫到的部分即可。
+    }
+    return _LocalMirrorIndex._(byRel, byNameSize, byNameOnly);
+  }
+
+  File? lookup(Track track) {
+    final rel = _normRel(track.path);
+    final exact = _byRelPath[rel];
+    if (exact != null && exact.existsSync()) return exact;
+
+    final base = _baseName(rel);
+    if (track.size > 0) {
+      final sized = _byNameSize['$base|${track.size}'];
+      if (sized != null && sized.existsSync()) return sized;
+    }
+    final unique = _byNameOnly[base];
+    if (unique != null && unique.existsSync()) return unique;
+    return null;
   }
 }

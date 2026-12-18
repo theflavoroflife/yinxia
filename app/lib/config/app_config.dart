@@ -547,6 +547,16 @@ class AppConfig {
   set cacheAutoBuildStreamVariants(bool value) =>
       _group('cache')['autoBuildStreamVariants'] = value;
 
+  /// PC 端可选指定的「Google Drive 对应本地同步目录」：生成省流副本时直接读本地
+  /// 无损原文件转码，免去从云端反复下载 FLAC，也不会向曲库引入重复歌曲。
+  String get cacheStreamVariantLocalDir {
+    final v = _group('cache')['streamVariantLocalDir'];
+    return v is String ? v : '';
+  }
+
+  set cacheStreamVariantLocalDir(String value) =>
+      _group('cache')['streamVariantLocalDir'] = value.trim();
+
   // —— 歌词（§8.2 lyrics，design.md §6.2「在线歌词」）——
 
   /// 本地没有带时间轴的歌词时，拿歌名 / 歌手去网上找。缺省开——放上就有

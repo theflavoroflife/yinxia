@@ -616,6 +616,9 @@ class _CloudStreamVariantsSectionState
           ),
         );
       } else {
+        final localSuffix = summary.localHits > 0
+            ? context.tr('，其中 {n} 首本地零下载直转', {'n': summary.localHits})
+            : '';
         final prunedSuffix = summary.pruned > 0
             ? context.tr('，清理失效 {pruned} 首', {'pruned': summary.pruned})
             : '';
@@ -623,10 +626,11 @@ class _CloudStreamVariantsSectionState
           SnackBar(
             content: Text(
               context.tr(
-                '省流副本完成：新增 {done} 首，失败 {failed} 首{pruned}（预计每次播放可省 {saved}）',
+                '省流副本完成：新增 {done} 首，失败 {failed} 首{local}{pruned}（预计每次播放可省 {saved}）',
                 {
                   'done': summary.completed,
                   'failed': summary.failed,
+                  'local': localSuffix,
                   'pruned': prunedSuffix,
                   'saved': _formatBytes(summary.savedBytes),
                 },
@@ -912,7 +916,71 @@ class _CloudStreamVariantsSectionState
                   },
                 ),
               if (transcodeAvailable) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.tr('本地同步原目录（可选，零下载极速直转）'),
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            config.cacheStreamVariantLocalDir.isEmpty
+                                ? context.tr(
+                                    '若电脑硬盘已有 Google Drive 同步的音乐文件夹，选上它即可直接读本地无损转码，不产生曲库重复且免去云端下载。',
+                                  )
+                                : config.cacheStreamVariantLocalDir,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: colors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (config.cacheStreamVariantLocalDir.isNotEmpty)
+                      TextButton(
+                        onPressed: building
+                            ? null
+                            : () async {
+                                config.cacheStreamVariantLocalDir = '';
+                                await config.save();
+                                if (mounted) setState(() {});
+                              },
+                        child: Text(context.tr('清除')),
+                      ),
+                    OutlinedButton(
+                      onPressed: building
+                          ? null
+                          : () async {
+                              final picker =
+                                  ref.read(settingsDirectoryPickerProvider);
+                              final picked = await picker(
+                                config.cacheStreamVariantLocalDir.isEmpty
+                                    ? null
+                                    : config.cacheStreamVariantLocalDir,
+                              );
+                              if (picked == null || picked.isEmpty) return;
+                              config.cacheStreamVariantLocalDir = picked;
+                              await config.save();
+                              if (mounted) setState(() {});
+                            },
+                      child: Text(
+                        config.cacheStreamVariantLocalDir.isEmpty
+                            ? context.tr('选择目录')
+                            : context.tr('更换'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
