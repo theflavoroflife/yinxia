@@ -108,15 +108,18 @@ class PlayerBar extends ConsumerWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              // 这一档（600–1099 宽）单行排得紧：有接力按钮时收紧空隙并缩短音量轨，
+              // 保证 900 宽下进度条不被挤到溢出。
+              SizedBox(width: relayOffered ? 4 : 8),
               PlayerModeButton(mode: service.mode),
-              const SizedBox(width: 4),
+              SizedBox(width: relayOffered ? 0 : 4),
               IconButton(
                 tooltip: context.tr('上一首'),
                 icon: const Icon(Icons.skip_previous, size: 22),
+                visualDensity: VisualDensity.compact,
                 onPressed: service.currentId == null ? null : service.previous,
               ),
-              const SizedBox(width: 4),
+              SizedBox(width: relayOffered ? 0 : 4),
               IconButton(
                 tooltip: service.status == PlayerStatus.playing
                     ? context.tr('暂停')
@@ -127,28 +130,31 @@ class PlayerBar extends ConsumerWidget {
                     : Icons.play_arrow),
                 onPressed: service.currentId == null ? null : service.toggle,
               ),
-              const SizedBox(width: 4),
+              SizedBox(width: relayOffered ? 0 : 4),
               IconButton(
                 tooltip: context.tr('下一首'),
                 icon: const Icon(Icons.skip_next, size: 22),
+                visualDensity: VisualDensity.compact,
                 onPressed: service.currentId == null ? null : service.next,
               ),
-              // 这一档右段排得满：接力按钮出现时把它前面这处空隙让出来（不然
-              // 窗口 900 时右段溢出几像素）。
-              SizedBox(width: relayOffered ? 2 : 10),
-              _VolumeControl(volume: service.volume),
-              const SizedBox(width: 4),
+              SizedBox(width: relayOffered ? 0 : 8),
+              _VolumeControl(
+                volume: service.volume,
+                sliderWidth: relayOffered ? 60 : 76,
+              ),
+              SizedBox(width: relayOffered ? 0 : 4),
               PlayerRateButton(rate: service.rate),
               const RelayButton(),
-              const SizedBox(width: 4),
+              SizedBox(width: relayOffered ? 0 : 4),
               IconButton(
                 tooltip: context.tr('播放队列'),
                 icon: const Icon(Icons.queue_music),
+                visualDensity: VisualDensity.compact,
                 onPressed: service.queueIds.isEmpty
                     ? null
                     : () => showPlayerQueue(context, ref),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
             ],
           ),
         ),
@@ -247,7 +253,7 @@ class _WidePlayerBar extends ConsumerWidget {
   final PlayerService service;
   final Track? track;
 
-  static const _middleWidth = 400.0;
+  static const _middleWidth = 424.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -740,9 +746,10 @@ class PlayerRateButton extends ConsumerWidget {
 ///  · 按音量档位切换图标（静音 / 低音量 / 高音量）并在 tooltip 标出百分比；
 ///  · 拖完（onChangeEnd）才写 config，避免拖动过程每帧落盘。
 class _VolumeControl extends ConsumerStatefulWidget {
-  const _VolumeControl({required this.volume});
+  const _VolumeControl({required this.volume, this.sliderWidth = 84});
 
   final double volume;
+  final double sliderWidth;
 
   @override
   ConsumerState<_VolumeControl> createState() => _VolumeControlState();
@@ -804,7 +811,7 @@ class _VolumeControlState extends ConsumerState<_VolumeControl> {
           Tooltip(
             message: context.tr('音量 {pct}%', {'pct': pct}),
             child: SizedBox(
-              width: 84,
+              width: widget.sliderWidth,
               height: 24,
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(

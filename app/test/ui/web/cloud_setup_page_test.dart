@@ -130,6 +130,8 @@ void main() {
     expect(find.text('立即同步'), findsOneWidget);
     expect(find.text('退出 Google Drive…'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('立即同步'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('立即同步'));
     await tester.pumpAndSettle();
     expect(synced, isTrue);

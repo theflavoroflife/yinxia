@@ -1026,7 +1026,7 @@ void main() {
 
     testWidgets('宽屏：封面和歌词并排', (tester) async {
       await pumpPage(tester, const Size(1200, 800));
-      expect(find.byIcon(Icons.music_note), findsOneWidget);
+      expect(find.byIcon(Icons.music_note_rounded), findsOneWidget);
       expect(find.text('line 0'), findsOneWidget);
       expect(find.byTooltip('显示歌词'), findsNothing);
     });
@@ -1035,14 +1035,14 @@ void main() {
       await pumpPage(tester, const Size(400, 900));
       expect(find.text('line 0'), findsNothing);
 
-      await tester.tap(find.byIcon(Icons.music_note));
+      await tester.tap(find.byIcon(Icons.music_note_rounded));
       await tester.pumpAndSettle();
       expect(find.text('line 0'), findsOneWidget);
-      expect(find.byIcon(Icons.music_note), findsNothing);
+      expect(find.byIcon(Icons.music_note_rounded), findsNothing);
 
       await tester.tap(find.byTooltip('显示封面'));
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.music_note), findsOneWidget);
+      expect(find.byIcon(Icons.music_note_rounded), findsOneWidget);
       expect(find.text('line 0'), findsNothing);
     });
   });
