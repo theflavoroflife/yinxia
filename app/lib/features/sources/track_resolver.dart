@@ -40,6 +40,133 @@ class TrackResolver {
   final Future<bool> Function() _isMetered;
   late final MediaProxy _proxy;
 
+  /// 移动流量下若下一首没有省流副本且原文件超过 12 MB，不提前预取以免白烧流量。
+  static const _meteredPrefetchMaxBytes = 12 * 1024 * 1024;
+  int _prefetchGen = 0;
+  StreamIterator<List<int>>? _prefetchStream;
+
+  /// 取消正在进行的后台下一首预缓存（用户切到别的歌、改模式或退出时调用）。
+  void cancelPrefetch() {
+    _prefetchGen++;
+    final active = _prefetchStream;
+    _prefetchStream = null;
+    if (active != null) {
+      unawaited(active.cancel().catchError((Object _) {}));
+    }
+  }
+
+  /// 后台静默预缓存队列里的下一首：
+  ///  · 本地文件或已命中合格离线缓存 → 直接跳过（0 流量）；
+  ///  · 移动流量下自动优先拉省流 `.m4a` 副本；若无副本且原无损 > 12 MB 则放弃预取；
+  ///  · 复用 `OfflineCache.openStreamTee` 原子落盘，中途切歌或出错即清理 `.part`。
+  Future<void> prefetch(String id) async {
+    if (id.isEmpty) return;
+    if (!(autoCacheOnPlay?.call() ?? false)) return;
+    final gen = ++_prefetchGen;
+    final prevStream = _prefetchStream;
+    _prefetchStream = null;
+    if (prevStream != null) {
+      unawaited(prevStream.cancel().catchError((Object _) {}));
+    }
+
+    MediaStreamTee? tee;
+    StreamIterator<List<int>>? input;
+    var committed = false;
+    try {
+      final cache = await _availableCache();
+      if (cache == null || cache.maxBytes <= 0 || gen != _prefetchGen) return;
+      final track = await _library.getTrack(id);
+      if (gen != _prefetchGen) return;
+      final roots = await _library.roots();
+      if (gen != _prefetchGen) return;
+      final choices = await _library.alternates(id);
+      if (gen != _prefetchGen) return;
+      final mode = _qualityMode();
+
+      Track? remoteTrack;
+      LibraryRoot? remoteRoot;
+      for (final candidate in choices.isEmpty ? [track] : choices) {
+        final cached = await _cachedFile(cache, candidate);
+        if (cached != null &&
+            isCachedFileAcceptableForQuality(
+              track: candidate,
+              cachedFileName: cached.uri.pathSegments.last,
+              mode: mode,
+            )) {
+          return; // 已经缓存好，切歌直接秒播。
+        }
+        final root = roots.where((r) => r.id == candidate.rootId).firstOrNull;
+        if (root == null || !root.enabled) continue;
+        if (!root.isRemote) {
+          final path = absoluteTrackPath(candidate, roots);
+          if (File(path).existsSync()) return; // 本机硬盘已有，无需预下载。
+          continue;
+        }
+        if (root.accountId != null && root.state == 'ready') {
+          remoteTrack ??= candidate;
+          remoteRoot ??= root;
+        }
+      }
+      if (remoteTrack == null || remoteRoot == null || gen != _prefetchGen) {
+        return;
+      }
+
+      final remote = await remoteFile(remoteTrack, remoteRoot);
+      if (remote == null || gen != _prefetchGen) return;
+
+      final metered = await _isMetered();
+      if (gen != _prefetchGen) return;
+      if (metered &&
+          remote.file.size > _meteredPrefetchMaxBytes &&
+          mode != StreamQualityMode.saver) {
+        return; // 移动流量下不预取超大无损原文件。
+      }
+
+      final extDot = remote.file.name.lastIndexOf('.');
+      final ext = extDot >= 0 && extDot + 1 < remote.file.name.length
+          ? remote.file.name.substring(extDot + 1)
+          : null;
+      tee = await cache.openStreamTee(
+        remoteTrack,
+        extOverride: ext,
+        onCommitted: onCacheChanged,
+      );
+      if (tee == null || gen != _prefetchGen) return;
+
+      final body = await remote.provider.openRead(remote.file);
+      if (gen != _prefetchGen) return;
+      input = _prefetchStream = StreamIterator(body.stream);
+      var bytesRead = 0;
+      while (await input.moveNext()) {
+        if (gen != _prefetchGen) return;
+        final chunk = input.current;
+        bytesRead += chunk.length;
+        tee.onChunk(chunk);
+      }
+      if (gen != _prefetchGen) return;
+      final expected =
+          body.totalLength ?? body.contentLength ?? remote.file.size;
+      if (expected <= 0 || bytesRead == expected) {
+        committed = true;
+        await tee.commit(expected);
+      }
+    } on Object {
+      // 预缓存失败完全静默，不影响当前播放。
+    } finally {
+      if (identical(_prefetchStream, input)) _prefetchStream = null;
+      if (input != null) {
+        unawaited(input.cancel().catchError((Object _) {}));
+      }
+      if (tee != null && !committed) {
+        try {
+          await tee.abort();
+        } on Object {
+          // 忽略清理异常。
+        }
+      }
+    }
+  }
+
   Future<String?> resolve(String id, {bool interactive = true}) async {
     try {
       final track = await _library.getTrack(id);
@@ -165,5 +292,8 @@ class TrackResolver {
     return (provider: provider, file: file);
   }
 
-  Future<void> close() => _proxy.close();
+  Future<void> close() {
+    cancelPrefetch();
+    return _proxy.close();
+  }
 }

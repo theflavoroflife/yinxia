@@ -600,6 +600,54 @@ void main() {
         isNotNull,
       );
     });
+
+    test('TrackResolver.prefetch：后台预缓存下一首，随后播放直接命中本地文件零网络请求', () async {
+      final fixture = await CoreFixture.open();
+      final flacBytes = _fakeFlacBytes(48 * 1024);
+      final provider = _FakeGDriveStorage(files: {
+        'folder1/next.flac': _MemFile(id: 'drive-next-1', bytes: flacBytes),
+      });
+      final setup = await _setupDriveTrack(
+        fixture,
+        provider,
+        fileName: 'next.flac',
+        fileId: 'drive-next-1',
+        bytes: flacBytes,
+      );
+
+      final cache = OfflineCache(
+        core: fixture.core,
+        library: setup.library,
+        accounts: setup.accounts,
+        dataDir: fixture.dir.path,
+        maxBytes: 100 * 1024 * 1024,
+        wifiOnly: false,
+        isMetered: () async => false,
+      );
+      final resolver = TrackResolver(
+        setup.library,
+        setup.accounts,
+        Future.value(cache),
+        autoCacheOnPlay: () => true,
+        isMetered: () async => false,
+      );
+      addTearDown(resolver.close);
+
+      // 1. 后台预缓存下一首（只发 1 次上游读取）。
+      await resolver.prefetch(setup.track.id);
+      expect(provider.readsOf('drive-next-1'), 1);
+
+      // 2. 再次预缓存同一首：已命中本地缓存，0 次上游读取。
+      await resolver.prefetch(setup.track.id);
+      expect(provider.readsOf('drive-next-1'), 1);
+
+      // 3. 正式切到该曲目播放：直接返回本机缓存文件路径，不再走 HTTP 代理。
+      final uri = await resolver.resolve(setup.track.id);
+      expect(uri, isNotNull);
+      expect(uri!.startsWith('http://'), isFalse);
+      expect(File(uri).lengthSync(), flacBytes.length);
+      expect(provider.readsOf('drive-next-1'), 1);
+    });
   });
 }
 

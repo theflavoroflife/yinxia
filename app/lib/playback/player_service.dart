@@ -43,6 +43,10 @@ const kMaxCrossfadeSeconds = 12;
 /// （给解析路径、载入文件留时间；本地文件用不了这么久，在线曲源要）。
 const kCrossfadePreloadMs = 3000;
 
+/// 当前曲目进入结尾前这个窗口内（短歌则过半且至少播满 5 秒）时，后台静默预缓存下一首，
+/// 让自然切歌到下一首时尽量 0 停顿秒播。
+const kNextTrackPrefetchRemainingMs = 30000;
+
 /// 交叉淡化至少叠这么久：拖进度条直接跳进最后一瞬间时，剩下的时间比
 /// 设置的短，也不留一个几毫秒的斜坡。
 const kCrossfadeMinMs = 300;
@@ -121,6 +125,8 @@ class PlayerService extends ChangeNotifier {
     Future<String?> Function(String trackId, {required bool interactive})?
         resolvePathInteractive,
     Future<String?> Function(String trackId)? resolveTitle,
+    Future<void> Function(String trackId)? prefetchNext,
+    void Function()? cancelPrefetch,
   })  : _primary = backend,
         _backend = backend,
         _createStandby = createStandby,
@@ -129,7 +135,9 @@ class PlayerService extends ChangeNotifier {
         _persistSession = persistSession,
         _resolvePath = resolvePath,
         _resolvePathInteractive = resolvePathInteractive,
-        _resolveTitle = resolveTitle {
+        _resolveTitle = resolveTitle,
+        _prefetchNext = prefetchNext,
+        _cancelPrefetch = cancelPrefetch {
     _attach(backend);
   }
 
@@ -156,6 +164,8 @@ class PlayerService extends ChangeNotifier {
   final Future<String?> Function(String trackId, {required bool interactive})?
       _resolvePathInteractive;
   final Future<String?> Function(String trackId)? _resolveTitle;
+  final Future<void> Function(String trackId)? _prefetchNext;
+  final void Function()? _cancelPrefetch;
 
   Future<String?> _resolveForPlayback(
     String trackId, {
@@ -240,6 +250,9 @@ class PlayerService extends ChangeNotifier {
 
   /// 这一首预载失败过：当前这首播完之前不再试（换曲时清）。
   String? _preloadFailedId;
+
+  /// 当前这首歌已经触发过后台预缓存的下一首 trackId（同一首不重复触发）。
+  String? _prefetchedTrackId;
 
   /// 另一个后端此刻的音量倍率：预载时是 0，交接中是旧曲的斜坡。
   double _otherGain = 0.0;
@@ -711,6 +724,11 @@ class PlayerService extends ChangeNotifier {
   void setMode(PlayMode value) {
     if (_stopped || value == _queue.mode) return;
     _queue.mode = value; // 切模式不打断当前曲（playback_queue 的注释）。
+    if (_prefetchedTrackId != null &&
+        _queue.peekNext(auto: true) != _prefetchedTrackId) {
+      _cancelPrefetch?.call();
+      _prefetchedTrackId = null;
+    }
     notifyListeners();
   }
 
@@ -881,6 +899,10 @@ class PlayerService extends ChangeNotifier {
     _lastSaveMs = 0;
     _recordedId = null;
     _preloadFailedId = null;
+    if (_prefetchedTrackId != null && _prefetchedTrackId != currentId) {
+      _cancelPrefetch?.call();
+    }
+    _prefetchedTrackId = null;
     _pendingOpenError = null;
     _status = status;
     notifyListeners();
@@ -957,6 +979,27 @@ class PlayerService extends ChangeNotifier {
       return;
     }
     unawaited(_preloadNext());
+  }
+
+  /// 当前曲目稳定播放到后半段（剩余 ≤ 30 秒；短歌则过半且已播满 5 秒）时，
+  /// 后台静默把下一首提前写入本地缓存，切歌时直接零延迟秒播。
+  void _maybePrefetchNext() {
+    final prefetch = _prefetchNext;
+    if (prefetch == null ||
+        _status != PlayerStatus.playing ||
+        _durationMs <= 0 ||
+        _positionMs < 5000) {
+      return;
+    }
+    final remaining = _durationMs - _positionMs;
+    final window = math.min(kNextTrackPrefetchRemainingMs, _durationMs ~/ 2);
+    if (remaining <= 0 || remaining > window) return;
+    final nextId = _queue.peekNext(auto: true);
+    if (nextId == null || nextId == currentId || nextId == _prefetchedTrackId) {
+      return;
+    }
+    _prefetchedTrackId = nextId;
+    unawaited(prefetch(nextId).catchError((Object _) {}));
   }
 
   Future<void> _preloadNext() async {
@@ -1357,6 +1400,7 @@ class PlayerService extends ChangeNotifier {
         remaining > _crossfadeMs + kCrossfadePreloadMs + 2000) {
       _cancelHandover();
     }
+    _maybePrefetchNext();
     _maybePreloadNext();
     _maybeStartCrossfade();
     // 快进到淡出区（或淡入完之后自然播到）：把斜坡表再起来。
@@ -1514,6 +1558,8 @@ class PlayerService extends ChangeNotifier {
     _saveNow();
     _stopped = true;
     _stopRamp();
+    _cancelPrefetch?.call();
+    _prefetchedTrackId = null;
     // 两个后端上还叠着的声音一起淡出（下面 _fadeToSilence 会带上另一个）；
     // 只预载了的话那份直接作废。
     if (_handover == _Handover.preloading) _cancelHandover();

@@ -1330,5 +1330,62 @@ void main() {
       expect(backend.opened, ['/music/a.mp3', '/music/a.mp3']);
       expect(backend.seeks.last, 52000);
     });
+
+    test('播放进入结尾前 30 秒内自动触发下一首预缓存；单曲循环不触发；改模式取消旧预取', () async {
+      final prefetched = <String>[];
+      var cancelCount = 0;
+      final pfBackend = FakeAudioBackend();
+      final pf = PlayerService(
+        backend: pfBackend,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_) async {},
+        resolvePath: (id) async => '/music/$id.mp3',
+        prefetchNext: (id) async {
+          prefetched.add(id);
+        },
+        cancelPrefetch: () => cancelCount++,
+      );
+      addTearDown(() async {
+        await pf.shutdown();
+        pf.dispose();
+        await pfBackend.close();
+      });
+
+      await pf.playQueue(['a', 'b', 'c']);
+      await pumpEventQueue();
+
+      // 默认总长 200000ms：刚播 10 秒（剩余 190 秒）不应触发预缓存。
+      pfBackend.tick(10000);
+      await pumpEventQueue();
+      expect(prefetched, isEmpty);
+
+      // 播到剩余 25 秒（175000ms）：自动触发一次预缓存下一首 b。
+      pfBackend.tick(175000);
+      await pumpEventQueue();
+      expect(prefetched, ['b']);
+
+      // 同一首歌继续往前走不重复触发。
+      pfBackend.tick(180000);
+      await pumpEventQueue();
+      expect(prefetched, ['b']);
+
+      // 改成单曲循环：取消刚才对 b 的预取。
+      pf.setMode(PlayMode.repeatOne);
+      expect(cancelCount, 1);
+      pfBackend.tick(185000);
+      await pumpEventQueue();
+      expect(prefetched, ['b']); // 单曲循环不再预取下一首
+
+      // 切回顺序播放：重新触发预取 b，然后自然切到 b 不取消对 b 的预取。
+      pf.setMode(PlayMode.sequential);
+      pfBackend.tick(190000);
+      await pumpEventQueue();
+      expect(prefetched, ['b', 'b']);
+      pfBackend.complete();
+      await pumpEventQueue();
+      expect(pf.currentId, 'b');
+      expect(cancelCount, 1, reason: '自然进入刚刚预取的那一首时不取消');
+    });
   });
 }

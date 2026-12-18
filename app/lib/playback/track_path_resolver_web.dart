@@ -8,6 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/web/web_core_client.dart' show apiUri;
 
+typedef TrackPrefetcher = ({
+  Future<void> Function(String trackId) prefetch,
+  void Function() cancel,
+});
+
 final trackPathResolverProvider =
     Provider<Future<String?> Function(String trackId, {bool interactive})>(
         (ref) {
@@ -16,3 +21,9 @@ final trackPathResolverProvider =
         'api/audio/${Uri.encodeComponent(trackId)}',
       ).toString();
 });
+
+/// 网页服务模式下缺省空操作；静态云端模式在 web_main.dart 里 override 成
+/// 后台写入 BrowserAudioCache 的下一首预缓存实现。
+final trackPrefetcherProvider = Provider<TrackPrefetcher>(
+  (ref) => (prefetch: (_) async {}, cancel: () {}),
+);

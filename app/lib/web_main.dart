@@ -49,7 +49,8 @@ import 'features/webcloud/web_cloud_session.dart';
 import 'playback/html_audio_backend.dart' show HtmlAudioBackend;
 import 'playback/html_media_errors.dart' show htmlHttpAudioErrorMessage;
 import 'playback/player_service.dart' show PlaybackAuthRequiredException;
-import 'playback/track_path_resolver.dart' show trackPathResolverProvider;
+import 'playback/track_path_resolver.dart'
+    show trackPathResolverProvider, trackPrefetcherProvider;
 import 'ui/app.dart';
 import 'ui/settings/web_settings_page.dart'
     show unpairProvider, webCloudSyncNowProvider;
@@ -964,6 +965,20 @@ Widget _cloudApp({
   required Future<void> Function() onManualSync,
   required Future<void> Function() onSignOut,
 }) {
+  var prefetchGen = 0;
+  String? prefetchInFlightFileId;
+
+  String mimeForAudioFormat(String? format) =>
+      switch ((format ?? '').toLowerCase()) {
+        'flac' => 'audio/flac',
+        'mp3' => 'audio/mpeg',
+        'm4a' || 'mp4' || 'aac' => 'audio/mp4',
+        'wav' => 'audio/wav',
+        'ogg' || 'opus' => 'audio/ogg',
+        'webm' => 'audio/webm',
+        _ => 'application/octet-stream',
+      };
+
   return ProviderScope(
     overrides: [
       coreClientProvider.overrideWith((ref) {
@@ -975,6 +990,71 @@ Widget _cloudApp({
       localeModeProvider.overrideWith((_) => config.locale),
       webCloudSessionProvider.overrideWith((ref) => session),
       webCloudActionsProvider.overrideWithValue(actions),
+      trackPrefetcherProvider.overrideWithValue((
+        prefetch: (trackId) async {
+          final gen = ++prefetchGen;
+          if (trackId.isEmpty || client.isLocalTrack(trackId)) return;
+          if (audioCache.effectiveLimitBytes <= 0) return;
+          if (!client.isCloudConnected || !auth.hasValidToken) return;
+
+          final fileId = client.fileIdOf(trackId);
+          if (fileId == null || fileId.isEmpty) return;
+          final format = client.formatOf(trackId);
+          final size = client.sizeOf(trackId);
+          final qualityMode = config.playbackStreamQuality;
+          final useVariant = shouldUseStreamVariant(
+            mode: qualityMode,
+            isMetered: isMobileBrowser,
+          );
+          final variant = client.streamVariantOf(fileId);
+          final targetFileId =
+              (useVariant && variant != null) ? variant.id : fileId;
+          final targetFormat =
+              (useVariant && variant != null) ? kStreamVariantExt : format;
+          final targetSize = (useVariant && variant != null && variant.size > 0)
+              ? variant.size
+              : size;
+
+          // 手机浏览器下无省流副本且原文件 > 12 MB 时不提前预缓存，避免白烧流量。
+          if (isMobileBrowser &&
+              targetSize > 12 * 1024 * 1024 &&
+              qualityMode != StreamQualityMode.saver) {
+            return;
+          }
+          if (targetSize > 0 && targetSize > audioCache.effectiveLimitBytes) {
+            return;
+          }
+          if (audioCache.mayHaveCached(targetFileId) &&
+              await audioCache.hasCachedFile(targetFileId)) {
+            return;
+          }
+          if (gen != prefetchGen || prefetchInFlightFileId == targetFileId) {
+            return;
+          }
+          prefetchInFlightFileId = targetFileId;
+          try {
+            final bytes = await drive.downloadFileBytes(targetFileId);
+            if (gen != prefetchGen) return;
+            await audioCache.putBytes(
+              targetFileId,
+              bytes,
+              mimeForAudioFormat(targetFormat),
+            );
+            console.log(
+                '[Yinxia Prefetch] cached next track $targetFileId (${bytes.length} bytes)'
+                    .toJS);
+          } on Object {
+            // 后台预缓存失败静默忽略，不影响当前播放。
+          } finally {
+            if (prefetchInFlightFileId == targetFileId) {
+              prefetchInFlightFileId = null;
+            }
+          }
+        },
+        cancel: () {
+          prefetchGen++;
+        },
+      )),
       trackPathResolverProvider.overrideWithValue((
         trackId, {
         bool interactive = true,
