@@ -302,6 +302,24 @@ class CloudLibraryStore {
     final prevRootAt = _rootCatalogUpdatedAt[rootId] ?? -1;
     if (scannedAtMs >= prevRootAt) {
       _rootCatalogUpdatedAt[rootId] = scannedAtMs;
+      final existingRoot = _roots[rootId];
+      if (existingRoot != null && scannedAtMs > existingRoot.lastScanAt) {
+        _roots[rootId] = LibraryRoot(
+          id: existingRoot.id,
+          path: existingRoot.path,
+          enabled: existingRoot.enabled,
+          addedAt: existingRoot.addedAt,
+          trackCount: existingRoot.trackCount,
+          kind: existingRoot.kind,
+          accountId: existingRoot.accountId,
+          displayName: existingRoot.displayName,
+          locator: existingRoot.locator,
+          priority: existingRoot.priority,
+          syncEnabled: existingRoot.syncEnabled,
+          state: existingRoot.state,
+          lastScanAt: scannedAtMs,
+        );
+      }
     }
     _recomputeRootCounts();
     retryPending();
@@ -587,8 +605,9 @@ class CloudLibraryStore {
   /// 过时清单复活已删曲目。
   void loadCatalog(Map<String, dynamic> body) {
     final catalogUpdatedAt = asInt(body['updatedAt']);
-    final freshRoots = <String>{};
+    final freshRoots = <String, int>{};
     final rootIdMap = <String, String>{};
+    final rootScanAtMap = <String, int>{};
     final rawRoots = body['roots'];
     if (rawRoots is List) {
       for (final item in rawRoots) {
@@ -597,11 +616,14 @@ class CloudLibraryStore {
         if (id.isEmpty) continue;
         final path = asString(item['path']);
         final locator = asStringOrNull(item['locator']);
+        final itemScanAt = asInt(item['lastScanAt']);
+        final effectiveScanAt = itemScanAt > 0 ? itemScanAt : catalogUpdatedAt;
         final canonicalId = _canonicalRootIdFor(id, locator, path);
         rootIdMap[id] = canonicalId;
+        rootScanAtMap[canonicalId] = effectiveScanAt;
         final prevRootAt = _rootCatalogUpdatedAt[canonicalId] ?? -1;
-        if (catalogUpdatedAt < prevRootAt) continue;
-        freshRoots.add(canonicalId);
+        if (effectiveScanAt < prevRootAt) continue;
+        freshRoots[canonicalId] = effectiveScanAt;
         _roots[canonicalId] = LibraryRoot(
           id: canonicalId,
           path: path,
@@ -614,6 +636,7 @@ class CloudLibraryStore {
           priority: asInt(item['priority'], 30),
           syncEnabled: true,
           state: 'ready',
+          lastScanAt: effectiveScanAt,
         );
       }
     }
@@ -633,11 +656,13 @@ class CloudLibraryStore {
         final fileId = rawTrack.locator;
         if (fileId == null || fileId.isEmpty) continue;
         final canonicalRootId = rootIdMap[rawTrack.rootId] ?? rawTrack.rootId;
+        final effectiveScanAt =
+            rootScanAtMap[canonicalRootId] ?? catalogUpdatedAt;
         final prevRootAt = _rootCatalogUpdatedAt[canonicalRootId] ?? -1;
-        if (catalogUpdatedAt < prevRootAt) continue;
+        if (effectiveScanAt < prevRootAt) continue;
         final key = '$canonicalRootId\n${rawTrack.path}';
         final prevUpdated = _catalogTrackUpdatedAt[key] ?? -1;
-        if (catalogUpdatedAt < prevUpdated) continue;
+        if (effectiveScanAt < prevUpdated) continue;
 
         // 同路径或同一 Drive fileId 复用已有曲目 id，既不翻倍又保持收藏/歌单引用稳定。
         final existingId = _byRootPath[key] ?? _byDriveFileId[fileId];
@@ -660,15 +685,17 @@ class CloudLibraryStore {
         _byRootPath[key] = trackId;
         _byDriveFileId[fileId] = trackId;
         _tracks[trackId] = normalized;
-        _catalogTrackUpdatedAt[key] = catalogUpdatedAt;
+        _catalogTrackUpdatedAt[key] = effectiveScanAt;
         (incomingByRoot[canonicalRootId] ??= <String>{}).add(rawTrack.path);
       }
     }
 
     // 当收到同一根更新时间戳的完整 catalog 时，移除旧快照中已被删掉的曲目。
-    for (final rootId in freshRoots) {
+    for (final entry in freshRoots.entries) {
+      final rootId = entry.key;
+      final effectiveScanAt = entry.value;
       final prevRootAt = _rootCatalogUpdatedAt[rootId] ?? -1;
-      if (catalogUpdatedAt > prevRootAt) {
+      if (effectiveScanAt > prevRootAt) {
         final keepPaths = incomingByRoot[rootId] ?? const <String>{};
         final stale = <String>[
           for (final t in _tracks.values)
@@ -685,7 +712,7 @@ class CloudLibraryStore {
             }
           }
         }
-        _rootCatalogUpdatedAt[rootId] = catalogUpdatedAt;
+        _rootCatalogUpdatedAt[rootId] = effectiveScanAt;
       }
     }
 

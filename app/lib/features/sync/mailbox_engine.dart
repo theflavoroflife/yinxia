@@ -790,7 +790,7 @@ class MailboxEngine implements SyncRunner {
       final res = await _repo.importDriveCatalog(loc.id, body);
       _catalogImported[key] = sig;
       _log(
-          '投递箱：从对端 $peer 导入云端曲库清单（新根 ${res.rootsAdded}，导入 ${res.imported} 首，跳过 ${res.skipped} 首）');
+          '投递箱：从对端 $peer 导入云端曲库清单（新根 ${res.rootsAdded}，导入 ${res.imported} 首，移除 ${res.removed} 首，跳过 ${res.skipped} 首，过时根 ${res.staleRoots}）');
     } on Object catch (e) {
       _log('投递箱：导入对端 $peer 的 catalog.yxs 失败：$e');
     }

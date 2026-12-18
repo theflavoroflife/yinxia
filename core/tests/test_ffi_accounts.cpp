@@ -274,3 +274,96 @@ TEST_CASE("library.remote.importCatalog imports gdrive roots and tracks without 
   REQUIRE(afterUpdate.size() == 1);
   CHECK(afterUpdate[0]["title"] == "晴天 (Remastered)");
 }
+
+TEST_CASE("library.remote.importCatalog syncs deletions from newer catalogs and never resurrects tracks from stale catalogs", "[ffi][accounts]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto drive = data(ctx.ptr, "account.upsert",
+                          upsert("gdrive", "music@example.com", json::object()).dump())["id"]
+                         .get<std::string>();
+
+  auto makeCatalog = [&](int64_t scanAt, const json& tracks) {
+    return json{
+        {"accountId", drive},
+        {"updatedAt", scanAt},
+        {"roots",
+         json::array({{{"id", "remote-r1"},
+                       {"kind", "gdrive"},
+                       {"path", "gdrive://folder/folder_sync"},
+                       {"displayName", "music"},
+                       {"locator", "folder_sync"},
+                       {"lastScanAt", scanAt},
+                       {"priority", 30},
+                       {"addedAt", 1700000000000}}})},
+        {"tracks", tracks},
+    };
+  };
+  auto makeTrack = [](const std::string& path, const std::string& loc, const std::string& title) {
+    return json{
+        {"id", "id-" + loc},
+        {"rootId", "remote-r1"},
+        {"path", path},
+        {"locator", loc},
+        {"title", title},
+        {"artist", "周杰伦"},
+        {"album", "专辑"},
+        {"durationMs", 200000},
+        {"format", "flac"},
+        {"size", 10000000},
+        {"mtime", 1700000010000},
+    };
+  };
+
+  // 1. 初始导入（T=2000）：01.flac 与 02.flac。
+  const auto c1 = makeCatalog(2000, json::array({
+                                        makeTrack("01.flac", "f1", "晴天"),
+                                        makeTrack("02.flac", "f2", "Mojito"),
+                                    }));
+  const auto r1 = data(ctx.ptr, "library.remote.importCatalog", c1.dump());
+  CHECK(r1["rootsAdded"] == 1);
+  CHECK(r1["imported"] == 2);
+  CHECK(r1["removed"] == 0);
+  CHECK(r1["staleRoots"] == 0);
+
+  // 2. 更新的清单（T=3000）：02.flac 已在云端删除，新增 03.flac。
+  const auto c2 = makeCatalog(3000, json::array({
+                                        makeTrack("01.flac", "f1", "晴天"),
+                                        makeTrack("03.flac", "f3", "七里香"),
+                                    }));
+  const auto r2 = data(ctx.ptr, "library.remote.importCatalog", c2.dump());
+  CHECK(r2["rootsMatched"] == 1);
+  CHECK(r2["imported"] == 1);
+  CHECK(r2["removed"] == 1);
+  CHECK(r2["staleRoots"] == 0);
+  // 同步删除不写 change_log 回声。
+  CHECK(data(ctx.ptr, "sync.changes", R"({"afterSeq":0,"limit":100})")["changes"].empty());
+
+  const auto afterNewer = data(ctx.ptr, "library.tracks.query", R"({"limit":10})")["items"];
+  REQUIRE(afterNewer.size() == 2);
+
+  // 3. 过时的清单（T=1500，模拟未重扫的旧手机）：仍含 02.flac，必须整根跳过、绝不复活！
+  const auto stale = makeCatalog(1500, json::array({
+                                           makeTrack("01.flac", "f1", "晴天"),
+                                           makeTrack("02.flac", "f2", "Mojito"),
+                                       }));
+  const auto r3 = data(ctx.ptr, "library.remote.importCatalog", stale.dump());
+  CHECK(r3["staleRoots"] == 1);
+  CHECK(r3["imported"] == 0);
+  CHECK(r3["removed"] == 0);
+
+  const auto afterStale = data(ctx.ptr, "library.tracks.query", R"({"limit":10})")["items"];
+  REQUIRE(afterStale.size() == 2);
+  for (const auto& item : afterStale) {
+    CHECK(item["path"] != "02.flac");
+  }
+
+  // 4. 缺少时间戳的旧清单（updatedAt=0）：本机已扫过，同样跳过不复活。
+  auto noTs = c1;
+  noTs["updatedAt"] = 0;
+  noTs["roots"][0].erase("lastScanAt");
+  const auto r4 = data(ctx.ptr, "library.remote.importCatalog", noTs.dump());
+  CHECK(r4["staleRoots"] == 1);
+  CHECK(r4["imported"] == 0);
+  CHECK(data(ctx.ptr, "library.tracks.query", R"({"limit":10})")["items"].size() == 2);
+}

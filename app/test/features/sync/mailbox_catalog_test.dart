@@ -67,4 +67,27 @@ void main() {
     );
     expect(c.fingerprint, isNot(a.fingerprint));
   });
+
+  test('encodeDriveCatalog 优先使用根的真实 lastScanAt 而非当前墙钟', () {
+    const roots = [
+      LibraryRoot(
+        id: 'r1',
+        path: 'gdrive://folder/abc',
+        enabled: true,
+        addedAt: 100,
+        trackCount: 1,
+        kind: 'gdrive',
+        displayName: 'Drive',
+        locator: 'abc',
+        lastScanAt: 5000,
+      ),
+    ];
+    final payload = encodeDriveCatalog(
+      roots: roots,
+      tracks: [_makeTrack('1', 'a.mp3')],
+      updatedAtMs: 99999,
+    );
+    expect(payload.body['updatedAt'], 5000);
+    expect((payload.body['roots'] as List).first['lastScanAt'], 5000);
+  });
 }

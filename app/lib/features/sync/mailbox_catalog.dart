@@ -64,7 +64,7 @@ DriveCatalogPayload encodeDriveCatalog({
   required List<Track> tracks,
   required int updatedAtMs,
 }) {
-  final rootList = [
+  final stableRoots = [
     for (final r in roots)
       <String, dynamic>{
         'id': r.id,
@@ -76,6 +76,19 @@ DriveCatalogPayload encodeDriveCatalog({
         'addedAt': r.addedAt,
       },
   ];
+  // 每个根携带其真实扫描时间戳（lastScanAt），避免未重扫的旧设备发布 catalog.yxs 时
+  // 用当前墙钟冒充「最新」覆盖掉其他设备刚扫出的新增或删除结果。
+  var maxScanAt = 0;
+  final rootList = <Map<String, dynamic>>[];
+  for (var i = 0; i < roots.length; i++) {
+    final scanAt = roots[i].lastScanAt > 0 ? roots[i].lastScanAt : updatedAtMs;
+    if (roots[i].lastScanAt > maxScanAt) maxScanAt = roots[i].lastScanAt;
+    rootList.add({
+      ...stableRoots[i],
+      'lastScanAt': scanAt,
+    });
+  }
+  final effectiveUpdatedAt = maxScanAt > 0 ? maxScanAt : updatedAtMs;
   final sortedTracks = [...tracks]..sort((a, b) {
       final byRoot = a.rootId.compareTo(b.rootId);
       if (byRoot != 0) return byRoot;
@@ -113,17 +126,17 @@ DriveCatalogPayload encodeDriveCatalog({
       },
   ];
 
-  // 指纹不含 updatedAt：只要曲目和根列表没变，下一轮同步就跳过重写。
+  // 指纹不含 updatedAt / lastScanAt：只要曲目和根列表没变，下一轮同步就跳过重写。
   final stable = <String, dynamic>{
     'version': 1,
-    'roots': rootList,
+    'roots': stableRoots,
     'tracks': trackList,
   };
   final fingerprint =
       sha256.convert(utf8.encode(jsonEncode(stable))).toString();
   final body = <String, dynamic>{
     'version': 1,
-    'updatedAt': updatedAtMs,
+    'updatedAt': effectiveUpdatedAt,
     'roots': rootList,
     'tracks': trackList,
   };

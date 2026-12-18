@@ -353,7 +353,13 @@ std::optional<int64_t> optPositiveInt(const Json& obj, const char* key) {
 // 从对端同步的 Google Drive `catalog.yxs` 批量导入远程目录和曲目元数据：
 // 让新设备连上 Google Drive 同步后直接拿到已扫好的全量曲库（无需全量重扫），
 // 后续远程扫描按 (path, size, mtime) 增量比对即可直接跳过老歌。
-// 绝不回声写进 change_log，也不删除本机原有曲目（删除仍只由权威扫描决定）。
+// 绝不回声写进 change_log。每个目录按扫描时间戳（root.lastScanAt，缺省回退 catalog.updatedAt）
+// 与本机 roots.last_scan_at 比对：
+//   - 对端更旧（rootScanAt < existing.lastScanAt，或本机已扫过而对端无时间戳）：整根跳过，
+//     绝不复活本机刚删掉的曲目；
+//   - 同时间戳（rootScanAt == existing.lastScanAt）：允许更新存活曲目，不复活墓碑也不删；
+//   - 对端更新（rootScanAt > existing.lastScanAt，或本机尚未扫过）：导入新增/更新，并把
+//     本机该根下已不在新清单中的旧曲目同步软删除（不写 change_log）。
 Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
   const auto accountId = requireString(args, "accountId");
   requireAccount(ctx, accountId, "gdrive");
@@ -369,10 +375,17 @@ Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
   auto txn = db.begin();
   const int64_t now = sync::nowMs(db);
 
-  std::unordered_map<std::string, std::string> rootMap;
-  std::unordered_set<std::string> touchedLocalRoots;
+  struct TargetRoot {
+    std::string localId;
+    int64_t scanAt = 0;
+    bool allowRevive = false;
+    bool syncDeletes = false;
+  };
+  std::unordered_map<std::string, TargetRoot> rootMap;
+  std::unordered_map<std::string, std::unordered_set<std::string>> seenByLocalRoot;
   int64_t rootsAdded = 0;
   int64_t rootsMatched = 0;
+  int64_t staleRoots = 0;
 
   for (const auto& r : *rootsIt) {
     if (!r.is_object()) continue;
@@ -382,6 +395,7 @@ Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
     if (!remoteId || kind != "gdrive" || !locator) continue;
     const auto path = optNonEmptyString(r, "path").value_or("gdrive://folder/" + *locator);
     if (!driveFolder(path, *locator)) continue;
+    const int64_t rootScanAt = optPositiveInt(r, "lastScanAt").value_or(updatedAt);
 
     if (auto existing = db::getRootByPath(db, path)) {
       if (existing->kind != "gdrive" ||
@@ -396,8 +410,22 @@ Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
         upd.bindText(2, existing->id);
         upd.step();
       }
-      rootMap[*remoteId] = existing->id;
-      touchedLocalRoots.insert(existing->id);
+      if (existing->lastScanAt > 0 && (rootScanAt <= 0 || rootScanAt < existing->lastScanAt)) {
+        // 对端清单比本机上次扫描更旧：直接跳过，避免复活本机刚删掉的歌曲。
+        ++staleRoots;
+        continue;
+      }
+      const bool strictlyNewer = existing->lastScanAt == 0 || rootScanAt > existing->lastScanAt;
+      const bool syncDeletes = existing->lastScanAt > 0 && rootScanAt > existing->lastScanAt;
+      rootMap[*remoteId] = TargetRoot{
+          existing->id,
+          rootScanAt,
+          strictlyNewer,
+          syncDeletes,
+      };
+      if (syncDeletes) {
+        seenByLocalRoot.try_emplace(existing->id);
+      }
       ++rootsMatched;
       continue;
     }
@@ -418,11 +446,10 @@ Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
     ins.bindText(6, *locator);
     ins.bindInt64(7, priority);
     ins.bindInt64(8, now);
-    ins.bindInt64(9, updatedAt > 0 ? updatedAt : now);
+    ins.bindInt64(9, rootScanAt > 0 ? rootScanAt : now);
     ins.bindText(10, ctx.deviceId());
     ins.step();
-    rootMap[*remoteId] = newId;
-    touchedLocalRoots.insert(newId);
+    rootMap[*remoteId] = TargetRoot{newId, rootScanAt > 0 ? rootScanAt : now, true, false};
     ++rootsAdded;
   }
 
@@ -439,8 +466,13 @@ Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
     const auto locator = optNonEmptyString(t, "locator");
     if (!path || !locator || !isValidRelativeTrackPath(*path)) continue;
 
+    const auto& target = mapIt->second;
+    if (target.syncDeletes) {
+      seenByLocalRoot[target.localId].insert(*path);
+    }
+
     db::ScanTrackInput in;
-    in.rootId = mapIt->second;
+    in.rootId = target.localId;
     in.path = *path;
     in.contentId = optNonEmptyString(t, "contentId");
     in.title = optString(t, "title").value_or("");
@@ -461,29 +493,40 @@ Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
     in.sourceId = optNonEmptyString(t, "sourceId");
     in.remoteId = optNonEmptyString(t, "remoteId");
 
-    if (db::upsertFromCatalog(db, in, *locator, now, ctx.deviceId())) {
+    if (db::upsertFromCatalog(db, in, *locator, now, ctx.deviceId(), target.allowRevive)) {
       ++imported;
     } else {
       ++skipped;
     }
   }
 
-  if (updatedAt > 0) {
-    for (const auto& localRootId : touchedLocalRoots) {
+  int64_t removed = 0;
+  for (const auto& [_, target] : rootMap) {
+    if (target.syncDeletes) {
+      const auto it = seenByLocalRoot.find(target.localId);
+      const auto& seen =
+          it != seenByLocalRoot.end() ? it->second : std::unordered_set<std::string>{};
+      const auto deletedIds = db::softDeleteMissing(
+          db, target.localId, seen, now, ctx.deviceId(), /*writeChangelog=*/false);
+      removed += static_cast<int64_t>(deletedIds.size());
+    }
+    if (target.scanAt > 0) {
       auto st = db.prepare("UPDATE roots SET last_scan_at = MAX(last_scan_at, ?) WHERE id = ?");
-      st.bindInt64(1, updatedAt);
-      st.bindText(2, localRootId);
+      st.bindInt64(1, target.scanAt);
+      st.bindText(2, target.localId);
       st.step();
     }
   }
 
   txn.commit();
-  if (imported > 0 || rootsAdded > 0) {
+  if (imported > 0 || removed > 0 || rootsAdded > 0) {
     ctx.events().emit("library.changed", "", Json{{"scope", "tracks"}});
   }
   return Json{{"rootsAdded", rootsAdded},
               {"rootsMatched", rootsMatched},
+              {"staleRoots", staleRoots},
               {"imported", imported},
+              {"removed", removed},
               {"skipped", skipped}};
 }
 }

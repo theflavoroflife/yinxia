@@ -87,15 +87,18 @@ std::string upsertFromScan(Database& db,
 
 // 从对端同步的 Google Drive `catalog.yxs` 直接导入一条远端曲目元数据（不写 change_log、
 // 不覆盖本机已有的 cover_id）。若 (rootId, path) 已存在存活行且 (size, mtime, locator)
-// 完全一致则跳过并返回 false；新建或更新后返回 true。调用方负责开外层事务。
+// 完全一致则跳过并返回 false；当 allowRevive 为 false 且该行已被软删除时也跳过并返回 false，
+// 防止过时/同版本清单复活本机刚刚删掉的曲目。新建或更新后返回 true。调用方负责开外层事务。
 bool upsertFromCatalog(Database& db,
                        const ScanTrackInput& input,
                        std::string_view locator,
                        int64_t now,
-                       std::string_view deviceId);
+                       std::string_view deviceId,
+                       bool allowRevive = true);
 
 // 把 rootId 下仍然存活（deleted_at IS NULL）、但这次扫描没有看到的 track 全部
-// 标记为已删除（deleted_at=now，rev+1），并各自追加一条 change_log delete 行。
+// 标记为已删除（deleted_at=now，rev+1），并在 writeChangelog 为 true 时追加 change_log
+// delete 行（从对端 catalog.yxs 同步删除时传 false，避免产生同步回声）。
 // 返回被标记的 track id 列表，供调用方（scan/ 或将来的 cover/ 清理逻辑）据此清理
 // 封面缓存引用（design.md §6.1 "删除：文件不存在 → deleted_at 打墓碑 + 清理封面
 // 引用"——封面清理不是这个函数的职责，这里只给出受影响的 id）。
@@ -103,7 +106,8 @@ std::vector<std::string> softDeleteMissing(Database& db,
                                             std::string_view rootId,
                                             const std::unordered_set<std::string>& seenPaths,
                                             int64_t now,
-                                            std::string_view deviceId);
+                                            std::string_view deviceId,
+                                            bool writeChangelog = true);
 
 // 按 id 查单条，含已软删的行（deleted_at 不作为过滤条件——是否要把软删行
 // 隐藏起来，交给调用方按业务场景自己判断）。查不到返回 std::nullopt。

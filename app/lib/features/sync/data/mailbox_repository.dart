@@ -247,8 +247,15 @@ class MailboxRepository implements RelayStore {
   }
 
   /// 从对端同步的 Google Drive `catalog.yxs` 导入远程目录与曲目元数据，免去新设备全量重扫。
-  Future<({int rootsAdded, int rootsMatched, int imported, int skipped})>
-      importDriveCatalog(
+  Future<
+      ({
+        int rootsAdded,
+        int rootsMatched,
+        int staleRoots,
+        int imported,
+        int removed,
+        int skipped,
+      })> importDriveCatalog(
     String accountId,
     Map<String, dynamic> catalogBody,
   ) async {
@@ -262,7 +269,9 @@ class MailboxRepository implements RelayStore {
     return (
       rootsAdded: data['rootsAdded'] as int? ?? 0,
       rootsMatched: data['rootsMatched'] as int? ?? 0,
+      staleRoots: data['staleRoots'] as int? ?? 0,
       imported: data['imported'] as int? ?? 0,
+      removed: data['removed'] as int? ?? 0,
       skipped: data['skipped'] as int? ?? 0,
     );
   }

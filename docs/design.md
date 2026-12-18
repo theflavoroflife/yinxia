@@ -5968,6 +5968,10 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - 移动沉浸式播放页（`YxProgressStyle.atmosphere`）：与下方时间戳严格像素级左右齐平，静息为 2.5px 柔白渐变胶囊轨 + 4.5px 纯白小圆点，拖动时平滑加粗至 4.5px 并带轨道柔光、手柄放大泛光、上方浮现单行磨砂时间气泡且左侧时间同步 60fps 实时预览，松手后再向播放器提交一次 `seek`（避免云端流媒体拖动抖动）；
   - 桌面播放栏与宽屏播放页（`YxProgressStyle.brand`）：等高品牌红渐变胶囊轨，底栏静息隐藏手柄、悬停/拖动平滑浮现白芯红环柔光手柄；音量条同步改用同款等高胶囊轨与白芯红环手柄，手机迷你播放栏顶部进度条加圆角末梢与柔和底轨。
   - 新增 `app/test/ui/progress_slider_test.dart` 覆盖齐平几何、实时预览气泡、松手单次提交与禁用态。
+- **2026-12-18 修复对端过时 `catalog.yxs` 复活已删歌曲 & 同步最新清单删除**：
+  - `mailbox_catalog.dart`：`encodeDriveCatalog` 在每个根对象里携带真实扫描时间 `lastScanAt`（取自 `root.lastScanAt`，未扫过时回退 `updatedAtMs`），顶层 `updatedAt` 取各根最大 `lastScanAt`，避免未重扫的旧设备用当前墙钟冒充最新清单；`CloudLibraryStore.loadCatalog` 同步改为按根优先比较 `lastScanAt`。
+  - C++ 核心 `handleRemoteImportCatalog`（`core/src/ffi/handlers_sources.cpp`）与 `repo_tracks::{upsertFromCatalog,softDeleteMissing}`：对端根的扫描时间 `< existing.lastScanAt`（或本机已扫过而对端无时间戳）时整根跳过、绝不复活已删曲目；严格更新（`>`）时除导入新歌外，调用 `softDeleteMissing(..., writeChangelog=false)` 同步移除已删曲目（无回声）；同时间戳（`==`）禁止复活墓碑（`allowRevive=false`）。
+  - 补齐 `core/tests/test_ffi_accounts.cpp` 与 `app/test/features/sync/mailbox_catalog_test.dart` 回归用例。
 - **2026-12-18 云端省流副本（方案 1）与单连接边播边缓存复用（方案 2）**：
   - **配置与纯规则**：`AppConfig` 新增 `playback.streamQuality`（`StreamQualityMode`：`auto` / `saver` / `original`，默认 `auto`）；新增纯 Dart [stream_variant.dart](file:///G:/EvolMusic/app/lib/features/sources/stream_variant.dart) 定义 Google Drive `appDataFolder/yinxia-stream/v1/<sourceDriveFileId>.m4a` 目录约定、无损/高码率筛选（`needsStreamVariant`）、音质决策（`shouldUseStreamVariant`）与单账号 10 分钟 TTL 内存索引（`StreamVariantCatalog`）；
   - **单连接边播边缓存（方案 2）**：改造 [media_proxy.dart](file:///G:/EvolMusic/app/lib/features/sources/media_proxy.dart)、[offline_cache.dart](file:///G:/EvolMusic/app/lib/features/sources/offline_cache.dart) 与 [track_resolver.dart](file:///G:/EvolMusic/app/lib/features/sources/track_resolver.dart)，移除此前「拉流同时另起后台 `cache.download`」导致的双倍流量，改为同一条完整顺序流通过 `MediaStreamTee` 边播边落盘（`.stream.part` 原子更名并登记 SQLite 缓存，中途断开自动清理）；

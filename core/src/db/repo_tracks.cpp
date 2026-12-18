@@ -263,7 +263,8 @@ bool upsertFromCatalog(Database& db,
                        const ScanTrackInput& in,
                        std::string_view locator,
                        int64_t now,
-                       std::string_view deviceId) {
+                       std::string_view deviceId,
+                       bool allowRevive) {
   const auto groupKey = groupKeyOf(
       in.sourceId ? std::optional<std::string_view>(*in.sourceId) : std::nullopt,
       in.remoteId ? std::optional<std::string_view>(*in.remoteId) : std::nullopt,
@@ -286,6 +287,9 @@ bool upsertFromCatalog(Database& db,
       const int64_t curMtime = findStmt.columnInt64(3);
       const auto curLocator = optText(findStmt, 4);
       const auto curDeleted = optInt64(findStmt, 5);
+      if (curDeleted && !allowRevive) {
+        return false;
+      }
       // 存活且文件属性与 locator 完全一致：跳过写入，避免无意义的磁盘刷写。
       if (!curDeleted && curSize == in.size && curMtime == in.mtime &&
           curLocator && *curLocator == locator) {
@@ -474,7 +478,8 @@ std::vector<std::string> softDeleteMissing(Database& db,
                                             std::string_view rootId,
                                             const std::unordered_set<std::string>& seenPaths,
                                             int64_t now,
-                                            std::string_view deviceId) {
+                                            std::string_view deviceId,
+                                            bool writeChangelog) {
   struct Candidate { std::string id; std::string path; int64_t rev; };
   std::vector<Candidate> candidates;
   {
@@ -501,7 +506,9 @@ std::vector<std::string> softDeleteMissing(Database& db,
     updateStmt.bindText(5, c.id);
     updateStmt.step();
 
-    append(db, "tracks", c.id, ChangeOp::kDelete, newRev, now, deviceId);
+    if (writeChangelog) {
+      append(db, "tracks", c.id, ChangeOp::kDelete, newRev, now, deviceId);
+    }
     deletedIds.push_back(c.id);
   }
   return deletedIds;
