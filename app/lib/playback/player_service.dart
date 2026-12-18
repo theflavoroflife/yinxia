@@ -318,6 +318,41 @@ class PlayerService extends ChangeNotifier {
   /// 从队首重来，而不是把最后一首再放一遍。
   bool _ended = false;
 
+  /// 睡眠定时 / 无操作自动暂停淡出倍率（0..1，缺省 1.0），与淡入淡出正交。
+  double _sleepFade = 1.0;
+
+  /// 设为 true 时，当前这首歌自然播完后立刻暂停（不切下一首、不单曲循环），
+  /// 供「定时关闭 → 播完整首歌再停止播放」使用。
+  bool stopAfterCurrentTrack = false;
+
+  /// [stopAfterCurrentTrack] 触发暂停后的回调。
+  void Function()? onStoppedAfterCurrentTrack;
+
+  /// 用户最近一次主动操作播放器（点歌/切歌/暂停恢复/拖进度/调音量/换倍速/切模式）的
+  /// 单调递增计数，供定时关闭「智能防打断」与「无操作自动暂停」重置计时。
+  int _userInteractionTick = 0;
+  int get userInteractionTick => _userInteractionTick;
+
+  void _markUserInteraction() {
+    _userInteractionTick++;
+  }
+
+  /// 设置睡眠定时 / 无操作保护的淡出音量倍率（0..1）。
+  Future<void> setSleepFadeFactor(double factor) async {
+    final clamped = factor.clamp(0.0, 1.0).toDouble();
+    if (_sleepFade == clamped) return;
+    _sleepFade = clamped;
+    if (!_stopped) await _applyVolume();
+  }
+
+  /// 公开的直接暂停入口（不计入用户手动操作，供定时关闭与无操作自动暂停调用）。
+  Future<void> pauseByTimer() async {
+    if (_stopped) return;
+    if (_status == PlayerStatus.playing || _status == PlayerStatus.loading) {
+      await _pauseWithFade();
+    }
+  }
+
   /// 队列（入队顺序的 id 拷贝）。播放栏的「队列」面板用。
   List<String> get queueIds => _queue.ids;
 
@@ -359,6 +394,7 @@ class PlayerService extends ChangeNotifier {
 
   Future<void> toggle() async {
     if (_stopped) return;
+    _markUserInteraction();
     switch (_status) {
       case PlayerStatus.playing:
         await _pauseWithFade();
@@ -463,6 +499,7 @@ class PlayerService extends ChangeNotifier {
   /// [persist] 为 false 时只跳不落盘：拖进度条的过程中每一格都写库 +
   /// 写 config.json 没意义，拖完（onChangeEnd）再带 persist 调一次。
   Future<void> seek(int positionMs, {bool persist = true}) async {
+    _markUserInteraction();
     if (!_receivesBackendEvents) {
       if (_deferredResumeOpen && _status == PlayerStatus.paused) {
         final id = currentId;
@@ -485,20 +522,21 @@ class PlayerService extends ChangeNotifier {
   }
 
   /// 用户设定的滑块位置，保持 0..1（§6.3）。
-  Future<void> setVolume(double value) async {
+  Future<void> setVolume(double value, {bool userInitiated = true}) async {
     if (_stopped) return;
+    if (userInitiated) _markUserInteraction();
     _volume = value < 0 ? 0 : (value > 1 ? 1 : value);
     notifyListeners();
     await _applyVolume();
   }
 
-  /// mpv 已有音量曲线，这里只叠加淡入淡出 / 交叉淡化的倍率（§6.3）。
+  /// mpv 已有音量曲线，这里只叠加淡入淡出 / 交叉淡化 / 睡眠淡出倍率（§6.3）。
   /// 两个后端正叠着时，另一个也按它自己的倍率走。
   Future<void> _applyVolume() async {
-    await _backend.setVolume(_volume * _ramp);
+    await _backend.setVolume(_volume * _ramp * _sleepFade);
     final other = _other;
     if (other != null && _handover != _Handover.none) {
-      await other.setVolume(_volume * _otherGain);
+      await other.setVolume(_volume * _otherGain * _sleepFade);
     }
   }
 
@@ -668,8 +706,9 @@ class PlayerService extends ChangeNotifier {
 
   /// 倍速，夹到 [kMinRate]–[kMaxRate]（FR-5.3）。两个后端一起改：交叉淡化
   /// 的两首要按同一个速度放。
-  Future<void> setRate(double value) async {
+  Future<void> setRate(double value, {bool userInitiated = true}) async {
     if (_stopped) return;
+    if (userInitiated) _markUserInteraction();
     _rate = value.clamp(kMinRate, kMaxRate).toDouble();
     notifyListeners();
     await _backend.setRate(_rate);
@@ -721,8 +760,9 @@ class PlayerService extends ChangeNotifier {
   /// 的——fire-and-forget 赌不过 exit。
   Future<void> shutdown() => _shutdownFuture ??= _shutdown(fade: true);
 
-  void setMode(PlayMode value) {
+  void setMode(PlayMode value, {bool userInitiated = true}) {
     if (_stopped || value == _queue.mode) return;
+    if (userInitiated) _markUserInteraction();
     _queue.mode = value; // 切模式不打断当前曲（playback_queue 的注释）。
     if (_prefetchedTrackId != null &&
         _queue.peekNext(auto: true) != _prefetchedTrackId) {
@@ -743,7 +783,7 @@ class PlayerService extends ChangeNotifier {
         : queueIds.indexOf(trackId);
     _queue.playQueue(index < 0 ? [trackId] : queueIds,
         startIndex: index < 0 ? 0 : index);
-    _userAction();
+    _userAction(countAsInteraction: false);
     await _openCurrent(
       seekToMs: positionMs,
       autoPlay: false,
@@ -795,7 +835,8 @@ class PlayerService extends ChangeNotifier {
   // —— 内部 ——
 
   /// 用户主动换了曲/队列：之前的失败连跳作废，「播完停下」也不再成立。
-  void _userAction() {
+  void _userAction({bool countAsInteraction = true}) {
+    if (countAsInteraction) _markUserInteraction();
     _failStreak = 0;
     _authSkipStreak = 0;
     _ended = false;
@@ -1438,6 +1479,13 @@ class PlayerService extends ChangeNotifier {
     if (_status == PlayerStatus.loading || _status == PlayerStatus.error) {
       return;
     }
+    if (stopAfterCurrentTrack) {
+      stopAfterCurrentTrack = false;
+      unawaited(_stopPlayback(pauseBackend: true).then((_) {
+        onStoppedAfterCurrentTrack?.call();
+      }));
+      return;
+    }
     unawaited(_advance(auto: true));
   }
 
@@ -1461,9 +1509,11 @@ class PlayerService extends ChangeNotifier {
         remaining > _crossfadeMs + kCrossfadePreloadMs + 2000) {
       _cancelHandover();
     }
-    _maybePrefetchNext();
-    _maybePreloadNext();
-    _maybeStartCrossfade();
+    if (!stopAfterCurrentTrack) {
+      _maybePrefetchNext();
+      _maybePreloadNext();
+      _maybeStartCrossfade();
+    }
     // 快进到淡出区（或淡入完之后自然播到）：把斜坡表再起来。
     if (_fade &&
         _status == PlayerStatus.playing &&

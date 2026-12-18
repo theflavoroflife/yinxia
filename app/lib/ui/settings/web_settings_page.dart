@@ -22,6 +22,8 @@ import '../../core/cloud/web_audio_cache_index.dart'
 import '../../features/settings/providers.dart' show appInfoProvider;
 import '../../features/webcloud/web_cloud_session.dart';
 import '../../l10n/yx_l10n.dart';
+import '../../playback/player_providers.dart'
+    show SleepTimerController, kIdlePausePresets, sleepTimerProvider;
 import '../shell/section.dart' show applyLocaleMode, applyThemeMode;
 import '../theme/theme.dart';
 import 'playback_settings_card.dart' show EqualizerControls;
@@ -66,6 +68,8 @@ class SettingsPage extends ConsumerWidget {
                   const _WebStreamQualityTile(),
                   const Divider(height: 24),
                 ],
+                const _WebIdlePauseTile(),
+                const Divider(height: 24),
                 const EqualizerControls(),
               ],
             ),
@@ -767,6 +771,48 @@ class _AboutTile extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _WebIdlePauseTile extends ConsumerStatefulWidget {
+  const _WebIdlePauseTile();
+
+  @override
+  ConsumerState<_WebIdlePauseTile> createState() => _WebIdlePauseTileState();
+}
+
+class _WebIdlePauseTileState extends ConsumerState<_WebIdlePauseTile> {
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(appConfigProvider);
+    final secondary = TextStyle(color: YxColors.of(context).textSecondary);
+    final current = config.playbackIdlePauseMinutes;
+    final items = {...kIdlePausePresets, current}.toList()..sort();
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(context.tr('无操作自动暂停')),
+      subtitle: Text(
+        context.tr('连续播放期间无切歌、调音量等手动操作满设定时长后渐弱暂停（网页默认 2 小时）'),
+        style: secondary,
+      ),
+      trailing: DropdownButton<int>(
+        value: current,
+        onChanged: (value) async {
+          if (value == null) return;
+          config.playbackIdlePauseMinutes = value;
+          ref.read(sleepTimerProvider).setIdlePauseMinutes(value);
+          setState(() {});
+          await config.save();
+        },
+        items: [
+          for (final m in items)
+            DropdownMenuItem(
+              value: m,
+              child: Text(SleepTimerController.formatDurationMinutes(m)),
+            ),
+        ],
       ),
     );
   }

@@ -196,6 +196,36 @@ class AppConfig {
 
   set eqEnabled(bool value) => _group('playback')['eqEnabled'] = value;
 
+  /// 连续播放且无手动操作时的自动暂停时长（分钟，0 = 关闭，上限 480）。
+  /// 未存过时按平台缺省：PC 桌面与 Web 浏览器默认 120（2 小时），防摘下耳机离开后
+  /// 一直白放；手机端（Android / iOS）默认 0（关闭），避免通勤/锁屏听歌被误打断。
+  int get playbackIdlePauseMinutes {
+    final v = _group('playback')['idlePauseMinutes'];
+    if (v is int && v >= 0 && v <= 480) return v;
+    return (YxPlatform.isAndroid || YxPlatform.isIOS) ? 0 : 120;
+  }
+
+  set playbackIdlePauseMinutes(int value) =>
+      _group('playback')['idlePauseMinutes'] = value.clamp(0, 480);
+
+  /// 定时关闭「智能防打断」偏好：临近结束前有切歌等主动操作自动顺延 10 分钟。
+  bool get sleepTimerSmart {
+    final v = _group('playback')['sleepTimerSmart'];
+    return v is bool ? v : false;
+  }
+
+  set sleepTimerSmart(bool value) =>
+      _group('playback')['sleepTimerSmart'] = value;
+
+  /// 定时关闭「播完整首歌再停止播放」偏好。
+  bool get sleepTimerFinishTrack {
+    final v = _group('playback')['sleepTimerFinishTrack'];
+    return v is bool ? v : false;
+  }
+
+  set sleepTimerFinishTrack(bool value) =>
+      _group('playback')['sleepTimerFinishTrack'] = value;
+
   /// 均衡器各段增益（dB），按 [kEqBands] 的顺序，长度不够 / 超出的按 0 补、
   /// 值夹在 ±[kEqGainLimit]。config 里手写错了也不该让播放挂掉。
   List<double> get eqGains {

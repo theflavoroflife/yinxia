@@ -38,6 +38,7 @@ class FakePlayer {
 
   List<Override> get overrides => [
         playerServiceProvider.overrideWith((ref) => service),
+        sleepTimerProvider.overrideWith((ref) => SleepTimerController(service)),
         // load() 是文件 IO：测试实例连文件都没有（save 是空操作）。
         appConfigProvider.overrideWithValue(AppConfig.forTesting()),
         // 壳会 watch 监视文件夹与远程自动扫描的 provider：真表会挂定时器、
@@ -50,6 +51,7 @@ class FakePlayer {
   /// 用例用，比如转码对话框的「默认值/写回 config.json」）。
   List<Override> overridesWith(AppConfig config) => [
         playerServiceProvider.overrideWith((ref) => service),
+        sleepTimerProvider.overrideWith((ref) => SleepTimerController(service)),
         appConfigProvider.overrideWithValue(config),
         folderWatcherProvider.overrideWithValue(null),
         remoteScanSchedulerProvider.overrideWithValue(null),

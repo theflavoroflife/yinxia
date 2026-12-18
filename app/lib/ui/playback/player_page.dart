@@ -29,6 +29,7 @@ import 'lyrics_view.dart';
 import 'player_bar.dart';
 import 'player_download_button.dart';
 import 'progress_slider.dart';
+import 'sleep_timer_sheet.dart';
 import 'vinyl_deck.dart';
 
 final _playerCoverPathProvider =
@@ -618,6 +619,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   onPressed: () => setState(
                                       () => _showLyrics = !_showLyrics),
                                 ),
+                                SleepTimerButton(
+                                  iconColor: YxPlayerAtmosphere.textSecondary,
+                                  activeColor: darkTheme.colorScheme.primary,
+                                  iconSize: 21,
+                                ),
                                 if (track != null)
                                   PlayerDownloadButton(track: track),
                                 if (track != null && lyricsEditorSupported)
@@ -821,6 +827,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 PlayerDownloadButton(track: track),
                 const SizedBox(width: 10),
               ],
+              const SleepTimerButton(iconSize: 21),
+              const SizedBox(width: 10),
               IconButton(
                 tooltip: context.tr('播放队列'),
                 icon: const Icon(Icons.queue_music_rounded),

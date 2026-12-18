@@ -56,6 +56,37 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
     await config.save();
   }
 
+  Widget _idlePauseTile(BuildContext context, TextStyle secondary) {
+    final config = _config;
+    final current = config.playbackIdlePauseMinutes;
+    final items = {...kIdlePausePresets, current}.toList()..sort();
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(context.tr('无操作自动暂停')),
+      subtitle: Text(
+        context.tr('连续播放期间无切歌、调音量等手动操作满设定时长后渐弱暂停（PC / 网页默认 2 小时，手机默认关闭）'),
+        style: secondary,
+      ),
+      trailing: DropdownButton<int>(
+        value: current,
+        onChanged: (value) async {
+          if (value == null) return;
+          config.playbackIdlePauseMinutes = value;
+          ref.read(sleepTimerProvider).setIdlePauseMinutes(value);
+          setState(() {});
+          await config.save();
+        },
+        items: [
+          for (final m in items)
+            DropdownMenuItem(
+              value: m,
+              child: Text(SleepTimerController.formatDurationMinutes(m)),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final config = _config;
@@ -161,6 +192,7 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
                 },
               ),
             ],
+            _idlePauseTile(context, secondary),
             const Divider(height: 24),
             Text(
               context.tr('云端播放音质'),

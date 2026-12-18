@@ -22,9 +22,12 @@ import '../features/library/providers.dart';
 import '../features/playback/providers.dart';
 import 'audio_backend_factory.dart';
 import 'player_service.dart';
+import 'sleep_timer.dart';
 import 'track_path_resolver.dart';
 
 export 'lyrics_provider.dart' show lyricsProvider;
+export 'sleep_timer.dart'
+    show SleepTimerController, kIdlePausePresets, kSleepTimerPresets;
 
 final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   // 后端经开关文件拿（design.md §23.4）：原生是 media_kit，main 里
@@ -63,11 +66,11 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
     prefetchNext: prefetcher.prefetch,
     cancelPrefetch: prefetcher.cancel,
   );
-  // 接上 config 里保存的音量滑块位置、倍速和播放模式。
-  unawaited(service.setVolume(config.volume));
+  // 接上 config 里保存的音量滑块位置、倍速和播放模式（启动初始化不计作手动交互）。
+  unawaited(service.setVolume(config.volume, userInitiated: false));
   // 倍速：原速不用跨一趟后端（mpv 缺省就是 1）。
   if (config.playbackRate != 1.0) {
-    unawaited(service.setRate(config.playbackRate));
+    unawaited(service.setRate(config.playbackRate, userInitiated: false));
   }
   // 无缝播放 / 均衡器（FR-5.7 / FR-5.8）：mpv 缺省 gapless=weak，所以关着也
   // 要显式设一次；均衡器关着就不碰 af 属性。
@@ -80,7 +83,7 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
   if (config.eqEnabled) {
     unawaited(service.setEqualizer(config.eqGains));
   }
-  service.setMode(config.playMode);
+  service.setMode(config.playMode, userInitiated: false);
   // 批量校验播放队列中哪些曲目仍在曲库中，自动剔除已被删除的残留 ID 并落盘。
   var pruning = false;
   var pruneQueued = false;
@@ -131,6 +134,27 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
         .then((_) => pruneQueueAgainstLibrary()));
   }
   return service;
+});
+
+/// 定时关闭（睡眠定时）+ 长时间无操作自动暂停（PC/Web 默认 2 小时，手机默认关）。
+/// 用 ref.read 读播放器，避免播放进度通知反复重建控制器；ChangeNotifierProvider
+/// 自身负责 dispose。
+final sleepTimerProvider = ChangeNotifierProvider<SleepTimerController>((ref) {
+  final player = ref.read(playerServiceProvider);
+  final config = ref.read(appConfigProvider);
+  return SleepTimerController(
+    player,
+    idlePauseMinutes: config.playbackIdlePauseMinutes,
+    smartExtend: config.sleepTimerSmart,
+    finishCurrentTrack: config.sleepTimerFinishTrack,
+    onPreferencesChanged: ({smartExtend, finishCurrentTrack}) {
+      if (smartExtend != null) config.sleepTimerSmart = smartExtend;
+      if (finishCurrentTrack != null) {
+        config.sleepTimerFinishTrack = finishCurrentTrack;
+      }
+      unawaited(config.save().catchError((Object _) {}));
+    },
+  );
 });
 
 /// 当前在播的曲目（null = 没在播）。watch 的是 service.currentId 的

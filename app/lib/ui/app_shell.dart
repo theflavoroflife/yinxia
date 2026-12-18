@@ -140,6 +140,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 接力的提示（features/relay）。网盘投递箱模式之外是空的。
   StreamSubscription<RelayNotice>? _relaySub;
 
+  /// 定时关闭 / 无操作自动暂停的提示。
+  StreamSubscription<String>? _sleepSub;
+
   /// 关窗（标题栏 ×、Alt+F4、任务栏关闭）走引擎的 requestAppExit，在这里
   /// 接住，和 Ctrl+Q 走同一套收尾（[_shutdown]）。
   late final AppLifecycleListener _lifecycle;
@@ -197,6 +200,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     // 播放栏的提示（§6.3 解码失败等）→ SnackBar。壳常驻，订阅不丢。
     _noticesSub = ref.read(playerServiceProvider).notices.listen((message) {
       // 事件可能在 shell 拆到一半时才到（dispose 竞态），mounted 先判。
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(message)));
+    });
+    _sleepSub = ref.read(sleepTimerProvider).notices.listen((message) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(message)));
@@ -313,6 +321,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void dispose() {
     _lifecycle.dispose();
     unawaited(_noticesSub?.cancel());
+    unawaited(_sleepSub?.cancel());
     unawaited(_relaySub?.cancel());
     unawaited(_tray.dispose());
     unawaited(_media.dispose());

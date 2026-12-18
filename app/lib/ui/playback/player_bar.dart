@@ -36,6 +36,7 @@ import '../theme/theme.dart';
 import 'floating_lyrics_actions.dart' show toggleFloatingLyrics;
 import 'player_page.dart';
 import 'progress_slider.dart';
+import 'sleep_timer_sheet.dart';
 import 'relay_button.dart';
 import 'vinyl_deck.dart';
 
@@ -407,6 +408,8 @@ class _WidePlayerBar extends ConsumerWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    const SleepTimerButton(),
+                    const SizedBox(width: 6),
                     PlayerRateButton(rate: service.rate),
                     const SizedBox(width: 8),
                     _VolumeControl(volume: service.volume),
