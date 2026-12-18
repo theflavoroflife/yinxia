@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config/providers.dart' show appConfigProvider;
 import '../../core/net/proxy.dart';
 import '../../platform/system_proxy.dart' show readSystemProxy;
+import '../../platform/yx_platform.dart';
 import '../settings/providers.dart' show appInfoProvider;
 import '../sources/http_factory.dart' show storageHttpClient;
 
@@ -110,14 +111,14 @@ class FfmpegDownloader {
     if (override != null && override.isNotEmpty) {
       return Directory(override);
     }
-    if (Platform.isWindows) {
+    if (YxPlatform.isWindows) {
       try {
-        final exeDir = File(Platform.resolvedExecutable).parent;
+        final exeDir = File(YxPlatform.resolvedExecutable).parent;
         final portable = Directory(
-            '${exeDir.path}${Platform.pathSeparator}tools${Platform.pathSeparator}ffmpeg');
+            '${exeDir.path}${YxPlatform.pathSeparator}tools${YxPlatform.pathSeparator}ffmpeg');
         await portable.create(recursive: true);
         final probe =
-            File('${portable.path}${Platform.pathSeparator}.write_probe');
+            File('${portable.path}${YxPlatform.pathSeparator}.write_probe');
         await probe.writeAsString('ok');
         await probe.delete();
         return portable;
@@ -127,7 +128,7 @@ class FfmpegDownloader {
     }
     final dataDir = await _dataDirProvider();
     return Directory(
-      '$dataDir${Platform.pathSeparator}tools${Platform.pathSeparator}ffmpeg',
+      '$dataDir${YxPlatform.pathSeparator}tools${YxPlatform.pathSeparator}ffmpeg',
     );
   }
 
@@ -149,7 +150,8 @@ class FfmpegDownloader {
     final installDir = await resolveInstallDir();
     await installDir.create(recursive: true);
     final stageDir = await installDir.createTemp('stage-');
-    final zipFile = File('${stageDir.path}${Platform.pathSeparator}ffmpeg.zip');
+    final zipFile =
+        File('${stageDir.path}${YxPlatform.pathSeparator}ffmpeg.zip');
 
     try {
       state.value = const FfmpegDownloadState(
@@ -217,12 +219,12 @@ class FfmpegDownloader {
       );
 
       final extractDir =
-          Directory('${stageDir.path}${Platform.pathSeparator}extracted');
+          Directory('${stageDir.path}${YxPlatform.pathSeparator}extracted');
       await extractDir.create(recursive: true);
       await _extractZip(zipFile, extractDir);
 
-      final exeName = Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
-      final probeName = Platform.isWindows ? 'ffprobe.exe' : 'ffprobe';
+      final exeName = YxPlatform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
+      final probeName = YxPlatform.isWindows ? 'ffprobe.exe' : 'ffprobe';
       File? foundFfmpeg;
       File? foundFfprobe;
       await for (final entity in extractDir.list(recursive: true)) {
@@ -236,13 +238,13 @@ class FfmpegDownloader {
       }
 
       final destFfmpeg =
-          File('${installDir.path}${Platform.pathSeparator}$exeName');
+          File('${installDir.path}${YxPlatform.pathSeparator}$exeName');
       if (await destFfmpeg.exists()) await destFfmpeg.delete();
       await foundFfmpeg.copy(destFfmpeg.path);
 
       if (foundFfprobe != null) {
         final destProbe =
-            File('${installDir.path}${Platform.pathSeparator}$probeName');
+            File('${installDir.path}${YxPlatform.pathSeparator}$probeName');
         if (await destProbe.exists()) await destProbe.delete();
         await foundFfprobe.copy(destProbe.path);
       }
@@ -307,7 +309,7 @@ class FfmpegDownloader {
     );
     if (tar.exitCode == 0) return;
 
-    if (Platform.isWindows) {
+    if (YxPlatform.isWindows) {
       final escapedZip = zipFile.path.replaceAll("'", "''");
       final escapedOut = outDir.path.replaceAll("'", "''");
       final ps = await Process.run(

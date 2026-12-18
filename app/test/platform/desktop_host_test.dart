@@ -83,24 +83,28 @@ void main() {
   test('setMedia 走 media 方法，参数是整份状态（§7.7）', () async {
     await host.setMedia(const MediaState(
       status: MediaStatus.playing,
+      trackId: 't-1',
       title: '晴天',
       artist: '周杰伦',
       album: '叶惠美',
       coverPath: r'C:\c\a.jpg',
       canPrevious: true,
       canNext: true,
+      isFavorite: true,
       positionMs: 1500,
       durationMs: 269000,
     ));
     expect(calls.single.method, 'media');
     expect(calls.single.arguments, {
       'status': 'playing',
+      'trackId': 't-1',
       'title': '晴天',
       'artist': '周杰伦',
       'album': '叶惠美',
       'coverPath': r'C:\c\a.jpg',
       'canPrevious': true,
       'canNext': true,
+      'isFavorite': true,
       'positionMs': 1500,
       'durationMs': 269000,
       'rate': 1.0,
@@ -123,6 +127,7 @@ void main() {
       'stop',
       'next',
       'previous',
+      'favorite',
       'fastForward',
       'channelUp'
     ]) {
@@ -135,6 +140,7 @@ void main() {
       MediaButton.stop,
       MediaButton.next,
       MediaButton.previous,
+      MediaButton.favorite,
     ]);
     await sub.cancel();
   });

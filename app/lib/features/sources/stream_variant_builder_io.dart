@@ -77,7 +77,7 @@ final streamVariantBuilderProvider =
         ? null
         : (inputFile, outDir) async {
             final outFile = File(
-              '${outDir.path}${Platform.pathSeparator}encoded.$kStreamVariantExt',
+              '${outDir.path}${YxPlatform.pathSeparator}encoded.$kStreamVariantExt',
             );
             await mobileStorage.transcodeToAac(
               inputPath: inputFile.path,
@@ -172,20 +172,20 @@ class StreamVariantBuilder {
     String? configuredPath,
     String? dataDir,
   }) {
-    final exeName = Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
+    final exeName = YxPlatform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
     final explicit = configuredPath?.trim() ?? '';
     if (explicit.isNotEmpty) {
       return File(explicit).existsSync() ? explicit : null;
     }
-    final envPath = Platform.environment['YINXIA_FFMPEG']?.trim() ?? '';
+    final envPath = YxPlatform.environment['YINXIA_FFMPEG']?.trim() ?? '';
     if (envPath.isNotEmpty) {
       return File(envPath).existsSync() ? envPath : null;
     }
     try {
-      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final exeDir = File(YxPlatform.resolvedExecutable).parent.path;
       for (final candidatePath in [
-        '$exeDir${Platform.pathSeparator}$exeName',
-        '$exeDir${Platform.pathSeparator}tools${Platform.pathSeparator}ffmpeg${Platform.pathSeparator}$exeName',
+        '$exeDir${YxPlatform.pathSeparator}$exeName',
+        '$exeDir${YxPlatform.pathSeparator}tools${YxPlatform.pathSeparator}ffmpeg${YxPlatform.pathSeparator}$exeName',
       ]) {
         if (File(candidatePath).existsSync()) return candidatePath;
       }
@@ -194,15 +194,15 @@ class StreamVariantBuilder {
     }
     if (dataDir != null && dataDir.isNotEmpty) {
       final downloaded =
-          '$dataDir${Platform.pathSeparator}tools${Platform.pathSeparator}ffmpeg${Platform.pathSeparator}$exeName';
+          '$dataDir${YxPlatform.pathSeparator}tools${YxPlatform.pathSeparator}ffmpeg${YxPlatform.pathSeparator}$exeName';
       if (File(downloaded).existsSync()) return downloaded;
     }
-    final pathEnv = Platform.environment['PATH'] ?? '';
-    final sep = Platform.isWindows ? ';' : ':';
+    final pathEnv = YxPlatform.environment['PATH'] ?? '';
+    final sep = YxPlatform.isWindows ? ';' : ':';
     for (final rawDir in pathEnv.split(sep)) {
       final dir = rawDir.trim().replaceAll('"', '');
       if (dir.isEmpty) continue;
-      final candidate = File('$dir${Platform.pathSeparator}$exeName');
+      final candidate = File('$dir${YxPlatform.pathSeparator}$exeName');
       if (candidate.existsSync()) return candidate.path;
     }
     return null;
@@ -608,7 +608,7 @@ class StreamVariantBuilder {
       // 直接并发拉起 ffmpeg（绕开核心单队列，省掉每首额外 ffprobe 开销，
       // 跳过内嵌大图封面并开启 +faststart 保证云端秒播）。
       final outFile = File(
-        '${outDir.path}${Platform.pathSeparator}encoded.$kStreamVariantExt',
+        '${outDir.path}${YxPlatform.pathSeparator}encoded.$kStreamVariantExt',
       );
       final sr = track.sampleRate ?? 0;
       final args = <String>[

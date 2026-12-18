@@ -13,8 +13,9 @@
 //     setMenu     {items: [{id, label, enabled} | {separator: true}]}
 //     notify      {title, body}       气泡（Win10 起显示成通知横幅）
 //     hideWindow / showWindow {}
-//     media       {status, title, artist, album, coverPath, canPrevious,
-//                  canNext, positionMs, durationMs, rate}
+//     media       {status, trackId, title, artist, album, coverPath,
+//                  canPrevious, canNext, isFavorite, positionMs, durationMs,
+//                  rate}
 //                                     §7.7 系统媒体控制（SMTC）的整份状态。
 //                                     status ∈ playing/paused/stopped/closed，
 //                                     closed = 从系统媒体浮窗里撤下、媒体键
@@ -22,7 +23,7 @@
 //   原生 → Dart
 //     menuSelected  id(int)           右键菜单点了哪项
 //     mediaButton   name(String)      媒体键 / 浮窗按钮：play/pause/stop/
-//                                     next/previous（别的按钮原生直接丢）
+//                                     next/previous/favorite（别的按钮原生直接丢）
 //     mediaSeek     positionMs(int)   浮窗进度条拖动（Win11 才有进度条）
 //     audioDeviceChanged {}            默认音频输出设备变了（拔耳机等，FR-5.6；Windows，
 //                                     iOS 上拔耳机 / 断蓝牙也发这一条，只在播放中发）
@@ -89,6 +90,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import 'web_media_session.dart';
 import 'yx_platform.dart';
 
 /// 托盘菜单的一项。[separator] 为 true 时其余字段无意义。
@@ -117,19 +119,21 @@ class TrayMenuItem {
 enum MediaStatus { playing, paused, stopped, closed }
 
 /// 系统那边按下的媒体按钮（线上值 = 枚举名）。
-enum MediaButton { play, pause, stop, next, previous }
+enum MediaButton { play, pause, stop, next, previous, favorite }
 
 /// `media` 调用的整份参数。值类型：控制层拿它去重（没变就不跨 channel）。
 @immutable
 class MediaState {
   const MediaState({
     required this.status,
+    this.trackId = '',
     this.title = '',
     this.artist = '',
     this.album = '',
     this.coverPath = '',
     this.canPrevious = false,
     this.canNext = false,
+    this.isFavorite = false,
     this.positionMs = 0,
     this.durationMs = 0,
     this.rate = 1.0,
@@ -138,14 +142,21 @@ class MediaState {
   static const closed = MediaState(status: MediaStatus.closed);
 
   final MediaStatus status;
+
+  /// 当前曲目的稳定标识（空串 = 试听流或未知）：供 Android MediaMetadata /
+  /// iOS MPNowPlayingInfoCenter 明确识别切歌并刷新锁屏卡片与封面。
+  final String trackId;
   final String title;
   final String artist;
   final String album;
 
-  /// 封面图片的绝对路径；空串 = 没有。
+  /// 封面图片的绝对路径（网页端为可访问的图片 URL）；空串 = 没有。
   final String coverPath;
   final bool canPrevious;
   final bool canNext;
+
+  /// 当前曲目是否已收藏（Android 锁屏自定义按钮 / iOS likeCommand 星星状态）。
+  final bool isFavorite;
   final int positionMs;
   final int durationMs;
 
@@ -155,12 +166,14 @@ class MediaState {
 
   MediaState withPosition(int positionMs) => MediaState(
         status: status,
+        trackId: trackId,
         title: title,
         artist: artist,
         album: album,
         coverPath: coverPath,
         canPrevious: canPrevious,
         canNext: canNext,
+        isFavorite: isFavorite,
         positionMs: positionMs,
         durationMs: durationMs,
         rate: rate,
@@ -168,12 +181,14 @@ class MediaState {
 
   Map<String, Object> toMap() => {
         'status': status.name,
+        'trackId': trackId,
         'title': title,
         'artist': artist,
         'album': album,
         'coverPath': coverPath,
         'canPrevious': canPrevious,
         'canNext': canNext,
+        'isFavorite': isFavorite,
         'positionMs': positionMs,
         'durationMs': durationMs,
         'rate': rate,
@@ -183,19 +198,32 @@ class MediaState {
   bool operator ==(Object other) =>
       other is MediaState &&
       other.status == status &&
+      other.trackId == trackId &&
       other.title == title &&
       other.artist == artist &&
       other.album == album &&
       other.coverPath == coverPath &&
       other.canPrevious == canPrevious &&
       other.canNext == canNext &&
+      other.isFavorite == isFavorite &&
       other.positionMs == positionMs &&
       other.durationMs == durationMs &&
       other.rate == rate;
 
   @override
-  int get hashCode => Object.hash(status, title, artist, album, coverPath,
-      canPrevious, canNext, positionMs, durationMs, rate);
+  int get hashCode => Object.hash(
+      status,
+      trackId,
+      title,
+      artist,
+      album,
+      coverPath,
+      canPrevious,
+      canNext,
+      isFavorite,
+      positionMs,
+      durationMs,
+      rate);
 
   @override
   String toString() => 'MediaState(${toMap()})';
@@ -255,15 +283,37 @@ class DesktopHost {
   DesktopHost({MethodChannel? channel, bool? supported, bool? mediaSupported})
       : _channel = channel ?? const MethodChannel('yinxia/desktop'),
         supported = supported ?? YxPlatform.isWindows,
-        mediaSupported = mediaSupported ??
+        _channelMediaSupported = mediaSupported ??
             supported ??
-            (YxPlatform.isWindows || YxPlatform.isAndroid || YxPlatform.isIOS) {
-    if (this.supported || this.mediaSupported) {
+            (YxPlatform.isWindows || YxPlatform.isAndroid || YxPlatform.isIOS),
+        _webMedia = WebMediaSession() {
+    _useWebMedia = !_channelMediaSupported &&
+        mediaSupported == null &&
+        supported == null &&
+        _webMedia.supported;
+    this.mediaSupported = _channelMediaSupported || _useWebMedia;
+    if (this.supported || _channelMediaSupported) {
       _channel.setMethodCallHandler(_onCall);
+    }
+    if (_useWebMedia) {
+      _webMedia.attach(
+        onButton: (name) {
+          final button = MediaButton.values.asNameMap()[name];
+          if (button != null && !_mediaButtons.isClosed) {
+            _mediaButtons.add(button);
+          }
+        },
+        onSeek: (positionMs) {
+          if (!_mediaSeeks.isClosed) _mediaSeeks.add(positionMs);
+        },
+      );
     }
   }
 
   final MethodChannel _channel;
+  final bool _channelMediaSupported;
+  final WebMediaSession _webMedia;
+  late final bool _useWebMedia;
 
   /// 有没有托盘这回事（目前只有 Windows）。false 时一切调用都是空操作，
   /// 「关窗进托盘」也不生效——没有托盘可回来的话藏起窗口就是丢了它。
@@ -271,9 +321,8 @@ class DesktopHost {
 
   /// 有没有系统媒体控制（§7.7）：Windows 的 SMTC，Android 的 MediaSession +
   /// 通知栏 / 锁屏卡片（§18.7，MediaBridge.kt），iOS 的锁屏 / 控制中心 / 耳机
-  /// 线控（§20.4，MediaBridge.swift）。手机上只有这一半——同一个 channel，原生
-  /// 端只认 media，托盘那几个调用压根不会发过去。
-  final bool mediaSupported;
+  /// 线控（§20.4，MediaBridge.swift），以及网页端的 navigator.mediaSession。
+  late final bool mediaSupported;
 
   final _menuSelections = StreamController<int>.broadcast();
 
@@ -356,7 +405,7 @@ class DesktopHost {
 
   Future<T?> _invoke<T>(String method,
       [Map<String, Object>? args, bool media = false]) async {
-    if (!(media ? mediaSupported : supported)) return null;
+    if (!(media ? _channelMediaSupported : supported)) return null;
     try {
       return await _channel.invokeMethod<T>(method, args);
     } on MissingPluginException {
@@ -388,8 +437,13 @@ class DesktopHost {
   Future<void> showWindow() => _invoke<void>('showWindow');
 
   /// 把系统媒体浮窗的状态整份推过去（§7.7）。
-  Future<void> setMedia(MediaState state) =>
-      _invoke<void>('media', state.toMap(), true);
+  Future<void> setMedia(MediaState state) async {
+    if (_useWebMedia) {
+      _webMedia.update(state.toMap());
+      return;
+    }
+    await _invoke<void>('media', state.toMap(), true);
+  }
 
   /// Android 首页按返回（§18.7）：整个任务退到后台，不销毁 Activity——
   /// Flutter 引擎跟着 Activity 走，销毁了正在放的歌就停了。和媒体控制

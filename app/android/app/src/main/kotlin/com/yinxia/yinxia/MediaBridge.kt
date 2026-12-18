@@ -12,6 +12,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -20,6 +26,7 @@ import android.media.session.MediaSession
 import android.net.Uri
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -58,6 +65,7 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
     private var notificationShown = false
     private var coverPathLoaded: String? = null
     private var cover: Bitmap? = null
+    private val defaultCover: Bitmap by lazy { createDefaultCover() }
 
     /** 临时失去焦点时正在播：焦点回来要接着播。 */
     private var resumeOnFocusGain = false
@@ -99,6 +107,9 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
             override fun onSkipToPrevious() = send("previous")
             override fun onSeekTo(pos: Long) {
                 channel.invokeMethod("mediaSeek", pos.toInt())
+            }
+            override fun onCustomAction(action: String, extras: Bundle?) {
+                if (action == ACTION_FAVORITE) send("favorite")
             }
         })
         // 点通知卡片回到 App。
@@ -166,6 +177,7 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
             return
         }
 
+        val trackId = state["trackId"] as? String ?: ""
         val title = state["title"] as? String ?: ""
         val artist = state["artist"] as? String ?: ""
         val album = state["album"] as? String ?: ""
@@ -174,15 +186,31 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
         val rate = (state["rate"] as? Number)?.toFloat() ?: 1f
         val canPrevious = state["canPrevious"] as? Boolean ?: false
         val canNext = state["canNext"] as? Boolean ?: false
+        val isFavorite = state["isFavorite"] as? Boolean ?: false
         val playing = newStatus == "playing"
 
+        // 参照网易云锁屏卡片：第二行拼成「歌手 / 专辑」（两者都非空且不同时），
+        // Android 13+ 锁屏媒体卡片只展示两行文字，这样既看得清歌手也看得清专辑。
+        val subtitle = when {
+            artist.isNotEmpty() && album.isNotEmpty() && album != artist -> "$artist / $album"
+            artist.isNotEmpty() -> artist
+            else -> album
+        }
+
         loadCover(state["coverPath"] as? String ?: "")
+        val effectiveCover = cover ?: defaultCover
+        val mediaId = trackId.ifEmpty { "$title|$artist|$album" }
         val meta = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, mediaId)
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, artist)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, duration)
-        cover?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, effectiveCover)
+            .putBitmap(MediaMetadata.METADATA_KEY_ART, effectiveCover)
         session.setMetadata(meta.build())
 
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
@@ -195,15 +223,26 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
             "paused" -> PlaybackState.STATE_PAUSED
             else -> PlaybackState.STATE_STOPPED
         }
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(actions)
-                // 系统按「速度 × elapsedRealtime」自己外推进度条，我们隔几秒校一次；
-                // 倍速时给真实速度，否则进度条和声音走得不一样快。
-                .setState(playbackState, position, if (playing) rate else 0f,
-                    SystemClock.elapsedRealtime())
-                .build()
-        )
+        val stateBuilder = PlaybackState.Builder()
+            .setActions(actions)
+            // 系统按「速度 × elapsedRealtime」自己外推进度条，我们隔几秒校一次；
+            // 倍速时给真实速度，否则进度条和声音走得不一样快。
+            .setState(
+                playbackState,
+                position,
+                if (playing) rate else 0f,
+                SystemClock.elapsedRealtime()
+            )
+        if (trackId.isNotEmpty()) {
+            stateBuilder.addCustomAction(
+                PlaybackState.CustomAction.Builder(
+                    ACTION_FAVORITE,
+                    if (isFavorite) "取消收藏" else "收藏",
+                    if (isFavorite) R.drawable.ic_media_fav_filled else R.drawable.ic_media_fav
+                ).build()
+            )
+        }
+        session.setPlaybackState(stateBuilder.build())
         session.isActive = true
 
         if (playing) {
@@ -215,10 +254,27 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
         }
 
         if (!playing && !notificationShown) return // 还没真正播过，不冒通知。
-        val notification = buildNotification(title, artist, playing, canPrevious, canNext)
+        val notification = buildNotification(
+            title = title,
+            subtitle = subtitle,
+            album = album,
+            artwork = effectiveCover,
+            playing = playing,
+            canPrevious = canPrevious,
+            canNext = canNext,
+            canFavorite = trackId.isNotEmpty(),
+            isFavorite = isFavorite,
+        )
+        val wasShown = notificationShown
         notificationShown = true
         if (playing) {
-            PlaybackService.startForeground(activity, NOTIFICATION_ID, notification)
+            val startedForeground =
+                PlaybackService.startForeground(activity, NOTIFICATION_ID, notification)
+            // 已在前台、后台启动被系统拦、或之前已有通知在展示：统一通过 notify 刷新，
+            // 避免 Android 12+ 重复 startForeground 抛异常导致切歌后锁屏卡片卡死在上一首。
+            if (!startedForeground || wasShown) {
+                notifications.notify(NOTIFICATION_ID, notification)
+            }
         } else {
             PlaybackService.leaveForeground()
             notifications.notify(NOTIFICATION_ID, notification)
@@ -226,13 +282,86 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
     }
 
     private fun loadCover(path: String) {
-        if (path == coverPathLoaded) return
+        if (path == coverPathLoaded && (path.isEmpty() || cover != null)) return
         coverPathLoaded = path
         cover = if (path.isEmpty()) null else try {
             BitmapFactory.decodeFile(path)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** 无专辑封面时的精致黑胶占位图：避免锁屏卡片出现灰白空缺，并给 Android 13+ 提取暖暗酒红底色。 */
+    private fun createDefaultCover(): Bitmap {
+        val size = 320
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy * 0.85f, size * 0.78f,
+                intArrayOf(
+                    Color.rgb(74, 26, 40),
+                    Color.rgb(34, 14, 22),
+                    Color.rgb(18, 10, 14),
+                ),
+                floatArrayOf(0f, 0.58f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+        // 暗黑胶唱片底盘
+        val discRadius = size * 0.36f
+        val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(24, 20, 24)
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy, discRadius, discPaint)
+
+        // 细密唱片纹理环
+        val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(30, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+        }
+        for (factor in floatArrayOf(0.94f, 0.82f, 0.70f, 0.58f)) {
+            canvas.drawCircle(cx, cy, discRadius * factor, groovePaint)
+        }
+
+        // 中心网易红质感圆标
+        val labelRadius = discRadius * 0.44f
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx - labelRadius * 0.25f, cy - labelRadius * 0.25f, labelRadius * 1.4f,
+                Color.rgb(236, 65, 65),
+                Color.rgb(168, 32, 46),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawCircle(cx, cy, labelRadius, labelPaint)
+
+        // 白色音符剪影
+        val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(242, 255, 255, 255)
+            style = Paint.Style.FILL
+        }
+        val stemLeft = cx + 1f
+        val stemTop = cy - 22f
+        val stemBottom = cy + 12f
+        canvas.drawRoundRect(stemLeft, stemTop, stemLeft + 6.5f, stemBottom, 3f, 3f, notePaint)
+        val flag = Path().apply {
+            moveTo(stemLeft + 3f, stemTop)
+            lineTo(stemLeft + 21f, stemTop + 6f)
+            lineTo(stemLeft + 21f, stemTop + 14.5f)
+            lineTo(stemLeft + 3f, stemTop + 8.5f)
+            close()
+        }
+        canvas.drawPath(flag, notePaint)
+        canvas.drawCircle(stemLeft - 4.5f, stemBottom + 1.5f, 10.5f, notePaint)
+        return bmp
     }
 
     private fun contentIntent(): PendingIntent {
@@ -256,10 +385,14 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
 
     private fun buildNotification(
         title: String,
-        artist: String,
+        subtitle: String,
+        album: String,
+        artwork: Bitmap,
         playing: Boolean,
         canPrevious: Boolean,
         canNext: Boolean,
+        canFavorite: Boolean,
+        isFavorite: Boolean,
     ): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(activity, NOTIFICATION_CHANNEL)
@@ -267,23 +400,40 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
             @Suppress("DEPRECATION")
             Notification.Builder(activity)
         }
-        // 13+ 的媒体卡片按钮取自 MediaSession 的 PlaybackState，这几个 action
-        // 是给 12 及以下的通知栏用的。
+        // 13+ 的媒体卡片按钮取自 MediaSession 的 PlaybackState（含 CustomAction 收藏），
+        // 这几个 action 给 12 及以下的通知栏 / 锁屏展开视图用，全部采用矢量图标替换老旧 Holo 图标。
         val actions = mutableListOf<Notification.Action>()
-        if (canPrevious) actions += action(android.R.drawable.ic_media_previous, "上一首", "previous")
-        actions += if (playing) {
-            action(android.R.drawable.ic_media_pause, "暂停", "pause")
-        } else {
-            action(android.R.drawable.ic_media_play, "播放", "play")
+        val compactIndices = mutableListOf<Int>()
+        if (canFavorite) {
+            actions += action(
+                if (isFavorite) R.drawable.ic_media_fav_filled else R.drawable.ic_media_fav,
+                if (isFavorite) "取消收藏" else "收藏",
+                "favorite",
+            )
         }
-        if (canNext) actions += action(android.R.drawable.ic_media_next, "下一首", "next")
+        if (canPrevious) {
+            compactIndices += actions.size
+            actions += action(R.drawable.ic_media_prev, "上一首", "previous")
+        }
+        compactIndices += actions.size
+        actions += if (playing) {
+            action(R.drawable.ic_media_pause, "暂停", "pause")
+        } else {
+            action(R.drawable.ic_media_play, "播放", "play")
+        }
+        if (canNext) {
+            compactIndices += actions.size
+            actions += action(R.drawable.ic_media_next, "下一首", "next")
+        }
         actions.forEach { builder.addAction(it) }
-        val compact = IntArray(actions.size) { it }
-        return builder
+        builder
             .setSmallIcon(R.drawable.ic_stat_yinxia)
             .setContentTitle(title)
-            .setContentText(artist)
-            .setLargeIcon(cover)
+            .setContentText(subtitle)
+            .setLargeIcon(artwork)
+            .setColor(0xFFEC4141.toInt())
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setOnlyAlertOnce(true)
             .setContentIntent(contentIntent())
             .setDeleteIntent(actionIntent("stop"))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -292,9 +442,15 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
             .setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(*compact)
+                    .setShowActionsInCompactView(*compactIndices.toIntArray())
             )
-            .build()
+        if (album.isNotEmpty() && album != subtitle) {
+            builder.setSubText(album)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setColorized(true)
+        }
+        return builder.build()
     }
 
     private fun action(icon: Int, label: String, button: String): Notification.Action =
@@ -369,6 +525,7 @@ class MediaBridge(private val activity: Activity, messenger: BinaryMessenger) :
         const val CHANNEL = "yinxia/desktop"
         const val NOTIFICATION_CHANNEL = "playback"
         const val NOTIFICATION_ID = 0x5960
+        const val ACTION_FAVORITE = "com.yinxia.yinxia.ACTION_FAVORITE"
 
         /** openUrl 只放行这几个前缀（和 Windows 侧 desktop_host.cpp 保持一致）。 */
         const val GOOGLE_AUTH_PREFIX = "https://accounts.google.com/o/oauth2/v2/auth?"

@@ -45,7 +45,12 @@ import '../features/library/providers.dart'
         libraryRepositoryProvider,
         libraryStatsProvider,
         trackQueryProvider;
-import '../features/playlist/providers.dart' show playlistsProvider;
+import '../features/playlist/providers.dart'
+    show
+        favoriteIdsProvider,
+        favoriteTracksProvider,
+        playlistRepositoryProvider,
+        playlistsProvider;
 import '../features/relay/relay_controller.dart'
     show RelayController, RelayNotice;
 import '../features/relay/relay_controller_provider.dart'
@@ -229,11 +234,29 @@ class _AppShellState extends ConsumerState<AppShell> {
     unawaited(_tray.start());
     // §7.7：封面取 320 档（浮窗缩略图用不着原图），按曲目查——同专辑借
     // 封面的规则核心那边做（§6.2）。
+    // 同时直连 lookupTrack / lookupFavorite / setFavorite：锁屏或后台自动
+    // 切歌时，MediaControlsController 直接响应 player.currentId 变化，不再
+    // 依赖 Flutter UI 帧驱动的 nowPlayingProvider。
     _media = MediaControlsController(
       host: ref.read(desktopHostProvider),
       player: ref.read(playerServiceProvider),
       coverPath: (track) =>
           ref.read(libraryRepositoryProvider).coverPath(track.id, px: 320),
+      lookupTrack: (id) => ref.read(libraryRepositoryProvider).getTrack(id),
+      lookupFavorite: (id) async {
+        final ids = ref.read(favoriteIdsProvider).valueOrNull;
+        if (ids != null) return ids.contains(id);
+        final page =
+            await ref.read(playlistRepositoryProvider).favorites(limit: 500);
+        return page.items.any((f) => f.trackId == id);
+      },
+      setFavorite: (id, value) async {
+        final actual =
+            await ref.read(playlistRepositoryProvider).setFavorite(id, value);
+        ref.invalidate(favoriteIdsProvider);
+        ref.invalidate(favoriteTracksProvider);
+        return actual;
+      },
       // FR-5.6：拔耳机暂停，设置页「播放」卡可关。
       pauseOnDeviceChange: () =>
           ref.read(appConfigProvider).playbackPauseOnUnplug,
@@ -261,6 +284,14 @@ class _AppShellState extends ConsumerState<AppShell> {
           },
           orElse: () {}),
       fireImmediately: true,
+    );
+    // App 内收藏变动时同步给锁屏媒体卡片（星星 / 红心激活态）。
+    ref.listenManual<AsyncValue<Set<String>>>(
+      favoriteIdsProvider,
+      (previous, next) => next.maybeWhen(
+        data: (ids) => _media.syncFavoriteIds(ids),
+        orElse: () {},
+      ),
     );
     // §7.4「提示导出日志」的启动检测：上次会话留了崩溃记录 → 引导导出。
     // listenManual 而不是 read(.future)：appInfoProvider 是 autoDispose，

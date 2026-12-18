@@ -20,6 +20,8 @@ struct MediaState: Equatable {
   }
 
   var status: Status = .closed
+  /// 曲目稳定 id（空串 = 试听流或未知），用于外部内容标识与收藏按钮开关。
+  var trackId = ""
   var title = ""
   var artist = ""
   var album = ""
@@ -27,6 +29,8 @@ struct MediaState: Equatable {
   var coverPath = ""
   var canPrevious = false
   var canNext = false
+  /// 是否已收藏（驱动锁屏 likeCommand 星星高亮状态）。
+  var isFavorite = false
   /// 已播到哪、一共多长，毫秒。时长未知（流）时 Dart 给 0。
   var positionMs = 0
   var durationMs = 0
@@ -41,12 +45,14 @@ struct MediaState: Equatable {
     guard let map = arguments as? [String: Any] else { return nil }
     guard let parsed = Status(rawValue: Self.string(map["status"])) else { return nil }
     status = parsed
+    trackId = Self.string(map["trackId"])
     title = Self.string(map["title"])
     artist = Self.string(map["artist"])
     album = Self.string(map["album"])
     coverPath = Self.string(map["coverPath"])
     canPrevious = Self.bool(map["canPrevious"])
     canNext = Self.bool(map["canNext"])
+    isFavorite = Self.bool(map["isFavorite"])
     positionMs = max(0, Self.int(map["positionMs"]))
     durationMs = max(0, Self.int(map["durationMs"]))
     rate = Self.double(map["rate"]) ?? 1
@@ -92,6 +98,14 @@ struct MediaState: Equatable {
 
   var durationSeconds: Double {
     Double(durationMs) / 1000
+  }
+
+  /// 锁屏第二行文案（参照网易云锁屏卡片）：歌手与专辑同时存在且不同时拼成 `歌手 / 专辑`。
+  var displaySubtitle: String {
+    if !artist.isEmpty && !album.isEmpty && album != artist {
+      return "\(artist) / \(album)"
+    }
+    return artist.isEmpty ? album : artist
   }
 }
 

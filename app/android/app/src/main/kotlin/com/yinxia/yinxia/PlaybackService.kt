@@ -36,19 +36,21 @@ class PlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun enterForeground(id: Int, notification: Notification) {
-        try {
+    private fun enterForeground(id: Int, notification: Notification): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else {
                 startForeground(id, notification)
             }
             inForeground = true
+            true
         } catch (e: Exception) {
             // 12+ 后台起前台服务受限（ForegroundServiceStartNotAllowedException）：
             // 媒体按键 / 通知按钮触发的有豁免，真被拦了也只是丢了「保活」，
-            // 声音照放，通知照样由 MediaBridge 发。
+            // 声音照放，返回 false 由 MediaBridge 改走 NotificationManager.notify 刷新卡片。
             Log.w(TAG, "startForeground refused: ${e.message}")
+            false
         }
     }
 
@@ -75,23 +77,30 @@ class PlaybackService : Service() {
         @Volatile private var inForeground = false
         @Volatile private var pending: Pair<Int, Notification>? = null
 
-        /** 播放中：进前台（服务没起就起），已在前台就只换通知。 */
-        fun startForeground(context: Context, id: Int, notification: Notification) {
+        /**
+         * 播放中：进前台（服务没起就起）。
+         * 返回 true 表示本次由前台服务接管了通知展示；返回 false 表示服务已在前台
+         * （不应重复调用 startForeground）或后台启动被系统拦截，调用方应通过
+         * NotificationManager.notify 直接刷新通知，避免切歌后锁屏卡片停在上一首。
+         */
+        fun startForeground(context: Context, id: Int, notification: Notification): Boolean {
             pending = id to notification
             val service = instance
             if (service != null) {
-                service.enterForeground(id, notification)
-                return
+                if (inForeground) return false
+                return service.enterForeground(id, notification)
             }
             val intent = Intent(context, PlaybackService::class.java)
-            try {
+            return try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
+                true
             } catch (e: Exception) {
                 Log.w(TAG, "start service refused: ${e.message}")
+                false
             }
         }
 

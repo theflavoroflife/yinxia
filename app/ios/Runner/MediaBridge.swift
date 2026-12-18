@@ -27,6 +27,7 @@ final class MediaBridge: NSObject {
   private var sessionActive = false
   private var artworkPath: String?
   private var artwork: MPMediaItemArtwork?
+  private lazy var defaultArtwork: MPMediaItemArtwork = Self.makeDefaultArtwork()
 
   private init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -90,8 +91,13 @@ final class MediaBridge: NSObject {
     state = next
     if next.status == .closed {
       // 播放器关了：锁屏上不再挂我们这张卡，音频会话也还回去（别的 App 可以接着响）。
+      artworkPath = nil
+      artwork = nil
       MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
       MPNowPlayingInfoCenter.default().playbackState = .stopped
+      let center = MPRemoteCommandCenter.shared()
+      center.likeCommand.isEnabled = false
+      center.likeCommand.isActive = false
       setSessionActive(false)
       return
     }
@@ -118,25 +124,30 @@ final class MediaBridge: NSObject {
   private func pushNowPlayingInfo() {
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: state.title,
-      MPMediaItemPropertyArtist: state.artist,
+      MPMediaItemPropertyArtist: state.displaySubtitle,
       MPMediaItemPropertyAlbumTitle: state.album,
       MPMediaItemPropertyPlaybackDuration: state.durationSeconds,
       MPNowPlayingInfoPropertyElapsedPlaybackTime: state.elapsedSeconds,
       MPNowPlayingInfoPropertyPlaybackRate: state.playbackRate,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+      MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+      MPMediaItemPropertyArtwork: artwork ?? defaultArtwork,
     ]
-    if let artwork = artwork {
-      info[MPMediaItemPropertyArtwork] = artwork
+    if !state.trackId.isEmpty {
+      info[MPNowPlayingInfoPropertyExternalContentIdentifier] = state.trackId
     }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     MPNowPlayingInfoCenter.default().playbackState = state.isPlaying ? .playing : .paused
     let center = MPRemoteCommandCenter.shared()
     center.previousTrackCommand.isEnabled = state.canPrevious
     center.nextTrackCommand.isEnabled = state.canNext
+    center.likeCommand.isEnabled = !state.trackId.isEmpty
+    center.likeCommand.isActive = state.isFavorite
   }
 
   /// 封面按路径缓存：Dart 每次状态变化都推 media，不能每回都解码一遍。
   private func loadArtwork(_ path: String) {
-    if path == artworkPath { return }
+    if path == artworkPath && (path.isEmpty || artwork != nil) { return }
     artworkPath = path
     artwork = nil
     guard !path.isEmpty else { return }
@@ -149,6 +160,96 @@ final class MediaBridge: NSObject {
         self.pushNowPlayingInfo()
       }
     }
+  }
+
+  /// 无封面时的精致黑胶占位图（与 Android 端统一暗酒红视觉），避免锁屏卡片左上角空缺。
+  private static func makeDefaultArtwork() -> MPMediaItemArtwork {
+    let size = CGSize(width: 320, height: 320)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let image = renderer.image { ctx in
+      let cg = ctx.cgContext
+      let rect = CGRect(origin: .zero, size: size)
+      let center = CGPoint(x: size.width / 2, y: size.height / 2)
+
+      let colors = [
+        UIColor(red: 74 / 255, green: 26 / 255, blue: 40 / 255, alpha: 1).cgColor,
+        UIColor(red: 34 / 255, green: 14 / 255, blue: 22 / 255, alpha: 1).cgColor,
+        UIColor(red: 18 / 255, green: 10 / 255, blue: 14 / 255, alpha: 1).cgColor,
+      ] as CFArray
+      if let gradient = CGGradient(
+        colorsSpace: CGColorSpaceCreateDeviceRGB(),
+        colors: colors,
+        locations: [0, 0.58, 1]
+      ) {
+        cg.drawRadialGradient(
+          gradient,
+          startCenter: CGPoint(x: center.x, y: center.y * 0.85),
+          startRadius: 0,
+          endCenter: center,
+          endRadius: size.width * 0.78,
+          options: [.drawsAfterEndLocation]
+        )
+      } else {
+        UIColor(red: 34 / 255, green: 14 / 255, blue: 22 / 255, alpha: 1).setFill()
+        cg.fill(rect)
+      }
+
+      // 暗黑胶唱片底盘
+      let discRadius = size.width * 0.36
+      UIColor(red: 24 / 255, green: 20 / 255, blue: 24 / 255, alpha: 1).setFill()
+      UIBezierPath(
+        ovalIn: CGRect(
+          x: center.x - discRadius,
+          y: center.y - discRadius,
+          width: discRadius * 2,
+          height: discRadius * 2
+        )
+      ).fill()
+
+      // 唱片纹理环
+      UIColor.white.withAlphaComponent(0.12).setStroke()
+      for factor in [CGFloat(0.94), 0.82, 0.70, 0.58] {
+        let r = discRadius * factor
+        let ring = UIBezierPath(
+          ovalIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+        )
+        ring.lineWidth = 1.6
+        ring.stroke()
+      }
+
+      // 中心网易红质感圆标
+      let labelRadius = discRadius * 0.44
+      UIColor(red: 236 / 255, green: 65 / 255, blue: 65 / 255, alpha: 1).setFill()
+      UIBezierPath(
+        ovalIn: CGRect(
+          x: center.x - labelRadius,
+          y: center.y - labelRadius,
+          width: labelRadius * 2,
+          height: labelRadius * 2
+        )
+      ).fill()
+
+      // 白色音符剪影
+      UIColor.white.withAlphaComponent(0.95).setFill()
+      let stemLeft = center.x + 1
+      let stemTop = center.y - 22
+      let stemBottom = center.y + 12
+      UIBezierPath(
+        roundedRect: CGRect(x: stemLeft, y: stemTop, width: 6.5, height: stemBottom - stemTop),
+        cornerRadius: 3
+      ).fill()
+      let flag = UIBezierPath()
+      flag.move(to: CGPoint(x: stemLeft + 3, y: stemTop))
+      flag.addLine(to: CGPoint(x: stemLeft + 21, y: stemTop + 6))
+      flag.addLine(to: CGPoint(x: stemLeft + 21, y: stemTop + 14.5))
+      flag.addLine(to: CGPoint(x: stemLeft + 3, y: stemTop + 8.5))
+      flag.close()
+      flag.fill()
+      UIBezierPath(
+        ovalIn: CGRect(x: stemLeft - 15, y: stemBottom - 9, width: 21, height: 21)
+      ).fill()
+    }
+    return MPMediaItemArtwork(boundsSize: size) { _ in image }
   }
 
   // MARK: - 按键 → Dart
@@ -175,6 +276,13 @@ final class MediaBridge: NSObject {
     }
     _ = center.previousTrackCommand.addTarget { [weak self] _ in
       self?.send("previous")
+      return .success
+    }
+    // 锁屏左下角星星（收藏 / 取消收藏），参照网易云 iOS 锁屏卡片。
+    center.likeCommand.localizedTitle = "收藏"
+    center.likeCommand.localizedShortTitle = "收藏"
+    _ = center.likeCommand.addTarget { [weak self] _ in
+      self?.send("favorite")
       return .success
     }
     _ = center.changePlaybackPositionCommand.addTarget { [weak self] event in

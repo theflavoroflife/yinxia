@@ -14,7 +14,7 @@ import '../fake_desktop_host.dart';
 import '../playback/fake_audio_backend.dart';
 
 Track _track(String id, String title,
-        {String artist = '', String album = ''}) =>
+        {String artist = '', String album = '', int durationMs = 0}) =>
     Track(
       id: id,
       rootId: 'r',
@@ -28,7 +28,7 @@ Track _track(String id, String title,
       discNo: null,
       year: null,
       genre: null,
-      durationMs: 0,
+      durationMs: durationMs,
       bitrate: null,
       sampleRate: null,
       channels: null,
@@ -113,24 +113,28 @@ void main() {
   test('线上格式：toMap 的键齐全，状态按枚举名', () {
     const s = MediaState(
       status: MediaStatus.paused,
+      trackId: 't-1',
       title: 't',
       artist: 'a',
       album: 'al',
       coverPath: 'c',
       canPrevious: true,
       canNext: false,
+      isFavorite: true,
       positionMs: 1,
       durationMs: 2,
       rate: 1.5,
     );
     expect(s.toMap(), {
       'status': 'paused',
+      'trackId': 't-1',
       'title': 't',
       'artist': 'a',
       'album': 'al',
       'coverPath': 'c',
       'canPrevious': true,
       'canNext': false,
+      'isFavorite': true,
       'positionMs': 1,
       'durationMs': 2,
       'rate': 1.5,
@@ -368,6 +372,63 @@ void main() {
     host.unplugAudio();
     await pumpEventQueue();
     expect(player.status, PlayerStatus.paused);
+    await media.dispose();
+  });
+
+  test('后台/锁屏切歌：不调 setNowPlaying 也自动直查新曲并同步锁屏状态', () async {
+    final catalog = {
+      'a': _track('a', '晴天', artist: '周杰伦', album: '叶惠美', durationMs: 269000),
+      'b': _track('b', '七里香', artist: '周杰伦', album: '七里香', durationMs: 299000),
+    };
+    final favored = <String>{'b'};
+    covers['a'] = () async => '/covers/a.jpg';
+    covers['b'] = () async => '/covers/b.jpg';
+
+    final media = MediaControlsController(
+      host: host,
+      player: player,
+      coverPath: (t) => (covers[t.id] ?? () async => null)(),
+      lookupTrack: (id) async => catalog[id],
+      lookupFavorite: (id) async => favored.contains(id),
+      setFavorite: (id, value) async {
+        if (value) {
+          favored.add(id);
+        } else {
+          favored.remove(id);
+        }
+        return value;
+      },
+    );
+    await media.start();
+    await player.playQueue(['a', 'b']);
+    await pumpEventQueue();
+
+    expect(host.media.last.trackId, 'a');
+    expect(host.media.last.title, '晴天');
+    expect(host.media.last.coverPath, '/covers/a.jpg');
+    expect(host.media.last.isFavorite, isFalse);
+
+    // 模拟锁屏切下一首（UI 帧暂停、不调 setNowPlaying）。
+    host.press(MediaButton.next);
+    await pumpEventQueue();
+
+    expect(host.media.last.trackId, 'b');
+    expect(host.media.last.title, '七里香');
+    expect(host.media.last.album, '七里香');
+    expect(host.media.last.coverPath, '/covers/b.jpg');
+    expect(host.media.last.isFavorite, isTrue);
+
+    // 锁屏点星星取消收藏 → 立刻同步并落盘。
+    host.press(MediaButton.favorite);
+    await pumpEventQueue();
+    expect(favored.contains('b'), isFalse);
+    expect(host.media.last.isFavorite, isFalse);
+
+    // App 内点红心收藏 → syncFavoriteIds 同步到锁屏。
+    media.syncFavoriteIds({'b'});
+    await pumpEventQueue();
+    expect(host.media.last.isFavorite, isTrue);
+
     await media.dispose();
   });
 }

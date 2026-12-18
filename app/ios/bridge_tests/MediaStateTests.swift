@@ -11,12 +11,14 @@ private func number(_ value: Int) -> NSNumber {
 func testMediaStatePlaying() throws {
   let map: [String: Any] = [
     "status": "playing",
+    "trackId": "t-1",
     "title": "歌",
     "artist": "歌手",
     "album": "专辑",
     "coverPath": "/tmp/cover.jpg",
     "canPrevious": NSNumber(value: true),
     "canNext": true,
+    "isFavorite": NSNumber(value: true),
     "positionMs": number(61_500),
     "durationMs": 240_000,
     "rate": 1.5,
@@ -27,15 +29,25 @@ func testMediaStatePlaying() throws {
     return
   }
   expectEqual(state.status, .playing, "status")
+  expectEqual(state.trackId, "t-1", "trackId")
   expectEqual(state.title, "歌", "title")
+  expectEqual(state.displaySubtitle, "歌手 / 专辑", "displaySubtitle")
   expectEqual(state.coverPath, "/tmp/cover.jpg", "coverPath")
   expect(state.canPrevious && state.canNext, "canPrevious / canNext")
+  expect(state.isFavorite, "isFavorite")
   expect(state.isPlaying, "isPlaying")
   // 锁屏上只有一个合一键：正在播就发「暂停」。
   expectEqual(state.toggleButton, "pause", "toggleButton")
   expectEqual(state.playbackRate, 1.5, "playbackRate")
   expectEqual(state.elapsedSeconds, 61.5, "elapsedSeconds")
   expectEqual(state.durationSeconds, 240, "durationSeconds")
+
+  let artistOnly = MediaState(arguments: ["status": "playing", "artist": "王菲"])
+  expectEqual(artistOnly?.displaySubtitle, "王菲", "仅歌手")
+  let albumOnly = MediaState(arguments: ["status": "playing", "album": "寓言"])
+  expectEqual(albumOnly?.displaySubtitle, "寓言", "仅专辑")
+  let sameName = MediaState(arguments: ["status": "playing", "artist": "周杰伦", "album": "周杰伦"])
+  expectEqual(sameName?.displaySubtitle, "周杰伦", "歌手与专辑同名不重复拼")
 }
 
 func testMediaStatePaused() throws {
