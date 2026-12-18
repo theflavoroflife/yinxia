@@ -606,6 +606,17 @@ void main() {
       // 三段式才有「词」（一行式和窄屏栏没有）。
       expect(find.text('词'), findsWidgets);
       expect(tester.takeException(), isNull);
+
+      // 中段 5 个播控按钮之间留足呼吸感间距，不再彼此紧贴。
+      final modeCenter = tester.getCenter(find.byTooltip('顺序播放')).dx;
+      final prevCenter = tester.getCenter(find.byTooltip('上一首')).dx;
+      final playCenter = tester.getCenter(find.byTooltip('播放')).dx;
+      final nextCenter = tester.getCenter(find.byTooltip('下一首')).dx;
+      final lyricsCenter = tester.getCenter(find.text('词')).dx;
+      expect(prevCenter - modeCenter, greaterThanOrEqualTo(52));
+      expect(playCenter - prevCenter, greaterThanOrEqualTo(52));
+      expect(nextCenter - playCenter, greaterThanOrEqualTo(52));
+      expect(lyricsCenter - nextCenter, greaterThanOrEqualTo(52));
     });
 
     testWidgets('音量控制：点喇叭静音后恢复原音量，低音量切换为 volume_down 图标', (tester) async {

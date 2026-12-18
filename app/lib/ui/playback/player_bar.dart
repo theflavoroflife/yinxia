@@ -107,13 +107,15 @@ class PlayerBar extends ConsumerWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               PlayerModeButton(mode: service.mode),
+              const SizedBox(width: 4),
               IconButton(
                 tooltip: context.tr('上一首'),
                 icon: const Icon(Icons.skip_previous, size: 22),
                 onPressed: service.currentId == null ? null : service.previous,
               ),
+              const SizedBox(width: 4),
               IconButton(
                 tooltip: service.status == PlayerStatus.playing
                     ? context.tr('暂停')
@@ -124,6 +126,7 @@ class PlayerBar extends ConsumerWidget {
                     : Icons.play_arrow),
                 onPressed: service.currentId == null ? null : service.toggle,
               ),
+              const SizedBox(width: 4),
               IconButton(
                 tooltip: context.tr('下一首'),
                 icon: const Icon(Icons.skip_next, size: 22),
@@ -131,10 +134,12 @@ class PlayerBar extends ConsumerWidget {
               ),
               // 这一档右段排得满：接力按钮出现时把它前面这处空隙让出来（不然
               // 窗口 900 时右段溢出几像素）。
-              SizedBox(width: relayOffered ? 0 : 8),
+              SizedBox(width: relayOffered ? 2 : 10),
               _VolumeControl(volume: service.volume),
+              const SizedBox(width: 4),
               PlayerRateButton(rate: service.rate),
               const RelayButton(),
+              const SizedBox(width: 4),
               IconButton(
                 tooltip: context.tr('播放队列'),
                 icon: const Icon(Icons.queue_music),
@@ -142,7 +147,7 @@ class PlayerBar extends ConsumerWidget {
                     ? null
                     : () => showPlayerQueue(context, ref),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
             ],
           ),
         ),
@@ -308,8 +313,10 @@ class _WidePlayerBar extends ConsumerWidget {
                                 ],
                               ),
                             ),
-                            if (trackId != null)
+                            if (trackId != null) ...[
+                              const SizedBox(width: 8),
                               FavoriteButton(trackId: trackId),
+                            ],
                           ],
                         ),
                       ),
@@ -324,30 +331,35 @@ class _WidePlayerBar extends ConsumerWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // 参照网易云桌面端：中段 5 键之间保留 16px 清晰间距，不粘连。
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       // 接力按钮出现 / 消失时左边补一块同样宽的空白，播放键不被
                       // 挤得左右跳。
-                      if (relayOffered) const SizedBox(width: 48),
+                      if (relayOffered) const SizedBox(width: 56),
                       PlayerModeButton(mode: service.mode),
+                      const SizedBox(width: 16),
                       IconButton(
                         tooltip: context.tr('上一首'),
                         iconSize: 24,
                         icon: const Icon(Icons.skip_previous),
                         onPressed: idle ? null : service.previous,
                       ),
+                      const SizedBox(width: 16),
                       _PlayButton(
                         playing: playing,
                         enabled: !idle,
                         onPressed: service.toggle,
                       ),
+                      const SizedBox(width: 16),
                       IconButton(
                         tooltip: context.tr('下一首'),
                         iconSize: 24,
                         icon: const Icon(Icons.skip_next),
                         onPressed: idle ? null : service.next,
                       ),
+                      const SizedBox(width: 16),
                       // 「词」：和网易云一样，开关桌面悬浮歌词（design.md §7.8）。
                       // 没有原生端的平台（手机）退回原来的行为——进全屏播放页
                       // 看歌词。
@@ -372,12 +384,14 @@ class _WidePlayerBar extends ConsumerWidget {
                           icon: const _LyricsGlyph(),
                         ),
                       // 跨设备播放接力（design.md §21.4）：有别的设备可以接力时才出现。
+                      if (relayOffered) const SizedBox(width: 8),
                       const RelayButton(),
                     ],
                   ),
-                  // 进度这一行钉在 26 高：精致胶囊轨 + 悬停/拖动浮现手柄。
+                  const SizedBox(height: 2),
+                  // 进度这一行钉在 24 高：精致胶囊轨 + 悬停/拖动浮现手柄。
                   SizedBox(
-                    height: 26,
+                    height: 24,
                     child: _PlaybackProgressRow(
                       service: service,
                       showThumbAtRest: false,
@@ -388,13 +402,15 @@ class _WidePlayerBar extends ConsumerWidget {
             ),
             Expanded(
               child: Padding(
-                // 右段的音量条和队列之间别挤到窗口边。
-                padding: const EdgeInsets.only(right: 12),
+                // 右段的倍速 / 音量 / 队列之间留出舒适间隔，且不挤到窗口边。
+                padding: const EdgeInsets.only(right: 16),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     PlayerRateButton(rate: service.rate),
+                    const SizedBox(width: 8),
                     _VolumeControl(volume: service.volume),
+                    const SizedBox(width: 10),
                     IconButton(
                       tooltip: context.tr('播放队列'),
                       icon: const Icon(Icons.queue_music),
@@ -530,6 +546,7 @@ class _CompactPlayerBar extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: service.status == PlayerStatus.playing
                         ? context.tr('暂停')
@@ -540,6 +557,7 @@ class _CompactPlayerBar extends ConsumerWidget {
                         : Icons.play_arrow),
                     onPressed: idle ? null : service.toggle,
                   ),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: context.tr('下一首'),
                     iconSize: 24,
@@ -547,6 +565,7 @@ class _CompactPlayerBar extends ConsumerWidget {
                     onPressed: idle ? null : service.next,
                   ),
                   const RelayButton(),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: context.tr('播放队列'),
                     icon: const Icon(Icons.queue_music),
@@ -554,7 +573,7 @@ class _CompactPlayerBar extends ConsumerWidget {
                         ? null
                         : () => showPlayerQueue(context, ref),
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 8),
                 ],
               ),
             ),
@@ -782,7 +801,7 @@ class _VolumeControlState extends ConsumerState<_VolumeControl> {
           Tooltip(
             message: context.tr('音量 {pct}%', {'pct': pct}),
             child: SizedBox(
-              width: 88,
+              width: 84,
               height: 24,
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(

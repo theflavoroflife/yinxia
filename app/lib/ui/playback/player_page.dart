@@ -773,22 +773,25 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         onScrubbingChanged: (ms) => setState(() => _scrubMs = ms),
         onSeek: (ms) => service.seek(ms),
       ),
-      const SizedBox(height: 6),
+      const SizedBox(height: 8),
       Wrap(
         alignment: WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 4,
+        spacing: 24,
+        runSpacing: 8,
         children: [
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               PlayerModeButton(mode: service.mode),
+              const SizedBox(width: 14),
               IconButton(
                 tooltip: context.tr('上一首'),
                 iconSize: 34,
                 icon: const Icon(Icons.skip_previous_rounded),
                 onPressed: service.currentId == null ? null : service.previous,
               ),
+              const SizedBox(width: 14),
               IconButton.filled(
                 tooltip: playing ? context.tr('暂停') : context.tr('播放'),
                 iconSize: 34,
@@ -800,6 +803,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
                 onPressed: service.currentId == null ? null : service.toggle,
               ),
+              const SizedBox(width: 14),
               IconButton(
                 tooltip: context.tr('下一首'),
                 iconSize: 34,
@@ -813,7 +817,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             children: [
               if (track != null) ...[
                 FavoriteButton(trackId: track.id, size: 22),
+                const SizedBox(width: 10),
                 PlayerDownloadButton(track: track),
+                const SizedBox(width: 10),
               ],
               IconButton(
                 tooltip: context.tr('播放队列'),
