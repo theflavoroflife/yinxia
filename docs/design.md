@@ -5957,6 +5957,11 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
   - `theme.dart` 新增 `YxPlayerAtmosphere` 令牌与 `YxVinyl` 光环/白色唱臂令牌；`VinylDeck` 将黑胶本体与外圈光环改为绝对水平居中（消除此前 `left: 3.2%` 导致的整体偏左）、唱臂移至顶部正中并改用带柔和投影的珍珠白唱臂，封面直径比提升至 `0.62`；
   - `PlayerPage` 窄屏（`<720px`）改为沉浸式深酒红渐变背景 + 透明顶栏 + 左对齐曲名与红心收藏行 + 2.5px 纤细进度条与居中音质徽章 + 5 键严格水平居中对称的主控栏（模式 · 上一首 · 圆环播放/暂停 · 下一首 · 队列）+ 底排轻量化工具栏（歌词/下载/编辑歌词）；
   - 修复点击「下一首」时因 `nowPlayingProvider` 异步查库 1–2 帧导致 `track == null`、标题短暂闪现原始曲目 UUID 的缺陷：在 `_PlayerPageState` 缓存 `_lastTrack` 过渡并改由 `_DiscLabel` 内部 `AnimatedSwitcher` 淡入淡出封面（不再重建 `VinylDeck`）。
+- **2026-12-18 播放进度条与音量条精细视觉升级（`YxProgressSlider`）**：
+  - 新增 `app/lib/ui/playback/progress_slider.dart`（`YxProgressSlider` / `YxPillSliderTrackShape` / `YxGlowThumbShape` / `formatTrackTime`），取代 Material 默认粗糙的 `Slider`（去除左右 24px 多余留白与「已播比未播高 2px」台阶），内部仍包裹 `IsolatedSemantics` 保持 Windows 无障碍树与现有测试兼容；
+  - 移动沉浸式播放页（`YxProgressStyle.atmosphere`）：与下方时间戳严格像素级左右齐平，静息为 2.5px 柔白渐变胶囊轨 + 4.5px 纯白小圆点，拖动时平滑加粗至 4.5px 并带轨道柔光、手柄放大泛光、上方浮现单行磨砂时间气泡且左侧时间同步 60fps 实时预览，松手后再向播放器提交一次 `seek`（避免云端流媒体拖动抖动）；
+  - 桌面播放栏与宽屏播放页（`YxProgressStyle.brand`）：等高品牌红渐变胶囊轨，底栏静息隐藏手柄、悬停/拖动平滑浮现白芯红环柔光手柄；音量条同步改用同款等高胶囊轨与白芯红环手柄，手机迷你播放栏顶部进度条加圆角末梢与柔和底轨。
+  - 新增 `app/test/ui/progress_slider_test.dart` 覆盖齐平几何、实时预览气泡、松手单次提交与禁用态。
 - **2026-12-17 曲目列表滚动位置持久化（刷新网页/重启回到上次浏览位置）**：
   - `AppConfig` 新增 `scrollOffsetFor` / `setScrollOffset`（存入 `ui.scrollOffsets`，LRU 最多保留 24 个键），自动随网页 `localStorage` 与原生 `config.json` 持久化；
   - 新增共用 [persistent_scroll.dart](file:///G:/EvolMusic/app/lib/ui/common/persistent_scroll.dart)（`ScrollPositionKeeper` + `PersistentScrollView`），接入歌曲页、我喜欢的、歌单详情页与最近播放页：滚动停止/点击播放立刻落盘、重载后自动跳回上次位置（歌曲页若目标在 200 首之后会自动 `loadMore` 补页到位）；无滚动记录时自动定位到上次播放曲目附近；用户主动滚动立即取消待恢复任务，切换排序时自动回顶。

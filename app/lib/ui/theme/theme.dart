@@ -238,8 +238,14 @@ abstract final class YxPlayerAtmosphere {
   static const textPrimary = Colors.white;
   static const textSecondary = Color(0xA8FFFFFF);
   static const textTertiary = Color(0x78FFFFFF);
-  static const sliderActive = Color(0xF0FFFFFF);
-  static const sliderInactive = Color(0x38FFFFFF);
+  static const sliderActiveStart = Color(0xB8FFFFFF);
+  static const sliderActive = Color(0xF5FFFFFF);
+  static const sliderInactive = Color(0x2EFFFFFF);
+  static const sliderThumb = Color(0xFFFFFFFF);
+  static const sliderThumbGlow = Color(0x40FFFFFF);
+  static const sliderThumbShadow = Color(0x66000000);
+  static const scrubBadgeBg = Color(0xE025141A);
+  static const scrubBadgeBorder = Color(0x36FFFFFF);
   static const playRingBorder = Color(0x52FFFFFF);
   static const playRingFill = Color(0x18FFFFFF);
 }
@@ -539,9 +545,9 @@ ThemeData buildYxTheme(YxPalette p) {
       activeTickMarkColor: Colors.transparent,
       inactiveTickMarkColor: Colors.transparent,
       thumbShape:
-          const RoundSliderThumbShape(enabledThumbRadius: 6, elevation: 1),
+          const RoundSliderThumbShape(enabledThumbRadius: 5, elevation: 1),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-      trackShape: const RoundedRectSliderTrackShape(),
+      trackShape: const RectangularSliderTrackShape(),
     ),
     scrollbarTheme: ScrollbarThemeData(
       thickness: const WidgetStatePropertyAll(6),

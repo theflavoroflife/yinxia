@@ -20,7 +20,6 @@ import '../../playback/floating_lyrics.dart'
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../common/cover_image.dart';
-import '../common/isolated_semantics.dart';
 import '../common/track_cells.dart' show FavoriteButton;
 import '../shell/window_frame.dart';
 import '../theme/theme.dart';
@@ -29,6 +28,7 @@ import 'lyrics_native.dart' show lyricsEditorSupported, showLyricsEditor;
 import 'lyrics_view.dart';
 import 'player_bar.dart';
 import 'player_download_button.dart';
+import 'progress_slider.dart';
 import 'vinyl_deck.dart';
 
 final _playerCoverPathProvider =
@@ -57,9 +57,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   /// 避免界面短暂闪现原始曲目 UUID 或按钮跳动。
   Track? _lastTrack;
 
+  /// 拖动进度条时的实时预览毫秒数，用于与滑块同步刷新左侧时间。
+  int? _scrubMs;
+  String? _lastCurrentId;
+
   @override
   Widget build(BuildContext context) {
     final service = ref.watch(playerServiceProvider);
+    if (service.currentId != _lastCurrentId) {
+      _lastCurrentId = service.currentId;
+      _scrubMs = null;
+    }
     final nowPlaying = ref.watch(nowPlayingProvider);
     final loaded = nowPlaying.valueOrNull;
     final Track? track;
@@ -281,9 +289,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final titleText = _displayTitle(context, service, track, loadingTrack);
     final subtitle = _displaySubtitle(track);
     final qualityBadge = _qualityBadge(track);
-    final duration = service.durationMs > 0 ? service.durationMs : 1;
-    final position = service.positionMs.clamp(0, duration).toDouble();
     final playing = service.status == PlayerStatus.playing;
+    final shownPositionMs = _scrubMs ?? service.positionMs;
 
     return Theme(
       data: darkTheme,
@@ -456,47 +463,37 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                               ],
                             ),
                           ),
-                          // 3. 纤细进度条 + 时间与音质标签。
+                          // 3. 纤细胶囊进度条（与下方时间严格左右齐平）+ 时间与音质标签。
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            child: SliderTheme(
-                              data: darkTheme.sliderTheme.copyWith(
-                                trackHeight: 2.5,
-                                activeTrackColor:
-                                    YxPlayerAtmosphere.sliderActive,
-                                inactiveTrackColor:
-                                    YxPlayerAtmosphere.sliderInactive,
-                                thumbColor: YxPlayerAtmosphere.textPrimary,
-                                thumbShape: const RoundSliderThumbShape(
-                                    enabledThumbRadius: 5.5),
-                                overlayShape: const RoundSliderOverlayShape(
-                                    overlayRadius: 14),
-                              ),
-                              child: IsolatedSemantics(
-                                child: Slider(
-                                  value: position,
-                                  max: duration.toDouble(),
-                                  onChanged: service.durationMs > 0
-                                      ? (v) => service.seek(v.round(),
-                                          persist: false)
-                                      : null,
-                                  onChangeEnd: service.durationMs > 0
-                                      ? (v) => service.seek(v.round())
-                                      : null,
-                                ),
-                              ),
+                            padding: const EdgeInsets.fromLTRB(26, 2, 26, 2),
+                            child: YxProgressSlider(
+                              positionMs: service.positionMs,
+                              durationMs: service.durationMs,
+                              style: YxProgressStyle.atmosphere,
+                              showThumbAtRest: true,
+                              showDragTooltip: true,
+                              height: 28,
+                              restingTrackHeight: 2.5,
+                              activeTrackHeight: 4.5,
+                              restingThumbRadius: 4.5,
+                              activeThumbRadius: 7.5,
+                              onScrubbingChanged: (ms) =>
+                                  setState(() => _scrubMs = ms),
+                              onSeek: (ms) => service.seek(ms),
                             ),
                           ),
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(26, 0, 26, 10),
+                            padding: const EdgeInsets.fromLTRB(26, 0, 26, 12),
                             child: Row(
                               children: [
                                 Text(
-                                  _mmss(service.positionMs),
-                                  style: const TextStyle(
+                                  formatTrackTime(shownPositionMs),
+                                  style: TextStyle(
                                     fontSize: 11,
-                                    color: YxPlayerAtmosphere.textTertiary,
-                                    fontFeatures: [
+                                    color: _scrubMs != null
+                                        ? YxPlayerAtmosphere.textPrimary
+                                        : YxPlayerAtmosphere.textTertiary,
+                                    fontFeatures: const [
                                       FontFeature.tabularFigures()
                                     ],
                                   ),
@@ -517,7 +514,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                         ),
                                 ),
                                 Text(
-                                  _mmss(service.durationMs),
+                                  formatTrackTime(service.durationMs),
                                   style: const TextStyle(
                                     fontSize: 11,
                                     color: YxPlayerAtmosphere.textTertiary,
@@ -742,29 +739,41 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     Track? track,
   ) {
     final theme = Theme.of(context);
-    final duration = service.durationMs > 0 ? service.durationMs : 1;
-    final position = service.positionMs.clamp(0, duration).toDouble();
+    final colors = YxColors.of(context);
     final playing = service.status == PlayerStatus.playing;
+    final shownPositionMs = _scrubMs ?? service.positionMs;
+    final timeStyle = theme.textTheme.bodySmall?.copyWith(
+      color: colors.textTertiary,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return [
       Row(
         children: [
-          Text(_mmss(service.positionMs), style: theme.textTheme.bodySmall),
+          Text(
+            formatTrackTime(shownPositionMs),
+            style: _scrubMs != null
+                ? timeStyle?.copyWith(color: colors.textPrimary)
+                : timeStyle,
+          ),
           const Expanded(child: SizedBox()),
-          Text(_mmss(service.durationMs), style: theme.textTheme.bodySmall),
+          Text(formatTrackTime(service.durationMs), style: timeStyle),
         ],
       ),
-      IsolatedSemantics(
-        child: Slider(
-          value: position,
-          max: duration.toDouble(),
-          onChanged: service.durationMs > 0
-              ? (v) => service.seek(v.round(), persist: false)
-              : null,
-          onChangeEnd:
-              service.durationMs > 0 ? (v) => service.seek(v.round()) : null,
-        ),
+      const SizedBox(height: 2),
+      YxProgressSlider(
+        positionMs: service.positionMs,
+        durationMs: service.durationMs,
+        style: YxProgressStyle.brand,
+        showThumbAtRest: true,
+        height: 26,
+        restingTrackHeight: 3.0,
+        activeTrackHeight: 5.0,
+        restingThumbRadius: 4.5,
+        activeThumbRadius: 7.0,
+        onScrubbingChanged: (ms) => setState(() => _scrubMs = ms),
+        onSeek: (ms) => service.seek(ms),
       ),
-      const SizedBox(height: 8),
+      const SizedBox(height: 6),
       Wrap(
         alignment: WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -864,11 +873,4 @@ class _DiscLabel extends ConsumerWidget {
       child: child,
     );
   }
-}
-
-/// 和播放栏同款的 mm:ss（补零），保持两处屏显一致。
-String _mmss(int ms) {
-  final s = (ms / 1000).floor();
-  return '${(s ~/ 60).toString().padLeft(2, '0')}:'
-      '${(s % 60).toString().padLeft(2, '0')}';
 }

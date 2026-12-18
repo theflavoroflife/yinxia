@@ -35,6 +35,7 @@ import '../shell/window_frame.dart' show playerCaptionRouteName;
 import '../theme/theme.dart';
 import 'floating_lyrics_actions.dart' show toggleFloatingLyrics;
 import 'player_page.dart';
+import 'progress_slider.dart';
 import 'relay_button.dart';
 import 'vinyl_deck.dart';
 
@@ -54,9 +55,6 @@ class PlayerBar extends ConsumerWidget {
     }
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
-
-    final duration = service.durationMs > 0 ? service.durationMs : 1;
-    final position = service.positionMs.clamp(0, duration).toDouble();
 
     final relayOffered =
         (ref.watch(relayControllerProvider)?.offers.isNotEmpty ?? false);
@@ -102,35 +100,9 @@ class PlayerBar extends ConsumerWidget {
                                 : colors.primary),
                       ),
                     ),
-                    // duration 未知（还在 loading / 流不稳定）时不给拖。
-                    // 拖动中只跳不落盘（每格都写库 + config.json），松手
-                    // （onChangeEnd）再落一次。
-                    Row(
-                      children: [
-                        Text(_mmss(service.positionMs),
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: colors.textTertiary)),
-                        Expanded(
-                          // IsolatedSemantics：见它的文件头（两个滑块不能落进
-                          // 同一个语义节点）。
-                          child: IsolatedSemantics(
-                            child: Slider(
-                              value: position,
-                              max: duration.toDouble(),
-                              onChanged: service.durationMs > 0
-                                  ? (v) =>
-                                      service.seek(v.round(), persist: false)
-                                  : null,
-                              onChangeEnd: service.durationMs > 0
-                                  ? (v) => service.seek(v.round())
-                                  : null,
-                            ),
-                          ),
-                        ),
-                        Text(_mmss(service.durationMs),
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: colors.textTertiary)),
-                      ],
+                    _PlaybackProgressRow(
+                      service: service,
+                      showThumbAtRest: false,
                     ),
                   ],
                 ),
@@ -278,10 +250,6 @@ class _WidePlayerBar extends ConsumerWidget {
     final idle = service.currentId == null;
     final playing = service.status == PlayerStatus.playing;
 
-    final duration = service.durationMs > 0 ? service.durationMs : 1;
-    final position = service.positionMs.clamp(0, duration).toDouble();
-    final timeStyle =
-        theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary);
     final trackId = track?.id;
     final artist = track?.displayArtist ?? '';
     final relayOffered =
@@ -407,37 +375,12 @@ class _WidePlayerBar extends ConsumerWidget {
                       const RelayButton(),
                     ],
                   ),
-                  // 进度这一行钉在 28 高：Slider 自己想占 48，两行加起来会把
-                  // 80 的栏撑出去。
+                  // 进度这一行钉在 26 高：精致胶囊轨 + 悬停/拖动浮现手柄。
                   SizedBox(
-                    height: 28,
-                    child: Row(
-                      children: [
-                        Text(_mmss(service.positionMs), style: timeStyle),
-                        Expanded(
-                          // Slider 默认想占 48 高；父级给了 28，它按约束走
-                          // （轨道才 3px，够了），不会溢出。
-                          child: SizedBox(
-                            height: 28,
-                            child: IsolatedSemantics(
-                              child: Slider(
-                                value: position,
-                                max: duration.toDouble(),
-                                // duration 未知时不给拖；拖动中只跳不落盘，
-                                // 松手（onChangeEnd）再落一次。
-                                onChanged: service.durationMs > 0
-                                    ? (v) =>
-                                        service.seek(v.round(), persist: false)
-                                    : null,
-                                onChangeEnd: service.durationMs > 0
-                                    ? (v) => service.seek(v.round())
-                                    : null,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Text(_mmss(service.durationMs), style: timeStyle),
-                      ],
+                    height: 26,
+                    child: _PlaybackProgressRow(
+                      service: service,
+                      showThumbAtRest: false,
                     ),
                   ),
                 ],
@@ -543,8 +486,11 @@ class _CompactPlayerBar extends ConsumerWidget {
           children: [
             LinearProgressIndicator(
               value: progress,
-              minHeight: 2,
-              backgroundColor: Colors.transparent,
+              minHeight: 2.5,
+              borderRadius:
+                  const BorderRadius.horizontal(right: Radius.circular(2)),
+              backgroundColor: colors.divider.withValues(alpha: 0.45),
+              valueColor: AlwaysStoppedAnimation<Color>(colors.primary),
             ),
             SizedBox(
               height: 62,
@@ -837,19 +783,43 @@ class _VolumeControlState extends ConsumerState<_VolumeControl> {
             message: context.tr('音量 {pct}%', {'pct': pct}),
             child: SizedBox(
               width: 88,
-              child: IsolatedSemantics(
-                child: Slider(
-                  value: volume,
-                  max: 1,
-                  onChanged: (v) {
-                    if (v > 0) _lastNonZero = v;
-                    ref.read(playerServiceProvider).setVolume(v);
-                  },
-                  onChangeEnd: (v) async {
-                    final config = ref.read(appConfigProvider);
-                    config.volume = v;
-                    await config.save();
-                  },
+              height: 24,
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3,
+                  overlayShape: SliderComponentShape.noOverlay,
+                  thumbShape: YxGlowThumbShape(
+                    radius: 5.5,
+                    fillColor: YxColors.of(context).onPrimary,
+                    ringColor: YxColors.of(context).primary,
+                    ringWidth: 1.6,
+                    shadowColor: Colors.black.withValues(alpha: 0.18),
+                  ),
+                  trackShape: YxPillSliderTrackShape(
+                    horizontalInset: 4,
+                    activeGradient: LinearGradient(
+                      colors: [
+                        YxColors.of(context).primary,
+                        YxColors.of(context).primaryGradientEnd,
+                      ],
+                    ),
+                  ),
+                ),
+                child: IsolatedSemantics(
+                  child: Slider(
+                    value: volume,
+                    max: 1,
+                    padding: EdgeInsets.zero,
+                    onChanged: (v) {
+                      if (v > 0) _lastNonZero = v;
+                      ref.read(playerServiceProvider).setVolume(v);
+                    },
+                    onChangeEnd: (v) async {
+                      final config = ref.read(appConfigProvider);
+                      config.volume = v;
+                      await config.save();
+                    },
+                  ),
                 ),
               ),
             ),
@@ -860,10 +830,68 @@ class _VolumeControlState extends ConsumerState<_VolumeControl> {
   }
 }
 
-String _mmss(int ms) {
-  final s = (ms / 1000).floor();
-  return '${(s ~/ 60).toString().padLeft(2, '0')}:'
-      '${(s % 60).toString().padLeft(2, '0')}';
+/// 桌面播放栏里的进度行：左右等宽数字时间 + 中间 [YxProgressSlider]。
+/// 拖动时同步预览左侧时间，松手再向播放器提交一次 seek。
+class _PlaybackProgressRow extends StatefulWidget {
+  const _PlaybackProgressRow({
+    required this.service,
+    this.showThumbAtRest = false,
+  });
+
+  final PlayerService service;
+  final bool showThumbAtRest;
+
+  @override
+  State<_PlaybackProgressRow> createState() => _PlaybackProgressRowState();
+}
+
+class _PlaybackProgressRowState extends State<_PlaybackProgressRow> {
+  int? _scrubMs;
+  String? _lastTrackId;
+
+  @override
+  Widget build(BuildContext context) {
+    final service = widget.service;
+    if (service.currentId != _lastTrackId) {
+      _lastTrackId = service.currentId;
+      _scrubMs = null;
+    }
+    final theme = Theme.of(context);
+    final colors = YxColors.of(context);
+    final timeStyle = theme.textTheme.bodySmall?.copyWith(
+      color: colors.textTertiary,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final shownMs = _scrubMs ?? service.positionMs;
+    return Row(
+      children: [
+        Text(
+          formatTrackTime(shownMs),
+          style: _scrubMs != null
+              ? timeStyle?.copyWith(color: colors.textPrimary)
+              : timeStyle,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: YxProgressSlider(
+            positionMs: service.positionMs,
+            durationMs: service.durationMs,
+            style: YxProgressStyle.brand,
+            showThumbAtRest: widget.showThumbAtRest,
+            height: 24,
+            restingTrackHeight: 3.0,
+            activeTrackHeight: 5.0,
+            restingThumbRadius: 0.0,
+            activeThumbRadius: 6.0,
+            onScrubbingChanged: (ms) => setState(() => _scrubMs = ms),
+            onSeek: (ms) => service.seek(ms),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Text(formatTrackTime(service.durationMs), style: timeStyle),
+      ],
+    );
+  }
 }
 
 /// 播放栏「词」按钮上的小方框字。[active]（桌面歌词开着）时用主色。
