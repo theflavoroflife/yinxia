@@ -1274,11 +1274,16 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
             : null);
     if (exact != null) return exact;
 
-    // 模糊搜索：先用清洗后的主干歌名，再按 lyric_match 统一打分，优先带时间轴歌词。
-    Future<List<Map<String, dynamic>>> search(String trackName) async {
+    // 模糊搜索：先用「主干歌名 + 歌手」搜；港台/华语歌在 LRCLIB 里常存为「简体歌名 + 英文歌手」
+    // 或「繁体歌名 + 中文歌手」，无命中时自动回退到「仅主干歌名」以及歌手常见英文别名检索，
+    // 所有候选仍须通过 lyric_match 的标题 + 歌手（含别名）+ 时长三重打分校验。
+    Future<List<Map<String, dynamic>>> search(
+      String trackName, {
+      String artistName = '',
+    }) async {
       final uri = Uri.https('lrclib.net', '/api/search', {
         'track_name': trackName,
-        if (query.artist.isNotEmpty) 'artist_name': query.artist,
+        if (artistName.isNotEmpty) 'artist_name': artistName,
       });
       final res = await _http.request('GET', uri);
       if (res.status != 200) return const [];
@@ -1293,8 +1298,6 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       ];
     }
 
-    final hits = await search(query.cleanTitle);
-    if (hits.isEmpty) return null;
     LyricsCandidate describe(Map<String, dynamic> m) {
       final artist = asString(m['artistName']).trim();
       final durSec = m['duration'];
@@ -1307,12 +1310,29 @@ class DriveWebCoreClient implements CoreClient, WebLyricsClient {
       );
     }
 
-    final syncedHits = [
-      for (final h in hits)
-        if (asString(h['syncedLyrics']).trim().isNotEmpty) h,
-    ];
-    final best = bestCandidate(syncedHits, query, describe) ??
-        bestCandidate(hits, query, describe);
+    Map<String, dynamic>? pickBest(List<Map<String, dynamic>> items) {
+      if (items.isEmpty) return null;
+      final syncedHits = [
+        for (final h in items)
+          if (asString(h['syncedLyrics']).trim().isNotEmpty) h,
+      ];
+      return bestCandidate(syncedHits, query, describe) ??
+          bestCandidate(items, query, describe);
+    }
+
+    final hits = await search(query.cleanTitle, artistName: query.artist);
+    var best = pickBest(hits);
+    if (best == null && needsCrossLanguageArtistFallback(query.artist)) {
+      final titleOnly = await search(query.cleanTitle);
+      best = pickBest(titleOnly);
+      if (best == null) {
+        for (final alias in artistSearchAliases(query.artist).take(2)) {
+          final aliasHits = await search(query.cleanTitle, artistName: alias);
+          best = pickBest(aliasHits);
+          if (best != null) break;
+        }
+      }
+    }
     return best == null ? null : _parseLrclibEntry(best);
   }
 

@@ -174,13 +174,161 @@ bool _hasMark(String rawTitle, String mark) {
 String _titleCore(String title) =>
     normalizeText(stripTitleVersionSuffix(title));
 
-/// 艺术家串拆成几个人（`A / B`、`A、B`、`A; B`、`A & B`、`A feat. B`）。
-List<String> _splitArtists(String artist) => artist
-    .split(RegExp(r'\s*[/、,;；&]\s*|\s+(?:feat\.?|ft\.?|featuring)\s+',
-        caseSensitive: false))
-    .map(normalizeText)
-    .where((e) => e.isNotEmpty)
-    .toList();
+/// 常见华语/港台/日系歌手在国际歌词库（LRCLIB 等）里的中英/简繁/外文别名组。
+/// 每组内的任意写法互为等价别名；同时保留一份原始检索名供二次搜索使用。
+const List<List<String>> _artistAliasGroups = [
+  ['王菲', 'Faye Wong', 'Wong, Faye'],
+  ['周杰伦', '周杰倫', 'Jay Chou'],
+  ['陈奕迅', '陳奕迅', 'Eason Chan'],
+  ['林俊杰', '林俊傑', 'JJ Lin'],
+  ['张学友', '張學友', 'Jacky Cheung'],
+  ['刘德华', '劉德華', 'Andy Lau'],
+  ['张国荣', '張國榮', 'Leslie Cheung'],
+  ['梁静茹', '梁靜茹', 'Fish Leong'],
+  ['孙燕姿', '孫燕姿', 'Stefanie Sun'],
+  ['蔡依林', 'Jolin Tsai'],
+  ['五月天', 'Mayday'],
+  ['邓紫棋', '鄧紫棋', 'G.E.M.', 'GEM'],
+  ['陶喆', 'David Tao'],
+  ['王力宏', 'Leehom Wang', 'Wang Leehom'],
+  ['莫文蔚', 'Karen Mok'],
+  ['张惠妹', '張惠妹', 'A-Mei', 'aMEI'],
+  ['林忆莲', '林憶蓮', 'Sandy Lam'],
+  ['谢霆锋', '謝霆鋒', 'Nicholas Tse'],
+  ['陈慧娴', '陳慧嫻', 'Priscilla Chan'],
+  ['梅艳芳', '梅艷芳', 'Anita Mui'],
+  ['谭咏麟', '譚詠麟', 'Alan Tam'],
+  ['李克勤', 'Hacken Lee'],
+  ['许嵩', '許嵩', 'Xu Song', 'Vae'],
+  ['薛之谦', '薛之謙', 'Joker Xue'],
+  ['毛不易', 'Mao Buyi'],
+  ['李荣浩', '李榮浩', 'Ronghao Li', 'Li Ronghao'],
+  ['田馥甄', 'Hebe Tien'],
+  ['杨千嬅', '楊千嬅', 'Miriam Yeung'],
+  ['容祖儿', '容祖兒', 'Joey Yung'],
+  ['张敬轩', '張敬軒', 'Hins Cheung'],
+  ['古巨基', 'Leo Ku'],
+  ['林宥嘉', 'Yoga Lin'],
+  ['萧敬腾', '蕭敬騰', 'Jam Hsiao'],
+  ['周深', 'Zhou Shen', 'Charlie Zhou'],
+  ['生物股长', '生物股長', 'いきものがかり', 'Ikimonogakari'],
+  ['中岛美雪', '中島みゆき', 'Miyuki Nakajima'],
+  ['飞儿乐团', '飛兒樂團', 'F.I.R.', 'FIR'],
+  ['S.H.E', 'SHE'],
+  ['告五人', 'Accusefive'],
+  ['草东没有派对', '草東沒有派對', 'No Party For Cao Dong'],
+  ['蔡健雅', 'Tanya Chua'],
+  ['戴佩妮', 'Penny Tai'],
+  ['梁咏琪', '梁詠琪', 'Gigi Leung'],
+  ['郑秀文', '鄭秀文', 'Sammi Cheng'],
+  ['卢广仲', '盧廣仲', 'Crowd Lu'],
+  ['韦礼安', '韋禮安', 'WeiBird'],
+  ['苏打绿', '蘇打綠', 'Sodagreen'],
+  ['吴青峰', '吳青峰', 'Wu Qingfeng', 'Qing Feng Wu'],
+  ['李宗盛', 'Jonathan Lee'],
+  ['罗大佑', '羅大佑', 'Lo Ta-Yu'],
+  ['朴树', '樸樹', 'Pu Shu'],
+  ['许巍', '許巍', 'Xu Wei'],
+  ['伍佰', 'Wu Bai'],
+  ['任贤齐', '任賢齊', 'Richie Jen'],
+  ['张信哲', '張信哲', 'Jeff Chang'],
+  ['齐秦', '齊秦', 'Chyi Chin'],
+  ['林志炫', 'Terry Lin'],
+  ['温岚', '溫嵐', 'Landy Wen'],
+  ['李玟', 'CoCo Lee', 'CoCo李玟'],
+  ['萧亚轩', '蕭亞軒', 'Elva Hsiao'],
+  ['张韶涵', '張韶涵', 'Angela Zhang'],
+  ['杨丞琳', '楊丞琳', 'Rainie Yang'],
+  ['王心凌', 'Cyndi Wang'],
+  ['潘玮柏', '潘瑋柏', 'Will Pan'],
+  ['胡彦斌', '胡彥斌', 'Tiger Hu'],
+  ['张杰', '張杰', 'Jason Zhang'],
+  ['张靓颖', '張靚穎', 'Jane Zhang'],
+  ['徐佳莹', '徐佳瑩', 'Lala Hsu'],
+  ['郁可唯', 'Yisa Yu'],
+  ['陈绮贞', '陳綺貞', 'Cheer Chen'],
+  ['刘若英', '劉若英', 'Rene Liu'],
+  ['范玮琪', '范瑋琪', 'Christine Fan'],
+  ['张宇', '張宇', 'Phil Chang'],
+  ['动力火车', '動力火車', 'Power Station'],
+  ['信乐团', '信樂團', 'Shin'],
+];
+
+final Map<String, int> _artistGroupIndex = () {
+  final map = <String, int>{};
+  for (var i = 0; i < _artistAliasGroups.length; i++) {
+    for (final alias in _artistAliasGroups[i]) {
+      final norm = normalizeText(alias);
+      if (norm.isNotEmpty) map[norm] = i;
+    }
+  }
+  return map;
+}();
+
+/// 返回歌手可用于国际歌词库（如 LRCLIB）二次检索的常见别名（不含原字符串本身）。
+List<String> artistSearchAliases(String artist) {
+  final rawNorm = normalizeText(artist);
+  final seen = <String>{if (rawNorm.isNotEmpty) rawNorm};
+  final out = <String>[];
+  for (final token in _splitArtists(artist)) {
+    final groupIdx = _artistGroupIndex[token];
+    if (groupIdx == null) continue;
+    for (final alias in _artistAliasGroups[groupIdx]) {
+      final norm = normalizeText(alias);
+      if (norm.isNotEmpty && seen.add(norm)) {
+        out.add(alias);
+      }
+    }
+  }
+  return out;
+}
+
+/// 歌手是否可能存在中英/简繁/日韩跨语种错配（例如「王菲」在 LRCLIB 里存成「Faye Wong」）：
+/// 仅当歌手含非 ASCII 字符或命中别名表时才在无结果时做仅歌名/别名回退，避免给纯英文歌手
+/// 多发无谓的搜索请求。
+bool needsCrossLanguageArtistFallback(String artist) {
+  if (artist.trim().isEmpty) return false;
+  if (artist.runes.any((r) => r > 0x7F)) return true;
+  return artistSearchAliases(artist).isNotEmpty;
+}
+
+bool _isSameArtistAlias(String a, String b) {
+  final ga = _artistGroupIndex[a];
+  if (ga == null) return false;
+  return _artistGroupIndex[b] == ga;
+}
+
+/// 艺术家串拆成几个人（`A / B`、`A、B`、`A; B`、`A & B`、`A feat. B`），
+/// 同时把括号里附带的英文/中文别名（如 `王菲 (Faye Wong)`）拆出来一起参与匹配，
+/// 并支持「姓, 名」（如 `Wong, Faye` → `Faye Wong`）倒装归一。
+List<String> _splitArtists(String artist) {
+  final rawParts = artist.split(RegExp(
+    r'\s*[/、;；&]\s*|\s+(?:feat\.?|ft\.?|featuring)\s+',
+    caseSensitive: false,
+  ));
+  final out = <String>{};
+  for (final part in rawParts) {
+    // 兼容逗号分隔的多个歌手或「姓, 名」倒装（如 `Wong, Faye`）。
+    final commaMatch =
+        RegExp(r'^\s*([A-Za-z]+)\s*,\s*([A-Za-z]+)\s*$').firstMatch(part);
+    if (commaMatch != null) {
+      final swapped =
+          normalizeText('${commaMatch.group(2)} ${commaMatch.group(1)}');
+      if (swapped.isNotEmpty) out.add(swapped);
+    }
+    for (final piece in part.split(RegExp(r'\s*[,，]\s*'))) {
+      final whole = normalizeText(piece);
+      if (whole.isNotEmpty) out.add(whole);
+      final noBrackets = normalizeText(_stripBrackets(piece));
+      if (noBrackets.isNotEmpty) out.add(noBrackets);
+      for (final m in RegExp(r'[(\[（【]([^)\]）】]+)[)\]）】]').allMatches(piece)) {
+        final inside = normalizeText(m.group(1) ?? '');
+        if (inside.isNotEmpty) out.add(inside);
+      }
+    }
+  }
+  return out.toList();
+}
 
 /// 本地曲目和一条候选有多像。null = 不像，淘汰；否则 0 起步、越大越像。
 double? matchScore(LyricsQuery query, LyricsCandidate candidate) {
@@ -216,6 +364,8 @@ double? matchScore(LyricsQuery query, LyricsCandidate candidate) {
       for (final ca in candidateArtists) {
         if (qa == ca) {
           best = 1;
+        } else if (_isSameArtistAlias(qa, ca) && best < 0.95) {
+          best = 0.95;
         } else if (qa.length >= 2 &&
             ca.length >= 2 &&
             (qa.contains(ca) || ca.contains(qa)) &&

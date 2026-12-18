@@ -78,11 +78,27 @@ class LrclibSource implements OnlineLyricsProvider {
   @override
   Future<List<OnlineLyricsCandidate>> candidates(LyricsQuery query) async {
     final hits = await _search(query.title, query.artist);
+    final seen = {for (final h in hits) h.key};
+    void merge(List<OnlineLyricsCandidate> more) {
+      for (final item in more) {
+        if (seen.add(item.key)) hits.add(item);
+      }
+    }
+
     if (query.cleanTitle != query.title &&
         (hits.isEmpty || bestCandidate(hits, query, (c) => c.match) == null)) {
-      final seen = {for (final h in hits) h.key};
-      for (final item in await _search(query.cleanTitle, query.artist)) {
-        if (seen.add(item.key)) hits.add(item);
+      merge(await _search(query.cleanTitle, query.artist));
+    }
+    // 港台/华语/日韩歌在 LRCLIB 中常见「简体歌名 + 英文歌手」（如 笑忘书 / Faye Wong），
+    // 按原歌手搜无果且存在跨语种可能时回退到仅主干歌名与歌手英文别名。
+    if (needsCrossLanguageArtistFallback(query.artist) &&
+        (hits.isEmpty || bestCandidate(hits, query, (c) => c.match) == null)) {
+      merge(await _search(query.cleanTitle, ''));
+      if (bestCandidate(hits, query, (c) => c.match) == null) {
+        for (final alias in artistSearchAliases(query.artist).take(2)) {
+          merge(await _search(query.cleanTitle, alias));
+          if (bestCandidate(hits, query, (c) => c.match) != null) break;
+        }
       }
     }
     return hits;

@@ -5975,6 +5975,9 @@ GitHub Pages 静态网页模式取消启动登录墙，改成「先直接进主�
 - **2026-12-18 播放队列自动清理已删曲目（PC / Android / iOS / Web 全端）**：
   - `PlaybackQueue` 新增 `retainWhere` / `removeCurrent`，`PlayerService` 新增 `pruneMissingTracks`；`playerServiceProvider` 在恢复上次会话后及每次收到 `library.changed`（扫描/同步删歌）时自动批量剔除队列里已删除的曲目 ID 并立刻写回持久化（曲库尚未加载为空时保护不误清）；
   - `_openUriResolved` 遇到 `uri == null` 且 `_resolveTitle(id) == null`（曲目已彻底从曲库移除）时就地从队列摘除、写回持久化并静默跳到下一首，不再弹出带内部 UUID 的「无法播放」报错。
+- **2026-12-18 LRCLIB 港台/华语歌跨语种歌手别名与回退搜索**：
+  - `lyric_match.dart` 内置高频华语/港台/日系歌手中英简繁别名组（如 `王菲 ↔ Faye Wong`、`周杰伦 ↔ Jay Chou`、`陈奕迅 ↔ Eason Chan` 等），拆分括号内别名并兼容「姓, 名」倒装，导出 `artistSearchAliases` 与 `needsCrossLanguageArtistFallback`；
+  - `DriveWebCoreClient._fetchLrclibLyrics` 与 `LrclibSource.candidates` 在中文/非 ASCII 歌手首搜无果时自动回退「仅主干歌名 + 英文别名」搜索，并经标题 + 歌手别名 + 时长三重打分严格排除同名翻唱（如《笑忘书》命中王菲 269.88s、淘汰张敬轩 273.3s）。
 - **2026-12-18 云端省流副本（方案 1）与单连接边播边缓存复用（方案 2）**：
   - **配置与纯规则**：`AppConfig` 新增 `playback.streamQuality`（`StreamQualityMode`：`auto` / `saver` / `original`，默认 `auto`）；新增纯 Dart [stream_variant.dart](file:///G:/EvolMusic/app/lib/features/sources/stream_variant.dart) 定义 Google Drive `appDataFolder/yinxia-stream/v1/<sourceDriveFileId>.m4a` 目录约定、无损/高码率筛选（`needsStreamVariant`）、音质决策（`shouldUseStreamVariant`）与单账号 10 分钟 TTL 内存索引（`StreamVariantCatalog`）；
   - **单连接边播边缓存（方案 2）**：改造 [media_proxy.dart](file:///G:/EvolMusic/app/lib/features/sources/media_proxy.dart)、[offline_cache.dart](file:///G:/EvolMusic/app/lib/features/sources/offline_cache.dart) 与 [track_resolver.dart](file:///G:/EvolMusic/app/lib/features/sources/track_resolver.dart)，移除此前「拉流同时另起后台 `cache.download`」导致的双倍流量，改为同一条完整顺序流通过 `MediaStreamTee` 边播边落盘（`.stream.part` 原子更名并登记 SQLite 缓存，中途断开自动清理）；

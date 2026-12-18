@@ -237,4 +237,41 @@ void main() {
     expect(await source.candidates(query), isEmpty);
     expect(await source.candidates(query), isEmpty);
   });
+
+  test('港台歌跨语言歌手回退：中文「笑忘书 / 王菲」搜不到时回退仅歌名，命中「笑忘书 / Faye Wong」且排除张敬轩', () async {
+    const fayeQuery = LyricsQuery(
+      title: '笑忘书',
+      artist: '王菲',
+      album: '寓言',
+      durationMs: 269933,
+    );
+    http.responses.addAll([
+      notFound, // /api/get 带专辑
+      notFound, // /api/get 不带专辑
+      () => ok(results([])), // /api/search?track_name=笑忘书&artist_name=王菲 → 空
+      () => ok(results([
+            item(
+              id: 801,
+              name: '笑忘书',
+              artist: '张敬轩',
+              album: '笑忘书',
+              duration: 273.3,
+              synced: '[00:01.00]张敬轩版本',
+            ),
+            item(
+              id: 802,
+              name: '笑忘书',
+              artist: 'Faye Wong',
+              album: 'Fable',
+              duration: 269.88,
+              synced: '[00:12.36]没有蜡烛就不用勉强庆祝',
+            ),
+          ])), // /api/search?track_name=笑忘书 → 返回张敬轩 + Faye Wong
+    ]);
+
+    final found = await source.lookup(fayeQuery);
+    expect(found, isNotNull);
+    expect(found!.candidateKey, '802');
+    expect(found.text, contains('没有蜡烛就不用勉强庆祝'));
+  });
 }
