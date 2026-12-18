@@ -70,8 +70,33 @@ class StorageBridge(private val activity: Activity, messenger: BinaryMessenger) 
                     as android.net.ConnectivityManager
                 result.success(cm.isActiveNetworkMetered)
             }
+            "transcodeToAac" -> transcodeToAac(call, result)
             else -> result.notImplemented()
         }
+    }
+
+    private fun transcodeToAac(call: MethodCall, result: MethodChannel.Result) {
+        val input = call.argument<String>("input")?.trim().orEmpty()
+        val output = call.argument<String>("output")?.trim().orEmpty()
+        val bitrate = call.argument<Int>("bitrate") ?: 192_000
+        if (input.isEmpty() || output.isEmpty()) {
+            result.error("bad_args", "缺少 input 或 output 路径", null)
+            return
+        }
+        Thread {
+            try {
+                AudioTranscoder.transcodeToAac(input, output, bitrate)
+                activity.runOnUiThread { result.success(true) }
+            } catch (e: Throwable) {
+                activity.runOnUiThread {
+                    result.error(
+                        "transcode_failed",
+                        e.message ?: e.javaClass.simpleName,
+                        null,
+                    )
+                }
+            }
+        }.start()
     }
 
     private fun pickMusicFolder(result: MethodChannel.Result) {

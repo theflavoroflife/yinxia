@@ -177,6 +177,15 @@ jobs:
           if (-not (Test-Path (Join-Path $release 'web\index.html'))) { throw '网页文件没进 Release 包' }
           if (-not (Test-Path (Join-Path $release 'web\main.dart.wasm'))) { throw '网页文件的 main.dart.wasm 没进 Release 包' }
 
+      - name: 随包 FFmpeg 放进 Release 包
+        shell: pwsh
+        run: |
+          $release = 'app\build\windows\x64\runner\Release'
+          $ffmpegDir = & .\tools\prepare-ffmpeg.ps1 -BuildDir app\build\ffmpeg-bundle
+          Copy-Item -LiteralPath (Join-Path $ffmpegDir 'ffmpeg.exe') -Destination (Join-Path $release 'ffmpeg.exe') -Force
+          Copy-Item -LiteralPath (Join-Path $ffmpegDir 'ffprobe.exe') -Destination (Join-Path $release 'ffprobe.exe') -Force
+          if (-not (Test-Path (Join-Path $release 'ffmpeg.exe'))) { throw 'ffmpeg.exe 没进 Release 包' }
+
       - name: 上传 Release 包
         uses: actions/upload-artifact@v6
         with:

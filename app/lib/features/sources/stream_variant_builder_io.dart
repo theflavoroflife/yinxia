@@ -11,6 +11,9 @@ import '../../config/providers.dart' show appConfigProvider;
 import '../../core/models/library.dart';
 import '../../core/models/track.dart';
 import '../../core/models/transcode.dart';
+import '../../platform/android_storage.dart'
+    show androidStorageProvider, meteredNetworkProvider;
+import '../../platform/yx_platform.dart';
 import '../library/data/library_repository.dart';
 import '../library/providers.dart' show libraryRepositoryProvider;
 import '../settings/providers.dart' show appInfoProvider;
@@ -47,19 +50,43 @@ class StreamVariantBuildState {
   final String? error;
 }
 
-/// PC 端一键增量生成云端省流副本服务。
+/// 一键增量生成云端省流副本服务：
+///   · PC 端走 FFmpeg（核心 TranscodeRepository，支持按需在线下载 FFmpeg）；
+///   · 手机端（Android / iOS）走系统自带编解码器（MediaCodec / AVFoundation，零安装包增重）。
 final streamVariantBuilderProvider =
     FutureProvider<StreamVariantBuilder>((ref) async {
   final info = await ref.watch(appInfoProvider.future);
   final config = ref.watch(appConfigProvider);
+  final isMobile = YxPlatform.isAndroid || YxPlatform.isIOS;
+  final mobileStorage = isMobile ? ref.read(androidStorageProvider) : null;
+  final isMetered = ref.read(meteredNetworkProvider);
   return StreamVariantBuilder(
     library: ref.watch(libraryRepositoryProvider),
     accounts: ref.watch(accountRepositoryProvider),
     catalog: ref.watch(streamVariantCatalogProvider),
     cache: ref.watch(offlineCacheProvider.future),
     tempRootDir: info['dataDir'] as String,
-    transcode: ref.watch(transcodeRepositoryProvider),
+    transcode: isMobile ? null : ref.watch(transcodeRepositoryProvider),
     ffmpegPath: () => config.transcodeFfmpeg,
+    isMobileNative: isMobile,
+    isMetered: isMetered,
+    wifiOnly: () => config.downloadWifiOnly,
+    transcoder: mobileStorage == null
+        ? null
+        : (inputFile, outDir) async {
+            final outFile = File(
+              '${outDir.path}${Platform.pathSeparator}encoded.$kStreamVariantExt',
+            );
+            await mobileStorage.transcodeToAac(
+              inputPath: inputFile.path,
+              outputPath: outFile.path,
+              bitrate: 192000,
+            );
+            if (!await outFile.exists() || await outFile.length() == 0) {
+              throw StateError('系统转码未生成有效 .$kStreamVariantExt 文件');
+            }
+            return outFile;
+          },
   );
 });
 
@@ -73,6 +100,9 @@ class StreamVariantBuilder {
     TranscodeRepository? transcode,
     String? Function()? ffmpegPath,
     SingleTrackTranscoder? transcoder,
+    bool isMobileNative = false,
+    Future<bool> Function()? isMetered,
+    bool Function()? wifiOnly,
   })  : _library = library,
         _accounts = accounts,
         _catalog = catalog,
@@ -80,7 +110,10 @@ class StreamVariantBuilder {
         _tempRootDir = tempRootDir,
         _transcode = transcode,
         _ffmpegPath = ffmpegPath,
-        _transcoder = transcoder;
+        _transcoder = transcoder,
+        _isMobileNative = isMobileNative,
+        _isMetered = isMetered ?? (() async => false),
+        _wifiOnly = wifiOnly ?? (() => true);
 
   final LibraryRepository _library;
   final AccountRepository _accounts;
@@ -90,6 +123,9 @@ class StreamVariantBuilder {
   final TranscodeRepository? _transcode;
   final String? Function()? _ffmpegPath;
   final SingleTrackTranscoder? _transcoder;
+  final bool _isMobileNative;
+  final Future<bool> Function() _isMetered;
+  final bool Function() _wifiOnly;
   final _activeFutures = <String, Future<StreamVariantBuildProgress>>{};
   final _cancelFlags = <String>{};
 
@@ -121,10 +157,13 @@ class StreamVariantBuilder {
     states.value = {...states.value, accountId: next};
   }
 
-  /// 启动前检查本机是否找得到 `ffmpeg`（与核心 `transcode/options.cpp` 同一套查找顺序：
-  /// 显式设置路径 → `YINXIA_FFMPEG` → 音匣安装目录 → `PATH`），找不到立刻报错，
-  /// 绝不傻傻下载全部 FLAC 再逐首失败。
-  static String? findFfmpegExecutable({String? configuredPath}) {
+  /// 启动前检查本机是否找得到 `ffmpeg`（查找顺序：
+  /// 显式设置路径 → `YINXIA_FFMPEG` → 音匣安装目录及 `tools/ffmpeg/` →
+  /// `<dataDir>/tools/ffmpeg/` → `PATH`），找不到立刻报错，绝不白下远端 FLAC。
+  static String? findFfmpegExecutable({
+    String? configuredPath,
+    String? dataDir,
+  }) {
     final exeName = Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
     final explicit = configuredPath?.trim() ?? '';
     if (explicit.isNotEmpty) {
@@ -135,11 +174,20 @@ class StreamVariantBuilder {
       return File(envPath).existsSync() ? envPath : null;
     }
     try {
-      final sibling = File(
-          '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}$exeName');
-      if (sibling.existsSync()) return sibling.path;
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      for (final candidatePath in [
+        '$exeDir${Platform.pathSeparator}$exeName',
+        '$exeDir${Platform.pathSeparator}tools${Platform.pathSeparator}ffmpeg${Platform.pathSeparator}$exeName',
+      ]) {
+        if (File(candidatePath).existsSync()) return candidatePath;
+      }
     } on Object {
-      // 忽略异常，继续查 PATH。
+      // 忽略异常，继续查数据目录与 PATH。
+    }
+    if (dataDir != null && dataDir.isNotEmpty) {
+      final downloaded =
+          '$dataDir${Platform.pathSeparator}tools${Platform.pathSeparator}ffmpeg${Platform.pathSeparator}$exeName';
+      if (File(downloaded).existsSync()) return downloaded;
     }
     final pathEnv = Platform.environment['PATH'] ?? '';
     final sep = Platform.isWindows ? ';' : ':';
@@ -152,16 +200,27 @@ class StreamVariantBuilder {
     return null;
   }
 
-  void _ensureFfmpegReady() {
+  String? _resolveFfmpegForRun() => findFfmpegExecutable(
+        configuredPath: _ffmpegPath?.call(),
+        dataDir: _tempRootDir,
+      );
+
+  Future<void> _ensureEncoderReady() async {
+    if (_isMobileNative) {
+      if (_wifiOnly() && await _isMetered()) {
+        throw StateError('当前为移动网络，请在连接 Wi-Fi 后再生成云端省流副本，以免额外消耗流量。');
+      }
+      return;
+    }
     if (_transcoder != null) return;
     final configured = _ffmpegPath?.call()?.trim() ?? '';
-    final resolved = findFfmpegExecutable(configuredPath: configured);
+    final resolved = _resolveFfmpegForRun();
     if (resolved != null) return;
     if (configured.isNotEmpty) {
       throw StateError('指定的 ffmpeg 路径不存在：$configured。请检查下方「转码 → ffmpeg 位置」。');
     }
     throw StateError(
-      '未找到 ffmpeg，无法生成省流副本。请先在下方「转码 → ffmpeg 位置」填入 ffmpeg.exe 完整路径，或将 ffmpeg.exe 放到音匣安装目录。',
+      '未找到 ffmpeg，请先点击「一键在线下载 FFmpeg」或在下方「转码 → ffmpeg 位置」中指定 ffmpeg.exe。',
     );
   }
 
@@ -283,8 +342,8 @@ class StreamVariantBuilder {
     void Function(StreamVariantBuildProgress progress)? onProgress,
     bool Function()? isCancelled,
   }) async {
-    // 前置检查：没有可用 ffmpeg 立刻报错退出，不下载任何远端 FLAC。
-    _ensureFfmpegReady();
+    // 前置检查：PC 端确保有 ffmpeg，手机端确保遵守仅 Wi-Fi 保护，绝不白下远端 FLAC。
+    await _ensureEncoderReady();
 
     final provider = await _accounts.providerFor(accountId);
     await provider.ensureAuthorized();
@@ -501,7 +560,7 @@ class StreamVariantBuilder {
     if (repo == null) {
       throw StateError('转码服务未初始化');
     }
-    final ffmpeg = _ffmpegPath?.call();
+    final resolvedFfmpeg = _resolveFfmpegForRun();
     final done = await repo.run(
       TranscodeRequest(
         inputs: [inputFile.path],
@@ -511,7 +570,9 @@ class StreamVariantBuilder {
         structure: TranscodeStructure.flat,
         overwrite: true,
         jobs: 1,
-        ffmpeg: (ffmpeg != null && ffmpeg.isNotEmpty) ? ffmpeg : null,
+        ffmpeg: (resolvedFfmpeg != null && resolvedFfmpeg.isNotEmpty)
+            ? resolvedFfmpeg
+            : null,
       ),
       timeout: const Duration(minutes: 10),
     );

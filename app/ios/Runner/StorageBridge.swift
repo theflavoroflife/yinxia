@@ -13,6 +13,7 @@
 // · exportToMusic 回 unsupported：下载目录本来就在「文件」App 里看得到，Dart 侧在 iOS
 //   上不调它。
 
+import AVFoundation
 import Flutter
 import Foundation
 import Network
@@ -69,6 +70,8 @@ final class StorageBridge: NSObject, UIDocumentPickerDelegate {
       shareFiles(call.arguments, result: result)
     case "isMeteredNetwork":
       result(isMeteredNetwork())
+    case "transcodeToAac":
+      transcodeToAac(call.arguments, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -207,6 +210,168 @@ final class StorageBridge: NSObject, UIDocumentPickerDelegate {
     case .failure(let error):
       NSLog("yinxia: 导入音乐文件夹失败：\(error.localizedDescription)")
       result(FlutterError(code: "import_failed", message: error.localizedDescription, details: nil))
+    }
+  }
+
+  // MARK: - 系统级硬件音频转码（零安装包增重：AVAssetReader + AVAssetWriter → AAC .m4a）
+
+  private func transcodeToAac(_ arguments: Any?, result: @escaping FlutterResult) {
+    guard let map = arguments as? [String: Any],
+      let inputPath = (map["input"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      let outputPath = (map["output"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !inputPath.isEmpty, !outputPath.isEmpty
+    else {
+      result(FlutterError(code: "bad_args", message: "缺少 input 或 output 路径", details: nil))
+      return
+    }
+    let bitrate = (map["bitrate"] as? Int) ?? 192_000
+    let inputURL = URL(fileURLWithPath: inputPath)
+    let outputURL = URL(fileURLWithPath: outputPath)
+
+    DispatchQueue.global(qos: .utility).async {
+      Self.runAacTranscode(inputURL: inputURL, outputURL: outputURL, bitrate: bitrate) { error in
+        DispatchQueue.main.async {
+          if let error = error {
+            try? FileManager.default.removeItem(at: outputURL)
+            result(FlutterError(code: "transcode_failed", message: error, details: nil))
+          } else {
+            result(true)
+          }
+        }
+      }
+    }
+  }
+
+  private static func runAacTranscode(
+    inputURL: URL,
+    outputURL: URL,
+    bitrate: Int,
+    completion: @escaping (String?) -> Void
+  ) {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: inputURL.path) else {
+      completion("输入音频文件不存在")
+      return
+    }
+    do {
+      try fm.createDirectory(
+        at: outputURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true)
+      if fm.fileExists(atPath: outputURL.path) {
+        try fm.removeItem(at: outputURL)
+      }
+    } catch {
+      completion("准备输出目录失败：\(error.localizedDescription)")
+      return
+    }
+
+    let asset = AVURLAsset(url: inputURL)
+    guard let audioTrack = asset.tracks(withMediaType: .audio).first else {
+      completion("未在文件中找到音频轨")
+      return
+    }
+
+    var srcRate: Double = 44_100
+    var srcChannels: Int = 2
+    if let desc = audioTrack.formatDescriptions.first {
+      let cfDesc = desc as! CMAudioFormatDescription
+      if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(cfDesc)?.pointee {
+        if asbd.mSampleRate > 0 { srcRate = asbd.mSampleRate }
+        if asbd.mChannelsPerFrame > 0 { srcChannels = Int(asbd.mChannelsPerFrame) }
+      }
+    }
+    let targetRate: Double
+    if srcRate <= 48_000 {
+      targetRate = srcRate
+    } else if Int(srcRate.rounded()) % 44_100 == 0 {
+      targetRate = 44_100
+    } else {
+      targetRate = 48_000
+    }
+    let targetChannels = min(max(srcChannels, 1), 2)
+
+    let reader: AVAssetReader
+    let writer: AVAssetWriter
+    do {
+      reader = try AVAssetReader(asset: asset)
+      writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
+    } catch {
+      completion("初始化系统转码器失败：\(error.localizedDescription)")
+      return
+    }
+
+    let readerSettings: [String: Any] = [
+      AVFormatIDKey: kAudioFormatLinearPCM,
+      AVSampleRateKey: targetRate,
+      AVNumberOfChannelsKey: targetChannels,
+      AVLinearPCMBitDepthKey: 16,
+      AVLinearPCMIsBigEndianKey: false,
+      AVLinearPCMIsFloatKey: false,
+      AVLinearPCMIsNonInterleaved: false,
+    ]
+    let readerOutput = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: readerSettings)
+    readerOutput.alwaysCopiesSampleData = false
+    guard reader.canAdd(readerOutput) else {
+      completion("无法读取该音频格式")
+      return
+    }
+    reader.add(readerOutput)
+
+    let writerSettings: [String: Any] = [
+      AVFormatIDKey: kAudioFormatMPEG4AAC,
+      AVSampleRateKey: targetRate,
+      AVNumberOfChannelsKey: targetChannels,
+      AVEncoderBitRateKey: bitrate,
+    ]
+    let writerInput = AVAssetWriterInput(mediaType: .audio, outputSettings: writerSettings)
+    writerInput.expectsMediaDataInRealTime = false
+    guard writer.canAdd(writerInput) else {
+      completion("无法配置 AAC 编码器")
+      return
+    }
+    writer.add(writerInput)
+
+    guard reader.startReading() else {
+      completion(reader.error?.localizedDescription ?? "音频解码启动失败")
+      return
+    }
+    guard writer.startWriting() else {
+      reader.cancelReading()
+      completion(writer.error?.localizedDescription ?? "AAC 编码启动失败")
+      return
+    }
+    writer.startSession(atSourceTime: .zero)
+
+    let pumpQueue = DispatchQueue(label: "yinxia.transcode.aac")
+    var finished = false
+    writerInput.requestMediaDataWhenReady(on: pumpQueue) {
+      while writerInput.isReadyForMoreMediaData && !finished {
+        if let sample = readerOutput.copyNextSampleBuffer() {
+          if !writerInput.append(sample) {
+            finished = true
+            reader.cancelReading()
+            writer.cancelWriting()
+            completion(writer.error?.localizedDescription ?? "写入 AAC 数据失败")
+            return
+          }
+        } else {
+          finished = true
+          writerInput.markAsFinished()
+          if reader.status == .failed {
+            writer.cancelWriting()
+            completion(reader.error?.localizedDescription ?? "音频解码失败")
+            return
+          }
+          writer.finishWriting {
+            if writer.status == .completed {
+              completion(nil)
+            } else {
+              completion(writer.error?.localizedDescription ?? "封装 .m4a 失败")
+            }
+          }
+          return
+        }
+      }
     }
   }
 

@@ -1,8 +1,9 @@
-# 本机 Windows Release 构建。中间产物和可运行文件都放在 G:\YinXia\PC 下。
-# 用法：pwsh -File tools/build-windows.ps1 [-FlutterSdk <目录>] [-NoPub] [-SkipWeb]
+﻿# 本机 Windows Release 构建。中间产物和可运行文件都放在 G:\YinXia\PC 下。
+# 用法：pwsh -File tools/build-windows.ps1 [-FlutterSdk <目录>] [-NoPub] [-SkipWeb] [-SkipFfmpeg]
 #   -SkipWeb：不编网页端（省一分钟）；这时交付目录里的 web\ 保持上一次的样子。
+#   -SkipFfmpeg：不准备随包 ffmpeg.exe / ffprobe.exe。
 [CmdletBinding()]
-param([string]$FlutterSdk, [switch]$NoPub, [switch]$SkipWeb)
+param([string]$FlutterSdk, [switch]$NoPub, [switch]$SkipWeb, [switch]$SkipFfmpeg)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -118,6 +119,14 @@ try {
         }
     }
     Write-Output "Windows 便携版已更新：$appExe"
+    if (!$SkipFfmpeg -and [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
+        $ffmpegDir = & (Join-Path $PSScriptRoot 'prepare-ffmpeg.ps1') `
+            -BuildDir (Join-Path $compileRoot 'ffmpeg-bundle')
+        foreach ($bin in 'ffmpeg.exe', 'ffprobe.exe') {
+            Copy-Item -LiteralPath (Join-Path $ffmpegDir $bin) -Destination (Join-Path $portable $bin) -Force
+        }
+        Write-Output "随包 FFmpeg 已更新：$(Join-Path $portable 'ffmpeg.exe')"
+    }
     if (!$SkipWeb) {
         # 只往里加、不删旧的（和上面一样用 /E）：网页产物换成新版之后，多出来的
         # 旧文件没人引用，占一点地方而已。

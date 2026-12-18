@@ -79,8 +79,7 @@ void main() {
     // 800×2400 的竖长视口：整页 ListView 全量建行、全部可见——几张卡
     // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
     // 在默认 600px 视口里都在折叠线下，先滚后点容易点到滚走的目标上。
-    tester.view.physicalSize = const Size(800, 4200);
-    tester.view.physicalSize = const Size(800, 4200);
+    tester.view.physicalSize = const Size(800, 5000);
     tester.view.devicePixelRatio = 1.0;
     // 「播放」卡要读 playerServiceProvider（启动时按 config 打一遍无缝 /
     // 均衡器）：用假播放器，顺带把真文件 AppConfig 挂上。

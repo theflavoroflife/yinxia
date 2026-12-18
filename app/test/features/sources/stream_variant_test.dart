@@ -459,6 +459,73 @@ void main() {
       expect(builder.stateOf(setup.accountId).running, isFalse);
       expect(builder.stateOf(setup.accountId).error, contains('ffmpeg'));
     });
+
+    test('手机端仅 Wi-Fi 保护：移动网络下拒绝下载转码，切回 Wi-Fi 走系统转码器成功上传', () async {
+      final fixture = await CoreFixture.open();
+      final flacBytes = _fakeFlacBytes(16 * 1024);
+      final aacBytes =
+          Uint8List.fromList(List<int>.generate(2048, (i) => i % 251));
+      final provider = _FakeGDriveStorage(
+        files: {
+          'folder1/mobile.flac': _MemFile(id: 'drive-mob-1', bytes: flacBytes),
+        },
+      );
+      final setup = await _setupDriveTrack(
+        fixture,
+        provider,
+        fileName: 'mobile.flac',
+        fileId: 'drive-mob-1',
+        bytes: flacBytes,
+      );
+      final catalog = StreamVariantCatalog();
+      final cache = OfflineCache(
+        core: fixture.core,
+        library: setup.library,
+        accounts: setup.accounts,
+        dataDir: fixture.dir.path,
+        maxBytes: 64 * 1024 * 1024,
+        wifiOnly: true,
+        isMetered: () async => false,
+        resolveProvider: (_) async => provider,
+      );
+
+      var metered = true;
+      var nativeEncodeCalls = 0;
+      final builder = StreamVariantBuilder(
+        library: setup.library,
+        accounts: setup.accounts,
+        catalog: catalog,
+        cache: Future.value(cache),
+        tempRootDir: fixture.dir.path,
+        isMobileNative: true,
+        isMetered: () async => metered,
+        wifiOnly: () => true,
+        transcoder: (input, outDir) async {
+          nativeEncodeCalls++;
+          final out = File('${outDir.path}/encoded.m4a');
+          await out.writeAsBytes(aacBytes);
+          return out;
+        },
+      );
+
+      // 移动网络下被拦截，0 下载、0 转码。
+      await expectLater(
+        builder.buildForAccount(accountId: setup.accountId),
+        throwsA(isA<StateError>()),
+      );
+      expect(provider.readsOf('drive-mob-1'), 0);
+      expect(nativeEncodeCalls, 0);
+
+      // 连上 Wi-Fi 后直接走系统编码器成功转码并上传。
+      metered = false;
+      final done = await builder.buildForAccount(accountId: setup.accountId);
+      expect(done.completed, 1);
+      expect(nativeEncodeCalls, 1);
+      expect(
+        await catalog.lookup(setup.accountId, provider, 'drive-mob-1'),
+        isNotNull,
+      );
+    });
   });
 }
 

@@ -187,6 +187,23 @@ class AndroidStorage {
       return false;
     }
   }
+
+  /// 调用系统自带硬件/原生编解码器（Android MediaCodec / iOS AVFoundation）
+  /// 将音频文件转码为 AAC-LC `.m4a`，无需随包携带 FFmpeg。
+  Future<void> transcodeToAac({
+    required String inputPath,
+    required String outputPath,
+    int bitrate = 192000,
+  }) async {
+    final ok = await _channel.invokeMethod<bool>('transcodeToAac', {
+      'input': inputPath,
+      'output': outputPath,
+      'bitrate': bitrate,
+    });
+    if (ok != true) {
+      throw StateError(yxTr('系统音频转码未完成'));
+    }
+  }
 }
 
 final androidStorageProvider =

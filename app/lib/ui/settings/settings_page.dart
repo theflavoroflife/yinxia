@@ -41,6 +41,8 @@ import '../../features/sources/stream_variant_builder_io.dart'
         StreamVariantBuildState,
         StreamVariantBuilder,
         streamVariantBuilderProvider;
+import '../../features/transcode/ffmpeg_downloader_io.dart'
+    show FfmpegDownloadPhase, FfmpegDownloadState, ffmpegDownloaderProvider;
 import '../../../features/settings/providers.dart';
 import '../../../features/webservice/web_access.dart' show webAccessSupported;
 import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
@@ -755,12 +757,24 @@ class _CloudStreamVariantsSectionState
     required StreamVariantBuildState buildState,
   }) {
     final config = ref.watch(appConfigProvider);
+    final dataDir =
+        ref.watch(appInfoProvider).valueOrNull?['dataDir'] as String?;
     final colors = YxColors.of(context);
     final stats = _statsAccountId == accountId ? _stats : null;
     final building = buildState.running;
     final cancelling = buildState.cancelling;
     final progress = buildState.progress;
     final errorText = _localError ?? buildState.error;
+    final mobileTranscode = YxPlatform.isAndroid || YxPlatform.isIOS;
+    final canBuild = transcodeAvailable || mobileTranscode;
+    final ffmpegFound = !YxPlatform.isWindows ||
+        StreamVariantBuilder.findFfmpegExecutable(
+              configuredPath: config.transcodeFfmpeg,
+              dataDir: dataDir,
+            ) !=
+            null;
+    final ffmpegDownloader =
+        YxPlatform.isWindows ? ref.watch(ffmpegDownloaderProvider) : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -799,7 +813,7 @@ class _CloudStreamVariantsSectionState
                         '将云端无损 FLAC 增量转码为 192k AAC 存入隐藏应用目录，手机流量或网页省流播放可省约 80%–85% 流量；不产生重复曲目。',
                       )
                     : context.tr(
-                        '在电脑端音匣「设置 → 离线缓存」中一键生成后，手机移动网络播放将自动切换省流版本，省约 80% 流量。',
+                        '手机端使用系统自带编码器（不增加安装包体积），连接 Wi-Fi 后即可增量生成 192k AAC 省流副本；整库大量歌曲仍建议在电脑端一键处理。',
                       ),
                 style: Theme.of(context)
                     .textTheme
@@ -878,6 +892,25 @@ class _CloudStreamVariantsSectionState
                       ?.copyWith(color: colors.danger),
                 ),
               ],
+              if (ffmpegDownloader != null)
+                ValueListenableBuilder<FfmpegDownloadState>(
+                  valueListenable: ffmpegDownloader.state,
+                  builder: (context, dlState, _) {
+                    if (ffmpegFound && !dlState.busy) {
+                      return const SizedBox.shrink();
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: _FfmpegDownloadStrip(
+                        onInstalled: (_) {
+                          if (mounted) {
+                            setState(() => _localError = null);
+                          }
+                        },
+                      ),
+                    );
+                  },
+                ),
               if (transcodeAvailable) ...[
                 const SizedBox(height: 6),
                 SwitchListTile(
@@ -894,7 +927,9 @@ class _CloudStreamVariantsSectionState
                     if (mounted) setState(() {});
                   },
                 ),
-                const SizedBox(height: 6),
+              ],
+              if (canBuild) ...[
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -1348,6 +1383,13 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
             ),
             if (YxPlatform.isWindows) ...[
               const SizedBox(height: 12),
+              _FfmpegDownloadStrip(
+                onInstalled: (path) {
+                  _ffmpeg.text = path;
+                  if (mounted) setState(() {});
+                },
+              ),
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () => showMflacImportDialog(context),
                 icon: const Icon(Icons.library_music_outlined),
@@ -1357,6 +1399,122 @@ class _TranscodeCardState extends ConsumerState<_TranscodeCard> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Windows 按需在线下载 FFmpeg 条：走音匣内置代理、校验 SHA-256、
+/// 解压到便携目录或数据目录并自动写入 `config.transcodeFfmpeg` 立刻生效。
+class _FfmpegDownloadStrip extends ConsumerWidget {
+  const _FfmpegDownloadStrip({this.onInstalled});
+
+  final ValueChanged<String>? onInstalled;
+
+  String _mb(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final downloader = ref.watch(ffmpegDownloaderProvider);
+    final colors = YxColors.of(context);
+    return ValueListenableBuilder<FfmpegDownloadState>(
+      valueListenable: downloader.state,
+      builder: (context, s, _) {
+        if (s.busy) {
+          final status = switch (s.phase) {
+            FfmpegDownloadPhase.downloading => s.totalBytes > 0
+                ? context.tr(
+                    '正在下载 FFmpeg（{got} / {total}）…',
+                    {'got': _mb(s.receivedBytes), 'total': _mb(s.totalBytes)},
+                  )
+                : context.tr(
+                    '正在下载 FFmpeg（已下载 {got}）…',
+                    {'got': _mb(s.receivedBytes)},
+                  ),
+            FfmpegDownloadPhase.verifying => context.tr('正在校验 SHA-256…'),
+            FfmpegDownloadPhase.extracting => context.tr('正在解压 ffmpeg.exe…'),
+            _ => '',
+          };
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LinearProgressIndicator(value: s.progress),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      status,
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: colors.textSecondary),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: downloader.requestCancel,
+                    child: Text(context.tr('取消')),
+                  ),
+                ],
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final path = await downloader.downloadAndInstall();
+                      final config = ref.read(appConfigProvider);
+                      config.transcodeFfmpeg = path;
+                      await config.save();
+                      onInstalled?.call(path);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              context.tr('FFmpeg 已就绪：{path}', {'path': path}),
+                            ),
+                          ),
+                        );
+                      }
+                    } on Object {
+                      // 错误文案已写入 downloader.state.error 并在下方展示。
+                    }
+                  },
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: Text(context.tr('一键在线下载 FFmpeg')),
+                ),
+                Text(
+                  context.tr('约 114 MB，自动校验并配置，无需重启'),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.textSecondary),
+                ),
+              ],
+            ),
+            if (s.phase == FfmpegDownloadPhase.failed &&
+                s.error != null &&
+                s.error!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                s.error!,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: colors.danger),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
