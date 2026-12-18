@@ -752,6 +752,39 @@ class PlayerService extends ChangeNotifier {
     );
   }
 
+  /// 批量剔除队列中已不在曲库里的曲目 id（扫描/多端同步删歌后自动调用），
+  /// 并立刻将精简后的队列写回持久化，避免切歌或下次启动再次撞上已删歌曲。
+  Future<int> pruneMissingTracks(Set<String> existingIds) async {
+    if (_stopped || _queue.isEmpty) return 0;
+    final wasPlaying =
+        _status == PlayerStatus.playing || _status == PlayerStatus.loading;
+    final res = _queue.retainWhere(existingIds.contains);
+    if (res.removed == 0) return 0;
+    if (_prefetchedTrackId != null &&
+        !existingIds.contains(_prefetchedTrackId)) {
+      _cancelPrefetch?.call();
+      _prefetchedTrackId = null;
+    }
+    if (_queue.isEmpty) {
+      await _stopPlayback(pauseBackend: true);
+      await _persistQueueSnapshot();
+      return res.removed;
+    }
+    if (res.currentRemoved) {
+      await _persistQueueSnapshot();
+      await _openCurrent(
+        autoPlay: wasPlaying,
+        fadePrevious: false,
+        interactiveAuth: false,
+        skipUnplayable: true,
+      );
+    } else {
+      notifyListeners();
+      await _persistQueueSnapshot();
+    }
+    return res.removed;
+  }
+
   @override
   void dispose() {
     unawaited(_shutdownFuture ??= _shutdown(fade: false));
@@ -1260,6 +1293,34 @@ class PlayerService extends ChangeNotifier {
     required bool fadePrevious,
   }) async {
     if (uri == null || uri.isEmpty) {
+      // 若配置了曲目名查询且查不到任何记录，说明该曲目已彻底从曲库删除（如云盘删歌后
+      // 留在旧播放队列中的残留 ID）：就地从队列摘除、持久化最新队列并静默跳到下一首，
+      // 不再反复弹出带原始 UUID 的「无法播放」提示。
+      final titleResolver = _resolveTitle;
+      if (id != null && id.isNotEmpty && titleResolver != null) {
+        String? title;
+        try {
+          title = await titleResolver(id);
+        } on Object {
+          title = null;
+        }
+        if (!_isCurrent(token)) return;
+        if (title == null || title.trim().isEmpty) {
+          final hasNext = _queue.removeCurrent();
+          unawaited(_persistQueueSnapshot());
+          if (hasNext) {
+            await _openCurrent(
+              autoPlay: autoPlay,
+              fadePrevious: false,
+              interactiveAuth: false,
+              skipUnplayable: true,
+            );
+          } else {
+            await _stopPlayback(pauseBackend: true);
+          }
+          return;
+        }
+      }
       await _reportFailure(id, yxTr('曲目不在库里（可能刚被移出）'), autoPlay: autoPlay);
       return;
     }
@@ -1504,6 +1565,25 @@ class PlayerService extends ChangeNotifier {
         ));
       }
     }());
+  }
+
+  /// 仅把当前队列快照与当前曲目写回持久化（不触碰曲目播放断点表）。
+  Future<void> _persistQueueSnapshot() {
+    final id = _queue.currentId ?? '';
+    final session = (
+      trackId: id,
+      positionMs: id.isEmpty ? 0 : _positionMs,
+      queueIds: _queue.ids,
+      queueIndex: _queue.currentIndex ?? -1,
+    );
+    _positionWrites = _positionWrites.then((_) async {
+      try {
+        await _persistSession(session);
+      } on Object catch (e) {
+        debugPrint('保存播放会话失败：$e');
+      }
+    });
+    return _positionWrites;
   }
 
   /// 立即写断点 + lastSession（切歌/暂停/退出时，§6.3）。

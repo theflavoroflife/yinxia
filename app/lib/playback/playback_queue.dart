@@ -181,6 +181,99 @@ class PlaybackQueue {
     return previous();
   }
 
+  /// 按 [keep] 过滤队列，移除已不在曲库中的曲目，同时保持顺序/洗牌序列的相对次序。
+  /// 若当前曲目仍保留，游标精确留在原曲；若当前曲目被移除，游标顺延到播放序中
+  /// 下一首仍存活的曲目（循环/洗牌模式末尾回绕到队首）。
+  ({int removed, bool currentRemoved}) retainWhere(
+      bool Function(String id) keep) {
+    if (_ids.isEmpty) return (removed: 0, currentRemoved: false);
+    final oldToNew = List<int>.filled(_ids.length, -1);
+    final nextIds = <String>[];
+    for (var i = 0; i < _ids.length; i++) {
+      if (keep(_ids[i])) {
+        oldToNew[i] = nextIds.length;
+        nextIds.add(_ids[i]);
+      }
+    }
+    final removed = _ids.length - nextIds.length;
+    if (removed == 0) return (removed: 0, currentRemoved: false);
+    if (nextIds.isEmpty) {
+      _ids = const [];
+      _order = const [];
+      _cursor = -1;
+      return (removed: removed, currentRemoved: true);
+    }
+
+    final nextOrder = <int>[];
+    var nextCursor = -1;
+    var currentRemoved = false;
+    for (var pos = 0; pos < _order.length; pos++) {
+      final mapped = oldToNew[_order[pos]];
+      if (pos == _cursor) {
+        if (mapped >= 0) {
+          nextCursor = nextOrder.length;
+        } else {
+          currentRemoved = true;
+          // 先记录「当前位置之后第一首仍存活的曲目」将落入的下标。
+          nextCursor = nextOrder.length;
+        }
+      }
+      if (mapped >= 0) nextOrder.add(mapped);
+    }
+
+    _ids = List.unmodifiable(nextIds);
+    _order = nextOrder;
+    if (_cursor < 0) {
+      _cursor = -1;
+    } else if (nextCursor >= _order.length) {
+      _cursor = switch (_mode) {
+        PlayMode.repeatAll || PlayMode.repeatOne || PlayMode.shuffle => 0,
+        PlayMode.sequential => _order.length - 1,
+      };
+    } else {
+      _cursor = nextCursor;
+    }
+    return (removed: removed, currentRemoved: currentRemoved);
+  }
+
+  /// 从队列中摘除当前游标所指的一条（例如播到刚被删掉的曲目时就地清理）。
+  /// 返回移除后队列中是否仍有曲目可继续播放。
+  bool removeCurrent() {
+    if (_cursor < 0 || _cursor >= _order.length) return false;
+    final victimIdx = _order[_cursor];
+    final nextIds = <String>[
+      for (var i = 0; i < _ids.length; i++)
+        if (i != victimIdx) _ids[i],
+    ];
+    if (nextIds.isEmpty) {
+      _ids = const [];
+      _order = const [];
+      _cursor = -1;
+      return false;
+    }
+    final nextOrder = <int>[];
+    for (var pos = 0; pos < _order.length; pos++) {
+      if (pos == _cursor) continue;
+      final idx = _order[pos];
+      nextOrder.add(idx > victimIdx ? idx - 1 : idx);
+    }
+    _ids = List.unmodifiable(nextIds);
+    _order = nextOrder;
+    if (_cursor >= _order.length) {
+      switch (_mode) {
+        case PlayMode.sequential:
+          _cursor = _order.length - 1;
+          return false;
+        case PlayMode.repeatAll:
+        case PlayMode.repeatOne:
+        case PlayMode.shuffle:
+          _cursor = 0;
+          return true;
+      }
+    }
+    return true;
+  }
+
   /// 3 秒阈值，§6.3 原文。
   static const int rewindThresholdMs = 3000;
 

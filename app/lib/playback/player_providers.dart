@@ -81,10 +81,54 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
     unawaited(service.setEqualizer(config.eqGains));
   }
   service.setMode(config.playMode);
-  // 上次会话恢复（§8.2 lastSession）：停在断点，不自动播。
+  // 批量校验播放队列中哪些曲目仍在曲库中，自动剔除已被删除的残留 ID 并落盘。
+  var pruning = false;
+  var pruneQueued = false;
+  Future<void> pruneQueueAgainstLibrary() async {
+    if (pruning) {
+      pruneQueued = true;
+      return;
+    }
+    pruning = true;
+    try {
+      do {
+        pruneQueued = false;
+        final ids = service.queueIds;
+        if (ids.isEmpty) break;
+        final library = ref.read(libraryRepositoryProvider);
+        final found = await library.getTracksById(ids);
+        final alive = <String>{
+          for (final entry in found.entries)
+            if (entry.value.deletedAt == null) entry.key,
+        };
+        if (alive.length == ids.toSet().length) continue;
+        // 若一条都没命中，先确认曲库确实已加载（有歌），避免网页端刚打开、尚未拉回
+        // 云端快照时误把旧播放队列清空。
+        if (alive.isEmpty) {
+          final stats = await library.stats();
+          if (stats.tracks == 0) continue;
+        }
+        await service.pruneMissingTracks(alive);
+      } while (pruneQueued);
+    } on Object {
+      // 曲库暂不可达时跳过，下次变更再清理。
+    } finally {
+      pruning = false;
+    }
+  }
+
+  // 曲库发生扫描或同步变更时，自动清理队列里已被删除的曲目。
+  ref.listen(libraryChangedProvider, (_, __) {
+    unawaited(pruneQueueAgainstLibrary());
+  });
+
+  // 上次会话恢复（§8.2 lastSession）：停在断点，不自动播；恢复后顺手清理队列里的
+  // 已删歌曲，下一次启动也不会再见到。
   if (config.lastTrackId.isNotEmpty) {
-    unawaited(service.restoreSession(config.lastTrackId, config.lastPositionMs,
-        queueIds: config.lastQueueIds, queueIndex: config.lastQueueIndex));
+    unawaited(service
+        .restoreSession(config.lastTrackId, config.lastPositionMs,
+            queueIds: config.lastQueueIds, queueIndex: config.lastQueueIndex)
+        .then((_) => pruneQueueAgainstLibrary()));
   }
   return service;
 });

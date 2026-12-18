@@ -1387,5 +1387,74 @@ void main() {
       expect(pf.currentId, 'b');
       expect(cancelCount, 1, reason: '自然进入刚刚预取的那一首时不取消');
     });
+
+    test('已从曲库彻底移除的残留曲目：自动从队列摘除、持久化并静默跳下一首，不弹 UUID 报错', () async {
+      final b = FakeAudioBackend();
+      final persisted = <PlaybackSession>[];
+      final got = <String>[];
+      final s = PlayerService(
+        backend: b,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (session) async => persisted.add(session),
+        resolvePath: (id) async =>
+            id == 'deleted-uuid' ? null : '/music/$id.mp3',
+        resolveTitle: (id) async => id == 'deleted-uuid' ? null : '歌名-$id',
+      );
+      addTearDown(() async {
+        await s.shutdown();
+        s.dispose();
+        await b.close();
+      });
+      final sub = s.notices.listen(got.add);
+      addTearDown(sub.cancel);
+
+      await s.playQueue(['deleted-uuid', 'alive-1', 'alive-2']);
+      await pumpEventQueue();
+
+      expect(got, isEmpty, reason: '已彻底删掉的旧队列残留曲目应静默清理，不弹 UUID 报错');
+      expect(s.currentId, 'alive-1');
+      expect(s.queueIds, ['alive-1', 'alive-2']);
+      expect(s.status, PlayerStatus.playing);
+      expect(persisted.last.queueIds, ['alive-1', 'alive-2']);
+    });
+
+    test('pruneMissingTracks 批量剔除队列中已删曲目：保留当前曲不中断播放，并写回持久化', () async {
+      final b = FakeAudioBackend();
+      final persisted = <PlaybackSession>[];
+      final s = PlayerService(
+        backend: b,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (session) async => persisted.add(session),
+        resolvePath: (id) async => '/music/$id.mp3',
+      );
+      addTearDown(() async {
+        await s.shutdown();
+        s.dispose();
+        await b.close();
+      });
+
+      await s.playQueue(['a', 'dead-1', 'b', 'dead-2', 'c'], startIndex: 2);
+      await pumpEventQueue();
+      expect(s.currentId, 'b');
+      expect(s.status, PlayerStatus.playing);
+
+      final removed = await s.pruneMissingTracks({'a', 'b', 'c'});
+      expect(removed, 2);
+      expect(s.currentId, 'b', reason: '当前曲仍在库里，不中断播放');
+      expect(s.queueIds, ['a', 'b', 'c']);
+      expect(s.status, PlayerStatus.playing);
+      expect(persisted.last.queueIds, ['a', 'b', 'c']);
+      expect(persisted.last.queueIndex, 1);
+
+      // 连当前曲 b 也被删掉时，自动平滑切到下一首 c。
+      final removed2 = await s.pruneMissingTracks({'a', 'c'});
+      await pumpEventQueue();
+      expect(removed2, 1);
+      expect(s.currentId, 'c');
+      expect(s.queueIds, ['a', 'c']);
+      expect(s.status, PlayerStatus.playing);
+    });
   });
 }
