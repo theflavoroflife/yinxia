@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/providers.dart' show appConfigProvider;
@@ -30,6 +31,21 @@ typedef SingleTrackTranscoder = Future<File> Function(
   File inputFile,
   Directory outDir,
 );
+
+/// 单账号省流副本构建任务的实时状态（存在单实例 Builder 中，切走设置页再切回不丢进度）。
+class StreamVariantBuildState {
+  const StreamVariantBuildState({
+    this.running = false,
+    this.cancelling = false,
+    this.progress,
+    this.error,
+  });
+
+  final bool running;
+  final bool cancelling;
+  final StreamVariantBuildProgress? progress;
+  final String? error;
+}
 
 /// PC 端一键增量生成云端省流副本服务。
 final streamVariantBuilderProvider =
@@ -74,9 +90,80 @@ class StreamVariantBuilder {
   final TranscodeRepository? _transcode;
   final String? Function()? _ffmpegPath;
   final SingleTrackTranscoder? _transcoder;
-  final _activeAccounts = <String>{};
+  final _activeFutures = <String, Future<StreamVariantBuildProgress>>{};
+  final _cancelFlags = <String>{};
 
-  bool isRunning(String accountId) => _activeAccounts.contains(accountId);
+  /// 各账号的实时构建状态，供设置页监听（离开设置页再回来仍能看到真实进度和取消按钮）。
+  final states = ValueNotifier<Map<String, StreamVariantBuildState>>(const {});
+
+  bool isRunning(String accountId) => _activeFutures.containsKey(accountId);
+
+  StreamVariantBuildState stateOf(String accountId) =>
+      states.value[accountId] ?? const StreamVariantBuildState();
+
+  /// 请求取消指定账号正在进行的省流副本生成任务。
+  void requestCancel(String accountId) {
+    if (!_activeFutures.containsKey(accountId)) return;
+    _cancelFlags.add(accountId);
+    final cur = stateOf(accountId);
+    _setState(
+      accountId,
+      StreamVariantBuildState(
+        running: true,
+        cancelling: true,
+        progress: cur.progress,
+        error: cur.error,
+      ),
+    );
+  }
+
+  void _setState(String accountId, StreamVariantBuildState next) {
+    states.value = {...states.value, accountId: next};
+  }
+
+  /// 启动前检查本机是否找得到 `ffmpeg`（与核心 `transcode/options.cpp` 同一套查找顺序：
+  /// 显式设置路径 → `YINXIA_FFMPEG` → 音匣安装目录 → `PATH`），找不到立刻报错，
+  /// 绝不傻傻下载全部 FLAC 再逐首失败。
+  static String? findFfmpegExecutable({String? configuredPath}) {
+    final exeName = Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
+    final explicit = configuredPath?.trim() ?? '';
+    if (explicit.isNotEmpty) {
+      return File(explicit).existsSync() ? explicit : null;
+    }
+    final envPath = Platform.environment['YINXIA_FFMPEG']?.trim() ?? '';
+    if (envPath.isNotEmpty) {
+      return File(envPath).existsSync() ? envPath : null;
+    }
+    try {
+      final sibling = File(
+          '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}$exeName');
+      if (sibling.existsSync()) return sibling.path;
+    } on Object {
+      // 忽略异常，继续查 PATH。
+    }
+    final pathEnv = Platform.environment['PATH'] ?? '';
+    final sep = Platform.isWindows ? ';' : ':';
+    for (final rawDir in pathEnv.split(sep)) {
+      final dir = rawDir.trim().replaceAll('"', '');
+      if (dir.isEmpty) continue;
+      final candidate = File('$dir${Platform.pathSeparator}$exeName');
+      if (candidate.existsSync()) return candidate.path;
+    }
+    return null;
+  }
+
+  void _ensureFfmpegReady() {
+    if (_transcoder != null) return;
+    final configured = _ffmpegPath?.call()?.trim() ?? '';
+    final resolved = findFfmpegExecutable(configuredPath: configured);
+    if (resolved != null) return;
+    if (configured.isNotEmpty) {
+      throw StateError('指定的 ffmpeg 路径不存在：$configured。请检查下方「转码 → ffmpeg 位置」。');
+    }
+    throw StateError(
+      '未找到 ffmpeg，无法生成省流副本。请先在下方「转码 → ffmpeg 位置」填入 ffmpeg.exe 完整路径，或将 ffmpeg.exe 放到音匣安装目录。',
+    );
+  }
 
   /// 拉取某账号下全部 Google Drive 曲目（遍历所有已启用的 Drive 音乐源）。
   Future<List<Track>> listDriveTracks(String accountId) async {
@@ -124,33 +211,70 @@ class StreamVariantBuilder {
 
   /// 增量生成并上传省流副本：已存在的自动跳过，本机已有原文件时零下载直接转码；
   /// [pruneOrphans] 为真时，会在确认曲库非空后顺手删除原曲已移除的失效副本。
+  /// 若该账号已在运行中，复用同一条任务 Future，绝不返回假的 `total: 0`。
   Future<StreamVariantBuildProgress> buildForAccount({
     required String accountId,
     bool pruneOrphans = true,
     void Function(StreamVariantBuildProgress progress)? onProgress,
     bool Function()? isCancelled,
-  }) async {
-    if (!_activeAccounts.add(accountId)) {
-      return const StreamVariantBuildProgress(
-        total: 0,
-        completed: 0,
-        skipped: 0,
-        failed: 0,
-        uploadedBytes: 0,
-        originalBytes: 0,
-        currentTitle: '',
+  }) {
+    final running = _activeFutures[accountId];
+    if (running != null) return running;
+
+    _cancelFlags.remove(accountId);
+    _setState(
+      accountId,
+      const StreamVariantBuildState(running: true, cancelling: false),
+    );
+    bool cancelled() =>
+        _cancelFlags.contains(accountId) || (isCancelled?.call() ?? false);
+
+    final future = _buildForAccountInternal(
+      accountId: accountId,
+      pruneOrphans: pruneOrphans,
+      onProgress: (p) {
+        _setState(
+          accountId,
+          StreamVariantBuildState(
+            running: true,
+            cancelling: cancelled(),
+            progress: p,
+            error: p.lastError,
+          ),
+        );
+        onProgress?.call(p);
+      },
+      isCancelled: cancelled,
+    ).then((summary) {
+      _setState(
+        accountId,
+        StreamVariantBuildState(
+          running: false,
+          cancelling: false,
+          progress: summary,
+          error: summary.lastError,
+        ),
       );
-    }
-    try {
-      return await _buildForAccountInternal(
-        accountId: accountId,
-        pruneOrphans: pruneOrphans,
-        onProgress: onProgress,
-        isCancelled: isCancelled,
+      return summary;
+    }, onError: (Object e, StackTrace st) {
+      final cur = stateOf(accountId);
+      _setState(
+        accountId,
+        StreamVariantBuildState(
+          running: false,
+          cancelling: false,
+          progress: cur.progress,
+          error: '$e',
+        ),
       );
-    } finally {
-      _activeAccounts.remove(accountId);
-    }
+      Error.throwWithStackTrace(e, st);
+    });
+
+    _activeFutures[accountId] = future;
+    return future.whenComplete(() {
+      _activeFutures.remove(accountId);
+      _cancelFlags.remove(accountId);
+    });
   }
 
   Future<StreamVariantBuildProgress> _buildForAccountInternal({
@@ -159,6 +283,9 @@ class StreamVariantBuilder {
     void Function(StreamVariantBuildProgress progress)? onProgress,
     bool Function()? isCancelled,
   }) async {
+    // 前置检查：没有可用 ffmpeg 立刻报错退出，不下载任何远端 FLAC。
+    _ensureFfmpegReady();
+
     final provider = await _accounts.providerFor(accountId);
     await provider.ensureAuthorized();
     final blocked = provider.writeBlocked;
@@ -215,6 +342,14 @@ class StreamVariantBuilder {
       }
 
       final workRoot = Directory('$_tempRootDir/yinxia-stream-build');
+      // 清理上次异常退出残留的临时 job 目录，避免占用系统盘空间。
+      if (_activeFutures.length <= 1 && await workRoot.exists()) {
+        try {
+          await workRoot.delete(recursive: true);
+        } on Object {
+          // 忽略。
+        }
+      }
       await workRoot.create(recursive: true);
 
       try {
@@ -247,9 +382,21 @@ class StreamVariantBuilder {
             uploadedBytes += bytes.length;
             originalBytes +=
                 track.size > 0 ? track.size : await inputFile.length();
+          } on StorageException catch (e) {
+            failed++;
+            lastError = '${track.title}: ${e.message}';
+            // 登录失效或网盘空间不足是全局致命错误，立刻中止，不再空跑剩余曲目。
+            if (e.code == StorageErrorCode.authRequired ||
+                e.code == StorageErrorCode.quota) {
+              rethrow;
+            }
           } on Object catch (e) {
             failed++;
-            lastError = '${track.title}: $e';
+            final msg = '$e';
+            lastError = '${track.title}: $msg';
+            if (msg.contains('ffmpeg') || msg.contains('找不到')) {
+              rethrow;
+            }
           } finally {
             try {
               await jobDir.delete(recursive: true);

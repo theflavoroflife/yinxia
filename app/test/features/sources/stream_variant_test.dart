@@ -415,6 +415,50 @@ void main() {
         isNull,
       );
     });
+
+    test('未找到 ffmpeg 时前置立即报错，不下载任何远端 FLAC', () async {
+      final fixture = await CoreFixture.open();
+      final flacBytes = _fakeFlacBytes(16 * 1024);
+      final provider = _FakeGDriveStorage(
+        files: {
+          'folder1/a.flac': _MemFile(id: 'drive-no-ff', bytes: flacBytes),
+        },
+      );
+      final setup = await _setupDriveTrack(
+        fixture,
+        provider,
+        fileName: 'a.flac',
+        fileId: 'drive-no-ff',
+        bytes: flacBytes,
+      );
+      final catalog = StreamVariantCatalog();
+      final cache = OfflineCache(
+        core: fixture.core,
+        library: setup.library,
+        accounts: setup.accounts,
+        dataDir: fixture.dir.path,
+        maxBytes: 64 * 1024 * 1024,
+        wifiOnly: false,
+        isMetered: () async => false,
+        resolveProvider: (_) async => provider,
+      );
+      final builder = StreamVariantBuilder(
+        library: setup.library,
+        accounts: setup.accounts,
+        catalog: catalog,
+        cache: Future.value(cache),
+        tempRootDir: fixture.dir.path,
+        ffmpegPath: () => '${fixture.dir.path}/nonexistent-ffmpeg.exe',
+      );
+
+      await expectLater(
+        builder.buildForAccount(accountId: setup.accountId),
+        throwsA(isA<StateError>()),
+      );
+      expect(provider.readsOf('drive-no-ff'), 0);
+      expect(builder.stateOf(setup.accountId).running, isFalse);
+      expect(builder.stateOf(setup.accountId).error, contains('ffmpeg'));
+    });
   });
 }
 

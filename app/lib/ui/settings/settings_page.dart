@@ -35,10 +35,12 @@ import '../../../features/sources/providers.dart'
         offlineCacheStatsProvider,
         storageAccountsProvider,
         streamVariantCatalogProvider;
-import '../../features/sources/stream_variant.dart'
-    show StreamVariantBuildProgress, StreamVariantStats;
+import '../../features/sources/stream_variant.dart' show StreamVariantStats;
 import '../../features/sources/stream_variant_builder_io.dart'
-    show streamVariantBuilderProvider;
+    show
+        StreamVariantBuildState,
+        StreamVariantBuilder,
+        streamVariantBuilderProvider;
 import '../../../features/settings/providers.dart';
 import '../../../features/webservice/web_access.dart' show webAccessSupported;
 import '../shell/window_frame.dart' show syncWindowFrame, windowFrameProvider;
@@ -553,11 +555,8 @@ class _CloudStreamVariantsSectionState
   StreamVariantStats? _stats;
   String? _statsAccountId;
   bool _loadingStats = false;
-  bool _building = false;
-  bool _cancelled = false;
   bool _clearing = false;
-  StreamVariantBuildProgress? _progress;
-  String? _error;
+  String? _localError;
 
   String _formatBytes(int bytes) {
     if (bytes <= 0) return '0 MB';
@@ -572,7 +571,7 @@ class _CloudStreamVariantsSectionState
     setState(() {
       _loadingStats = true;
       _statsAccountId = accountId;
-      _error = null;
+      _localError = null;
     });
     try {
       final accounts = ref.read(accountRepositoryProvider);
@@ -586,34 +585,19 @@ class _CloudStreamVariantsSectionState
       setState(() => _stats = stats);
     } on Object catch (e) {
       if (!mounted) return;
-      setState(() => _error = '$e');
+      setState(() => _localError = '$e');
     } finally {
       if (mounted) setState(() => _loadingStats = false);
     }
   }
 
   Future<void> _startBuild(String accountId) async {
-    if (_building) return;
-    setState(() {
-      _building = true;
-      _cancelled = false;
-      _progress = null;
-      _error = null;
-    });
+    setState(() => _localError = null);
     try {
       final builder = await ref.read(streamVariantBuilderProvider.future);
-      final summary = await builder.buildForAccount(
-        accountId: accountId,
-        isCancelled: () => _cancelled,
-        onProgress: (p) {
-          if (mounted) setState(() => _progress = p);
-        },
-      );
+      if (builder.isRunning(accountId)) return;
+      final summary = await builder.buildForAccount(accountId: accountId);
       if (!mounted) return;
-      setState(() {
-        _building = false;
-        _progress = summary;
-      });
       await _loadStats(accountId, forceRefresh: true);
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
@@ -651,21 +635,19 @@ class _CloudStreamVariantsSectionState
       }
     } on Object catch (e) {
       if (!mounted) return;
-      setState(() {
-        _building = false;
-        _error = '$e';
-      });
+      setState(() => _localError = '$e');
     }
   }
 
   Future<void> _pruneOrphans(String accountId) async {
-    if (_clearing || _building) return;
+    if (_clearing) return;
     setState(() {
       _clearing = true;
-      _error = null;
+      _localError = null;
     });
     try {
       final builder = await ref.read(streamVariantBuilderProvider.future);
+      if (builder.isRunning(accountId)) return;
       final res = await builder.pruneOrphansForAccount(accountId);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -686,7 +668,7 @@ class _CloudStreamVariantsSectionState
       await _loadStats(accountId, forceRefresh: true);
     } on Object catch (e) {
       if (!mounted) return;
-      setState(() => _error = '$e');
+      setState(() => _localError = '$e');
     } finally {
       if (mounted) setState(() => _clearing = false);
     }
@@ -715,7 +697,7 @@ class _CloudStreamVariantsSectionState
     if (confirmed != true || !mounted) return;
     setState(() {
       _clearing = true;
-      _error = null;
+      _localError = null;
     });
     try {
       final provider =
@@ -732,7 +714,7 @@ class _CloudStreamVariantsSectionState
       await _loadStats(accountId, forceRefresh: true);
     } on Object catch (e) {
       if (!mounted) return;
-      setState(() => _error = '$e');
+      setState(() => _localError = '$e');
     } finally {
       if (mounted) setState(() => _clearing = false);
     }
@@ -746,10 +728,39 @@ class _CloudStreamVariantsSectionState
     if (gdriveAccount == null) return const SizedBox.shrink();
 
     final accountId = gdriveAccount.id;
+    final builder = ref.watch(streamVariantBuilderProvider).valueOrNull;
+    if (builder == null) {
+      return _buildBody(
+        context,
+        accountId: accountId,
+        builder: null,
+        buildState: const StreamVariantBuildState(),
+      );
+    }
+    return ValueListenableBuilder<Map<String, StreamVariantBuildState>>(
+      valueListenable: builder.states,
+      builder: (context, map, _) => _buildBody(
+        context,
+        accountId: accountId,
+        builder: builder,
+        buildState: map[accountId] ?? const StreamVariantBuildState(),
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context, {
+    required String accountId,
+    required StreamVariantBuilder? builder,
+    required StreamVariantBuildState buildState,
+  }) {
     final config = ref.watch(appConfigProvider);
     final colors = YxColors.of(context);
     final stats = _statsAccountId == accountId ? _stats : null;
-    final progress = _progress;
+    final building = buildState.running;
+    final cancelling = buildState.cancelling;
+    final progress = buildState.progress;
+    final errorText = _localError ?? buildState.error;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -769,7 +780,7 @@ class _CloudStreamVariantsSectionState
                     ),
                   ),
                   TextButton(
-                    onPressed: _loadingStats || _building
+                    onPressed: _loadingStats || building
                         ? null
                         : () => _loadStats(accountId, forceRefresh: true),
                     child: Text(
@@ -828,22 +839,24 @@ class _CloudStreamVariantsSectionState
                   ),
                 ],
               ],
-              if (_building && progress != null) ...[
+              if (building) ...[
                 const SizedBox(height: 10),
                 LinearProgressIndicator(
-                  value: progress.total > 0
+                  value: (progress != null && progress.total > 0)
                       ? (progress.completed + progress.failed) / progress.total
                       : null,
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  progress.currentTitle.isEmpty
+                  progress == null || progress.currentTitle.isEmpty
                       ? context.tr('正在扫描待生成曲目…')
                       : context.tr(
-                          '正在转码并上传 ({done}/{total})：{title}',
+                          '正在转码并上传 ({done}/{total}，成功 {ok}，失败 {fail})：{title}',
                           {
                             'done': progress.completed + progress.failed,
                             'total': progress.total,
+                            'ok': progress.completed,
+                            'fail': progress.failed,
                             'title': progress.currentTitle,
                           },
                         ),
@@ -855,10 +868,10 @@ class _CloudStreamVariantsSectionState
                       ?.copyWith(color: colors.textSecondary),
                 ),
               ],
-              if (_error != null) ...[
+              if (errorText != null && errorText.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 Text(
-                  _error!,
+                  errorText,
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall
@@ -886,7 +899,7 @@ class _CloudStreamVariantsSectionState
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    if (!_building)
+                    if (!building)
                       FilledButton.tonalIcon(
                         onPressed:
                             _clearing ? null : () => _startBuild(accountId),
@@ -902,14 +915,14 @@ class _CloudStreamVariantsSectionState
                       )
                     else
                       OutlinedButton(
-                        onPressed: _cancelled
+                        onPressed: cancelling || builder == null
                             ? null
-                            : () => setState(() => _cancelled = true),
+                            : () => builder.requestCancel(accountId),
                         child: Text(
-                          _cancelled ? context.tr('正在取消…') : context.tr('取消'),
+                          cancelling ? context.tr('正在取消…') : context.tr('取消'),
                         ),
                       ),
-                    if (!_building && stats != null && stats.orphanCount > 0)
+                    if (!building && stats != null && stats.orphanCount > 0)
                       OutlinedButton(
                         onPressed:
                             _clearing ? null : () => _pruneOrphans(accountId),
@@ -920,7 +933,7 @@ class _CloudStreamVariantsSectionState
                           ),
                         ),
                       ),
-                    if (!_building &&
+                    if (!building &&
                         (stats == null || stats.totalCloudFiles > 0))
                       TextButton(
                         onPressed:
