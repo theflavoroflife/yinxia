@@ -9,8 +9,27 @@ import '../settings/providers.dart' show appInfoProvider;
 import '../sources/providers.dart';
 import 'aggregator_client.dart';
 import 'aggregator_download_pipeline.dart';
+import 'aggregator_models.dart';
 import 'providers.dart' show downloadSettingsProvider;
 import 'qq_music_providers.dart' show qqMusicHttpTransportProvider;
+
+/// 「在线搜歌」页跨页签切换时保留的会话状态（关键词、音源选择、结果、直链缓存与行状态）。
+class AggregatorSearchSession {
+  String keyword = '';
+  final Set<AggregatorSource> sources = <AggregatorSource>{
+    AggregatorSource.qq,
+    AggregatorSource.netease,
+    AggregatorSource.kugou,
+    AggregatorSource.kuwo,
+  };
+  List<AggregatorTrack> results = const [];
+  final Map<String, AggregatorResolved> resolvedCache = {};
+  final Map<String, String> rowStatus = {};
+  String? error;
+}
+
+final aggregatorSearchSessionProvider =
+    Provider<AggregatorSearchSession>((ref) => AggregatorSearchSession());
 
 final aggregatorClientProvider = Provider<AggregatorClient>((ref) {
   final http = ref.watch(qqMusicHttpTransportProvider);

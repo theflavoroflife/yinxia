@@ -37,24 +37,33 @@ class AggregatorSearchPage extends ConsumerStatefulWidget {
 }
 
 class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
+  late final AggregatorSearchSession _session;
   final _searchCtrl = TextEditingController();
-  final _sources = <AggregatorSource>{
-    AggregatorSource.qq,
-    AggregatorSource.netease,
-    AggregatorSource.kugou,
-    AggregatorSource.kuwo,
-  };
-  final _resolvedCache = <String, AggregatorResolved>{};
-  final _rowStatus = <String, String>{};
   final _rowProgress = <String, double?>{};
   final _busyKeys = <String>{};
 
-  List<AggregatorTrack> _results = const [];
   bool _searching = false;
-  String? _error;
+
+  Set<AggregatorSource> get _sources => _session.sources;
+  Map<String, AggregatorResolved> get _resolvedCache => _session.resolvedCache;
+  Map<String, String> get _rowStatus => _session.rowStatus;
+  List<AggregatorTrack> get _results => _session.results;
+  set _results(List<AggregatorTrack> v) => _session.results = v;
+  String? get _error => _session.error;
+  set _error(String? v) => _session.error = v;
+
+  @override
+  void initState() {
+    super.initState();
+    // 在 initState 里取 provider 引用，避免 dispose 时才懒求值读 ref。
+    _session = ref.read(aggregatorSearchSessionProvider);
+    _searchCtrl.text = _session.keyword;
+    _searchCtrl.addListener(() => _session.keyword = _searchCtrl.text);
+  }
 
   @override
   void dispose() {
+    _session.keyword = _searchCtrl.text;
     _searchCtrl.dispose();
     super.dispose();
   }
