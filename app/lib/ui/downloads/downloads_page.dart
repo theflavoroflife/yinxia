@@ -38,6 +38,7 @@ import '../../platform/yx_platform.dart';
 import '../common/export_snackbar.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import 'aggregator_search_page.dart';
 import 'qq_music_download_page.dart';
 import 'qq_music_downloader_dialog.dart';
 
@@ -285,7 +286,16 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 ),
                 if (YxPlatform.isWindows ||
                     YxPlatform.isAndroid ||
-                    YxPlatform.isIOS)
+                    YxPlatform.isIOS) ...[
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AggregatorSearchPage(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.travel_explore_rounded, size: 16),
+                    label: Text(context.tr('免登录聚合')),
+                  ),
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -295,6 +305,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                     icon: const Icon(Icons.search_rounded, size: 16),
                     label: Text(context.tr('搜索下载')),
                   ),
+                ],
                 if (YxPlatform.isWindows)
                   IconButton(
                     tooltip: context.tr('QQ 音乐下载器'),
