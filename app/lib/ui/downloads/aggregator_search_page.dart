@@ -13,6 +13,7 @@ import '../../features/downloads/aggregator_providers.dart';
 import '../../features/downloads/download_destination.dart';
 import '../../features/downloads/providers.dart' show downloadSettingsProvider;
 import '../../playback/player_providers.dart';
+import '../../playback/player_service.dart' show StreamPreviewMeta;
 import '../shell/window_frame.dart'
     show
         CaptionScope,
@@ -115,7 +116,16 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
       final hit = _resolvedCache[key] ??
           await ref.read(aggregatorClientProvider).resolveUrl(track);
       _resolvedCache[key] = hit;
-      await ref.read(playerServiceProvider).playStream(hit.url);
+      await ref.read(playerServiceProvider).playStream(
+            hit.url,
+            meta: StreamPreviewMeta(
+              title: track.title,
+              artist: track.artist,
+              album: track.album,
+              coverUrl: track.coverUrl,
+              durationMs: track.durationSec * 1000,
+            ),
+          );
       if (!mounted) return;
       setState(() {
         _rowStatus[key] =

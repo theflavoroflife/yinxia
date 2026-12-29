@@ -69,11 +69,12 @@ class PlayerBar extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               const SizedBox(width: 8),
-              // 封面：试听没有 Track（在线曲不进库），给占位图标。
+              // 封面：试听没有 Track（在线曲不进库），有 coverUrl 就画网络封面，否则给占位图标。
               // 点封面/标题进全屏播放页（§7.1 播放页，MiniPlayer 的展开）。
               _PlayerCoverButton(
                 enabled: service.currentId != null,
                 trackId: track?.id,
+                coverUrl: track == null ? service.streamMeta?.coverUrl : null,
                 size: 48,
                 radius: YxRadii.coverSmall,
               ),
@@ -90,13 +91,15 @@ class PlayerBar extends ConsumerWidget {
                           : () => openPlayerPage(context),
                       child: Text(
                         track?.title ??
+                            service.streamMeta?.title ??
                             (service.currentId == null
                                 ? context.tr('没有在播的曲目')
                                 : service.currentId!),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(
-                            color: service.currentId == null
+                            color: (service.currentId == null &&
+                                    service.streamMeta == null)
                                 ? colors.textSecondary
                                 : colors.primary),
                       ),
@@ -128,7 +131,10 @@ class PlayerBar extends ConsumerWidget {
                 icon: Icon(service.status == PlayerStatus.playing
                     ? Icons.pause
                     : Icons.play_arrow),
-                onPressed: service.currentId == null ? null : service.toggle,
+                onPressed:
+                    (service.currentId == null && service.streamMeta == null)
+                        ? null
+                        : service.toggle,
               ),
               SizedBox(width: relayOffered ? 0 : 4),
               IconButton(
@@ -197,18 +203,33 @@ class _PlayerCoverButton extends StatelessWidget {
   const _PlayerCoverButton({
     required this.enabled,
     required this.trackId,
+    this.coverUrl,
     required this.size,
     required this.radius,
   });
 
   final bool enabled;
   final String? trackId;
+  final String? coverUrl;
   final double size;
   final Radius radius;
 
   @override
   Widget build(BuildContext context) {
-    final cover = TrackCover(trackId: trackId, size: size, radius: radius);
+    final fallback = TrackCover(trackId: trackId, size: size, radius: radius);
+    final url = coverUrl;
+    final cover = (trackId == null && url != null && url.isNotEmpty)
+        ? ClipRRect(
+            borderRadius: BorderRadius.all(radius),
+            child: Image.network(
+              url,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => fallback,
+            ),
+          )
+        : fallback;
     if (!enabled) return cover;
     return Tooltip(
       message: context.tr('展开播放页'),
@@ -259,11 +280,13 @@ class _WidePlayerBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
+    final stream = service.streamMeta;
     final idle = service.currentId == null;
+    final hasActive = !idle || stream != null;
     final playing = service.status == PlayerStatus.playing;
 
     final trackId = track?.id;
-    final artist = track?.displayArtist ?? '';
+    final artist = track?.displayArtist ?? stream?.artist ?? '';
     final relayOffered =
         (ref.watch(relayControllerProvider)?.offers.isNotEmpty ?? false);
 
@@ -280,6 +303,7 @@ class _WidePlayerBar extends ConsumerWidget {
                   _PlayerCoverButton(
                     enabled: !idle,
                     trackId: trackId,
+                    coverUrl: track == null ? stream?.coverUrl : null,
                     size: YxShell.playerBarHeight,
                     radius: Radius.zero,
                   ),
@@ -297,15 +321,16 @@ class _WidePlayerBar extends ConsumerWidget {
                                 children: [
                                   Text(
                                     track?.title ??
+                                        stream?.title ??
                                         (idle
                                             ? context.tr('没有在播的曲目')
                                             : service.currentId!),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.bodyLarge?.copyWith(
-                                        color: idle
-                                            ? colors.textSecondary
-                                            : colors.primary,
+                                        color: hasActive
+                                            ? colors.primary
+                                            : colors.textSecondary,
                                         fontWeight: FontWeight.w500),
                                   ),
                                   if (artist.isNotEmpty)
@@ -356,7 +381,7 @@ class _WidePlayerBar extends ConsumerWidget {
                       const SizedBox(width: 16),
                       _PlayButton(
                         playing: playing,
-                        enabled: !idle,
+                        enabled: hasActive,
                         onPressed: service.toggle,
                       ),
                       const SizedBox(width: 16),
@@ -495,14 +520,33 @@ class _CompactPlayerBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
+    final stream = service.streamMeta;
     final idle = service.currentId == null;
+    final hasActive = !idle || stream != null;
     final progress = service.durationMs > 0
         ? (service.positionMs / service.durationMs).clamp(0.0, 1.0)
         : 0.0;
-    final title =
-        track?.title ?? (idle ? context.tr('没有在播的曲目') : service.currentId!);
-    final artist = track?.displayArtist ?? '';
+    final title = track?.title ??
+        stream?.title ??
+        (idle ? context.tr('没有在播的曲目') : service.currentId!);
+    final artist = track?.displayArtist ?? stream?.artist ?? '';
     final labelSize = VinylDisc.labelSizeOf(discSize);
+    final fallbackLabel = TrackCover(
+        trackId: track?.id,
+        size: labelSize,
+        radius: Radius.circular(labelSize / 2));
+    final discLabel =
+        (track == null && stream != null && stream.coverUrl.isNotEmpty)
+            ? ClipOval(
+                child: Image.network(
+                  stream.coverUrl,
+                  width: labelSize,
+                  height: labelSize,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => fallbackLabel,
+                ),
+              )
+            : fallbackLabel;
     return _BarSurface(
       child: InkWell(
         onTap: idle ? null : () => openPlayerPage(context),
@@ -525,12 +569,9 @@ class _CompactPlayerBar extends ConsumerWidget {
                   SizedBox.square(
                     dimension: discSize,
                     child: VinylDisc(
-                      playing: track != null &&
-                          service.status == PlayerStatus.playing,
-                      label: TrackCover(
-                          trackId: track?.id,
-                          size: labelSize,
-                          radius: Radius.circular(labelSize / 2)),
+                      playing:
+                          hasActive && service.status == PlayerStatus.playing,
+                      label: discLabel,
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -543,9 +584,9 @@ class _CompactPlayerBar extends ConsumerWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.titleSmall?.copyWith(
-                                color: idle
-                                    ? colors.textSecondary
-                                    : colors.primary)),
+                                color: hasActive
+                                    ? colors.primary
+                                    : colors.textSecondary)),
                         if (artist.isNotEmpty)
                           Text(artist,
                               maxLines: 1,
@@ -564,7 +605,7 @@ class _CompactPlayerBar extends ConsumerWidget {
                     icon: Icon(service.status == PlayerStatus.playing
                         ? Icons.pause
                         : Icons.play_arrow),
-                    onPressed: idle ? null : service.toggle,
+                    onPressed: hasActive ? service.toggle : null,
                   ),
                   const SizedBox(width: 4),
                   IconButton(

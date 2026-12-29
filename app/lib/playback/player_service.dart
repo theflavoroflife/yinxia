@@ -114,6 +114,23 @@ typedef PlaybackSession = ({
   int queueIndex,
 });
 
+/// 在线试听（playStream）时展示在播放栏上的曲目信息（不入曲库、不进队列）。
+class StreamPreviewMeta {
+  const StreamPreviewMeta({
+    required this.title,
+    this.artist = '',
+    this.album = '',
+    this.coverUrl = '',
+    this.durationMs = 0,
+  });
+
+  final String title;
+  final String artist;
+  final String album;
+  final String coverUrl;
+  final int durationMs;
+}
+
 class PlayerService extends ChangeNotifier {
   PlayerService({
     required AudioBackend backend,
@@ -193,6 +210,11 @@ class PlayerService extends ChangeNotifier {
   PlayerStatus get status => _status;
 
   String? get currentId => _queue.currentId;
+
+  StreamPreviewMeta? _streamMeta;
+
+  /// 当前在线试听（playStream）的元信息；播本地/云端曲目时为 null。
+  StreamPreviewMeta? get streamMeta => _streamMeta;
 
   PlayMode get mode => _queue.mode;
 
@@ -368,6 +390,7 @@ class PlayerService extends ChangeNotifier {
   }) async {
     if (_stopped) return;
     final save = _saveNow();
+    _streamMeta = null;
     _queue.playQueue(ids, startIndex: startIndex);
     _userAction();
     await _openCurrent(
@@ -380,10 +403,16 @@ class PlayerService extends ChangeNotifier {
 
   /// 试听（§6.4）：直接把流地址交给后端，不走队列/历史/断点——那是
   /// 「本地库的曲」才有的待遇；队列清空，免得「下一首」跳回本地库。
-  Future<void> playStream(String url) async {
+  /// 传入 [meta] 后，底部播放栏会显示歌名、歌手、封面并解锁播放/暂停键。
+  Future<void> playStream(String url, {StreamPreviewMeta? meta}) async {
     if (_stopped) return;
     final save = _saveNow();
     _queue.playQueue(const []);
+    _streamMeta = meta;
+    if (meta != null && meta.durationMs > 0) {
+      _durationMs = meta.durationMs;
+    }
+    notifyListeners();
     _userAction();
     final fadePrevious = _status == PlayerStatus.playing;
     final token = _beginOpen();
