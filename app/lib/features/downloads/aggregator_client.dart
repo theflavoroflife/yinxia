@@ -39,6 +39,27 @@ class AggregatorClient {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   static const _kuwoSignedUa = 'okhttp/3.10.0';
+  static const _resolveTimeout = Duration(seconds: 5);
+  static const _fallbackTimeout = Duration(seconds: 3);
+
+  /// 对冷启动/偶发丢包敏感的主解析接口：限时执行，超时或抛异常时自动重试一次。
+  Future<T?> _tryWithRetry<T>(
+    Future<T?> Function() fn, {
+    Duration timeout = _resolveTimeout,
+    int attempts = 2,
+  }) async {
+    for (var i = 0; i < attempts; i++) {
+      try {
+        final result = await fn().timeout(timeout);
+        if (result != null) return result;
+        // 明确返回 null（如 200 但受限/无链）不必重复打。
+        return null;
+      } on Object {
+        if (i + 1 >= attempts) return null;
+      }
+    }
+    return null;
+  }
 
   /// 酷我签发直链的客户端候选列表（顺序来自 LenoMusic 实测）。
   static const _kuwoSignedSources = <String>[
@@ -162,7 +183,8 @@ class AggregatorClient {
             'br': br,
             'rid': rid,
           });
-          final resp = await _get(uri, {'User-Agent': _kuwoSignedUa});
+          final resp = await _get(uri, {'User-Agent': _kuwoSignedUa})
+              .timeout(_fallbackTimeout);
           if (resp.statusCode != 200) continue;
           final hit = parseKuwoSignedUrl(resp.body);
           if (hit != null) return hit;
@@ -542,8 +564,8 @@ class AggregatorClient {
 
   Future<AggregatorResolved?> resolveKugouUrl(String hash) async {
     if (hash.trim().isEmpty) return null;
-    // ① 酷狗官方免签名 CDN（免费曲/翻唱可直接拿 FLAC / Res）。
-    try {
+    // ① 酷狗官方免签名 CDN（免费曲/翻唱可直接拿 FLAC / Res）；首次偶发抖动自动重试一次。
+    final cdnHit = await _tryWithRetry<AggregatorResolved>(() async {
       final uri = Uri.https('trackercdn.kugou.com', '/i/v2/', {
         'cdnBackup': '1',
         'behavior': 'download',
@@ -554,45 +576,39 @@ class AggregatorClient {
         'key': kugouCdnKey(hash),
       });
       final resp = await _get(uri, {'User-Agent': _desktopUa});
-      if (resp.statusCode == 200) {
-        final hit = parseKugouCdn(resp.body);
-        if (hit != null) return hit;
-      }
-    } on Object {
-      // 继续走第三方兜底。
-    }
+      if (resp.statusCode != 200) return null;
+      return parseKugouCdn(resp.body);
+    });
+    if (cdnHit != null) return cdnHit;
 
     // ② 第三方兜底：HYW 聚合（LenoMusic thirdparty.leno 公开共享卡密）。
-    try {
-      final uri = Uri.http('103.79.184.97', '/api/music/url', {
-        'source': 'kg',
-        'songId': hash,
-        'quality': 'flac',
-        'key': '6C1F-53W0-GRKI-EVFG',
-      });
-      final resp = await _get(uri, {'User-Agent': _desktopUa});
-      if (resp.statusCode == 200) {
+    return _tryWithRetry<AggregatorResolved>(
+      () async {
+        final uri = Uri.http('103.79.184.97', '/api/music/url', {
+          'source': 'kg',
+          'songId': hash,
+          'quality': 'flac',
+          'key': '6C1F-53W0-GRKI-EVFG',
+        });
+        final resp = await _get(uri, {'User-Agent': _desktopUa});
+        if (resp.statusCode != 200) return null;
         final root = _tryJsonMap(resp.body);
-        if (_intOf(root?['code']) == 200) {
-          final data = root?['data'];
-          final url = data is Map ? (data['url'] ?? '').toString().trim() : '';
-          if (url.startsWith('http')) {
-            final ext = extFromUrl(url);
-            return AggregatorResolved(
-              url: url,
-              ext: ext.isEmpty ? 'mp3' : ext,
-              sizeBytes: data is Map
-                  ? parseSizeBytes((data['size'] ?? '').toString())
-                  : 0,
-              via: 'hyw',
-            );
-          }
-        }
-      }
-    } on Object {
-      // 忽略。
-    }
-    return null;
+        if (_intOf(root?['code']) != 200) return null;
+        final data = root?['data'];
+        final url = data is Map ? (data['url'] ?? '').toString().trim() : '';
+        if (!url.startsWith('http')) return null;
+        final ext = extFromUrl(url);
+        return AggregatorResolved(
+          url: url,
+          ext: ext.isEmpty ? 'mp3' : ext,
+          sizeBytes:
+              data is Map ? parseSizeBytes((data['size'] ?? '').toString()) : 0,
+          via: 'hyw',
+        );
+      },
+      timeout: _fallbackTimeout,
+      attempts: 1,
+    );
   }
 
   static AggregatorResolved? parseKugouCdn(String body) {
@@ -661,21 +677,18 @@ class AggregatorClient {
   }
 
   Future<AggregatorResolved?> resolveQqUrl(AggregatorTrack track) async {
-    // ① 优先免登录 FLAC 直链聚合（LenoMusic 实测）
-    try {
+    // ① 优先免登录 FLAC 直链聚合（LenoMusic 实测）；首次冷连接偶发超时自动重试一次。
+    final directHit = await _tryWithRetry<AggregatorResolved>(() async {
       final uri = Uri.http('music.xn--q35am7h.site', '/', {
         'api': 'get_song_with_source',
         'id': track.id,
         'source': 'QQ音乐',
       });
       final resp = await _get(uri, {'User-Agent': _desktopUa});
-      if (resp.statusCode == 200) {
-        final hit = parseQqDirect(resp.body);
-        if (hit != null) return hit;
-      }
-    } on Object {
-      // 继续兜底。
-    }
+      if (resp.statusCode != 200) return null;
+      return parseQqDirect(resp.body);
+    });
+    if (directHit != null) return directHit;
     // ② 落月 V2 点歌模式兜底（拒绝 30s 音乐试听）
     final word = '${track.title} ${track.artist}'.trim();
     for (final q in const [10, 9, 8]) {
@@ -685,7 +698,8 @@ class AggregatorClient {
           'choose': '1',
           'quality': '$q',
         });
-        final resp = await _get(uri, {'User-Agent': _desktopUa});
+        final resp = await _get(uri, {'User-Agent': _desktopUa})
+            .timeout(_fallbackTimeout);
         if (resp.statusCode != 200) continue;
         final hit = parseVkeysChoose(resp.body, expectedMid: track.id);
         if (hit != null) return hit;
@@ -855,29 +869,26 @@ class AggregatorClient {
     return null;
   }
 
-  Future<AggregatorResolved?> _resolveNeteaseJfjt(String songId) async {
-    try {
-      final uri = Uri.https('dm.jfjt.cc', '/Song_V1');
-      final body = _formEncode({
-        'url': songId,
-        'level': 'jymaster',
-        'type': 'json',
+  Future<AggregatorResolved?> _resolveNeteaseJfjt(String songId) =>
+      _tryWithRetry<AggregatorResolved>(() async {
+        final uri = Uri.https('dm.jfjt.cc', '/Song_V1');
+        final body = _formEncode({
+          'url': songId,
+          'level': 'jymaster',
+          'type': 'json',
+        });
+        final resp = await _post(
+          uri,
+          {
+            'User-Agent': _desktopUa,
+            'Referer': 'https://dm.jfjt.cc/',
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body,
+        );
+        if (resp.statusCode != 200) return null;
+        return parseJfjt(resp.body);
       });
-      final resp = await _post(
-        uri,
-        {
-          'User-Agent': _desktopUa,
-          'Referer': 'https://dm.jfjt.cc/',
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body,
-      );
-      if (resp.statusCode != 200) return null;
-      return parseJfjt(resp.body);
-    } on Object {
-      return null;
-    }
-  }
 
   static AggregatorResolved? parseJfjt(String body) {
     final root = _tryJsonMap(body);
@@ -895,29 +906,30 @@ class AggregatorClient {
     );
   }
 
-  Future<AggregatorResolved?> _resolveNeteaseHaitangw(String songId) async {
-    try {
-      final uri = Uri.https('musicapi.haitangw.net', '/music/wy.php', {
-        'id': songId,
-        'level': 'jymaster',
-        'type': 'json',
-      });
-      final resp = await _get(uri, {'User-Agent': _desktopUa});
-      if (resp.statusCode != 200) return null;
-      final root = _tryJsonMap(resp.body);
-      final data = root?['data'];
-      final url = data is Map ? (data['url'] ?? '').toString().trim() : '';
-      if (!url.startsWith('http')) return null;
-      final ext = extFromUrl(url);
-      return AggregatorResolved(
-        url: url,
-        ext: ext.isEmpty ? 'mp3' : ext,
-        via: 'haitangw',
+  Future<AggregatorResolved?> _resolveNeteaseHaitangw(String songId) =>
+      _tryWithRetry<AggregatorResolved>(
+        () async {
+          final uri = Uri.https('musicapi.haitangw.net', '/music/wy.php', {
+            'id': songId,
+            'level': 'jymaster',
+            'type': 'json',
+          });
+          final resp = await _get(uri, {'User-Agent': _desktopUa});
+          if (resp.statusCode != 200) return null;
+          final root = _tryJsonMap(resp.body);
+          final data = root?['data'];
+          final url = data is Map ? (data['url'] ?? '').toString().trim() : '';
+          if (!url.startsWith('http')) return null;
+          final ext = extFromUrl(url);
+          return AggregatorResolved(
+            url: url,
+            ext: ext.isEmpty ? 'mp3' : ext,
+            via: 'haitangw',
+          );
+        },
+        timeout: _fallbackTimeout,
+        attempts: 1,
       );
-    } on Object {
-      return null;
-    }
-  }
 
   /// 统一解析入口（供「试听播放」和「下载」共用）。
   Future<AggregatorResolved> resolveUrl(AggregatorTrack track) async {
