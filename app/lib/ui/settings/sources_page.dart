@@ -601,9 +601,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final colors = YxColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final linked = accounts.valueOrNull ?? const <StorageAccount>[];
-    final remote = (roots.valueOrNull ?? const <LibraryRoot>[])
-        .where((root) => root.isRemote)
-        .toList(growable: false);
+    final remote = _dedupeRemoteRoots(
+      (roots.valueOrNull ?? const <LibraryRoot>[])
+          .where((root) => root.isRemote)
+          .toList(growable: false),
+    );
     final accountById = {for (final account in linked) account.id: account};
     return ListView(
       key: const PageStorageKey('settings-music-sources'),
@@ -1918,4 +1920,28 @@ class _GoogleOAuthClientDialogState extends State<_GoogleOAuthClientDialog> {
       ],
     );
   }
+}
+
+/// 按「源类型 + 账号 + 归一化后的 locator/路径」合并重复添加的远程文件夹，仅保留一条显示。
+List<LibraryRoot> _dedupeRemoteRoots(List<LibraryRoot> roots) {
+  String norm(String s) {
+    var t = s.trim();
+    while (t.length > 1 && t.endsWith('/')) {
+      t = t.substring(0, t.length - 1);
+    }
+    return t;
+  }
+
+  final byKey = <String, LibraryRoot>{};
+  for (final root in roots) {
+    final raw = (root.locator != null && root.locator!.trim().isNotEmpty)
+        ? root.locator!
+        : root.path;
+    final key = '${root.kind}|${root.accountId ?? ''}|${norm(raw)}';
+    final prev = byKey[key];
+    if (prev == null || (!prev.enabled && root.enabled)) {
+      byKey[key] = root;
+    }
+  }
+  return byKey.values.toList(growable: false);
 }
