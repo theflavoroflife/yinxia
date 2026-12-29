@@ -102,7 +102,7 @@ void main() {
         ),
       ]);
 
-      await tester.tap(find.text('QQ 音乐下载器'));
+      await tester.tap(find.byTooltip('QQ 音乐下载器'));
       await tester.pumpAndSettle();
       expect(find.text('选择下载器…'), findsNothing);
       await tester.runAsync(() => tester.tap(find.text('打开下载器')));

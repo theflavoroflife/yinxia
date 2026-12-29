@@ -70,7 +70,7 @@ final qqMusicDownloadQueueProvider =
     dataDir: () async =>
         asString((await ref.read(appInfoProvider.future))['dataDir']),
     defaultDownloadDir: () async =>
-        (await ref.read(downloadSettingsProvider.future)).dir,
+        (await ref.read(downloadSettingsProvider.future)).dir ?? '',
     accounts: ref.read(accountRepositoryProvider),
     library: ref.read(libraryRepositoryProvider),
     scanner: () => ref.read(remoteScannerProvider.future),
