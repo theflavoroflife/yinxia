@@ -1486,4 +1486,5 @@ const Map<String, String> kStringsJa = <String, String>{
   '使用公开聚合接口，无需登录 QQ；不发送任何账号凭证。若某源失效可取消勾选。': 'Uses public aggregator APIs without QQ login; no credentials are ever sent. Uncheck any unavailable source.',
   '输入关键词搜索即可直接试听或下载': 'Enter keywords to stream preview or download',
   '免登录聚合': 'No-Login Search',
+  '网易云': 'NetEase',
 };

@@ -163,4 +163,57 @@ void main() {
     expect(jf?.ext, 'flac');
     expect(jf?.via, 'jfjt');
   });
+
+  test('QQ 官方免登录搜索与网易云免登录搜索响应解析', () {
+    final qq = AggregatorClient.parseQqOfficialSearch(jsonEncode({
+      'req_1': {
+        'code': 0,
+        'data': {
+          'body': {
+            'song': {
+              'list': [
+                {
+                  'mid': '0039MnYb0qxYhV',
+                  'title': '晴天',
+                  'interval': 269,
+                  'singer': [
+                    {'name': '周杰伦'},
+                  ],
+                  'album': {'title': '叶惠美', 'mid': '000MkMni19ClKG'},
+                  'file': {
+                    'size_flac': 55397039,
+                    'size_320mp3': 10780000,
+                    'size_128mp3': 4310000,
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    }));
+    expect(qq.single.source, AggregatorSource.qq);
+    expect(qq.single.ext, 'flac');
+    expect(qq.single.sizeBytes, 55397039);
+
+    final ne = AggregatorClient.parseNeteaseSearch(jsonEncode({
+      'code': 200,
+      'result': {
+        'songs': [
+          {
+            'id': 186016,
+            'name': '晴天',
+            'duration': 269000,
+            'artists': [
+              {'name': '周杰伦'},
+            ],
+            'album': {'name': '叶惠美'},
+          },
+        ],
+      },
+    }));
+    expect(ne.single.source, AggregatorSource.netease);
+    expect(ne.single.id, '186016');
+    expect(ne.single.durationSec, 269);
+  });
 }

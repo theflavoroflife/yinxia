@@ -4,11 +4,14 @@
 // 纯 Dart，不直接 import dart:io，通过 [AggregatorHttp] 回调注入网络实现。
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'aggregator_models.dart';
+import 'qq_music_sign.dart';
 
 typedef AggHttpGet = Future<({int statusCode, String body})> Function(
   Uri uri,
@@ -53,13 +56,13 @@ class AggregatorClient {
     'ape',
   };
 
-  /// 并发搜索多个免登录音源，单个源失败不影响其他源结果返回。
+  /// 并发搜索多个免登录音源，单个源超时（6 秒）或失败不影响其他源结果返回。
   Future<List<AggregatorTrack>> search(
     String keyword, {
     Set<AggregatorSource> sources = const {
-      AggregatorSource.kuwo,
       AggregatorSource.qq,
-      AggregatorSource.yinyueku,
+      AggregatorSource.netease,
+      AggregatorSource.kuwo,
     },
     int limitPerSource = 15,
   }) async {
@@ -67,10 +70,12 @@ class AggregatorClient {
     if (kw.isEmpty || sources.isEmpty) return const [];
 
     final futures = <Future<List<AggregatorTrack>>>[
+      if (sources.contains(AggregatorSource.qq))
+        _safeSearch(() => searchQq(kw, limit: limitPerSource)),
+      if (sources.contains(AggregatorSource.netease))
+        _safeSearch(() => searchNetease(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.kuwo))
         _safeSearch(() => searchKuwo(kw, limit: limitPerSource)),
-      if (sources.contains(AggregatorSource.qq))
-        _safeSearch(() => searchQqVkeys(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.yinyueku))
         _safeSearch(() => searchYinyueku(kw, limit: limitPerSource)),
     ];
@@ -82,7 +87,7 @@ class AggregatorClient {
     Future<List<AggregatorTrack>> Function() task,
   ) async {
     try {
-      return await task();
+      return await task().timeout(const Duration(seconds: 6));
     } on Object {
       return const [];
     }
@@ -186,7 +191,173 @@ class AggregatorClient {
     );
   }
 
-  // —— 2. QQ 聚合（免登录） ——
+  // —— 2. QQ 聚合（免登录：优先官方 ct=19 搜歌 + 第三方无 Cookie FLAC 直链） ——
+
+  Future<List<AggregatorTrack>> searchQq(String keyword,
+      {int limit = 15}) async {
+    // ① 优先 QQ 官方免登录搜索（实测稳定秒回，不依赖第三方搜索节点）。
+    try {
+      final rnd = Random();
+      final guid = '${1000000000 + rnd.nextInt(999999999)}${rnd.nextInt(10)}';
+      final plain = jsonEncode({
+        'comm': {
+          'ct': 19,
+          'cv': 1859,
+          'format': 'json',
+          'uin': '0',
+          'platform': 'yqq.json',
+          'needNewCode': 0,
+          'guid': guid,
+        },
+        'req_1': {
+          'module': 'music.search.SearchCgiService',
+          'method': 'DoSearchForQQMusicDesktop',
+          'param': {
+            'query': keyword,
+            'num_per_page': limit.clamp(1, 50),
+            'page_num': 1,
+            'search_type': 0,
+          },
+        },
+      });
+      final sign = qqMusicZzcSign(plain);
+      final uri = Uri.https('u6.y.qq.com', '/cgi-bin/musics.fcg', {
+        'sign': sign,
+        '_': '${DateTime.now().millisecondsSinceEpoch}',
+      });
+      final resp = await _post(
+        uri,
+        {
+          'User-Agent': _desktopUa,
+          'Referer': 'https://y.qq.com/',
+          'Origin': 'https://y.qq.com',
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+        plain,
+      );
+      if (resp.statusCode == 200) {
+        final hit = parseQqOfficialSearch(resp.body);
+        if (hit.isNotEmpty) return hit;
+      }
+    } on Object {
+      // 回退落月 V2。
+    }
+    return searchQqVkeys(keyword, limit: limit);
+  }
+
+  static List<AggregatorTrack> parseQqOfficialSearch(String body) {
+    final root = _tryJsonMap(body);
+    final req1 = root?['req_1'];
+    if (req1 is! Map || _intOf(req1['code']) != 0) return const [];
+    final list = (((req1['data'] as Map?)?['body'] as Map?)?['song']
+            as Map?)?['list'] as List? ??
+        const [];
+    final out = <AggregatorTrack>[];
+    for (final raw in list) {
+      if (raw is! Map) continue;
+      final mid = (raw['mid'] ?? '').toString().trim();
+      if (mid.isEmpty) continue;
+      final file = raw['file'] is Map ? raw['file'] as Map : const {};
+      final singers = (raw['singer'] as List? ?? const [])
+          .whereType<Map>()
+          .map((s) => (s['name'] ?? '').toString().trim())
+          .where((n) => n.isNotEmpty)
+          .join(' / ');
+      final album = raw['album'] is Map ? raw['album'] as Map : const {};
+      final albumMid = (album['mid'] ?? '').toString().trim();
+      final flacSize = _intOf(file['size_flac']);
+      final mp3Size = _intOf(file['size_320mp3']);
+      final m4aSize = _intOf(file['size_128mp3']);
+      out.add(AggregatorTrack(
+        source: AggregatorSource.qq,
+        id: mid,
+        title: (raw['title'] ?? raw['name'] ?? '').toString().trim(),
+        artist: singers,
+        album: (album['title'] ?? album['name'] ?? '').toString().trim(),
+        durationSec: _intOf(raw['interval']),
+        ext: flacSize > 0
+            ? 'flac'
+            : mp3Size > 0
+                ? 'mp3'
+                : m4aSize > 0
+                    ? 'm4a'
+                    : '',
+        sizeBytes: flacSize > 0
+            ? flacSize
+            : mp3Size > 0
+                ? mp3Size
+                : m4aSize,
+        coverUrl: albumMid.isEmpty
+            ? ''
+            : 'https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg',
+      ));
+    }
+    return out;
+  }
+
+  // —— 2b. 网易云（免登录：官方搜索 + dm.jfjt.cc 无损解析） ——
+
+  Future<List<AggregatorTrack>> searchNetease(String keyword,
+      {int limit = 15}) async {
+    final uri = Uri.https('music.163.com', '/api/search/get/web');
+    final body = _formEncode({
+      's': keyword,
+      'type': '1',
+      'offset': '0',
+      'limit': '$limit',
+    });
+    final resp = await _post(
+      uri,
+      {
+        'User-Agent': _desktopUa,
+        'Referer': 'https://music.163.com/',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body,
+    );
+    if (resp.statusCode != 200) return const [];
+    return parseNeteaseSearch(resp.body);
+  }
+
+  static List<AggregatorTrack> parseNeteaseSearch(String body) {
+    final root = _tryJsonMap(body);
+    if (root == null || _intOf(root['code']) != 200) return const [];
+    final songs = (root['result'] as Map?)?['songs'];
+    if (songs is! List) return const [];
+    final out = <AggregatorTrack>[];
+    for (final raw in songs) {
+      if (raw is! Map) continue;
+      final id = (raw['id'] ?? '').toString().trim();
+      if (id.isEmpty || id == '0') continue;
+      final artistsRaw = raw['artists'] ?? raw['ar'];
+      final artist = artistsRaw is List
+          ? artistsRaw
+              .whereType<Map>()
+              .map((a) => (a['name'] ?? '').toString().trim())
+              .where((s) => s.isNotEmpty)
+              .join(' / ')
+          : '';
+      final albumRaw = raw['album'] ?? raw['al'];
+      final album =
+          albumRaw is Map ? (albumRaw['name'] ?? '').toString().trim() : '';
+      final durMs = _intOf(raw['duration'] ?? raw['dt']);
+      out.add(AggregatorTrack(
+        source: AggregatorSource.netease,
+        id: id,
+        title: (raw['name'] ?? '').toString().trim(),
+        artist: artist,
+        album: album,
+        durationSec: durMs > 0 ? durMs ~/ 1000 : 0,
+      ));
+    }
+    return out;
+  }
+
+  Future<AggregatorResolved?> resolveNeteaseUrl(String songId) async {
+    final jf = await _resolveNeteaseJfjt(songId);
+    if (jf != null) return jf;
+    return _resolveNeteaseHaitangw(songId);
+  }
 
   Future<List<AggregatorTrack>> searchQqVkeys(String keyword,
       {int limit = 15}) async {
@@ -505,8 +676,9 @@ class AggregatorClient {
       );
     }
     final hit = switch (track.source) {
-      AggregatorSource.kuwo => await resolveKuwoUrl(track.id),
       AggregatorSource.qq => await resolveQqUrl(track),
+      AggregatorSource.netease => await resolveNeteaseUrl(track.id),
+      AggregatorSource.kuwo => await resolveKuwoUrl(track.id),
       AggregatorSource.yinyueku => await resolveYinyuekuUrl(track),
     };
     if (hit == null) {

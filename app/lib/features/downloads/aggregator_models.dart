@@ -6,8 +6,9 @@ import 'qq_music_sign.dart';
 
 /// 聚合搜索数据源。
 enum AggregatorSource {
-  kuwo(code: 'kuwo', label: '酷我'),
   qq(code: 'qq', label: 'QQ 聚合'),
+  netease(code: 'netease', label: '网易云'),
+  kuwo(code: 'kuwo', label: '酷我'),
   yinyueku(code: 'yinyueku', label: '音乐库');
 
   const AggregatorSource({required this.code, required this.label});

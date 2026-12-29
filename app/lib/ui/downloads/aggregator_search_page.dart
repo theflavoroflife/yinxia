@@ -27,9 +27,9 @@ class AggregatorSearchPage extends ConsumerStatefulWidget {
 class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
   final _searchCtrl = TextEditingController();
   final _sources = <AggregatorSource>{
-    AggregatorSource.kuwo,
     AggregatorSource.qq,
-    AggregatorSource.yinyueku,
+    AggregatorSource.netease,
+    AggregatorSource.kuwo,
   };
   final _resolvedCache = <String, AggregatorResolved>{};
   final _rowStatus = <String, String>{};
@@ -181,8 +181,9 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
 
   String _sourceLabel(BuildContext context, AggregatorSource src) =>
       switch (src) {
-        AggregatorSource.kuwo => context.tr('酷我'),
         AggregatorSource.qq => context.tr('QQ 聚合'),
+        AggregatorSource.netease => context.tr('网易云'),
+        AggregatorSource.kuwo => context.tr('酷我'),
         AggregatorSource.yinyueku => context.tr('音乐库'),
       };
 
