@@ -172,7 +172,12 @@ class SleepTimerController extends ChangeNotifier {
       _handleUserInteraction();
     }
     // 玩家暂停/停止时，无操作计数清零（下次主动继续播放重新开始算满 2 小时）。
-    if (_player.status != PlayerStatus.playing && _idlePlayingSeconds > 0) {
+    // 注意：自动切下一首时会短暂经过 PlayerStatus.loading，不能在切歌加载时清零，
+    // 否则无操作自动暂停在每首 3–4 分钟切歌时都会被反复重置而永远不会触发。
+    final stoppedOrPaused = _player.status == PlayerStatus.paused ||
+        _player.status == PlayerStatus.idle ||
+        _player.status == PlayerStatus.error;
+    if (stoppedOrPaused && _idlePlayingSeconds > 0) {
       _idlePlayingSeconds = 0;
       if (!_sleepActive) {
         unawaited(_player.setSleepFadeFactor(1.0));
@@ -217,9 +222,10 @@ class SleepTimerController extends ChangeNotifier {
   }
 
   void _syncTicker() {
+    final activePlayback = _player.status == PlayerStatus.playing ||
+        _player.status == PlayerStatus.loading;
     final needTick = !_disposed &&
-        (_sleepActive ||
-            (_idlePauseMinutes > 0 && _player.status == PlayerStatus.playing));
+        (_sleepActive || (_idlePauseMinutes > 0 && activePlayback));
     if (needTick && _ticker == null) {
       _ticker = Timer.periodic(_tickInterval, (_) => _onTick());
     } else if (!needTick && _ticker != null) {

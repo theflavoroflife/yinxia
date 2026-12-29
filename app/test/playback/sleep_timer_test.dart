@@ -172,6 +172,34 @@ void main() {
       expect(service.status, PlayerStatus.paused);
       expect(notices.any((m) => m.contains('未操作，已自动暂停')), isTrue);
     });
+
+    test('自动切下一首经过 loading 态时不重置无操作自动暂停计时', () async {
+      final backend = FakeAudioBackend();
+      final service = makeService(backend);
+      final timer = SleepTimerController(
+        service,
+        idlePauseMinutes: 1,
+        tickInterval: const Duration(milliseconds: 2),
+      );
+      addTearDown(() async {
+        timer.dispose();
+        await service.shutdown();
+      });
+
+      await service.playQueue(['t1', 't2']);
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.playing);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final beforeAutoNext = timer.idlePlayingSeconds;
+      expect(beforeAutoNext, greaterThan(5));
+
+      // 模拟自然播完自动切到下一首（期间会经过 PlayerStatus.loading）。
+      backend.complete();
+      await pumpEventQueue();
+      expect(service.status, PlayerStatus.playing);
+      expect(timer.idlePlayingSeconds, greaterThanOrEqualTo(beforeAutoNext));
+    });
   });
 
   group('AppConfig 默认值与定时关闭面板', () {
