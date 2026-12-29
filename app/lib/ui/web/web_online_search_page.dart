@@ -11,6 +11,7 @@ import '../../features/downloads/aggregator_models.dart';
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart'
     show StreamPreviewMeta, StreamQueueItem;
+import '../downloads/online_search_widgets.dart';
 import '../theme/theme.dart';
 
 /// 网页端聚合搜歌 API 抽象（由 web_main.dart 注入基于 Cloudflare Worker 的实现）。
@@ -107,18 +108,6 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
         AggregatorSource.yinyueku => context.tr('音乐库'),
       };
 
-  static String _fmtDuration(int sec) {
-    if (sec <= 0) return '';
-    final m = sec ~/ 60;
-    final s = sec % 60;
-    return '$m:${s.toString().padLeft(2, '0')}';
-  }
-
-  static String _fmtSize(int bytes) {
-    if (bytes <= 0) return '';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-
   Future<void> _runSearch() async {
     final api = ref.read(webAggregatorApiProvider);
     if (api == null || !api.isConfigured) return;
@@ -210,190 +199,191 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
     final api = ref.watch(webAggregatorApiProvider);
     final configured = api != null && api.isConfigured;
 
+    final activeStreamKey = ref.watch(
+      playerServiceProvider.select((s) {
+        if (!s.hasStreamQueue) return null;
+        final i = s.streamIndex;
+        if (i < 0 || i >= s.streamQueue.length) return null;
+        return s.streamQueue[i].id;
+      }),
+    );
+
     return Scaffold(
       appBar: widget.embedded ? null : AppBar(title: Text(context.tr('在线搜歌'))),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _searchCtrl,
-                    enabled: configured,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _runSearch(),
-                    decoration: InputDecoration(
-                      hintText: context.tr('免登录搜索歌名、歌手…'),
-                      prefixIcon: const Icon(Icons.search, size: 20),
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: (!configured || _searching) ? null : _runSearch,
-                  child: Text(context.tr('搜索')),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final src in _supportedSources)
-                  FilterChip(
-                    label: Text(_sourceLabel(context, src)),
-                    selected: _session.sources.contains(src),
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (v) {
-                      setState(() {
-                        if (v) {
-                          _session.sources.add(src);
-                        } else if (_session.sources.length > 1) {
-                          _session.sources.remove(src);
-                        }
-                      });
-                    },
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  configured
-                      ? context.tr('使用公开聚合接口，无需登录 QQ；不发送任何账号凭证。若某源失效可取消勾选。')
-                      : context.tr('请先配置 Cloudflare Worker 服务地址'),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color:
-                            configured ? colors.textSecondary : colors.warning,
-                      ),
-                ),
-                if (!configured && api != null) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _workerCtrl,
-                          onSubmitted: (_) => _saveWorkerUrl(api),
-                          decoration: const InputDecoration(
-                            hintText: 'https://yinxia-oauth.xxx.workers.dev',
-                            isDense: true,
-                            border: OutlineInputBorder(),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        enabled: configured,
+                        textInputAction: TextInputAction.search,
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => _runSearch(),
+                        decoration: InputDecoration(
+                          hintText: context.tr('免登录搜索歌名、歌手…'),
+                          prefixIcon: const Icon(Icons.search, size: 20),
+                          suffixIcon: _searchCtrl.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  icon:
+                                      const Icon(Icons.close_rounded, size: 18),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() {});
+                                  },
+                                ),
+                          isDense: true,
+                          filled: true,
+                          fillColor: colors.card,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: colors.divider),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: colors.divider),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: () => _saveWorkerUrl(api),
-                        child: Text(context.tr('保存')),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(80, 42),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed:
+                          (!configured || _searching) ? null : _runSearch,
+                      child: Text(context.tr('搜索')),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final src in _supportedSources)
+                      FilterChip(
+                        label: Text(_sourceLabel(context, src)),
+                        selected: _session.sources.contains(src),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (v) {
+                          setState(() {
+                            if (v) {
+                              _session.sources.add(src);
+                            } else if (_session.sources.length > 1) {
+                              _session.sources.remove(src);
+                            }
+                          });
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      configured
+                          ? context.tr('使用公开聚合接口，无需登录 QQ；不发送任何账号凭证。若某源失效可取消勾选。')
+                          : context.tr('请先配置 Cloudflare Worker 服务地址'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: configured
+                                ? colors.textTertiary
+                                : colors.warning,
+                          ),
+                    ),
+                    if (!configured && api != null) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _workerCtrl,
+                              onSubmitted: (_) => _saveWorkerUrl(api),
+                              decoration: InputDecoration(
+                                hintText:
+                                    'https://yinxia-oauth.xxx.workers.dev',
+                                isDense: true,
+                                filled: true,
+                                fillColor: colors.card,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () => _saveWorkerUrl(api),
+                            child: Text(context.tr('保存')),
+                          ),
+                        ],
                       ),
                     ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: _searching
-                ? const Center(child: CircularProgressIndicator())
-                : _session.error != null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            _session.error!,
-                            style: TextStyle(color: colors.primary),
-                          ),
-                        ),
-                      )
-                    : _session.results.isEmpty
-                        ? Center(
-                            child: Text(
-                              context.tr('输入关键词搜索即可直接试听或下载'),
-                              style: TextStyle(color: colors.textSecondary),
-                            ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: _searching
+                    ? const Center(child: CircularProgressIndicator())
+                    : _session.error != null
+                        ? OnlineSearchEmptyView(
+                            icon: Icons.error_outline_rounded,
+                            message: _session.error!,
                           )
-                        : ListView.separated(
-                            itemCount: _session.results.length,
-                            separatorBuilder: (_, __) =>
-                                const Divider(height: 1),
-                            itemBuilder: (context, index) {
-                              final t = _session.results[index];
-                              final key = t.uniqueKey;
-                              final status = _session.rowStatus[key];
-                              final busy = _busyKeys.contains(key);
-                              final meta = [
-                                _sourceLabel(context, t.source),
-                                if (t.artist.isNotEmpty) t.artist,
-                                if (t.album.isNotEmpty) t.album,
-                                if (t.durationSec > 0)
-                                  _fmtDuration(t.durationSec),
-                                if (t.ext.isNotEmpty) t.ext.toUpperCase(),
-                                if (t.sizeBytes > 0) _fmtSize(t.sizeBytes),
-                              ].join(' · ');
-
-                              return InkWell(
-                                onDoubleTap: busy ? null : () => _preview(t),
-                                child: ListTile(
-                                  title: Text(
-                                    t.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        meta,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: colors.textSecondary,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                      if (status != null) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          status,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: colors.primary,
-                                          ),
-                                        ),
-                                      ],
-                                      if (busy) ...[
-                                        const SizedBox(height: 4),
-                                        const LinearProgressIndicator(),
-                                      ],
-                                    ],
-                                  ),
-                                  trailing: IconButton(
-                                    tooltip: context.tr('试听'),
-                                    icon: const Icon(Icons.play_arrow_rounded),
-                                    onPressed: busy ? null : () => _preview(t),
-                                  ),
+                        : _session.results.isEmpty
+                            ? OnlineSearchEmptyView(
+                                icon: Icons.manage_search_rounded,
+                                message: context.tr('输入关键词搜索即可直接试听或下载'),
+                              )
+                            : ListView.separated(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 8),
+                                itemCount: _session.results.length,
+                                separatorBuilder: (_, __) => Divider(
+                                  height: 1,
+                                  indent: 78,
+                                  color: colors.divider.withValues(alpha: 0.5),
                                 ),
-                              );
-                            },
-                          ),
+                                itemBuilder: (context, index) {
+                                  final t = _session.results[index];
+                                  final key = t.uniqueKey;
+                                  return OnlineSearchTrackRow(
+                                    index: index,
+                                    track: t,
+                                    sourceLabel:
+                                        _sourceLabel(context, t.source),
+                                    active: key == activeStreamKey,
+                                    busy: _busyKeys.contains(key),
+                                    status: _session.rowStatus[key],
+                                    playTooltip: context.tr('试听'),
+                                    onPlay: () => _preview(t),
+                                  );
+                                },
+                              ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
