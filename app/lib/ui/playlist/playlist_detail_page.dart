@@ -95,7 +95,11 @@ class PlaylistDetailPage extends ConsumerWidget {
         ref.invalidate(playlistTrackRowsProvider(playlist.id));
       },
       data: (context) {
-        final rows = trackRows.requireValue;
+        // 找不到对应曲库记录的条目（如远程源暂时未扫描或已删除）不在列表里展示占位行，
+        // 底层记录仍保留，重新扫描恢复曲目后会自动重新出现。
+        final rows = trackRows.requireValue
+            .where((r) => r.track != null)
+            .toList(growable: false);
         if (rows.isEmpty) return const _EmptyPlaylistView();
         final playable = <Track>[];
         final playableIndices = <String, int>{};
