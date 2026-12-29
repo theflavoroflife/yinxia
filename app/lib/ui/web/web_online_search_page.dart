@@ -17,6 +17,12 @@ import '../theme/theme.dart';
 abstract class WebAggregatorApi {
   bool get isConfigured;
 
+  /// 当前已配置的 Worker 地址（可空）。
+  String get workerUrl => '';
+
+  /// 手动保存/更新 Worker 地址（无需登录云盘即可使用在线搜歌）。
+  void setWorkerUrl(String url) {}
+
   Future<List<AggregatorTrack>> search(
     String keyword, {
     required Set<AggregatorSource> sources,
@@ -58,6 +64,7 @@ class WebOnlineSearchPage extends ConsumerStatefulWidget {
 class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
   late final WebOnlineSearchSession _session;
   final _searchCtrl = TextEditingController();
+  final _workerCtrl = TextEditingController();
   final _busyKeys = <String>{};
   bool _searching = false;
 
@@ -80,7 +87,15 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
   void dispose() {
     _session.keyword = _searchCtrl.text;
     _searchCtrl.dispose();
+    _workerCtrl.dispose();
     super.dispose();
+  }
+
+  void _saveWorkerUrl(WebAggregatorApi api) {
+    final raw = _workerCtrl.text.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (!raw.startsWith('https://') && !raw.startsWith('http://')) return;
+    api.setWorkerUrl(raw);
+    setState(() {});
   }
 
   String _sourceLabel(BuildContext context, AggregatorSource src) =>
@@ -251,16 +266,42 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                configured
-                    ? context.tr('使用公开聚合接口，无需登录 QQ；不发送任何账号凭证。若某源失效可取消勾选。')
-                    : context.tr('请先配置 Cloudflare Worker 服务地址'),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: configured ? colors.textSecondary : colors.warning,
-                    ),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  configured
+                      ? context.tr('使用公开聚合接口，无需登录 QQ；不发送任何账号凭证。若某源失效可取消勾选。')
+                      : context.tr('请先配置 Cloudflare Worker 服务地址'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color:
+                            configured ? colors.textSecondary : colors.warning,
+                      ),
+                ),
+                if (!configured && api != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _workerCtrl,
+                          onSubmitted: (_) => _saveWorkerUrl(api),
+                          decoration: const InputDecoration(
+                            hintText: 'https://yinxia-oauth.xxx.workers.dev',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: () => _saveWorkerUrl(api),
+                        child: Text(context.tr('保存')),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
           ),
           const Divider(height: 1),

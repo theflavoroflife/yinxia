@@ -796,7 +796,15 @@ Future<void> _startCloudMode(
     ensureCloudReadyForPlayback: ensureCloudReadyForPlayback,
     aggregatorApi: _WorkerAggregatorApi(
       http: http,
-      workerUrl: () => auth.canUseWorker ? auth.workerUrl : '',
+      getWorkerUrl: () {
+        if (auth.workerUrl.trim().isNotEmpty) return auth.workerUrl;
+        if (kAuthWorkerUrl.trim().isNotEmpty) return kAuthWorkerUrl;
+        return storage.savedWorkerUrl ?? '';
+      },
+      saveWorkerUrl: (url) {
+        auth.workerUrl = url;
+        storage.savedWorkerUrl = url;
+      },
     ),
     onManualSync: () => syncConnectedLibrary(silent: false),
     onSignOut: signOutCloud,
@@ -1230,17 +1238,25 @@ class _ConnectingPage extends StatelessWidget {
 class _WorkerAggregatorApi implements WebAggregatorApi {
   const _WorkerAggregatorApi({
     required this.http,
-    required this.workerUrl,
+    required this.getWorkerUrl,
+    required this.saveWorkerUrl,
   });
 
   final CloudHttpClient http;
-  final String Function() workerUrl;
+  final String Function() getWorkerUrl;
+  final void Function(String url) saveWorkerUrl;
 
   @override
-  bool get isConfigured => workerUrl().trim().isNotEmpty;
+  String get workerUrl => getWorkerUrl().trim();
+
+  @override
+  void setWorkerUrl(String url) => saveWorkerUrl(url.trim());
+
+  @override
+  bool get isConfigured => workerUrl.isNotEmpty;
 
   Uri _endpoint(String subPath, Map<String, String> query) {
-    final root = Uri.parse(workerUrl().trim());
+    final root = Uri.parse(workerUrl);
     final cleanBase = root.path.replaceFirst(RegExp(r'/+$'), '');
     return root.replace(path: '$cleanBase$subPath', queryParameters: query);
   }
