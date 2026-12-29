@@ -25,8 +25,7 @@ class QqMusicHttpTransport {
     request.contentLength = bytes.length;
     request.add(bytes);
     final response = await request.close().timeout(_timeout);
-    final text =
-        await response.transform(utf8.decoder).join().timeout(_timeout);
+    final text = await _readTextBody(response);
     return (statusCode: response.statusCode, body: text);
   }
 
@@ -37,9 +36,29 @@ class QqMusicHttpTransport {
     final request = await _client.getUrl(uri).timeout(_timeout);
     headers.forEach(request.headers.set);
     final response = await request.close().timeout(_timeout);
-    final text =
-        await response.transform(utf8.decoder).join().timeout(_timeout);
+    final text = await _readTextBody(response);
     return (statusCode: response.statusCode, body: text);
+  }
+
+  /// 读取文本/JSON 响应体：storageHttpClient 默认关闭了 autoUncompress（保护网盘 Range 字节流），
+  /// 但 QQ / 网易云 / 酷狗 / 酷我接口常直接返回 gzip，这里按响应头或魔数统一解压。
+  Future<String> _readTextBody(HttpClientResponse response) async {
+    final encoding =
+        (response.headers.value(HttpHeaders.contentEncodingHeader) ?? '')
+            .trim()
+            .toLowerCase();
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(_timeout)) {
+      bytes.addAll(chunk);
+    }
+    List<int> decoded = bytes;
+    if (encoding.contains('gzip') ||
+        (bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b)) {
+      decoded = gzip.decode(bytes);
+    } else if (encoding.contains('deflate')) {
+      decoded = zlib.decode(bytes);
+    }
+    return utf8.decode(decoded, allowMalformed: true);
   }
 
   /// 流式下载音频文件到 [targetFile]，通过 [onProgress] 回报 `(received, total)`。
