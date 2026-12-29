@@ -29,6 +29,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
   final _sources = <AggregatorSource>{
     AggregatorSource.qq,
     AggregatorSource.netease,
+    AggregatorSource.kugou,
     AggregatorSource.kuwo,
   };
   final _resolvedCache = <String, AggregatorResolved>{};
@@ -183,6 +184,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
       switch (src) {
         AggregatorSource.qq => context.tr('QQ 聚合'),
         AggregatorSource.netease => context.tr('网易云'),
+        AggregatorSource.kugou => context.tr('酷狗'),
         AggregatorSource.kuwo => context.tr('酷我'),
         AggregatorSource.yinyueku => context.tr('音乐库'),
       };

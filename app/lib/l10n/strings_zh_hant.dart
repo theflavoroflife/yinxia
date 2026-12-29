@@ -1487,4 +1487,5 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '输入关键词搜索即可直接试听或下载': '輸入關鍵字搜尋即可直接試聽或下載',
   '免登录聚合': '免登入聚合',
   '网易云': '網易雲',
+  '酷狗': '酷狗',
 };

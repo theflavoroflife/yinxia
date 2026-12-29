@@ -216,4 +216,96 @@ void main() {
     expect(ne.single.id, '186016');
     expect(ne.single.durationSec, 269);
   });
+
+  test('酷狗搜索、Res 母带合并、封面回填与 CDN key/mp3Url 解析', () {
+    final rows = AggregatorClient.parseKugouSearch(jsonEncode({
+      'data': {
+        'info': [
+          {
+            'songname': '晴天（翻唱）',
+            'singername': '某歌手',
+            'album_name': '单曲',
+            'duration': 260,
+            'hash': 'aaa111',
+            'filesize': 4000000,
+            'pay_type': 0,
+            'price': 0,
+            'privilege': 0,
+            '320hash': 'bbb222',
+            '320filesize': 10000000,
+            'pay_type_320': 0,
+            'price_320': 0,
+            '320privilege': 0,
+            'sqhash': 'ccc333',
+            'sqfilesize': 30000000,
+            'pay_type_sq': 0,
+            'price_sq': 0,
+            'sqprivilege': 0,
+          },
+          {
+            'songname': '付费原唱',
+            'singername': '周杰伦',
+            'album_name': '叶惠美',
+            'duration': 269,
+            'hash': 'paid128',
+            'filesize': 4000000,
+            'pay_type': 3,
+            'price': 200,
+            'privilege': 8,
+            'sqhash': 'paidsq',
+            'sqfilesize': 31000000,
+            'pay_type_sq': 3,
+            'price_sq': 200,
+            'sqprivilege': 8,
+          },
+        ],
+      },
+    }));
+    expect(rows, hasLength(2));
+    expect(rows[0].id, 'ccc333');
+    expect(rows[0].ext, 'flac');
+    expect(rows[1].id, 'paid128');
+    expect(rows[1].ext, isEmpty);
+
+    // Web 搜索升级免费行的 Res 母带并回填封面，不动付费行。
+    final merged = AggregatorClient.mergeKugouWebMeta(
+      rows,
+      jsonEncode({
+        'data': {
+          'lists': [
+            {
+              'FileHash': 'AAA111',
+              'SQFileHash': 'CCC333',
+              'ResFileHash': 'RES999',
+              'ResFileSize': 45000000,
+              'Image': 'http://imge.kugou.com/stdmusic/{size}/cover.jpg',
+            },
+            {
+              'FileHash': 'PAID128',
+              'ResFileHash': 'PAIDRES',
+              'ResFileSize': 50000000,
+              'Image': 'http://imge.kugou.com/stdmusic/{size}/paid.jpg',
+            },
+          ],
+        },
+      }),
+    );
+    expect(merged[0].id, 'RES999');
+    expect(merged[0].sizeBytes, 45000000);
+    expect(merged[0].coverUrl, contains('/480/cover.jpg'));
+    expect(merged[1].id, 'paid128');
+    expect(merged[1].coverUrl, contains('/480/paid.jpg'));
+
+    expect(AggregatorClient.kugouCdnKey('AbC'), hasLength(32));
+    final cdn = AggregatorClient.parseKugouCdn(jsonEncode({
+      'status': 1,
+      'mp3Url': ['https://fs.kugou.com/song.flac?v=1'],
+    }));
+    expect(cdn?.ext, 'flac');
+    expect(cdn?.via, 'kugou-cdn');
+    expect(
+      AggregatorClient.parseKugouCdn(jsonEncode({'status': 2, 'mp3Url': []})),
+      isNull,
+    );
+  });
 }

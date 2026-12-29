@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'aggregator_models.dart';
@@ -62,6 +63,7 @@ class AggregatorClient {
     Set<AggregatorSource> sources = const {
       AggregatorSource.qq,
       AggregatorSource.netease,
+      AggregatorSource.kugou,
       AggregatorSource.kuwo,
     },
     int limitPerSource = 15,
@@ -74,6 +76,8 @@ class AggregatorClient {
         _safeSearch(() => searchQq(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.netease))
         _safeSearch(() => searchNetease(kw, limit: limitPerSource)),
+      if (sources.contains(AggregatorSource.kugou))
+        _safeSearch(() => searchKugou(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.kuwo))
         _safeSearch(() => searchKuwo(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.yinyueku))
@@ -357,6 +361,257 @@ class AggregatorClient {
     final jf = await _resolveNeteaseJfjt(songId);
     if (jf != null) return jf;
     return _resolveNeteaseHaitangw(songId);
+  }
+
+  // —— 2c. 酷狗（严格照搬 LenoMusic kugou_core.leno：移动端搜三档 → Web 补 Res 母带与封面 → trackercdn → baka/HYW 兜底） ——
+
+  /// 酷狗 CDN 鉴权 key：`md5(hash + "kgcloudv2")`，hash 大小写敏感、原样参与计算。
+  static String kugouCdnKey(String hash) =>
+      md5.convert(utf8.encode('${hash}kgcloudv2')).toString();
+
+  static bool _kugouTierOk(
+    Map s,
+    String hashKey,
+    String sizeKey,
+    String payKey,
+    String priceKey,
+    String privKey,
+  ) {
+    final h = (s[hashKey] ?? '').toString().trim();
+    if (h.isEmpty) return false;
+    if (_intOf(s[sizeKey]) <= 0) return false;
+    if (_intOf(s[payKey]) != 0) return false;
+    if (_intOf(s[priceKey]) != 0) return false;
+    if (_intOf(s[privKey]) != 0) return false;
+    return true;
+  }
+
+  Future<List<AggregatorTrack>> searchKugou(String keyword,
+      {int limit = 15}) async {
+    final query = {
+      'format': 'json',
+      'keyword': keyword,
+      'page': '1',
+      'pagesize': '$limit',
+      'showtype': '1',
+    };
+    ({int statusCode, String body})? resp;
+    try {
+      resp = await _get(
+        Uri.https('mobilecdn.kugou.com', '/api/v3/search/song', query),
+        {'User-Agent': _desktopUa},
+      );
+    } on Object {
+      // 某些网络环境 mobilecdn TLS 校验失败，退回 http。
+      resp = await _get(
+        Uri.http('mobilecdn.kugou.com', '/api/v3/search/song', query),
+        {'User-Agent': _desktopUa},
+      );
+    }
+    if (resp.statusCode != 200) return const [];
+    final rows = parseKugouSearch(resp.body);
+    if (rows.isEmpty) return rows;
+
+    // Web 搜索补 Res 母带档与封面（失败不影响主结果）。
+    try {
+      final webResp = await _get(
+        Uri.https('songsearch.kugou.com', '/song_search_v2', {
+          'format': 'json',
+          'keyword': keyword,
+          'platform': 'WebFilter',
+          'page': '1',
+          'pagesize': '$limit',
+        }),
+        {'User-Agent': _desktopUa},
+      ).timeout(const Duration(seconds: 3));
+      if (webResp.statusCode == 200) {
+        return mergeKugouWebMeta(rows, webResp.body);
+      }
+    } on Object {
+      // 忽略补强失败。
+    }
+    return rows;
+  }
+
+  static List<AggregatorTrack> parseKugouSearch(String body) {
+    final root = _tryJsonMap(body);
+    final info = (root?['data'] as Map?)?['info'];
+    if (info is! List) return const [];
+    final out = <AggregatorTrack>[];
+    for (final raw in info) {
+      if (raw is! Map) continue;
+      final h128 = (raw['hash'] ?? '').toString().trim();
+      if (h128.isEmpty) continue;
+      String id = h128;
+      String ext = '';
+      int sizeBytes = 0;
+      if (_kugouTierOk(raw, 'sqhash', 'sqfilesize', 'pay_type_sq', 'price_sq',
+          'sqprivilege')) {
+        id = (raw['sqhash'] ?? '').toString().trim();
+        ext = 'flac';
+        sizeBytes = _intOf(raw['sqfilesize']);
+      } else if (_kugouTierOk(raw, '320hash', '320filesize', 'pay_type_320',
+          'price_320', '320privilege')) {
+        id = (raw['320hash'] ?? '').toString().trim();
+        ext = 'mp3';
+        sizeBytes = _intOf(raw['320filesize']);
+      } else if (_kugouTierOk(
+          raw, 'hash', 'filesize', 'pay_type', 'price', 'privilege')) {
+        id = h128;
+        ext = 'mp3';
+        sizeBytes = _intOf(raw['filesize']);
+      }
+      out.add(AggregatorTrack(
+        source: AggregatorSource.kugou,
+        id: id,
+        title: (raw['songname'] ?? '').toString().trim(),
+        artist: (raw['singername'] ?? '').toString().trim(),
+        album: (raw['album_name'] ?? '').toString().trim(),
+        durationSec: _intOf(raw['duration']),
+        ext: ext,
+        sizeBytes: sizeBytes,
+      ));
+    }
+    return out;
+  }
+
+  /// 用 Web 搜索结果按三档/Res hash 补齐 Res 母带档与封面（仅升级已判免费可下的行）。
+  static List<AggregatorTrack> mergeKugouWebMeta(
+    List<AggregatorTrack> rows,
+    String webBody,
+  ) {
+    final root = _tryJsonMap(webBody);
+    final lists = (root?['data'] as Map?)?['lists'];
+    if (lists is! List) return rows;
+
+    final resMap = <String, ({String hash, int size})>{};
+    final imgMap = <String, String>{};
+    for (final raw in lists) {
+      if (raw is! Map) continue;
+      final keys = <String>[
+        (raw['FileHash'] ?? '').toString().trim().toUpperCase(),
+        (raw['HQFileHash'] ?? '').toString().trim().toUpperCase(),
+        (raw['SQFileHash'] ?? '').toString().trim().toUpperCase(),
+        (raw['ResFileHash'] ?? '').toString().trim().toUpperCase(),
+      ].where((k) => k.isNotEmpty).toList();
+
+      final resHash =
+          (raw['ResFileHash'] ?? '').toString().trim().toUpperCase();
+      final resSize = _intOf(raw['ResFileSize']);
+      if (resHash.isNotEmpty && resSize > 0) {
+        for (final k in keys) {
+          resMap[k] = (hash: resHash, size: resSize);
+        }
+      }
+
+      var img = (raw['Image'] ?? '').toString().trim();
+      if (img.isEmpty) img = (raw['AlbumImage'] ?? '').toString().trim();
+      if (img.contains('imge.kugou.com/stdmusic')) {
+        img = img.replaceAll('{size}', '480');
+        for (final k in keys) {
+          imgMap[k] = img;
+        }
+      }
+    }
+
+    return [
+      for (final row in rows)
+        () {
+          final key = row.id.toUpperCase();
+          final res =
+              (row.ext.isNotEmpty && row.sizeBytes > 0) ? resMap[key] : null;
+          final upgrade = res != null && res.size > row.sizeBytes;
+          final cover = imgMap[key] ?? row.coverUrl;
+          if (!upgrade && cover == row.coverUrl) return row;
+          return AggregatorTrack(
+            source: row.source,
+            id: upgrade ? res.hash : row.id,
+            title: row.title,
+            artist: row.artist,
+            album: row.album,
+            durationSec: row.durationSec,
+            ext: upgrade ? 'flac' : row.ext,
+            sizeBytes: upgrade ? res.size : row.sizeBytes,
+            coverUrl: cover,
+            directUrl: upgrade ? '' : row.directUrl,
+            extra: row.extra,
+          );
+        }(),
+    ];
+  }
+
+  Future<AggregatorResolved?> resolveKugouUrl(String hash) async {
+    if (hash.trim().isEmpty) return null;
+    // ① 酷狗官方免签名 CDN（免费曲/翻唱可直接拿 FLAC / Res）。
+    try {
+      final uri = Uri.https('trackercdn.kugou.com', '/i/v2/', {
+        'cdnBackup': '1',
+        'behavior': 'download',
+        'pid': '1',
+        'cmd': '21',
+        'appid': '1001',
+        'hash': hash,
+        'key': kugouCdnKey(hash),
+      });
+      final resp = await _get(uri, {'User-Agent': _desktopUa});
+      if (resp.statusCode == 200) {
+        final hit = parseKugouCdn(resp.body);
+        if (hit != null) return hit;
+      }
+    } on Object {
+      // 继续走第三方兜底。
+    }
+
+    // ② 第三方兜底：HYW 聚合（LenoMusic thirdparty.leno 公开共享卡密）。
+    try {
+      final uri = Uri.http('103.79.184.97', '/api/music/url', {
+        'source': 'kg',
+        'songId': hash,
+        'quality': 'flac',
+        'key': '6C1F-53W0-GRKI-EVFG',
+      });
+      final resp = await _get(uri, {'User-Agent': _desktopUa});
+      if (resp.statusCode == 200) {
+        final root = _tryJsonMap(resp.body);
+        if (_intOf(root?['code']) == 200) {
+          final data = root?['data'];
+          final url = data is Map ? (data['url'] ?? '').toString().trim() : '';
+          if (url.startsWith('http')) {
+            final ext = extFromUrl(url);
+            return AggregatorResolved(
+              url: url,
+              ext: ext.isEmpty ? 'mp3' : ext,
+              sizeBytes: data is Map
+                  ? parseSizeBytes((data['size'] ?? '').toString())
+                  : 0,
+              via: 'hyw',
+            );
+          }
+        }
+      }
+    } on Object {
+      // 忽略。
+    }
+    return null;
+  }
+
+  static AggregatorResolved? parseKugouCdn(String body) {
+    final root = _tryJsonMap(body);
+    if (root == null || _intOf(root['status']) != 1) return null;
+    final urls = root['mp3Url'];
+    if (urls is! List) return null;
+    for (final raw in urls) {
+      final url = raw?.toString().trim() ?? '';
+      if (url.startsWith('http')) {
+        final ext = extFromUrl(url);
+        return AggregatorResolved(
+          url: url,
+          ext: ext.isEmpty ? 'mp3' : ext,
+          via: 'kugou-cdn',
+        );
+      }
+    }
+    return null;
   }
 
   Future<List<AggregatorTrack>> searchQqVkeys(String keyword,
@@ -678,6 +933,7 @@ class AggregatorClient {
     final hit = switch (track.source) {
       AggregatorSource.qq => await resolveQqUrl(track),
       AggregatorSource.netease => await resolveNeteaseUrl(track.id),
+      AggregatorSource.kugou => await resolveKugouUrl(track.id),
       AggregatorSource.kuwo => await resolveKuwoUrl(track.id),
       AggregatorSource.yinyueku => await resolveYinyuekuUrl(track),
     };

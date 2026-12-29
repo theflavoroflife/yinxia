@@ -1487,4 +1487,5 @@ const Map<String, String> kStringsDe = <String, String>{
   '输入关键词搜索即可直接试听或下载': 'Enter keywords to stream preview or download',
   '免登录聚合': 'No-Login Search',
   '网易云': 'NetEase',
+  '酷狗': 'Kugou',
 };
