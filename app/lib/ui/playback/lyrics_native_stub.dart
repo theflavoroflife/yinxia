@@ -18,6 +18,16 @@ final lyricsOnlineProvider = Provider<bool>((ref) => false);
 final lyricsServiceProvider = FutureProvider<OnlineLyricsService>(
     (ref) async => throw UnsupportedError('网页上没有在线歌词搜索（design.md §23.4）'));
 
+/// 网页上没有在线试听歌词搜索：恒返回空歌词。
+final streamLyricsProvider = FutureProvider.autoDispose.family<
+    Lyrics,
+    ({
+      String title,
+      String artist,
+      String album,
+      int durationMs,
+    })>((ref, q) async => Lyrics.none);
+
 /// 网页上不能往歌曲旁边写文件（歌曲在电脑上，浏览器只经服务读）。
 const canSaveLyricsBeside = false;
 

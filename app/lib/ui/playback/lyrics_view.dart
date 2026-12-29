@@ -32,6 +32,7 @@ import '../../features/library/providers.dart';
 import '../../features/lyrics/lyric_match.dart' show LyricsQuery;
 import '../../playback/lyrics_timing.dart';
 import '../../playback/player_providers.dart';
+import '../../playback/player_service.dart' show StreamPreviewMeta;
 import '../theme/theme.dart';
 import 'lyrics_native.dart';
 import 'lyrics_pick_dialog.dart';
@@ -40,6 +41,7 @@ class LyricsView extends ConsumerStatefulWidget {
   const LyricsView({
     super.key,
     required this.trackId,
+    this.streamMeta,
     required this.positionMs,
     required this.onSeek,
     this.isPreview = false,
@@ -49,6 +51,9 @@ class LyricsView extends ConsumerStatefulWidget {
 
   /// null = 没有库内曲目（没在播，或者在线试听）。
   final String? trackId;
+
+  /// 在线试听（playStream）的元信息；有值时会按歌名/歌手/专辑在线匹配歌词。
+  final StreamPreviewMeta? streamMeta;
   final int positionMs;
 
   /// 点同步歌词的某一句：跳到它的 timeMs。
@@ -85,7 +90,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   @override
   void didUpdateWidget(LyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.trackId != widget.trackId) {
+    if (oldWidget.trackId != widget.trackId ||
+        oldWidget.streamMeta?.title != widget.streamMeta?.title ||
+        oldWidget.streamMeta?.artist != widget.streamMeta?.artist) {
       _followed = null;
       _userScrolledAt = null;
       _busy = false;
@@ -106,8 +113,27 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   Widget build(BuildContext context) {
     final id = widget.trackId;
     if (id == null) {
-      return _Message(
-          widget.isPreview ? context.tr('在线试听没有歌词') : context.tr('暂无歌词'));
+      final meta = widget.streamMeta;
+      if (meta == null || meta.title.trim().isEmpty) {
+        return _Message(
+            widget.isPreview ? context.tr('在线试听没有歌词') : context.tr('暂无歌词'));
+      }
+      final key = (
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        durationMs: meta.durationMs,
+      );
+      return ref.watch(streamLyricsProvider(key)).when(
+            loading: () => _DelayedMessage(context.tr('正在找歌词…')),
+            error: (_, __) => _Message(context.tr('暂无歌词')),
+            data: (lyrics) {
+              if (lyrics.isEmpty) {
+                return _Message(context.tr('暂无歌词'));
+              }
+              return lyrics.synced ? _buildSynced(lyrics) : _buildPlain(lyrics);
+            },
+          );
     }
     final online = ref.watch(lyricsOnlineProvider);
     final track = ref.watch(queueTrackProvider(id)).valueOrNull;

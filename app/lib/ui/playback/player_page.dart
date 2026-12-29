@@ -115,6 +115,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
     final lyrics = LyricsView(
       trackId: service.currentId,
+      streamMeta: track == null ? service.streamMeta : null,
       positionMs: service.positionMs,
       onSeek: (ms) => service.seek(ms),
       // 试听不走队列，currentId 是 null 但播放器并不闲着。
