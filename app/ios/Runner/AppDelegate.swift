@@ -10,6 +10,7 @@ import UIKit
   private var storageBridge: StorageBridge?
   private var credentialBridge: CredentialBridge?
   private var webAuthBridge: WebAuthBridge?
+  private var qqWebLoginBridge: QqWebLoginBridge?
 
   override func application(
     _ application: UIApplication,
@@ -25,5 +26,6 @@ import UIKit
     storageBridge = StorageBridge.register(messenger: messenger)
     credentialBridge = CredentialBridge.register(messenger: messenger)
     webAuthBridge = WebAuthBridge.register(messenger: messenger)
+    qqWebLoginBridge = QqWebLoginBridge.register(messenger: messenger)
   }
 }

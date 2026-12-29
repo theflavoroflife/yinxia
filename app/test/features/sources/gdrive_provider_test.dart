@@ -95,10 +95,9 @@ void main() {
       expect(query['code_challenge_method'], 'S256');
       expect(query['code_challenge'], hasLength(43));
       expect(query['access_type'], 'offline');
-      // 投递箱同步要把加密段写进应用数据目录：除了只读，还要 drive.appdata
-      // （design.md §19.14 落地注）。
+      // 支持向用户指定/新建目录上传歌曲 + 应用数据目录写投递箱与省流副本。
       expect(query['scope'],
-          'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata');
+          'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata');
       final redirect = Uri.parse(query['redirect_uri']!);
       expect(redirect.host, '127.0.0.1');
       Future<int> deny(String state) async {
@@ -664,6 +663,131 @@ void main() {
     final found = await provider.searchFolders("Bob's");
     expect(found.single.locator, 'pc-music-id');
     expect(queries.last, contains(r"name contains 'Bob\'s'"));
+  });
+
+  test('Drive createUserFolder、findChildFile 与流式 uploadFileToFolder', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final uploadedBytes = <int>[];
+    String? createdFolderName;
+    String? uploadInitName;
+
+    server.listen((request) async {
+      final response = request.response;
+      if (request.method == 'GET' && request.uri.path.endsWith('/files')) {
+        final q = request.uri.queryParameters['q'] ?? '';
+        response.headers.contentType = ContentType.json;
+        if (q.contains("name='已有歌.flac'")) {
+          response.write(jsonEncode({
+            'files': [
+              {
+                'id': 'exist-file-1',
+                'name': '已有歌.flac',
+                'mimeType': 'audio/flac',
+                'size': '1234',
+                'modifiedTime': '2026-12-21T00:00:00Z',
+              },
+            ],
+          }));
+        } else {
+          response.write(jsonEncode({'files': []}));
+        }
+      } else if (request.method == 'POST' &&
+          request.uri.path == '/drive/v3/files') {
+        final body = jsonDecode(await utf8.decoder.bind(request).join())
+            as Map<String, dynamic>;
+        createdFolderName = body['name'] as String?;
+        response.statusCode = 201;
+        response.headers.contentType = ContentType.json;
+        response.write(jsonEncode({
+          'id': 'new-folder-id',
+          'name': createdFolderName,
+          'mimeType': 'application/vnd.google-apps.folder',
+          'modifiedTime': '2026-12-21T00:00:00Z',
+        }));
+      } else if (request.method == 'POST' &&
+          request.uri.path == '/upload/drive/v3/files' &&
+          request.uri.queryParameters['uploadType'] == 'resumable') {
+        final body = jsonDecode(await utf8.decoder.bind(request).join())
+            as Map<String, dynamic>;
+        uploadInitName = body['name'] as String?;
+        response.statusCode = 200;
+        response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://${InternetAddress.loopbackIPv4.address}:${server.port}/upload-session/1',
+        );
+      } else if (request.method == 'PUT' &&
+          request.uri.path == '/upload-session/1') {
+        await for (final chunk in request) {
+          uploadedBytes.addAll(chunk);
+        }
+        response.statusCode = 200;
+        response.headers.contentType = ContentType.json;
+        response.write(jsonEncode({
+          'id': 'uploaded-song-1',
+          'name': uploadInitName,
+          'mimeType': 'audio/flac',
+          'size': '${uploadedBytes.length}',
+          'modifiedTime': '2026-12-21T00:00:00Z',
+        }));
+      } else {
+        response.statusCode = 404;
+      }
+      await response.close();
+    });
+
+    final base = Uri.http(InternetAddress.loopbackIPv4.address, '')
+        .replace(port: server.port);
+    final provider = GoogleDriveProvider(
+      ({required forceRefresh}) async => 'token',
+      endpoint: base.replace(path: '/drive/v3'),
+      uploadEndpoint: base.replace(path: '/upload/drive/v3'),
+    );
+    addTearDown(provider.close);
+
+    // 1. 无写权限的老账号：拦截 createUserFolder 并给出重新授权提示。
+    final readonly = GoogleDriveProvider(
+      ({required forceRefresh}) async => 'token',
+      endpoint: base.replace(path: '/drive/v3'),
+      uploadEndpoint: base.replace(path: '/upload/drive/v3'),
+      canWrite: true,
+      canWriteDrive: false,
+    );
+    addTearDown(readonly.close);
+    await expectLater(
+      readonly.createUserFolder('root', '2026新歌'),
+      throwsA(isA<StorageException>()
+          .having((e) => e.code, 'code', StorageErrorCode.authRequired)),
+    );
+
+    // 2. 新建文件夹 + 查找同名文件。
+    final created = await provider.createUserFolder('music-root', '2026新歌');
+    expect(created.existed, isFalse);
+    expect(created.entry.locator, 'new-folder-id');
+    expect(createdFolderName, '2026新歌');
+
+    final hit = await provider.findChildFile('music-root', '已有歌.flac');
+    expect(hit?.locator, 'exist-file-1');
+    expect(hit?.size, 1234);
+
+    // 3. 流式分块上传本地文件并回报进度。
+    final tempDir = await Directory.systemTemp.createTemp('yx-gdrive-up-');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final sampleFile = File('${tempDir.path}/周杰伦 - 晴天.flac');
+    final sampleData = List<int>.generate(256 * 1024, (i) => i & 0xFF);
+    await sampleFile.writeAsBytes(sampleData);
+
+    var lastSent = 0;
+    final uploaded = await provider.uploadFileToFolder(
+      parentId: 'new-folder-id',
+      name: '周杰伦 - 晴天.flac',
+      file: sampleFile,
+      mimeType: 'audio/flac',
+      onProgress: (sent, total) => lastSent = sent,
+    );
+    expect(uploaded.locator, 'uploaded-song-1');
+    expect(uploadedBytes, sampleData);
+    expect(lastSent, sampleData.length);
   });
 }
 

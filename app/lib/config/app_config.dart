@@ -939,6 +939,67 @@ class AppConfig {
     _group('network')['proxy'] = {'mode': value.mode.name, 'url': value.url};
   }
 
+  /// 跨端 QQ 音乐下载器：首选音质（`flac` / `mp3_320` / `m4a_128`）。
+  String get qqDownloadQuality {
+    final v = _group('download')['qqQuality'];
+    return v is String && v.isNotEmpty ? v : 'flac';
+  }
+
+  set qqDownloadQuality(String value) =>
+      _group('download')['qqQuality'] = value;
+
+  /// 跨端 QQ 音乐下载器：所选音质不可用时是否自动降级（缺省开）。
+  bool get qqAutoDowngrade {
+    final v = _group('download')['qqAutoDowngrade'];
+    return v is bool ? v : true;
+  }
+
+  set qqAutoDowngrade(bool value) =>
+      _group('download')['qqAutoDowngrade'] = value;
+
+  /// 跨端 QQ 音乐下载器：是否一并下载/上传同名 `.lrc` 歌词（缺省开）。
+  bool get qqDownloadLyrics {
+    final v = _group('download')['qqDownloadLyrics'];
+    return v is bool ? v : true;
+  }
+
+  set qqDownloadLyrics(bool value) =>
+      _group('download')['qqDownloadLyrics'] = value;
+
+  /// 跨端 QQ 音乐下载器：目标 Google Drive 目录不在音乐源里时自动加入（缺省开）。
+  bool get qqAutoAddDriveSource {
+    final v = _group('download')['qqAutoAddDriveSource'];
+    return v is bool ? v : true;
+  }
+
+  set qqAutoAddDriveSource(bool value) =>
+      _group('download')['qqAutoAddDriveSource'] = value;
+
+  /// 跨端 QQ 音乐下载器：移动网络下暂缓自动上传大文件到 Google Drive（缺省开）。
+  bool get qqWifiOnlyUpload {
+    final v = _group('download')['qqWifiOnlyUpload'];
+    return v is bool ? v : true;
+  }
+
+  set qqWifiOnlyUpload(bool value) =>
+      _group('download')['qqWifiOnlyUpload'] = value;
+
+  /// 跨端 QQ 音乐下载器：上次选中的保存位置（JSON 对象，按设备独立保存）。
+  Map<String, dynamic>? get qqDownloadDestinationJson {
+    final v = _group('download')['qqDestination'];
+    return v is Map<String, dynamic>
+        ? v
+        : (v is Map ? Map<String, dynamic>.from(v) : null);
+  }
+
+  set qqDownloadDestinationJson(Map<String, dynamic>? value) {
+    if (value == null) {
+      _group('download').remove('qqDestination');
+    } else {
+      _group('download')['qqDestination'] = value;
+    }
+  }
+
   /// 落盘：交给 [AppConfigPersist]（临时文件 + rename 在 app_config_file.dart，
   /// §8.2）。只放在内存里的实例（测试、没有给 persist）是空操作。
   ///

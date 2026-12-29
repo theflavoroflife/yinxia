@@ -372,9 +372,16 @@ class AccountRepository {
   static bool _canWriteAppData(Map<String, dynamic> saved) =>
       (saved['scopes'] as List?)?.contains(googleDriveScopes.last) ?? false;
 
+  /// 是否拥有向用户可见 Google Drive 目录新建文件夹/上传歌曲的写权限。
+  static bool _canWriteDrive(Map<String, dynamic> saved) =>
+      (saved['scopes'] as List?)?.contains(googleDriveWriteScope) ?? false;
+
   GoogleDriveProvider _googleProvider(
       String id, GoogleClient client, String refresh,
-      {GoogleSession? session, bool canWrite = true, required bool useProxy}) {
+      {GoogleSession? session,
+      bool canWrite = true,
+      bool canWriteDrive = true,
+      required bool useProxy}) {
     // 换令牌和访问 Drive 走同一套代理决定。
     final auth = GoogleDesktopAuth(client,
         tokenEndpoint: _googleTokenEndpoint,
@@ -383,8 +390,11 @@ class AccountRepository {
     Future<GoogleSession> renew() async {
       final token = await auth.refresh(refresh);
       if (token.refreshToken != refresh) {
-        await _saveGoogle(id, client, token.refreshToken,
-            scopes: canWrite ? googleDriveScopes : const []);
+        await _saveGoogle(id, client, token.refreshToken, scopes: [
+          if (canWriteDrive) googleDriveWriteScope,
+          if (!canWriteDrive) googleDriveReadOnlyScope,
+          if (canWrite) googleDriveScopes.last,
+        ]);
         refresh = token.refreshToken;
       }
       return session = token;
@@ -406,7 +416,8 @@ class AccountRepository {
     },
         client: _httpClientFor(useProxy: useProxy),
         endpoint: _driveEndpoint,
-        canWrite: canWrite);
+        canWrite: canWrite,
+        canWriteDrive: canWriteDrive);
   }
 
   /// Android 的 GoogleDriveProvider：令牌由 Google Play 服务现取，本地只
@@ -608,7 +619,9 @@ class AccountRepository {
       return _providers.putIfAbsent(
           id,
           () => _googleProvider(id, client, saved['refresh'] as String,
-              canWrite: _canWriteAppData(saved), useProxy: account.useProxy));
+              canWrite: _canWriteAppData(saved),
+              canWriteDrive: _canWriteDrive(saved),
+              useProxy: account.useProxy));
     }
     if (account.kind == 'baidu') {
       final app = _baiduApp;

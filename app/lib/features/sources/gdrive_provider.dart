@@ -40,12 +40,14 @@ class GoogleDriveProvider extends StorageProvider {
       {HttpClient? client,
       Uri? endpoint,
       Uri? uploadEndpoint,
-      bool canWrite = true})
+      bool canWrite = true,
+      bool? canWriteDrive})
       : _client = client ?? storageHttpClient(),
         _endpoint = endpoint ?? Uri.https('www.googleapis.com', '/drive/v3'),
         _uploadEndpoint = uploadEndpoint ??
             Uri.https('www.googleapis.com', '/upload/drive/v3'),
-        _canWrite = canWrite;
+        _canWrite = canWrite,
+        _canWriteDrive = canWriteDrive ?? canWrite;
 
   final Future<String> Function({required bool forceRefresh}) _token;
   final HttpClient _client;
@@ -54,6 +56,7 @@ class GoogleDriveProvider extends StorageProvider {
   /// 上传走另一个主机路径（/upload/drive/v3）。
   final Uri _uploadEndpoint;
   final bool _canWrite;
+  final bool _canWriteDrive;
   // Google Drive API v3 单用户配额为 12,000 req/min（200 req/s）；20 req/s + 8 并发
   // 留足 10 倍安全余量，且下方保留 429 指数退避重试，大幅加快海量曲库首次扫描。
   final _limiter = StorageRateLimiter(20);
@@ -96,6 +99,201 @@ class GoogleDriveProvider extends StorageProvider {
       ? null
       : StorageException(StorageErrorCode.authRequired,
           yxTr('Google Drive 需要重新授权一次才能存同步数据：到「音乐源」里点「重新授权」'));
+
+  /// 是否拥有向用户可见 Google Drive 目录新建文件夹/上传歌曲的写权限（`drive` scope）。
+  bool get canWriteDrive => _canWriteDrive;
+
+  StorageException? get driveWriteBlocked => _canWriteDrive
+      ? null
+      : StorageException(StorageErrorCode.authRequired,
+          yxTr('Google Drive 需要重新授权写入权限才能新建文件夹和上传歌曲：请点「重新授权」'));
+
+  void _checkDriveWritable() {
+    if (!_canWriteDrive) throw driveWriteBlocked!;
+  }
+
+  /// 在指定父目录（`'root'` 或合法文件夹 ID）下查找同名非目录文件（未进回收站）。
+  Future<RemoteEntry?> findChildFile(String parentId, String name) async {
+    final pid = _checkId(parentId);
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return null;
+    final data = await _json('GET', 'files', {
+      'q': "'$pid' in parents and name=${_quote(trimmed)} "
+          "and mimeType!='$_folder' and trashed=false",
+      'spaces': 'drive',
+      'supportsAllDrives': 'true',
+      'includeItemsFromAllDrives': 'true',
+      'fields': 'files($_fields)',
+      'pageSize': '5',
+    });
+    final files = (data['files'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    if (files.isEmpty) return null;
+    files.sort((a, b) => _modified(b).compareTo(_modified(a)));
+    final hit = files.first;
+    return _entry(hit, hit['name'] as String? ?? trimmed);
+  }
+
+  /// 在指定父目录（`'root'` 或文件夹 ID）下查找或新建用户可见文件夹。
+  /// 若同名文件夹已存在则直接返回已有目录（[existed] = true），避免重复建目录。
+  Future<({RemoteEntry entry, bool existed})> createUserFolder(
+    String parentId,
+    String name,
+  ) async {
+    _checkDriveWritable();
+    final pid = _checkId(parentId);
+    final trimmed = name.trim();
+    if (trimmed.isEmpty ||
+        trimmed.contains('/') ||
+        trimmed.contains('\\') ||
+        trimmed == '.' ||
+        trimmed == '..') {
+      throw StorageException(StorageErrorCode.protocol, yxTr('文件夹名称无效'));
+    }
+    final existing = await _json('GET', 'files', {
+      'q': "'$pid' in parents and name=${_quote(trimmed)} "
+          "and mimeType='$_folder' and trashed=false",
+      'spaces': 'drive',
+      'supportsAllDrives': 'true',
+      'includeItemsFromAllDrives': 'true',
+      'fields': 'files($_fields)',
+      'pageSize': '5',
+    });
+    final hits = (existing['files'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    if (hits.isNotEmpty) {
+      final f = hits.first;
+      return (entry: _entry(f, f['name'] as String? ?? trimmed), existed: true);
+    }
+    final created = await _json(
+      'POST',
+      'files',
+      const {'fields': _fields, 'supportsAllDrives': 'true'},
+      body: utf8.encode(jsonEncode({
+        'name': trimmed,
+        'mimeType': _folder,
+        'parents': [pid],
+      })),
+      contentType: 'application/json; charset=UTF-8',
+      ok: const {200, 201},
+    );
+    return (
+      entry: _entry(created, created['name'] as String? ?? trimmed),
+      existed: false,
+    );
+  }
+
+  /// 流式分块上传本地文件到用户可见 Google Drive 目录（`uploadType=resumable`）。
+  ///
+  /// 逐块从磁盘流式写出 HTTP 请求体，不把整首 50 MB 无损 FLAC 读进内存，避免手机 OOM。
+  Future<RemoteEntry> uploadFileToFolder({
+    required String parentId,
+    required String name,
+    required File file,
+    String mimeType = 'application/octet-stream',
+    String? existingFileId,
+    void Function(int sent, int total)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    _checkDriveWritable();
+    final pid = _checkId(parentId);
+    final total = await file.length();
+    final method = existingFileId == null ? 'POST' : 'PATCH';
+    final path = existingFileId == null
+        ? 'files'
+        : 'files/${_checkId(existingFileId)}';
+    final metadata = existingFileId == null
+        ? <String, dynamic>{
+            'name': name,
+            'parents': [pid],
+          }
+        : <String, dynamic>{'name': name};
+
+    final initResponse = await _send(
+      method,
+      path,
+      const {
+        'uploadType': 'resumable',
+        'supportsAllDrives': 'true',
+        'fields': _fields,
+      },
+      body: utf8.encode(jsonEncode(metadata)),
+      contentType: 'application/json; charset=UTF-8',
+      extraHeaders: {
+        'X-Upload-Content-Type': mimeType,
+        'X-Upload-Content-Length': '$total',
+      },
+      upload: true,
+      ok: const {200, 201},
+    );
+    final location = initResponse.headers.value(HttpHeaders.locationHeader);
+    await initResponse.drain<void>();
+    if (location == null || location.isEmpty) {
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Drive 未返回上传会话地址'));
+    }
+
+    final uploadUri = Uri.parse(location);
+    try {
+      final request = await _client.openUrl('PUT', uploadUri).timeout(_timeout);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.contentTypeHeader, mimeType);
+      request.contentLength = total;
+
+      var sent = 0;
+      await for (final chunk in file.openRead()) {
+        if (isCancelled?.call() == true) {
+          request.abort();
+          throw StorageException(StorageErrorCode.offline, yxTr('已取消上传'));
+        }
+        request.add(chunk);
+        sent += chunk.length;
+        onProgress?.call(sent, total);
+      }
+
+      final response = await request.close().timeout(
+        const Duration(seconds: 300),
+        onTimeout: () {
+          request.abort();
+          throw StorageException(
+              StorageErrorCode.offline, yxTr('上传到 Google Drive 超时'));
+        },
+      );
+      final status = response.statusCode;
+      if (status == 200 || status == 201) {
+        final bodyText =
+            await response.timeout(_timeout).transform(utf8.decoder).join();
+        final decoded = bodyText.trim().isEmpty ? null : jsonDecode(bodyText);
+        if (decoded is Map<String, dynamic> && decoded['id'] is String) {
+          return _entry(decoded, decoded['name'] as String? ?? name);
+        }
+        return RemoteEntry(
+          name,
+          isDir: false,
+          size: total,
+          mtimeSec: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        );
+      }
+      final reason = await _errorReason(response);
+      throw _failure(status, reason);
+    } on StorageException {
+      rethrow;
+    } on TimeoutException {
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('上传到 Google Drive 超时'));
+    } on SocketException {
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法连接 Google Drive'));
+    } on HandshakeException {
+      throw StorageException(
+          StorageErrorCode.offline, yxTr('无法验证 Google Drive 的 HTTPS 连接'));
+    } on HttpException {
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('Google Drive 的 HTTP 连接中断'));
+    }
+  }
 
   @override
   Future<void> ensureAuthorized() async => _token(forceRefresh: false);

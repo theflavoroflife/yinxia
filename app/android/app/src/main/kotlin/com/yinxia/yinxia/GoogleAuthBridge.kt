@@ -95,7 +95,7 @@ class GoogleAuthBridge(private val activity: Activity, messenger: BinaryMessenge
         pendingAuthorize = result
         val client = Identity.getAuthorizationClient(activity)
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(DRIVE_READONLY_SCOPE), Scope(DRIVE_APPDATA_SCOPE)))
+            .setRequestedScopes(listOf(Scope(DRIVE_SCOPE), Scope(DRIVE_APPDATA_SCOPE)))
             .build()
         val ask = Runnable {
             // 监听器缺省在主线程跑：MethodChannel.Result 只能在主线程回。
@@ -198,7 +198,9 @@ class GoogleAuthBridge(private val activity: Activity, messenger: BinaryMessenge
 
         // StorageBridge 占着 0x5901 / 0x5902。
         private const val REQUEST_AUTHORIZE = 0x5903
-        private const val DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+        // 升级为完整 drive 读写权限，支持手机端直接上传歌曲和新建目录（与 Dart 侧
+        // googleDriveScopes 保持一致）。
+        private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
         // 投递箱同步往应用数据目录写（design.md §19.14 落地注）；和 Dart 侧
         // googleDriveScopes 保持一致。
         private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"

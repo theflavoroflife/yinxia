@@ -38,6 +38,7 @@ import '../../platform/yx_platform.dart';
 import '../common/export_snackbar.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import 'qq_music_download_page.dart';
 import 'qq_music_downloader_dialog.dart';
 
 class DownloadsPage extends ConsumerStatefulWidget {
@@ -282,12 +283,25 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                         ?.copyWith(color: YxColors.of(context).textSecondary),
                   ),
                 ),
-                if (YxPlatform.isWindows)
+                if (YxPlatform.isWindows ||
+                    YxPlatform.isAndroid ||
+                    YxPlatform.isIOS)
                   TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const QqMusicDownloadPage(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.search_rounded, size: 16),
+                    label: Text(context.tr('搜索下载')),
+                  ),
+                if (YxPlatform.isWindows)
+                  IconButton(
+                    tooltip: context.tr('QQ 音乐下载器'),
                     onPressed: () =>
                         showQqMusicDownloaderDialog(context, downloadDir),
                     icon: const Icon(Icons.open_in_new, size: 16),
-                    label: Text(context.tr('QQ 音乐下载器')),
+                    visualDensity: VisualDensity.compact,
                   ),
               ],
             ),

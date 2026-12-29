@@ -9,6 +9,7 @@ class MainActivity : FlutterActivity() {
     private var media: MediaBridge? = null
     private var credentials: CredentialBridge? = null
     private var googleAuth: GoogleAuthBridge? = null
+    private var qqWebLogin: QqWebLoginBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -17,6 +18,7 @@ class MainActivity : FlutterActivity() {
         media = MediaBridge(this, messenger)
         credentials = CredentialBridge(this, messenger)
         googleAuth = GoogleAuthBridge(this, messenger)
+        qqWebLogin = QqWebLoginBridge(this, messenger)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -28,6 +30,8 @@ class MainActivity : FlutterActivity() {
         credentials = null
         googleAuth?.dispose()
         googleAuth = null
+        qqWebLogin?.dispose()
+        qqWebLogin = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

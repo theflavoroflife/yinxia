@@ -186,6 +186,66 @@ class OfflineCache {
     );
   }
 
+  /// 将本地刚下载好的音频文件直接转入离线缓存并登记 SQLite 索引（LRU 管理），
+  /// 避免上传到 Google Drive 后再次从云端拉取消耗二次流量（docs/mobile-downloader-design.md §4.4）。
+  Future<bool> adoptFile(
+    Track track,
+    File localFile, {
+    String? extOverride,
+    bool deleteSource = true,
+    bool pinned = false,
+  }) async {
+    if (maxBytes <= 0 || !await localFile.exists()) return false;
+    await _directory.create(recursive: true);
+    final ext = _safeExtension(extOverride) ?? _extension(track);
+    final name = '${track.id}.$ext';
+    final finalFile =
+        File('${_directory.path}${YxPlatform.pathSeparator}$name');
+    final partFile = File('${finalFile.path}.adopt.part');
+    try {
+      if (await partFile.exists()) await partFile.delete();
+      // 同盘优先直接 rename 零拷贝；跨盘时退回流式复制再按需删源文件。
+      var moved = false;
+      if (deleteSource) {
+        try {
+          await localFile.rename(partFile.path);
+          moved = true;
+        } on FileSystemException {
+          moved = false;
+        }
+      }
+      if (!moved) {
+        await localFile.copy(partFile.path);
+      }
+      final size = await partFile.length();
+      if (size <= 0) {
+        await _deletePath(partFile.path);
+        return false;
+      }
+      await renameOver(partFile, finalFile);
+      final result = await _core.call(CoreMethods.cachePut, {
+        'trackId': track.id,
+        'file': name,
+        'size': size,
+        'srcMtime': track.mtime,
+        'maxBytes': maxBytes,
+        'pinned': pinned,
+      });
+      await _deleteRows(result['evicted']);
+      if (result['stored'] != true) {
+        await _deletePath(finalFile.path);
+        return false;
+      }
+      if (deleteSource && !moved) {
+        await _deletePath(localFile.path);
+      }
+      return true;
+    } on Object {
+      await _deletePath(partFile.path);
+      return false;
+    }
+  }
+
   Future<bool> download(String trackId, {bool pinned = false}) {
     final current = _inFlight[trackId];
     if (current != null) return current;

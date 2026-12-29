@@ -32,12 +32,19 @@ typedef GoogleAccessToken = ({String accessToken, DateTime expires});
 /// 「这台设备上已授权」和桌面那种存 client id / refresh token 的凭证。
 const googlePlayUser = 'google-play';
 
-/// 桌面授权申请的 scope：只读用户挑的音乐文件夹 + 应用专用隐藏目录里读写
-/// （投递箱同步，design.md §19.14 落地注）。refresh token 只带授权当时点头
-/// 同意的那几项，所以 AccountRepository 把它存进凭证，升级前连的账号要重新
-/// 授权一次才有第二项。
+/// 完整 Google Drive 读写权限：支持读取音乐目录以及向用户指定/新建目录上传歌曲。
+const googleDriveWriteScope = 'https://www.googleapis.com/auth/drive';
+
+/// 旧版只读权限（仅用于向后兼容旧账号凭证校验）。
+const googleDriveReadOnlyScope =
+    'https://www.googleapis.com/auth/drive.readonly';
+
+/// 桌面与 iOS 授权申请的 scope：读写用户挑的音乐文件夹 + 应用专用隐藏目录里读写
+/// （投递箱同步与省流副本，design.md §19.14 落地注）。refresh token 只带授权当时
+/// 点头同意的那几项，所以 AccountRepository 把它存进凭证，升级前连的账号在需要写
+/// 音乐目录或应用数据目录时会提示重新授权一次。
 const googleDriveScopes = [
-  'https://www.googleapis.com/auth/drive.readonly',
+  googleDriveWriteScope,
   'https://www.googleapis.com/auth/drive.appdata',
 ];
 
@@ -336,14 +343,16 @@ class GoogleDesktopAuth {
         throw StorageException(
             StorageErrorCode.protocol, yxTr('Google 返回的令牌不完整'));
       }
-      // Google 细粒度权限页允许用户取消勾选单条权限；若漏勾 drive.readonly，
-      // 后续列目录会静默返回空列表而非 403，这里在授权完成时立刻明确拦截提示。
+      // Google 细粒度权限页允许用户取消勾选单条权限；若既无完整 drive 又无
+      // drive.readonly，后续列目录会静默返回空列表而非 403，这里在授权完成时立刻拦截。
       final grantedScope = json['scope'];
       if (fields['grant_type'] == 'authorization_code' &&
           grantedScope is String &&
           grantedScope.trim().isNotEmpty) {
         final granted = grantedScope.split(RegExp(r'\s+')).toSet();
-        if (!granted.contains(googleDriveScopes.first)) {
+        final hasDriveAccess = granted.contains(googleDriveWriteScope) ||
+            granted.contains(googleDriveReadOnlyScope);
+        if (!hasDriveAccess) {
           throw StorageException(
             StorageErrorCode.authRequired,
             yxTr('请在 Google 授权页勾选「查看和下载您的所有 Google 云端硬盘文件」权限后重试'),
