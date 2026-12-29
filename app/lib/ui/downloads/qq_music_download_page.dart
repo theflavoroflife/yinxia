@@ -17,6 +17,14 @@ import '../../features/downloads/qq_music_download_queue.dart';
 import '../../features/downloads/qq_music_providers.dart';
 import '../../features/downloads/qq_music_sign.dart';
 import '../../platform/yx_platform.dart';
+import '../shell/window_frame.dart'
+    show
+        CaptionScope,
+        ExcludeFromCaption,
+        WindowButtons,
+        captionRegionsProvider,
+        qqDownloadCaptionRouteName,
+        windowFrameProvider;
 import '../theme/theme.dart';
 import 'qq_music_login_dialog.dart';
 import 'target_folder_picker.dart';
@@ -150,28 +158,55 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
     final dest = DownloadDestination.fromJson(config.qqDownloadDestinationJson);
     final quality = QqAudioQuality.fromCode(config.qqDownloadQuality);
 
+    final customFrame = ref.watch(windowFrameProvider);
+    final route = ModalRoute.of(context);
+    final registerCaption =
+        customFrame && route?.settings.name == qqDownloadCaptionRouteName;
+    Widget controlsInCaption(Widget child) =>
+        registerCaption && route?.animation != null
+            ? ListenableBuilder(
+                listenable: route!.animation!,
+                child: child,
+                builder: (context, child) => ExcludeFromCaption(
+                  regions: ref.read(captionRegionsProvider),
+                  scope: CaptionScope.qqDownload,
+                  child: child!,
+                ),
+              )
+            : child;
+
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: YxShell.topBarHeight,
+        automaticallyImplyLeading: false,
+        leading: Navigator.of(context).canPop()
+            ? controlsInCaption(const BackButton())
+            : null,
         title: Text(context.tr('搜索下载（QQ 音乐）')),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: ActionChip(
-              avatar: Icon(
-                loggedIn ? Icons.verified_user_outlined : Icons.person_outline,
-                size: 16,
-                color: loggedIn ? colors.primary : colors.textSecondary,
-              ),
-              label: Text(
-                loggedIn ? context.tr('已登录') : context.tr('登录 QQ 音乐'),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: loggedIn ? colors.primary : colors.textPrimary,
+            child: controlsInCaption(
+              ActionChip(
+                avatar: Icon(
+                  loggedIn
+                      ? Icons.verified_user_outlined
+                      : Icons.person_outline,
+                  size: 16,
+                  color: loggedIn ? colors.primary : colors.textSecondary,
                 ),
+                label: Text(
+                  loggedIn ? context.tr('已登录') : context.tr('登录 QQ 音乐'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: loggedIn ? colors.primary : colors.textPrimary,
+                  ),
+                ),
+                onPressed: () => showQqMusicLoginDialog(context, ref),
               ),
-              onPressed: () => showQqMusicLoginDialog(context, ref),
             ),
           ),
+          if (registerCaption) controlsInCaption(const WindowButtons()),
         ],
       ),
       body: Column(

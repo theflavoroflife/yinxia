@@ -33,8 +33,9 @@ final windowMaximizedProvider = StateProvider<bool>((ref) => false);
 
 const playerCaptionRouteName = '/player';
 const aggregatorCaptionRouteName = '/aggregator';
+const qqDownloadCaptionRouteName = '/qq-download';
 
-enum CaptionScope { shell, player, aggregator, overlay }
+enum CaptionScope { shell, player, aggregator, qqDownload, overlay }
 
 /// 顶栏上「不能拖动窗口」的区域登记处。每个 [ExcludeFromCaption] 量完自己的
 /// 位置登记进来；合计变了才往原生发一次。
@@ -349,6 +350,7 @@ class RouteDepthObserver extends NavigatorObserver {
     final scope = switch (topRoute.settings.name) {
       playerCaptionRouteName => CaptionScope.player,
       aggregatorCaptionRouteName => CaptionScope.aggregator,
+      qqDownloadCaptionRouteName => CaptionScope.qqDownload,
       _ => CaptionScope.shell,
     };
     final active = ref.read(_activeCaptionScopeProvider.notifier);

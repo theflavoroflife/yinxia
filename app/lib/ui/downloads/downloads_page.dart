@@ -37,7 +37,8 @@ import '../../platform/ios_files.dart';
 import '../../platform/yx_platform.dart';
 import '../common/export_snackbar.dart';
 import '../common/views.dart';
-import '../shell/window_frame.dart' show aggregatorCaptionRouteName;
+import '../shell/window_frame.dart'
+    show aggregatorCaptionRouteName, qqDownloadCaptionRouteName;
 import '../theme/theme.dart';
 import 'aggregator_search_page.dart';
 import 'qq_music_download_page.dart';
@@ -303,6 +304,9 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
+                        settings: const RouteSettings(
+                          name: qqDownloadCaptionRouteName,
+                        ),
                         builder: (_) => const QqMusicDownloadPage(),
                       ),
                     ),
