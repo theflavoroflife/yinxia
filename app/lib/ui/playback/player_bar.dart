@@ -72,7 +72,8 @@ class PlayerBar extends ConsumerWidget {
               // 封面：试听没有 Track（在线曲不进库），有 coverUrl 就画网络封面，否则给占位图标。
               // 点封面/标题进全屏播放页（§7.1 播放页，MiniPlayer 的展开）。
               _PlayerCoverButton(
-                enabled: service.currentId != null,
+                enabled:
+                    service.currentId != null || service.streamMeta != null,
                 trackId: track?.id,
                 coverUrl: track == null ? service.streamMeta?.coverUrl : null,
                 size: 48,
@@ -86,7 +87,8 @@ class PlayerBar extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     InkWell(
-                      onTap: service.currentId == null
+                      onTap: (service.currentId == null &&
+                              service.streamMeta == null)
                           ? null
                           : () => openPlayerPage(context),
                       child: Text(
@@ -301,7 +303,7 @@ class _WidePlayerBar extends ConsumerWidget {
                 children: [
                   // 封面贴边、和栏等高：点它进全屏播放页。
                   _PlayerCoverButton(
-                    enabled: !idle,
+                    enabled: hasActive,
                     trackId: trackId,
                     coverUrl: track == null ? stream?.coverUrl : null,
                     size: YxShell.playerBarHeight,
@@ -309,7 +311,7 @@ class _WidePlayerBar extends ConsumerWidget {
                   ),
                   Expanded(
                     child: InkWell(
-                      onTap: idle ? null : () => openPlayerPage(context),
+                      onTap: hasActive ? () => openPlayerPage(context) : null,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Row(
@@ -549,7 +551,7 @@ class _CompactPlayerBar extends ConsumerWidget {
             : fallbackLabel;
     return _BarSurface(
       child: InkWell(
-        onTap: idle ? null : () => openPlayerPage(context),
+        onTap: hasActive ? () => openPlayerPage(context) : null,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

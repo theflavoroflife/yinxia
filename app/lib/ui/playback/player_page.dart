@@ -103,10 +103,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           )
         : child;
 
+    final hasActive = track != null || service.streamMeta != null;
     // 不按 track.id 重建整个 VinylDeck：切歌时唱臂不抽搐，封面在 _DiscLabel 内淡入淡出。
     Widget deck() => VinylDeck(
-          playing: track != null && playing,
-          label: _DiscLabel(trackId: track?.id),
+          playing: hasActive && playing,
+          label: _DiscLabel(
+            trackId: track?.id,
+            coverUrl: track == null ? service.streamMeta?.coverUrl : null,
+          ),
         );
 
     final lyrics = LyricsView(
@@ -288,7 +292,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }) {
     final darkTheme = buildYxDarkTheme();
     final titleText = _displayTitle(context, service, track, loadingTrack);
-    final subtitle = _displaySubtitle(track);
+    final subtitle = _displaySubtitle(service, track);
     final qualityBadge = _qualityBadge(track);
     final playing = service.status == PlayerStatus.playing;
     final shownPositionMs = _scrubMs ?? service.positionMs;
@@ -570,7 +574,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                       icon: Icon(playing
                                           ? Icons.pause_rounded
                                           : Icons.play_arrow_rounded),
-                                      onPressed: service.currentId == null
+                                      onPressed: (service.currentId == null &&
+                                              service.streamMeta == null)
                                           ? null
                                           : service.toggle,
                                     ),
@@ -687,15 +692,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     bool loadingTrack,
   ) {
     if (track != null && track.title.isNotEmpty) return track.title;
+    if (service.streamMeta case final meta? when meta.title.isNotEmpty) {
+      return meta.title;
+    }
     if (service.currentId == null) return context.tr('没有在播的曲目');
     // 加载中不裸露原始 UUID；仅当真正查不到元数据时回退到 id。
     return loadingTrack ? '' : service.currentId!;
   }
 
-  String _displaySubtitle(Track? track) => [
-        if (track?.displayArtist case final name? when name.isNotEmpty) name,
-        if (track?.album case final album? when album.isNotEmpty) album,
-      ].join(' · ');
+  String _displaySubtitle(PlayerService service, Track? track) {
+    final stream = track == null ? service.streamMeta : null;
+    return [
+      if (track?.displayArtist case final name? when name.isNotEmpty) name,
+      if (track?.album case final album? when album.isNotEmpty) album,
+      if (stream != null && stream.artist.isNotEmpty) stream.artist,
+      if (stream != null && stream.album.isNotEmpty) stream.album,
+    ].join(' · ');
+  }
 
   String? _qualityBadge(Track? track) {
     final fmt = track?.format?.trim().toUpperCase();
@@ -715,7 +728,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     required bool loadingTrack,
   }) {
     final theme = Theme.of(context);
-    final subtitle = _displaySubtitle(track);
+    final subtitle = _displaySubtitle(service, track);
     return Column(
       children: [
         Text(
@@ -807,7 +820,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
                 icon: Icon(
                     playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                onPressed: service.currentId == null ? null : service.toggle,
+                onPressed:
+                    (service.currentId == null && service.streamMeta == null)
+                        ? null
+                        : service.toggle,
               ),
               const SizedBox(width: 14),
               IconButton(
@@ -846,9 +862,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
 /// 320 档封面可沿用核心的同专辑回退；无图时显示深色精致唱片中心标，切歌淡入淡出。
 class _DiscLabel extends ConsumerWidget {
-  const _DiscLabel({required this.trackId});
+  const _DiscLabel({required this.trackId, this.coverUrl});
 
   final String? trackId;
+  final String? coverUrl;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -873,15 +890,25 @@ class _DiscLabel extends ConsumerWidget {
         ),
       ),
     );
-    final child = path == null
-        ? KeyedSubtree(key: const ValueKey('fallback'), child: fallback)
-        : KeyedSubtree(
+    final url = coverUrl;
+    final child = path != null
+        ? KeyedSubtree(
             key: ValueKey(path),
             child: coverImage(
               path,
               errorBuilder: (_, __, ___) => fallback,
             ),
-          );
+          )
+        : (url != null && url.isNotEmpty)
+            ? KeyedSubtree(
+                key: ValueKey(url),
+                child: Image.network(
+                  url,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => fallback,
+                ),
+              )
+            : KeyedSubtree(key: const ValueKey('fallback'), child: fallback);
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 220),
       child: child,
