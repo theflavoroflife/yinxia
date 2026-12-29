@@ -1489,4 +1489,5 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '网易云': '網易雲',
   '酷狗': '酷狗',
   '在线搜歌': '線上搜歌',
+  '请先配置 Cloudflare Worker 服务地址': '請先設定 Cloudflare Worker 服務位址',
 };

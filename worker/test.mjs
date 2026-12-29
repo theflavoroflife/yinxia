@@ -200,4 +200,129 @@ let capturedTicket = '';
   assert.equal(seenUrls.length, 3);
 }
 
-console.log('worker/test.mjs: all 8 assertions passed!');
+// 9. /aggregator/search 拒绝非白名单 Origin
+{
+  const res = await handleRequest(
+    new Request('https://w.example.workers.dev/aggregator/search?q=稻香', {
+      method: 'GET',
+      headers: { Origin: 'https://evil.example' },
+    }),
+    env,
+  );
+  assert.equal(res.status, 403);
+}
+
+// 10. /aggregator/search 并发返回网易云 + QQ + 酷狗结果
+{
+  const fakeFetch = async (url) => {
+    if (url.includes('music.163.com/api/search/get/web')) {
+      return new Response(
+        JSON.stringify({
+          code: 200,
+          result: {
+            songs: [
+              { id: 1001, name: '稻香', artists: [{ name: '周杰伦' }], album: { name: '魔杰座' }, duration: 223000 },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('c.y.qq.com/soso/fcgi-bin/client_search_cp')) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            song: {
+              list: [
+                { songmid: '003aAYrm3GE0Ac', songname: '稻香', singer: [{ name: '周杰伦' }], albumname: '魔杰座', albummid: 'abc', interval: 223, sizeflac: 20000000 },
+              ],
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('mobilecdn.kugou.com')) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            info: [
+              { hash: 'h128', songname: '稻香', singername: '周杰伦', album_name: '魔杰座', duration: 223, filesize: 3000000, pay_type: 0, price: 0, privilege: 0 },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response('', { status: 404 });
+  };
+  const res = await handleRequest(
+    new Request('https://w.example.workers.dev/aggregator/search?q=%E7%A8%BB%E9%A6%99&sources=netease,qq,kugou', {
+      method: 'GET',
+      headers: { Origin: 'https://theflavoroflife.github.io' },
+    }),
+    env,
+    fakeFetch,
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.tracks.length, 3);
+  assert.deepEqual(
+    body.tracks.map((t) => t.source),
+    ['netease', 'qq', 'kugou'],
+  );
+}
+
+// 11. /aggregator/resolve 网易云自动升级 HTTPS + 酷狗带 MD5 key
+{
+  let seenKugouKey = '';
+  const fakeFetch = async (url) => {
+    if (url.includes('dm.jfjt.cc/Song_V1')) {
+      return new Response(
+        JSON.stringify({
+          status: 200,
+          data: { url: 'http://m701.music.126.net/test/song.flac', size: '25.5MB' },
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('trackercdn.kugou.com/i/v2/')) {
+      seenKugouKey = new URL(url).searchParams.get('key') || '';
+      return new Response(
+        JSON.stringify({ status: 1, mp3Url: ['https://fspc.kugou.com/demo.flac'] }),
+        { status: 200 },
+      );
+    }
+    return new Response('', { status: 404 });
+  };
+
+  const wyRes = await handleRequest(
+    new Request('https://w.example.workers.dev/aggregator/resolve?source=netease&id=1001', {
+      method: 'GET',
+      headers: { Origin: 'https://theflavoroflife.github.io' },
+    }),
+    env,
+    fakeFetch,
+  );
+  assert.equal(wyRes.status, 200);
+  const wyBody = await wyRes.json();
+  assert.equal(wyBody.url, 'https://m701.music.126.net/test/song.flac');
+  assert.equal(wyBody.ext, 'flac');
+
+  const kgRes = await handleRequest(
+    new Request('https://w.example.workers.dev/aggregator/resolve?source=kugou&id=ABC123', {
+      method: 'GET',
+      headers: { Origin: 'https://theflavoroflife.github.io' },
+    }),
+    env,
+    fakeFetch,
+  );
+  assert.equal(kgRes.status, 200);
+  assert.equal(seenKugouKey.length, 32);
+  const kgBody = await kgRes.json();
+  assert.equal(kgBody.via, 'kugou-cdn');
+}
+
+console.log('worker/test.mjs: all 11 assertions passed!');

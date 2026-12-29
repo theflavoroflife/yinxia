@@ -1489,4 +1489,5 @@ const Map<String, String> kStringsVi = <String, String>{
   '网易云': 'NetEase',
   '酷狗': 'Kugou',
   '在线搜歌': 'Tìm nhạc trực tuyến',
+  '请先配置 Cloudflare Worker 服务地址': 'Vui lòng cấu hình địa chỉ Cloudflare Worker trước',
 };

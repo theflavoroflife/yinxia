@@ -1489,4 +1489,5 @@ const Map<String, String> kStringsTh = <String, String>{
   '网易云': 'NetEase',
   '酷狗': 'Kugou',
   '在线搜歌': 'ค้นหาเพลงออนไลน์',
+  '请先配置 Cloudflare Worker 服务地址': 'กรุณาตั้งค่า URL ของ Cloudflare Worker ก่อน',
 };

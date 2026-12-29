@@ -74,6 +74,14 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
     return handleQqLyrics(request, url, env, fetchImpl);
   }
 
+  if (request.method === 'GET' && path === '/aggregator/search') {
+    return handleAggregatorSearch(request, url, env, fetchImpl);
+  }
+
+  if (request.method === 'GET' && path === '/aggregator/resolve') {
+    return handleAggregatorResolve(request, url, env, fetchImpl);
+  }
+
   return jsonResponse({ error: 'not_found' }, 404, corsHeaders(request, env));
 }
 
@@ -599,4 +607,463 @@ async function handleQqLyrics(request, url, env, fetchImpl) {
     200,
     { ...cors, 'Cache-Control': 'public, max-age=3600' },
   );
+}
+
+// —— 免登录聚合搜歌代理（纯 JSON，不触碰任何账号凭证；音频流仍由浏览器直连 CDN） ——
+
+const AGG_DESKTOP_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const AGG_KUWO_UA = 'okhttp/3.10.0';
+const AGG_KUWO_SOURCES = [
+  'kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk',
+  'kwplayercar_ar_6.0.0.9_B_jiakong_vh.apk',
+  'kwplayercar_ar_6.0.1.0_apk_keluze.apk',
+  'kwplayer_ar_4.4.2.7_B_nuoweida_vh.apk',
+];
+const AGG_PLAYABLE_EXTS = new Set(['flac', 'mp3', 'm4a', 'ogg', 'wav', 'ape']);
+
+function aggExtFromUrl(raw) {
+  const low = String(raw || '').toLowerCase().split('?')[0];
+  for (const ext of AGG_PLAYABLE_EXTS) {
+    if (low.endsWith(`.${ext}`)) return ext;
+  }
+  return '';
+}
+
+function aggParseSizeBytes(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 0;
+  let factor = 1;
+  let num = s;
+  if (s.endsWith('gb')) {
+    factor = 1073741824;
+    num = s.slice(0, -2);
+  } else if (s.endsWith('mb')) {
+    factor = 1048576;
+    num = s.slice(0, -2);
+  } else if (s.endsWith('kb')) {
+    factor = 1024;
+    num = s.slice(0, -2);
+  } else if (s.endsWith('b')) {
+    factor = 1;
+    num = s.slice(0, -1);
+  }
+  const v = Number(num.trim());
+  return Number.isFinite(v) && v > 0 ? Math.round(v * factor) : 0;
+}
+
+function aggPreferHttps(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s.startsWith('http://')) return s;
+  try {
+    const u = new URL(s);
+    if (u.hostname.endsWith('.music.126.net') || u.hostname.endsWith('.y.qq.com') || u.hostname.endsWith('.qqmusic.qq.com')) {
+      u.protocol = 'https:';
+      return u.toString();
+    }
+  } catch {
+    return s;
+  }
+  return s;
+}
+
+function aggWithTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+function aggMd5Hex(input) {
+  const bytes = enc.encode(String(input));
+  const len = bytes.length;
+  const words = new Uint32Array((((len + 8) >>> 6) + 1) * 16);
+  for (let i = 0; i < len; i++) words[i >> 2] |= bytes[i] << ((i % 4) * 8);
+  words[len >> 2] |= 0x80 << ((len % 4) * 8);
+  words[words.length - 2] = (len * 8) >>> 0;
+  words[words.length - 1] = Math.floor((len * 8) / 0x100000000);
+
+  const rol = (x, n) => (x << n) | (x >>> (32 - n));
+  const s = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+  ];
+  const k = new Uint32Array(64);
+  for (let i = 0; i < 64; i++) k[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+  for (let i = 0; i < words.length; i += 16) {
+    let a = a0;
+    let b = b0;
+    let c = c0;
+    let d = d0;
+    for (let j = 0; j < 64; j++) {
+      let f = 0;
+      let g = 0;
+      if (j < 16) {
+        f = (b & c) | (~b & d);
+        g = j;
+      } else if (j < 32) {
+        f = (d & b) | (~d & c);
+        g = (5 * j + 1) % 16;
+      } else if (j < 48) {
+        f = b ^ c ^ d;
+        g = (3 * j + 5) % 16;
+      } else {
+        f = c ^ (b | ~d);
+        g = (7 * j) % 16;
+      }
+      const tmp = d;
+      d = c;
+      c = b;
+      const sum = (a + f + k[j] + words[i + g]) >>> 0;
+      b = (b + rol(sum, s[j])) >>> 0;
+      a = tmp;
+    }
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+  const toHex = (n) => {
+    let out = '';
+    for (let i = 0; i < 4; i++) out += ((n >>> (i * 8)) & 0xff).toString(16).padStart(2, '0');
+    return out;
+  };
+  return toHex(a0) + toHex(b0) + toHex(c0) + toHex(d0);
+}
+
+async function aggSearchNetease(keyword, limit, fetchImpl) {
+  const res = await fetchImpl('https://music.163.com/api/search/get/web', {
+    method: 'POST',
+    headers: {
+      'User-Agent': AGG_DESKTOP_UA,
+      Referer: 'https://music.163.com/',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({ s: keyword, type: '1', offset: '0', limit: String(limit) }).toString(),
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  const songs = data?.code === 200 ? data?.result?.songs : null;
+  if (!Array.isArray(songs)) return [];
+  return songs
+    .filter((s) => s && s.id && String(s.id) !== '0')
+    .map((s) => {
+      const artists = Array.isArray(s.artists || s.ar)
+        ? (s.artists || s.ar).map((a) => String(a?.name || '').trim()).filter(Boolean).join(' / ')
+        : '';
+      const durMs = Number(s.duration || s.dt || 0) || 0;
+      return {
+        source: 'netease',
+        id: String(s.id),
+        title: String(s.name || '').trim(),
+        artist: artists,
+        album: String((s.album || s.al)?.name || '').trim(),
+        durationSec: durMs > 0 ? Math.floor(durMs / 1000) : 0,
+        ext: '',
+        sizeBytes: 0,
+        coverUrl: '',
+      };
+    });
+}
+
+async function aggSearchQq(keyword, limit, fetchImpl) {
+  const u = new URL('https://c.y.qq.com/soso/fcgi-bin/client_search_cp');
+  u.searchParams.set('format', 'json');
+  u.searchParams.set('p', '1');
+  u.searchParams.set('n', String(limit));
+  u.searchParams.set('w', keyword);
+  u.searchParams.set('grzhcmd', '4');
+  const res = await fetchImpl(u.toString(), { headers: QQ_HEADERS });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  const list = data?.code === 0 ? data?.data?.song?.list : null;
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((s) => s && s.songmid)
+    .map((s) => {
+      const singers = Array.isArray(s.singer)
+        ? s.singer.map((x) => String(x?.name || '').trim()).filter(Boolean).join(' / ')
+        : '';
+      const albumMid = String(s.albummid || '').trim();
+      const sizeFlac = Number(s.sizeflac || 0) || 0;
+      const size320 = Number(s.size320 || 0) || 0;
+      const size128 = Number(s.size128 || 0) || 0;
+      return {
+        source: 'qq',
+        id: String(s.songmid).trim(),
+        title: String(s.songname || '').trim(),
+        artist: singers,
+        album: String(s.albumname || '').trim(),
+        durationSec: Number(s.interval || 0) || 0,
+        ext: sizeFlac > 0 ? 'flac' : size320 > 0 ? 'mp3' : size128 > 0 ? 'm4a' : '',
+        sizeBytes: sizeFlac > 0 ? sizeFlac : size320 > 0 ? size320 : size128,
+        coverUrl: albumMid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg` : '',
+      };
+    });
+}
+
+function aggKugouTierOk(s, hashKey, sizeKey, payKey, priceKey, privKey) {
+  const h = String(s[hashKey] || '').trim();
+  if (!h) return false;
+  if ((Number(s[sizeKey] || 0) || 0) <= 0) return false;
+  if ((Number(s[payKey] || 0) || 0) !== 0) return false;
+  if ((Number(s[priceKey] || 0) || 0) !== 0) return false;
+  if ((Number(s[privKey] || 0) || 0) !== 0) return false;
+  return true;
+}
+
+async function aggSearchKugou(keyword, limit, fetchImpl) {
+  const u = new URL('https://mobilecdn.kugou.com/api/v3/search/song');
+  u.searchParams.set('format', 'json');
+  u.searchParams.set('keyword', keyword);
+  u.searchParams.set('page', '1');
+  u.searchParams.set('pagesize', String(limit));
+  u.searchParams.set('showtype', '1');
+  const res = await fetchImpl(u.toString(), { headers: { 'User-Agent': AGG_DESKTOP_UA } });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  const info = data?.data?.info;
+  if (!Array.isArray(info)) return [];
+  return info
+    .filter((s) => s && String(s.hash || '').trim())
+    .map((s) => {
+      let id = String(s.hash).trim();
+      let ext = '';
+      let sizeBytes = 0;
+      if (aggKugouTierOk(s, 'sqhash', 'sqfilesize', 'pay_type_sq', 'price_sq', 'sqprivilege')) {
+        id = String(s.sqhash).trim();
+        ext = 'flac';
+        sizeBytes = Number(s.sqfilesize || 0) || 0;
+      } else if (aggKugouTierOk(s, '320hash', '320filesize', 'pay_type_320', 'price_320', '320privilege')) {
+        id = String(s['320hash']).trim();
+        ext = 'mp3';
+        sizeBytes = Number(s['320filesize'] || 0) || 0;
+      } else if (aggKugouTierOk(s, 'hash', 'filesize', 'pay_type', 'price', 'privilege')) {
+        ext = 'mp3';
+        sizeBytes = Number(s.filesize || 0) || 0;
+      }
+      return {
+        source: 'kugou',
+        id,
+        title: String(s.songname || '').trim(),
+        artist: String(s.singername || '').trim(),
+        album: String(s.album_name || '').trim(),
+        durationSec: Number(s.duration || 0) || 0,
+        ext,
+        sizeBytes,
+        coverUrl: '',
+      };
+    });
+}
+
+async function aggSearchKuwo(keyword, limit, fetchImpl) {
+  const u = new URL('http://www.kuwo.cn/search/searchMusicBykeyWord');
+  u.searchParams.set('vipver', '1');
+  u.searchParams.set('client', 'kt');
+  u.searchParams.set('ft', 'music');
+  u.searchParams.set('cluster', '0');
+  u.searchParams.set('strategy', '2012');
+  u.searchParams.set('encoding', 'utf8');
+  u.searchParams.set('rformat', 'json');
+  u.searchParams.set('mobi', '1');
+  u.searchParams.set('issubtitle', '1');
+  u.searchParams.set('show_copyright_off', '1');
+  u.searchParams.set('pn', '0');
+  u.searchParams.set('rn', String(limit));
+  u.searchParams.set('all', keyword);
+  const res = await fetchImpl(u.toString(), { headers: { 'User-Agent': AGG_DESKTOP_UA } });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  const list = data?.abslist;
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((s) => {
+      const rid = String(s?.MUSICRID || '').replace('MUSIC_', '').trim();
+      if (!rid) return null;
+      let cover = String(s?.web_albumpic_short || '').trim();
+      if (cover && !cover.startsWith('http')) {
+        if (cover.startsWith('120/')) cover = `500/${cover.slice(4)}`;
+        cover = `https://img2.kuwo.cn/star/albumcover/${cover}`;
+      }
+      return {
+        source: 'kuwo',
+        id: rid,
+        title: String(s?.SONGNAME || '').trim(),
+        artist: String(s?.ARTIST || '').trim(),
+        album: String(s?.ALBUM || '').trim(),
+        durationSec: Number(s?.DURATION || 0) || 0,
+        ext: '',
+        sizeBytes: 0,
+        coverUrl: cover,
+      };
+    })
+    .filter(Boolean);
+}
+
+async function handleAggregatorSearch(request, url, env, fetchImpl) {
+  const cors = corsHeaders(request, env);
+  if (!cors['Access-Control-Allow-Origin']) {
+    return jsonResponse({ error: 'forbidden_origin' }, 403, cors);
+  }
+  const keyword = (url.searchParams.get('q') || '').trim();
+  if (!keyword) {
+    return jsonResponse({ error: 'invalid_request', message: '缺少 q' }, 400, cors);
+  }
+  const rawSources = (url.searchParams.get('sources') || 'netease,qq,kugou,kuwo')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const sourceSet = new Set(rawSources);
+  const limit = Math.min(25, Math.max(1, Number(url.searchParams.get('limit') || 12) || 12));
+
+  const tasks = [];
+  if (sourceSet.has('netease')) tasks.push(aggWithTimeout(aggSearchNetease(keyword, limit, fetchImpl), 5500).catch(() => []));
+  if (sourceSet.has('qq')) tasks.push(aggWithTimeout(aggSearchQq(keyword, limit, fetchImpl), 5500).catch(() => []));
+  if (sourceSet.has('kugou')) tasks.push(aggWithTimeout(aggSearchKugou(keyword, limit, fetchImpl), 5500).catch(() => []));
+  if (sourceSet.has('kuwo')) tasks.push(aggWithTimeout(aggSearchKuwo(keyword, limit, fetchImpl), 5500).catch(() => []));
+  const batches = await Promise.all(tasks);
+  const tracks = batches.flat();
+  return jsonResponse({ ok: true, tracks }, 200, cors);
+}
+
+async function aggResolveNetease(songId, fetchImpl) {
+  const res = await fetchImpl('https://dm.jfjt.cc/Song_V1', {
+    method: 'POST',
+    headers: {
+      'User-Agent': AGG_DESKTOP_UA,
+      Referer: 'https://dm.jfjt.cc/',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({ url: songId, level: 'jymaster', type: 'json' }).toString(),
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const rawUrl = Number(data?.status) === 200 ? String(data?.data?.url || '').trim() : '';
+  if (!rawUrl.startsWith('http')) return null;
+  const url = aggPreferHttps(rawUrl);
+  const ext = aggExtFromUrl(url) || 'flac';
+  return { url, ext, sizeBytes: aggParseSizeBytes(data?.data?.size), via: 'jfjt' };
+}
+
+async function aggResolveQq(mid, fetchImpl) {
+  const u = new URL('http://music.xn--q35am7h.site/');
+  u.searchParams.set('api', 'get_song_with_source');
+  u.searchParams.set('id', mid);
+  u.searchParams.set('source', 'QQ音乐');
+  const res = await fetchImpl(u.toString(), { headers: { 'User-Agent': AGG_DESKTOP_UA } });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const list = Array.isArray(data?.data) ? data.data : [];
+  for (const raw of list) {
+    const rawUrl = String(raw?.url || '').trim();
+    if (!rawUrl.startsWith('http')) continue;
+    const ext = aggExtFromUrl(rawUrl) || String(raw?.type || '').trim().toLowerCase();
+    if (!AGG_PLAYABLE_EXTS.has(ext)) continue;
+    return { url: aggPreferHttps(rawUrl), ext, sizeBytes: aggParseSizeBytes(raw?.size), via: 'qq-direct' };
+  }
+  return null;
+}
+
+async function aggResolveKugou(hash, fetchImpl) {
+  const u = new URL('https://trackercdn.kugou.com/i/v2/');
+  u.searchParams.set('cdnBackup', '1');
+  u.searchParams.set('behavior', 'download');
+  u.searchParams.set('pid', '1');
+  u.searchParams.set('cmd', '21');
+  u.searchParams.set('appid', '1001');
+  u.searchParams.set('hash', hash);
+  u.searchParams.set('key', aggMd5Hex(`${hash}kgcloudv2`));
+  const res = await fetchImpl(u.toString(), { headers: { 'User-Agent': AGG_DESKTOP_UA } });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const urls = Number(data?.status) === 1 && Array.isArray(data?.mp3Url) ? data.mp3Url : [];
+  for (const raw of urls) {
+    const rawUrl = String(raw || '').trim();
+    if (!rawUrl.startsWith('http')) continue;
+    const ext = aggExtFromUrl(rawUrl) || 'mp3';
+    return { url: rawUrl, ext, sizeBytes: 0, via: 'kugou-cdn' };
+  }
+  return null;
+}
+
+async function aggResolveKuwo(rid, fetchImpl) {
+  for (const br of ['2000kflac', '320kmp3', '128kmp3']) {
+    for (const src of AGG_KUWO_SOURCES) {
+      try {
+        const u = new URL('http://nmobi.kuwo.cn/mobi.s');
+        u.searchParams.set('f', 'web');
+        u.searchParams.set('type', 'convert_url_with_sign');
+        u.searchParams.set('source', src);
+        u.searchParams.set('br', br);
+        u.searchParams.set('rid', rid);
+        const res = await aggWithTimeout(
+          fetchImpl(u.toString(), { headers: { 'User-Agent': AGG_KUWO_UA } }),
+          3000,
+        );
+        if (!res.ok) continue;
+        const data = await res.json().catch(() => null);
+        if (Number(data?.code) !== 200) continue;
+        const rawUrl = String(data?.data?.url || '').trim();
+        const bitrate = Number(data?.data?.bitrate || 0) || 0;
+        if (!rawUrl.startsWith('http') || bitrate <= 1) continue;
+        const ext = aggExtFromUrl(rawUrl) || String(data?.data?.format || '').trim().toLowerCase();
+        if (!AGG_PLAYABLE_EXTS.has(ext)) continue;
+        return { url: rawUrl, ext, sizeBytes: 0, via: 'kuwo' };
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
+async function handleAggregatorResolve(request, url, env, fetchImpl) {
+  const cors = corsHeaders(request, env);
+  if (!cors['Access-Control-Allow-Origin']) {
+    return jsonResponse({ error: 'forbidden_origin' }, 403, cors);
+  }
+  const source = (url.searchParams.get('source') || '').trim().toLowerCase();
+  const id = (url.searchParams.get('id') || '').trim();
+  if (!source || !id) {
+    return jsonResponse({ error: 'invalid_request', message: '缺少 source 或 id' }, 400, cors);
+  }
+
+  let hit = null;
+  try {
+    if (source === 'netease') {
+      hit = await aggWithTimeout(aggResolveNetease(id, fetchImpl), 5500);
+    } else if (source === 'qq') {
+      hit = await aggWithTimeout(aggResolveQq(id, fetchImpl), 5500);
+    } else if (source === 'kugou') {
+      hit = await aggWithTimeout(aggResolveKugou(id, fetchImpl), 5500);
+    } else if (source === 'kuwo') {
+      hit = await aggResolveKuwo(id, fetchImpl);
+    } else {
+      return jsonResponse({ error: 'unsupported_source' }, 400, cors);
+    }
+  } catch {
+    hit = null;
+  }
+
+  if (!hit) {
+    return jsonResponse({ ok: false, error: 'not_found' }, 404, cors);
+  }
+  return jsonResponse({ ok: true, ...hit }, 200, cors);
 }

@@ -13,6 +13,7 @@
 // 这个文件 import 了 package:web，只有网页编得了它；棘轮用例（test/web_compat_test.dart）
 // 盯着它，基线是空的。
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
@@ -41,6 +42,7 @@ import 'core/cloud/yxs_codec.dart';
 import 'core/web/browser_transport.dart';
 import 'core/web/web_core_client.dart';
 import 'core/web/web_session.dart';
+import 'features/downloads/aggregator_models.dart';
 import 'features/library/providers.dart' show coreClientProvider;
 import 'features/sources/stream_variant.dart'
     show kStreamVariantExt, shouldUseStreamVariant;
@@ -58,6 +60,7 @@ import 'ui/theme/theme.dart';
 import 'ui/web/cloud_setup_page.dart' show CloudSignInResult;
 import 'ui/web/cloud_sign_in_dialog.dart';
 import 'ui/web/startup_pages.dart';
+import 'ui/web/web_online_search_page.dart';
 
 /// 等「配对过没有」那一句最多等这么久。
 const kStartTimeout = Duration(seconds: 10);
@@ -791,6 +794,10 @@ Future<void> _startCloudMode(
     isMobileBrowser: webEnv.isMobile,
     shouldPreferBlob: () => preferBlobFallback,
     ensureCloudReadyForPlayback: ensureCloudReadyForPlayback,
+    aggregatorApi: _WorkerAggregatorApi(
+      http: http,
+      workerUrl: () => auth.canUseWorker ? auth.workerUrl : '',
+    ),
     onManualSync: () => syncConnectedLibrary(silent: false),
     onSignOut: signOutCloud,
   ));
@@ -962,6 +969,7 @@ Widget _cloudApp({
   required bool isMobileBrowser,
   required bool Function() shouldPreferBlob,
   required Future<bool> Function() ensureCloudReadyForPlayback,
+  required WebAggregatorApi aggregatorApi,
   required Future<void> Function() onManualSync,
   required Future<void> Function() onSignOut,
 }) {
@@ -1173,6 +1181,7 @@ Widget _cloudApp({
         );
       }),
       webCloudSyncNowProvider.overrideWithValue(onManualSync),
+      webAggregatorApiProvider.overrideWithValue(aggregatorApi),
       unpairProvider.overrideWithValue(onSignOut),
     ],
     child: YinxiaApp(navigatorKey: navigatorKey),
@@ -1214,6 +1223,90 @@ class _ConnectingPage extends StatelessWidget {
       body: Center(
         child: CircularProgressIndicator(),
       ),
+    );
+  }
+}
+
+class _WorkerAggregatorApi implements WebAggregatorApi {
+  const _WorkerAggregatorApi({
+    required this.http,
+    required this.workerUrl,
+  });
+
+  final CloudHttpClient http;
+  final String Function() workerUrl;
+
+  @override
+  bool get isConfigured => workerUrl().trim().isNotEmpty;
+
+  Uri _endpoint(String subPath, Map<String, String> query) {
+    final root = Uri.parse(workerUrl().trim());
+    final cleanBase = root.path.replaceFirst(RegExp(r'/+$'), '');
+    return root.replace(path: '$cleanBase$subPath', queryParameters: query);
+  }
+
+  @override
+  Future<List<AggregatorTrack>> search(
+    String keyword, {
+    required Set<AggregatorSource> sources,
+  }) async {
+    final uri = _endpoint('/aggregator/search', {
+      'q': keyword,
+      'sources': sources.map((s) => s.code).join(','),
+    });
+    final res = await http.request('GET', uri);
+    if (res.status != 200) {
+      throw AggregatorException('HTTP ${res.status}');
+    }
+    final decoded = jsonDecode(res.bodyText);
+    if (decoded is! Map<String, dynamic>) return const [];
+    final raw = decoded['tracks'];
+    if (raw is! List) return const [];
+    return [
+      for (final e in raw)
+        if (e is Map)
+          AggregatorTrack(
+            source: AggregatorSource.values.firstWhere(
+              (s) => s.code == (e['source'] ?? '').toString(),
+              orElse: () => AggregatorSource.netease,
+            ),
+            id: (e['id'] ?? '').toString(),
+            title: (e['title'] ?? '').toString(),
+            artist: (e['artist'] ?? '').toString(),
+            album: (e['album'] ?? '').toString(),
+            durationSec: (e['durationSec'] as num?)?.toInt() ?? 0,
+            ext: (e['ext'] ?? '').toString(),
+            sizeBytes: (e['sizeBytes'] as num?)?.toInt() ?? 0,
+            coverUrl: (e['coverUrl'] ?? '').toString(),
+          ),
+    ];
+  }
+
+  @override
+  Future<AggregatorResolved> resolve(AggregatorTrack track) async {
+    final uri = _endpoint('/aggregator/resolve', {
+      'source': track.source.code,
+      'id': track.id,
+      if (track.title.isNotEmpty) 'title': track.title,
+      if (track.artist.isNotEmpty) 'artist': track.artist,
+    });
+    final res = await http.request('GET', uri);
+    if (res.status != 200) {
+      throw AggregatorException(yxTr('未能获取播放/下载直链（该音源可能受限或暂时不可用）'));
+    }
+    final decoded = jsonDecode(res.bodyText);
+    if (decoded is! Map<String, dynamic>) {
+      throw AggregatorException(yxTr('未能获取播放/下载直链（该音源可能受限或暂时不可用）'));
+    }
+    final url = (decoded['url'] ?? '').toString().trim();
+    if (!url.startsWith('http')) {
+      throw AggregatorException(yxTr('未能获取播放/下载直链（该音源可能受限或暂时不可用）'));
+    }
+    return AggregatorResolved(
+      url: url,
+      ext: (decoded['ext'] ?? 'mp3').toString(),
+      sizeBytes: (decoded['sizeBytes'] as num?)?.toInt() ?? 0,
+      via: (decoded['via'] ?? track.source.code).toString(),
     );
   }
 }

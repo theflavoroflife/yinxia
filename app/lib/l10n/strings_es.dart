@@ -1489,4 +1489,5 @@ const Map<String, String> kStringsEs = <String, String>{
   '网易云': 'NetEase',
   '酷狗': 'Kugou',
   '在线搜歌': 'Búsqueda en línea',
+  '请先配置 Cloudflare Worker 服务地址': 'Configura primero la URL de Cloudflare Worker',
 };

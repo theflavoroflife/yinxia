@@ -7,14 +7,15 @@
 import 'package:flutter/widgets.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import '../web/web_online_search_page.dart' show WebOnlineSearchPage;
 import 'section.dart';
 
 export '../settings/web_settings_page.dart' show SettingsPage;
+export '../web/web_online_search_page.dart' show WebOnlineSearchPage;
 
 /// 这个平台上没有的分区：侧栏、窄屏的底部 Tab、「我的」的入口都据它不出。
 const List<YxSection> kHiddenSections = [
   YxSection.discover,
-  YxSection.onlineSearch,
   YxSection.folders,
   YxSection.downloads,
 ];
@@ -33,13 +34,14 @@ class DownloadsPage extends StatelessWidget {
   Widget build(BuildContext context) => const _MissingPage();
 }
 
+/// 网页端把「在线搜歌」接到 Cloudflare Worker 代理页上（不含下载文件）。
 class AggregatorSearchPage extends StatelessWidget {
   const AggregatorSearchPage({super.key, this.embedded = false});
 
   final bool embedded;
 
   @override
-  Widget build(BuildContext context) => const _MissingPage();
+  Widget build(BuildContext context) => WebOnlineSearchPage(embedded: embedded);
 }
 
 class FoldersPage extends StatelessWidget {
