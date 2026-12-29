@@ -13,6 +13,14 @@ import '../../features/downloads/aggregator_providers.dart';
 import '../../features/downloads/download_destination.dart';
 import '../../features/downloads/providers.dart' show downloadSettingsProvider;
 import '../../playback/player_providers.dart';
+import '../shell/window_frame.dart'
+    show
+        CaptionScope,
+        ExcludeFromCaption,
+        WindowButtons,
+        aggregatorCaptionRouteName,
+        captionRegionsProvider,
+        windowFrameProvider;
 import '../theme/theme.dart';
 import 'target_folder_picker.dart';
 
@@ -197,8 +205,35 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
         ref.watch(downloadSettingsProvider).valueOrNull?.dir ?? '';
     final dest = DownloadDestination.fromJson(config.qqDownloadDestinationJson);
 
+    final customFrame = ref.watch(windowFrameProvider);
+    final route = ModalRoute.of(context);
+    final registerCaption =
+        customFrame && route?.settings.name == aggregatorCaptionRouteName;
+    Widget controlsInCaption(Widget child) =>
+        registerCaption && route?.animation != null
+            ? ListenableBuilder(
+                listenable: route!.animation!,
+                child: child,
+                builder: (context, child) => ExcludeFromCaption(
+                  regions: ref.read(captionRegionsProvider),
+                  scope: CaptionScope.aggregator,
+                  child: child!,
+                ),
+              )
+            : child;
+
     return Scaffold(
-      appBar: AppBar(title: Text(context.tr('免登录聚合（试听/下载）'))),
+      appBar: AppBar(
+        toolbarHeight: YxShell.topBarHeight,
+        automaticallyImplyLeading: false,
+        leading: Navigator.of(context).canPop()
+            ? controlsInCaption(const BackButton())
+            : null,
+        title: Text(context.tr('免登录聚合（试听/下载）')),
+        actions: [
+          if (registerCaption) controlsInCaption(const WindowButtons()),
+        ],
+      ),
       body: Column(
         children: [
           InkWell(
@@ -345,59 +380,65 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                                 if (t.sizeBytes > 0) _fmtSize(t.sizeBytes),
                               ].join(' · ');
 
-                              return ListTile(
-                                title: Text(
-                                  t.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      meta,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: colors.textSecondary,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                    if (status != null) ...[
-                                      const SizedBox(height: 2),
+                              return InkWell(
+                                onDoubleTap: busy ? null : () => _preview(t),
+                                child: ListTile(
+                                  title: Text(
+                                    t.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
                                       Text(
-                                        status,
-                                        maxLines: 2,
+                                        meta,
+                                        maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
-                                          fontSize: 11,
-                                          color: colors.primary,
+                                          color: colors.textSecondary,
+                                          fontSize: 12,
                                         ),
                                       ),
+                                      if (status != null) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          status,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: colors.primary,
+                                          ),
+                                        ),
+                                      ],
+                                      if (busy) ...[
+                                        const SizedBox(height: 4),
+                                        LinearProgressIndicator(
+                                            value: progress),
+                                      ],
                                     ],
-                                    if (busy) ...[
-                                      const SizedBox(height: 4),
-                                      LinearProgressIndicator(value: progress),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip: context.tr('试听'),
+                                        icon: const Icon(
+                                            Icons.play_arrow_rounded),
+                                        onPressed:
+                                            busy ? null : () => _preview(t),
+                                      ),
+                                      IconButton(
+                                        tooltip: context.tr('下载'),
+                                        icon:
+                                            const Icon(Icons.download_rounded),
+                                        onPressed:
+                                            busy ? null : () => _download(t),
+                                      ),
                                     ],
-                                  ],
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      tooltip: context.tr('试听'),
-                                      icon:
-                                          const Icon(Icons.play_arrow_rounded),
-                                      onPressed:
-                                          busy ? null : () => _preview(t),
-                                    ),
-                                    IconButton(
-                                      tooltip: context.tr('下载'),
-                                      icon: const Icon(Icons.download_rounded),
-                                      onPressed:
-                                          busy ? null : () => _download(t),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               );
                             },

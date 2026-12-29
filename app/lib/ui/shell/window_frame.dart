@@ -32,8 +32,9 @@ final windowFrameProvider = StateProvider<bool>(
 final windowMaximizedProvider = StateProvider<bool>((ref) => false);
 
 const playerCaptionRouteName = '/player';
+const aggregatorCaptionRouteName = '/aggregator';
 
-enum CaptionScope { shell, player, overlay }
+enum CaptionScope { shell, player, aggregator, overlay }
 
 /// 顶栏上「不能拖动窗口」的区域登记处。每个 [ExcludeFromCaption] 量完自己的
 /// 位置登记进来；合计变了才往原生发一次。
@@ -329,7 +330,8 @@ final captionRegionsProvider = Provider<CaptionRegions>((ref) {
 /// 根导航器上比首页多压了几层路由：播放页、专辑 / 歌单详情、对话框、弹出菜单
 /// 都算。由 [RouteDepthObserver] 维护，给 [CaptionStripGuard] 用。
 final routeDepthProvider = StateProvider<int>((ref) => 0);
-final _playerCaptionActiveProvider = StateProvider<bool>((ref) => false);
+final _activeCaptionScopeProvider =
+    StateProvider<CaptionScope>((ref) => CaptionScope.shell);
 
 /// 挂在 `MaterialApp.navigatorObservers` 上，数根导航器上压了几层路由。
 class RouteDepthObserver extends NavigatorObserver {
@@ -344,13 +346,15 @@ class RouteDepthObserver extends NavigatorObserver {
 
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
-    final player = topRoute.settings.name == playerCaptionRouteName;
-    final active = ref.read(_playerCaptionActiveProvider.notifier);
-    if (active.state == player) return;
-    active.state = player;
-    ref.read(captionRegionsProvider).activate(
-          player ? CaptionScope.player : CaptionScope.shell,
-        );
+    final scope = switch (topRoute.settings.name) {
+      playerCaptionRouteName => CaptionScope.player,
+      aggregatorCaptionRouteName => CaptionScope.aggregator,
+      _ => CaptionScope.shell,
+    };
+    final active = ref.read(_activeCaptionScopeProvider.notifier);
+    if (active.state == scope) return;
+    active.state = scope;
+    ref.read(captionRegionsProvider).activate(scope);
   }
 
   @override
@@ -384,8 +388,9 @@ class CaptionStripGuard extends ConsumerWidget {
     // 只在真的盖着东西时才去读 windowFrameProvider：它要读配置，而启动失败的
     // 错误页是没有配置可读的。
     final covered = ref.watch(routeDepthProvider) > 0;
+    final activeScope = ref.watch(_activeCaptionScopeProvider);
     final frame = covered &&
-        !ref.watch(_playerCaptionActiveProvider) &&
+        activeScope == CaptionScope.shell &&
         ref.watch(windowFrameProvider);
     return Stack(
       children: [
