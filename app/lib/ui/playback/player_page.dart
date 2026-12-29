@@ -549,7 +549,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   iconSize: 34,
                                   color: YxPlayerAtmosphere.textPrimary,
                                   icon: const Icon(Icons.skip_previous_rounded),
-                                  onPressed: service.currentId == null
+                                  onPressed: (service.currentId == null &&
+                                          !service.hasStreamQueue)
                                       ? null
                                       : service.previous,
                                 ),
@@ -587,7 +588,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   iconSize: 34,
                                   color: YxPlayerAtmosphere.textPrimary,
                                   icon: const Icon(Icons.skip_next_rounded),
-                                  onPressed: service.currentId == null
+                                  onPressed: (service.currentId == null &&
+                                          !service.hasStreamQueue)
                                       ? null
                                       : service.next,
                                 ),
@@ -596,7 +598,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   iconSize: 24,
                                   color: YxPlayerAtmosphere.textSecondary,
                                   icon: const Icon(Icons.queue_music_rounded),
-                                  onPressed: service.queueIds.isEmpty
+                                  onPressed: (service.queueIds.isEmpty &&
+                                          !service.hasStreamQueue)
                                       ? null
                                       : () => showPlayerQueue(context, ref),
                                 ),
@@ -809,7 +812,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 tooltip: context.tr('上一首'),
                 iconSize: 34,
                 icon: const Icon(Icons.skip_previous_rounded),
-                onPressed: service.currentId == null ? null : service.previous,
+                onPressed:
+                    (service.currentId == null && !service.hasStreamQueue)
+                        ? null
+                        : service.previous,
               ),
               const SizedBox(width: 14),
               IconButton.filled(
@@ -831,7 +837,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 tooltip: context.tr('下一首'),
                 iconSize: 34,
                 icon: const Icon(Icons.skip_next_rounded),
-                onPressed: service.currentId == null ? null : service.next,
+                onPressed:
+                    (service.currentId == null && !service.hasStreamQueue)
+                        ? null
+                        : service.next,
               ),
             ],
           ),
@@ -849,7 +858,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               IconButton(
                 tooltip: context.tr('播放队列'),
                 icon: const Icon(Icons.queue_music_rounded),
-                onPressed: service.queueIds.isEmpty
+                onPressed: (service.queueIds.isEmpty && !service.hasStreamQueue)
                     ? null
                     : () => showPlayerQueue(context, ref),
               ),

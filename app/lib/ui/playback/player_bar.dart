@@ -122,7 +122,10 @@ class PlayerBar extends ConsumerWidget {
                 tooltip: context.tr('上一首'),
                 icon: const Icon(Icons.skip_previous, size: 22),
                 visualDensity: VisualDensity.compact,
-                onPressed: service.currentId == null ? null : service.previous,
+                onPressed:
+                    (service.currentId == null && !service.hasStreamQueue)
+                        ? null
+                        : service.previous,
               ),
               SizedBox(width: relayOffered ? 0 : 4),
               IconButton(
@@ -143,7 +146,10 @@ class PlayerBar extends ConsumerWidget {
                 tooltip: context.tr('下一首'),
                 icon: const Icon(Icons.skip_next, size: 22),
                 visualDensity: VisualDensity.compact,
-                onPressed: service.currentId == null ? null : service.next,
+                onPressed:
+                    (service.currentId == null && !service.hasStreamQueue)
+                        ? null
+                        : service.next,
               ),
               SizedBox(width: relayOffered ? 0 : 8),
               _VolumeControl(
@@ -378,7 +384,9 @@ class _WidePlayerBar extends ConsumerWidget {
                         tooltip: context.tr('上一首'),
                         iconSize: 24,
                         icon: const Icon(Icons.skip_previous),
-                        onPressed: idle ? null : service.previous,
+                        onPressed: (idle && !service.hasStreamQueue)
+                            ? null
+                            : service.previous,
                       ),
                       const SizedBox(width: 16),
                       _PlayButton(
@@ -391,7 +399,9 @@ class _WidePlayerBar extends ConsumerWidget {
                         tooltip: context.tr('下一首'),
                         iconSize: 24,
                         icon: const Icon(Icons.skip_next),
-                        onPressed: idle ? null : service.next,
+                        onPressed: (idle && !service.hasStreamQueue)
+                            ? null
+                            : service.next,
                       ),
                       const SizedBox(width: 16),
                       // 「词」：和网易云一样，开关桌面悬浮歌词（design.md §7.8）。
@@ -450,9 +460,10 @@ class _WidePlayerBar extends ConsumerWidget {
                     IconButton(
                       tooltip: context.tr('播放队列'),
                       icon: const Icon(Icons.queue_music),
-                      onPressed: service.queueIds.isEmpty
-                          ? null
-                          : () => showPlayerQueue(context, ref),
+                      onPressed:
+                          (service.queueIds.isEmpty && !service.hasStreamQueue)
+                              ? null
+                              : () => showPlayerQueue(context, ref),
                     ),
                   ],
                 ),
@@ -614,16 +625,18 @@ class _CompactPlayerBar extends ConsumerWidget {
                     tooltip: context.tr('下一首'),
                     iconSize: 24,
                     icon: const Icon(Icons.skip_next),
-                    onPressed: idle ? null : service.next,
+                    onPressed:
+                        (idle && !service.hasStreamQueue) ? null : service.next,
                   ),
                   const RelayButton(),
                   const SizedBox(width: 4),
                   IconButton(
                     tooltip: context.tr('播放队列'),
                     icon: const Icon(Icons.queue_music),
-                    onPressed: service.queueIds.isEmpty
-                        ? null
-                        : () => showPlayerQueue(context, ref),
+                    onPressed:
+                        (service.queueIds.isEmpty && !service.hasStreamQueue)
+                            ? null
+                            : () => showPlayerQueue(context, ref),
                   ),
                   const SizedBox(width: 8),
                 ],
@@ -641,6 +654,51 @@ class _CompactPlayerBar extends ConsumerWidget {
 /// （切模式语义一致），顺序模式下就是原地跳转。
 void showPlayerQueue(BuildContext context, WidgetRef ref) {
   final service = ref.read(playerServiceProvider);
+  if (service.hasStreamQueue) {
+    final items = service.streamQueue;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => ListView.builder(
+        itemCount: items.length,
+        itemBuilder: (_, i) {
+          final item = items[i];
+          final current = i == service.streamIndex;
+          return ListTile(
+            dense: true,
+            leading: current
+                ? Icon(Icons.volume_up,
+                    size: 18, color: YxColors.of(sheetContext).primary)
+                : Text('${i + 1}',
+                    style: Theme.of(sheetContext).textTheme.bodySmall),
+            title: Text(
+              item.meta.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: current
+                  ? TextStyle(
+                      color: YxColors.of(sheetContext).primary,
+                      fontWeight: FontWeight.w600,
+                    )
+                  : null,
+            ),
+            subtitle: item.meta.artist.isEmpty
+                ? null
+                : Text(
+                    item.meta.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              service.playStreamQueue(items, startIndex: i);
+            },
+          );
+        },
+      ),
+    );
+    return;
+  }
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,

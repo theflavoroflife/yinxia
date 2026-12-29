@@ -131,6 +131,19 @@ class StreamPreviewMeta {
   final int durationMs;
 }
 
+/// 在线搜歌播放队列的一条（不入本地曲库/历史，按需惰性解析直链）。
+class StreamQueueItem {
+  const StreamQueueItem({
+    required this.id,
+    required this.meta,
+    required this.resolveUrl,
+  });
+
+  final String id;
+  final StreamPreviewMeta meta;
+  final Future<String> Function() resolveUrl;
+}
+
 class PlayerService extends ChangeNotifier {
   PlayerService({
     required AudioBackend backend,
@@ -213,8 +226,16 @@ class PlayerService extends ChangeNotifier {
 
   StreamPreviewMeta? _streamMeta;
 
-  /// 当前在线试听（playStream）的元信息；播本地/云端曲目时为 null。
+  /// 当前在线试听（playStream / playStreamQueue）的元信息；播本地/云端曲目时为 null。
   StreamPreviewMeta? get streamMeta => _streamMeta;
+
+  List<StreamQueueItem> _streamQueue = const [];
+  int _streamIndex = -1;
+  int _streamGen = 0;
+
+  List<StreamQueueItem> get streamQueue => List.unmodifiable(_streamQueue);
+  int get streamIndex => _streamIndex;
+  bool get hasStreamQueue => _streamQueue.isNotEmpty;
 
   PlayMode get mode => _queue.mode;
 
@@ -391,6 +412,9 @@ class PlayerService extends ChangeNotifier {
     if (_stopped) return;
     final save = _saveNow();
     _streamMeta = null;
+    _streamQueue = const [];
+    _streamIndex = -1;
+    _streamGen++;
     _queue.playQueue(ids, startIndex: startIndex);
     _userAction();
     await _openCurrent(
@@ -408,6 +432,9 @@ class PlayerService extends ChangeNotifier {
     if (_stopped) return;
     final save = _saveNow();
     _queue.playQueue(const []);
+    _streamQueue = const [];
+    _streamIndex = -1;
+    _streamGen++;
     _streamMeta = meta;
     if (meta != null && meta.durationMs > 0) {
       _durationMs = meta.durationMs;
@@ -419,6 +446,70 @@ class PlayerService extends ChangeNotifier {
     await _openUriResolved(url,
         id: null, token: token, autoPlay: true, fadePrevious: fadePrevious);
     await save;
+  }
+
+  /// 按播放列表顺序播放一组在线搜索结果：支持自动下一首、上下曲切歌与失败跳过。
+  /// 不写本地曲库、不记本地历史，也不覆盖本地队列的持久化断点。
+  Future<void> playStreamQueue(
+    List<StreamQueueItem> items, {
+    int startIndex = 0,
+  }) async {
+    if (_stopped || items.isEmpty) return;
+    final save = _saveNow();
+    _queue.playQueue(const []);
+    _streamQueue = List.of(items);
+    final idx = startIndex.clamp(0, _streamQueue.length - 1);
+    _userAction();
+    await _openStreamIndex(idx,
+        stepForward: true, fadePrevious: _status == PlayerStatus.playing);
+    await save;
+  }
+
+  Future<void> _openStreamIndex(
+    int startIndex, {
+    required bool stepForward,
+    bool fadePrevious = true,
+  }) async {
+    if (_stopped || _streamQueue.isEmpty) return;
+    final gen = ++_streamGen;
+    final len = _streamQueue.length;
+    var index = startIndex.clamp(0, len - 1);
+    for (var tried = 0; tried < len; tried++) {
+      if (_stopped || gen != _streamGen) return;
+      final item = _streamQueue[index];
+      _streamIndex = index;
+      _streamMeta = item.meta;
+      _positionMs = 0;
+      _durationMs = item.meta.durationMs > 0 ? item.meta.durationMs : 0;
+      _status = PlayerStatus.loading;
+      notifyListeners();
+
+      final String url;
+      try {
+        url = await item.resolveUrl();
+      } on Object catch (e) {
+        if (_stopped || gen != _streamGen) return;
+        _notices.add('${item.meta.title}：$e');
+        if (tried + 1 >= len) {
+          _status = PlayerStatus.error;
+          notifyListeners();
+          return;
+        }
+        index = stepForward ? (index + 1) % len : (index - 1 + len) % len;
+        continue;
+      }
+
+      if (_stopped || gen != _streamGen) return;
+      final token = _beginOpen();
+      await _openUriResolved(
+        url,
+        id: null,
+        token: token,
+        autoPlay: true,
+        fadePrevious: fadePrevious && tried == 0,
+      );
+      return;
+    }
   }
 
   Future<void> toggle() async {
@@ -509,7 +600,19 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> previous() async {
-    if (_stopped || _queue.isEmpty) return;
+    if (_stopped) return;
+    if (_streamQueue.isNotEmpty) {
+      _userAction();
+      if (_positionMs > 3000) {
+        await seek(0, persist: false);
+      } else {
+        final len = _streamQueue.length;
+        final prev = (_streamIndex - 1 + len) % len;
+        await _openStreamIndex(prev, stepForward: false);
+      }
+      return;
+    }
+    if (_queue.isEmpty) return;
     final save = _saveNow();
     final outcome = _queue.requestPrevious(_positionMs);
     _userAction();
@@ -872,6 +975,29 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> _advance({required bool auto}) async {
+    if (_streamQueue.isNotEmpty) {
+      final len = _streamQueue.length;
+      final int? nextIdx;
+      if (auto && _queue.mode == PlayMode.repeatOne) {
+        nextIdx = _streamIndex.clamp(0, len - 1);
+      } else if (_queue.mode == PlayMode.shuffle && len > 1) {
+        nextIdx =
+            (_streamIndex + 1 + DateTime.now().microsecond % (len - 1)) % len;
+      } else if (_streamIndex + 1 < len) {
+        nextIdx = _streamIndex + 1;
+      } else if (_queue.mode == PlayMode.repeatAll) {
+        nextIdx = 0;
+      } else {
+        nextIdx = null;
+      }
+      if (nextIdx == null) {
+        _ended = true;
+        await _stopPlayback(pauseBackend: !auto);
+      } else {
+        await _openStreamIndex(nextIdx, stepForward: true, fadePrevious: !auto);
+      }
+      return;
+    }
     final save = _saveNow();
     final hasNext = _queue.next(auto: auto);
     if (!hasNext) {

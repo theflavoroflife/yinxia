@@ -13,7 +13,8 @@ import '../../features/downloads/aggregator_providers.dart';
 import '../../features/downloads/download_destination.dart';
 import '../../features/downloads/providers.dart' show downloadSettingsProvider;
 import '../../playback/player_providers.dart';
-import '../../playback/player_service.dart' show StreamPreviewMeta;
+import '../../playback/player_service.dart'
+    show StreamPreviewMeta, StreamQueueItem;
 import '../shell/window_frame.dart'
     show
         CaptionScope,
@@ -116,33 +117,52 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
   Future<void> _preview(AggregatorTrack track) async {
     final key = track.uniqueKey;
     if (_busyKeys.contains(key)) return;
+    final list = List<AggregatorTrack>.of(_results);
+    final startIdx = list.indexWhere((e) => e.uniqueKey == key);
+    if (startIdx < 0) return;
+
+    final client = ref.read(aggregatorClientProvider);
+    final player = ref.read(playerServiceProvider);
+    final session = _session;
+    final queueItems = [
+      for (final item in list)
+        StreamQueueItem(
+          id: item.uniqueKey,
+          meta: StreamPreviewMeta(
+            title: item.title,
+            artist: item.artist,
+            album: item.album,
+            coverUrl: item.coverUrl,
+            durationMs: item.durationSec * 1000,
+          ),
+          resolveUrl: () async {
+            final hit = session.resolvedCache[item.uniqueKey] ??
+                await client.resolveUrl(item);
+            session.resolvedCache[item.uniqueKey] = hit;
+            return hit.url;
+          },
+        ),
+    ];
+
     setState(() {
       _busyKeys.add(key);
       _rowStatus[key] = context.tr('正在解析免登录直链…');
       _rowProgress[key] = null;
     });
     try {
-      final hit = _resolvedCache[key] ??
-          await ref.read(aggregatorClientProvider).resolveUrl(track);
-      _resolvedCache[key] = hit;
-      await ref.read(playerServiceProvider).playStream(
-            hit.url,
-            meta: StreamPreviewMeta(
-              title: track.title,
-              artist: track.artist,
-              album: track.album,
-              coverUrl: track.coverUrl,
-              durationMs: track.durationSec * 1000,
-            ),
-          );
+      await player.playStreamQueue(queueItems, startIndex: startIdx);
+      final hit = session.resolvedCache[key];
       if (!mounted) return;
-      setState(() {
-        _rowStatus[key] =
-            context.tr('正在试听（{ext}）', {'ext': hit.ext.toUpperCase()});
-      });
+      if (hit != null) {
+        setState(() {
+          _rowStatus[key] =
+              context.tr('正在试听（{ext}）', {'ext': hit.ext.toUpperCase()});
+        });
+      }
     } on Object catch (e) {
+      session.rowStatus[key] = e.toString();
       if (!mounted) return;
-      setState(() => _rowStatus[key] = e.toString());
+      setState(() {});
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
