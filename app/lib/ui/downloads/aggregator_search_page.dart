@@ -25,7 +25,10 @@ import '../theme/theme.dart';
 import 'target_folder_picker.dart';
 
 class AggregatorSearchPage extends ConsumerStatefulWidget {
-  const AggregatorSearchPage({super.key});
+  const AggregatorSearchPage({super.key, this.embedded = false});
+
+  /// 为 true 时嵌在壳的内容区里（侧栏「在线搜歌」），不重复画 AppBar。
+  final bool embedded;
 
   @override
   ConsumerState<AggregatorSearchPage> createState() =>
@@ -223,17 +226,19 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
             : child;
 
     return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: YxShell.topBarHeight,
-        automaticallyImplyLeading: false,
-        leading: Navigator.of(context).canPop()
-            ? controlsInCaption(const BackButton())
-            : null,
-        title: Text(context.tr('免登录聚合（试听/下载）')),
-        actions: [
-          if (registerCaption) controlsInCaption(const WindowButtons()),
-        ],
-      ),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              toolbarHeight: YxShell.topBarHeight,
+              automaticallyImplyLeading: false,
+              leading: Navigator.of(context).canPop()
+                  ? controlsInCaption(const BackButton())
+                  : null,
+              title: Text(context.tr('在线搜歌')),
+              actions: [
+                if (registerCaption) controlsInCaption(const WindowButtons()),
+              ],
+            ),
       body: Column(
         children: [
           InkWell(

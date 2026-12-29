@@ -99,6 +99,14 @@ class YxSidebar extends ConsumerWidget {
                   selected: kLocalTabs.contains(section),
                   onTap: () => onSelect(YxSection.songs),
                 ),
+                if (!kHiddenSections.contains(YxSection.onlineSearch))
+                  _NavItem(
+                    icon: Icons.manage_search_outlined,
+                    selectedIcon: Icons.manage_search_rounded,
+                    label: sectionTitle(context, YxSection.onlineSearch),
+                    selected: section == YxSection.onlineSearch,
+                    onTap: () => onSelect(YxSection.onlineSearch),
+                  ),
                 _GroupTitle(context.tr('我的音乐')),
                 _NavItem(
                   icon: Icons.favorite_outline,

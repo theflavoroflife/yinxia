@@ -14,6 +14,7 @@ export '../settings/web_settings_page.dart' show SettingsPage;
 /// 这个平台上没有的分区：侧栏、窄屏的底部 Tab、「我的」的入口都据它不出。
 const List<YxSection> kHiddenSections = [
   YxSection.discover,
+  YxSection.onlineSearch,
   YxSection.folders,
   YxSection.downloads,
 ];
@@ -27,6 +28,15 @@ class DiscoverPage extends StatelessWidget {
 
 class DownloadsPage extends StatelessWidget {
   const DownloadsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => const _MissingPage();
+}
+
+class AggregatorSearchPage extends StatelessWidget {
+  const AggregatorSearchPage({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) => const _MissingPage();

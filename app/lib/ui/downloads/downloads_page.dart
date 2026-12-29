@@ -298,8 +298,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                         builder: (_) => const AggregatorSearchPage(),
                       ),
                     ),
-                    icon: const Icon(Icons.travel_explore_rounded, size: 16),
-                    label: Text(context.tr('免登录聚合')),
+                    icon: const Icon(Icons.manage_search_rounded, size: 16),
+                    label: Text(context.tr('在线搜歌')),
                   ),
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(

@@ -381,6 +381,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _page(YxSection s) => switch (s) {
         YxSection.discover => const DiscoverPage(),
         YxSection.songs => const SongsPage(),
+        YxSection.onlineSearch => const AggregatorSearchPage(embedded: true),
         YxSection.albums => const AlbumsPage(),
         YxSection.artists => const ArtistsPage(),
         YxSection.folders => const FoldersPage(),

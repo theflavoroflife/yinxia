@@ -12,6 +12,7 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 enum YxSection {
   discover,
   songs,
+  onlineSearch,
   albums,
   artists,
   folders,
@@ -26,6 +27,7 @@ enum YxSection {
 const kSectionTitles = {
   YxSection.discover: '发现音乐',
   YxSection.songs: '音乐库',
+  YxSection.onlineSearch: '在线搜歌',
   YxSection.albums: '专辑',
   YxSection.artists: '艺术家',
   YxSection.folders: '文件夹',
@@ -69,6 +71,7 @@ String sectionTitle(BuildContext context, YxSection section) =>
     switch (section) {
       YxSection.discover => context.tr('发现音乐'),
       YxSection.songs => context.tr('音乐库'),
+      YxSection.onlineSearch => context.tr('在线搜歌'),
       YxSection.albums => context.tr('专辑'),
       YxSection.artists => context.tr('艺术家'),
       YxSection.folders => context.tr('文件夹'),

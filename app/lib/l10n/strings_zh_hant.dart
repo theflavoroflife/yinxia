@@ -1488,4 +1488,5 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '免登录聚合': '免登入聚合',
   '网易云': '網易雲',
   '酷狗': '酷狗',
+  '在线搜歌': '線上搜歌',
 };

@@ -1488,4 +1488,5 @@ const Map<String, String> kStringsKo = <String, String>{
   '免登录聚合': 'No-Login Search',
   '网易云': 'NetEase',
   '酷狗': 'Kugou',
+  '在线搜歌': '온라인 검색',
 };

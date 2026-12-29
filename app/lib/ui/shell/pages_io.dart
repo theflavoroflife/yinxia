@@ -1,5 +1,6 @@
 // 原生那一支：四页都是原生那些，一个分区都不藏。
 export '../discover/discover_page.dart' show DiscoverPage;
+export '../downloads/aggregator_search_page.dart' show AggregatorSearchPage;
 export '../downloads/downloads_page.dart' show DownloadsPage;
 export '../library/folders_page.dart' show FoldersPage;
 export '../settings/settings_page.dart' show SettingsPage;
