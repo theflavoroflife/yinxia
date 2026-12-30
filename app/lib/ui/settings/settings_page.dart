@@ -1761,7 +1761,9 @@ class _RootRow extends ConsumerWidget {
       await ref
           .read(libraryRepositoryProvider)
           .removeRoot(root.id, deleteTracks: deleteTracks);
-      // removeRoot 会发 library.changed，列表自己刷新。
+      // 主动刷新一次，防止事件延迟或丢失时这一行仍留在列表里可被重复点击。
+      ref.invalidate(libraryRootsProvider);
+      ref.invalidate(libraryStatsProvider);
     } on CoreException catch (e) {
       if (e.code == 'not_found') {
         // 核心里已经没有这条根目录（多半是已移除但界面尚未刷新），直接刷新列表收尾。
