@@ -134,6 +134,7 @@ abstract final class WebMethodPolicy {
     CoreMethods.syncPeersList: WebMethodAccess.denied,
     CoreMethods.syncPeersTouch: WebMethodAccess.denied,
     CoreMethods.syncPeersHide: WebMethodAccess.denied,
+    CoreMethods.syncPeersRemove: WebMethodAccess.denied,
     CoreMethods.syncRotateDeviceId: WebMethodAccess.denied,
     CoreMethods.backupExport: WebMethodAccess.denied,
     CoreMethods.backupImport: WebMethodAccess.denied,

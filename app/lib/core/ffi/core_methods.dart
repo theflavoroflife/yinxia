@@ -321,6 +321,7 @@ abstract final class CoreMethods {
     syncPeersList,
     syncPeersTouch,
     syncPeersHide,
+    syncPeersRemove,
     syncRotateDeviceId,
     backupExport,
     backupImport,
