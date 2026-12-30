@@ -477,11 +477,34 @@ class PlayerService extends ChangeNotifier {
     bool fadePrevious = true,
   }) async {
     if (_stopped || _streamQueue.isEmpty) return;
+    final hadSource = _backendToken != null;
+    final wasPlaying = _status == PlayerStatus.playing;
+    final wasLoading = _status == PlayerStatus.loading;
     final gen = ++_streamGen;
+    final token = _beginOpen();
     final len = _streamQueue.length;
     var index = startIndex.clamp(0, len - 1);
+
+    // 与「音乐库」_openCurrent 完全一致：切歌瞬间立刻淡出（若开启淡入淡出）并暂停
+    // 旧曲，不等新歌直链异步解析回来才停旧曲。
+    var resolved = false;
+    var fadedOut = false;
+    if (hadSource && fadePrevious && (wasPlaying || wasLoading)) {
+      if (wasPlaying && _fade) {
+        fadedOut = true;
+        unawaited(_runBackend(token, () async {
+          await _fadeToSilence(() => _isCurrent(token));
+          if (_isCurrent(token) && !resolved) {
+            await _backend.pause();
+          }
+        }));
+      } else {
+        unawaited(_runBackend(token, _backend.pause));
+      }
+    }
+
     for (var tried = 0; tried < len; tried++) {
-      if (_stopped || gen != _streamGen) return;
+      if (_stopped || gen != _streamGen || !_isCurrent(token)) return;
       final item = _streamQueue[index];
       _streamIndex = index;
       _streamMeta = item.meta;
@@ -494,7 +517,7 @@ class PlayerService extends ChangeNotifier {
       try {
         url = await item.resolveUrl();
       } on Object catch (e) {
-        if (_stopped || gen != _streamGen) return;
+        if (_stopped || gen != _streamGen || !_isCurrent(token)) return;
         _notices.add('${item.meta.title}：$e');
         if (tried + 1 >= len) {
           _status = PlayerStatus.error;
@@ -505,14 +528,14 @@ class PlayerService extends ChangeNotifier {
         continue;
       }
 
-      if (_stopped || gen != _streamGen) return;
-      final token = _beginOpen();
+      resolved = true;
+      if (_stopped || gen != _streamGen || !_isCurrent(token)) return;
       await _openUriResolved(
         url,
         id: null,
         token: token,
         autoPlay: true,
-        fadePrevious: fadePrevious && tried == 0,
+        fadePrevious: fadePrevious && !fadedOut && tried == 0,
       );
       return;
     }

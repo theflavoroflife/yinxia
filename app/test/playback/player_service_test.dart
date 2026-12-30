@@ -1534,5 +1534,52 @@ void main() {
       expect(resolved, ['f1', 'f2', 'f3', 'f4', 'f5']);
       expect(notices.any((m) => m.contains('当前列表暂无离线可播曲目')), isTrue);
     });
+
+    test('在线搜歌队列切歌时：与音乐库一致，新歌解析期间旧曲立刻淡出并暂停', () async {
+      final b = FakeAudioBackend();
+      final s = PlayerService(
+        backend: b,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_) async {},
+        resolvePath: (id) async => '/music/$id.mp3',
+      );
+      addTearDown(() async {
+        await s.shutdown();
+        s.dispose();
+        await b.close();
+      });
+      await s.setFade(true);
+
+      final secondUrl = Completer<String>();
+      await s.playStreamQueue([
+        StreamQueueItem(
+          id: 's1',
+          meta: const StreamPreviewMeta(title: '第一首', durationMs: 180000),
+          resolveUrl: () async => 'https://example.com/1.mp3',
+        ),
+        StreamQueueItem(
+          id: 's2',
+          meta: const StreamPreviewMeta(title: '第二首', durationMs: 180000),
+          resolveUrl: () => secondUrl.future,
+        ),
+      ]);
+      await pumpEventQueue();
+      expect(s.status, PlayerStatus.playing);
+
+      final nextFuture = s.next();
+      // 给淡出 + pause 足够时间，此时第二首直链仍未返回。
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      await pumpEventQueue();
+      expect(s.streamIndex, 1);
+      expect(s.status, PlayerStatus.loading);
+      expect(b.volumesAtPause, [0.0]);
+
+      secondUrl.complete('https://example.com/2.mp3');
+      await nextFuture;
+      await pumpEventQueue();
+      expect(s.streamIndex, 1);
+      expect(s.status, PlayerStatus.playing);
+    });
   });
 }
