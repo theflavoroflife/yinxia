@@ -1456,5 +1456,83 @@ void main() {
       expect(s.queueIds, ['a', 'c']);
       expect(s.status, PlayerStatus.playing);
     });
+
+    test('连续失败 5 首后：纯本地跳到队列中下一首可离线播放的曲目，不再逐首打网络', () async {
+      final b = FakeAudioBackend();
+      final resolved = <String>[];
+      final notices = <String>[];
+      final s = PlayerService(
+        backend: b,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_) async {},
+        resolvePath: (id) async {
+          resolved.add(id);
+          if (id == 'offline-hit') return '/cache/offline-hit.m4a';
+          return null;
+        },
+        isPlayableOffline: (id) async => id == 'offline-hit',
+      );
+      final sub = s.notices.listen(notices.add);
+      addTearDown(() async {
+        await sub.cancel();
+        await s.shutdown();
+        s.dispose();
+        await b.close();
+      });
+
+      await s.playQueue([
+        'f1',
+        'f2',
+        'f3',
+        'f4',
+        'f5',
+        'net-1',
+        'net-2',
+        'net-3',
+        'offline-hit',
+      ]);
+      await pumpEventQueue();
+
+      expect(s.currentId, 'offline-hit');
+      expect(s.status, PlayerStatus.playing);
+      // net-1/net-2/net-3 未离线缓存，被纯本地跳过，没有再调用 resolvePath 打网络。
+      expect(resolved, ['f1', 'f2', 'f3', 'f4', 'f5', 'offline-hit']);
+      expect(
+        notices.any((m) => m.contains('已自动跳到下一首可离线播放的曲目')),
+        isTrue,
+      );
+    });
+
+    test('连续失败 5 首且队列无离线可播曲目时：立刻停下并提示，不扫描整队网络', () async {
+      final b = FakeAudioBackend();
+      final resolved = <String>[];
+      final notices = <String>[];
+      final s = PlayerService(
+        backend: b,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_) async {},
+        resolvePath: (id) async {
+          resolved.add(id);
+          return null;
+        },
+        isPlayableOffline: (_) async => false,
+      );
+      final sub = s.notices.listen(notices.add);
+      addTearDown(() async {
+        await sub.cancel();
+        await s.shutdown();
+        s.dispose();
+        await b.close();
+      });
+
+      await s.playQueue(['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8']);
+      await pumpEventQueue();
+
+      expect(s.status, PlayerStatus.error);
+      expect(resolved, ['f1', 'f2', 'f3', 'f4', 'f5']);
+      expect(notices.any((m) => m.contains('当前列表暂无离线可播曲目')), isTrue);
+    });
   });
 }

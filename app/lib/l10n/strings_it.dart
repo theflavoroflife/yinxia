@@ -1490,4 +1490,6 @@ const Map<String, String> kStringsIt = <String, String>{
   '酷狗': 'Kugou',
   '在线搜歌': 'Ricerca online',
   '请先配置 Cloudflare Worker 服务地址': 'Configura prima l\'URL di Cloudflare Worker',
+  '网络异常，已自动跳到下一首可离线播放的曲目': 'Errore di rete: passaggio al prossimo brano riproducibile offline',
+  '网络异常，当前列表暂无离线可播曲目': 'Errore di rete: nessun brano offline in questa coda',
 };

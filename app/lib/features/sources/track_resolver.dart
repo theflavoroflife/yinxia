@@ -55,6 +55,34 @@ class TrackResolver {
     }
   }
 
+  /// 纯本地检测某曲目当前是否无需网络即可离线播放（本地文件存在或已命中离线缓存）。
+  /// 供连续播放失败后的离线回退使用，绝不触发任何网络请求。
+  Future<bool> isPlayableOffline(String id) async {
+    if (id.isEmpty) return false;
+    try {
+      final track = await _library.getTrack(id);
+      final roots = await _library.roots();
+      final cache = await _availableCache();
+      final choices = await _library.alternates(id);
+      for (final candidate in choices.isEmpty ? [track] : choices) {
+        final root = roots.where((r) => r.id == candidate.rootId).firstOrNull;
+        if (root == null || !root.enabled) continue;
+        if (!root.isRemote) {
+          final path = absoluteTrackPath(candidate, roots);
+          if (File(path).existsSync()) return true;
+          continue;
+        }
+        if (cache != null) {
+          final cached = await _cachedFile(cache, candidate);
+          if (cached != null) return true;
+        }
+      }
+      return false;
+    } on Object {
+      return false;
+    }
+  }
+
   /// 后台静默预缓存队列里的下一首：
   ///  · 本地文件或已命中合格离线缓存 → 直接跳过（0 流量）；
   ///  · 移动流量下自动优先拉省流 `.m4a` 副本；若无副本且原无损 > 12 MB 则放弃预取；

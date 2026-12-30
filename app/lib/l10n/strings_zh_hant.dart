@@ -1490,4 +1490,6 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '酷狗': '酷狗',
   '在线搜歌': '線上搜歌',
   '请先配置 Cloudflare Worker 服务地址': '請先設定 Cloudflare Worker 服務位址',
+  '网络异常，已自动跳到下一首可离线播放的曲目': '網路異常，已自動跳到下一首可離線播放的曲目',
+  '网络异常，当前列表暂无离线可播曲目': '網路異常，目前清單暫無離線可播曲目',
 };

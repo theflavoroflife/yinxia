@@ -65,6 +65,7 @@ final playerServiceProvider = ChangeNotifierProvider<PlayerService>((ref) {
     },
     prefetchNext: prefetcher.prefetch,
     cancelPrefetch: prefetcher.cancel,
+    isPlayableOffline: ref.watch(trackOfflinePlayableProvider),
   );
   // 接上 config 里保存的音量滑块位置、倍速和播放模式（启动初始化不计作手动交互）。
   unawaited(service.setVolume(config.volume, userInitiated: false));

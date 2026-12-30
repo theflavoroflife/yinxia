@@ -16,3 +16,7 @@ final trackPrefetcherProvider = Provider<TrackPrefetcher>((ref) {
   final resolver = ref.watch(trackResolverProvider);
   return (prefetch: resolver.prefetch, cancel: resolver.cancelPrefetch);
 });
+
+final trackOfflinePlayableProvider =
+    Provider<Future<bool> Function(String trackId)>(
+        (ref) => ref.watch(trackResolverProvider).isPlayableOffline);

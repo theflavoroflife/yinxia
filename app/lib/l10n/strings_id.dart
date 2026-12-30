@@ -1490,4 +1490,6 @@ const Map<String, String> kStringsId = <String, String>{
   '酷狗': 'Kugou',
   '在线搜歌': 'Cari Online',
   '请先配置 Cloudflare Worker 服务地址': 'Harap atur URL Cloudflare Worker terlebih dahulu',
+  '网络异常，已自动跳到下一首可离线播放的曲目': 'Gangguan jaringan: lompat ke lagu berikutnya yang bisa diputar offline',
+  '网络异常，当前列表暂无离线可播曲目': 'Gangguan jaringan: tidak ada lagu offline di antrean ini',
 };

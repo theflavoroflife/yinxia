@@ -27,3 +27,9 @@ final trackPathResolverProvider =
 final trackPrefetcherProvider = Provider<TrackPrefetcher>(
   (ref) => (prefetch: (_) async {}, cancel: () {}),
 );
+
+/// 网页端纯本地离线可播探测（默认返回 false，连败 5 首后直接停下提示）。
+final trackOfflinePlayableProvider =
+    Provider<Future<bool> Function(String trackId)>(
+  (ref) => (_) async => false,
+);

@@ -144,6 +144,10 @@ class StreamQueueItem {
   final Future<String> Function() resolveUrl;
 }
 
+/// 连续播放失败达到此阈值后，判定为网络异常：不再逐首尝试联网，
+/// 改为纯本地在当前队列中寻找下一首已缓存/本地曲目播放。
+const kFailStreakOfflineFallback = 5;
+
 class PlayerService extends ChangeNotifier {
   PlayerService({
     required AudioBackend backend,
@@ -157,6 +161,7 @@ class PlayerService extends ChangeNotifier {
     Future<String?> Function(String trackId)? resolveTitle,
     Future<void> Function(String trackId)? prefetchNext,
     void Function()? cancelPrefetch,
+    Future<bool> Function(String trackId)? isPlayableOffline,
   })  : _primary = backend,
         _backend = backend,
         _createStandby = createStandby,
@@ -167,7 +172,8 @@ class PlayerService extends ChangeNotifier {
         _resolvePathInteractive = resolvePathInteractive,
         _resolveTitle = resolveTitle,
         _prefetchNext = prefetchNext,
-        _cancelPrefetch = cancelPrefetch {
+        _cancelPrefetch = cancelPrefetch,
+        _isPlayableOffline = isPlayableOffline {
     _attach(backend);
   }
 
@@ -196,6 +202,7 @@ class PlayerService extends ChangeNotifier {
   final Future<String?> Function(String trackId)? _resolveTitle;
   final Future<void> Function(String trackId)? _prefetchNext;
   final void Function()? _cancelPrefetch;
+  final Future<bool> Function(String trackId)? _isPlayableOffline;
 
   Future<String?> _resolveForPlayback(
     String trackId, {
@@ -1593,6 +1600,39 @@ class PlayerService extends ChangeNotifier {
     _failStreak++;
     notifyListeners();
     if (!_isCurrent(token)) return;
+    final checkOffline = _isPlayableOffline;
+    if (_failStreak >= kFailStreakOfflineFallback && checkOffline != null) {
+      // 连续失败 5 首：不再逐首尝试联网，纯本地在当前队列里找下一首可离线播放的曲目。
+      final maxSteps = _queue.length - 1;
+      for (var step = 0; step < maxSteps; step++) {
+        if (!_queue.next(auto: false)) break;
+        final candidateId = _queue.currentId;
+        if (candidateId == null) break;
+        var offlineOk = false;
+        try {
+          offlineOk = await checkOffline(candidateId);
+        } on Object {
+          offlineOk = false;
+        }
+        if (!_isCurrent(token)) return;
+        if (offlineOk) {
+          _notices.add(yxTr('网络异常，已自动跳到下一首可离线播放的曲目'));
+          await _openCurrent(
+            autoPlay: autoPlay,
+            interactiveAuth: false,
+            skipUnplayable: true,
+            stepForward: true,
+          );
+          return;
+        }
+      }
+      _notices.add(yxTr('网络异常，当前列表暂无离线可播曲目'));
+      _positionMs = 0;
+      _durationMs = 0;
+      notifyListeners();
+      if (_backendToken != null) await _runBackend(token, _backend.pause);
+      return;
+    }
     if (_failStreak < _queue.length && _queue.next(auto: false)) {
       await _openCurrent(
         autoPlay: autoPlay,
