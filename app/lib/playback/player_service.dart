@@ -446,7 +446,6 @@ class PlayerService extends ChangeNotifier {
     if (meta != null && meta.durationMs > 0) {
       _durationMs = meta.durationMs;
     }
-    notifyListeners();
     _userAction();
     final fadePrevious = _status == PlayerStatus.playing;
     final token = _beginOpen();
