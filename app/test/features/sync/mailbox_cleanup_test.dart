@@ -286,7 +286,12 @@ void main() {
       nas.files['$staleDir/device.yxs'] = Uint8List.fromList([1, 2, 3]);
       nas.files['$staleDir/seg-000000000001-000000000002.yxs'] =
           Uint8List.fromList([4, 5, 6]);
-      await repo.touchPeer(stalePeer, name: '旧手机', platform: 'android');
+      await repo.touchPeer(
+        stalePeer,
+        name: '旧手机',
+        platform: 'android',
+        locations: const ['acct-nas'],
+      );
       await repo.hidePeer(stalePeer, true);
 
       final cleanup = MailboxCleanup(
@@ -297,6 +302,35 @@ void main() {
       expect(nas.names(staleDir), isEmpty);
       final peers = await repo.peers();
       expect(peers.where((p) => p.deviceId == stalePeer), isEmpty);
+    });
+
+    test('removePeer：已隐藏且 locations 为空的残留设备直接移除本地记录，不碰网盘',
+        skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () async {
+      final nas = FakeStorageProvider();
+      final loc = _loc('acct-nas', nas);
+      final fixture = await CoreFixture.open();
+      final repo = MailboxRepository(fixture.core);
+      final keys = _MemoryKeys();
+      final config = AppConfig.forTesting();
+      final setup = MailboxSetup(repo: repo, keys: keys, config: config);
+
+      await setup.create(_passphrase, [loc]);
+      const orphanPeer = 'dev-orphan-android';
+      await repo.touchPeer(
+        orphanPeer,
+        name: '音匣',
+        platform: 'android',
+        locations: const [],
+      );
+      await repo.hidePeer(orphanPeer, true);
+
+      final cleanup = MailboxCleanup(
+          repo: repo, setup: setup, locations: _FixedLocations([loc]));
+      final report = await cleanup.removePeer(orphanPeer);
+      expect(report.clean, isTrue);
+      expect(report.deleted, 0);
+      expect(
+          (await repo.peers()).where((p) => p.deviceId == orphanPeer), isEmpty);
     });
   });
 }

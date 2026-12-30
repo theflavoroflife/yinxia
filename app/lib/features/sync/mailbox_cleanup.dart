@@ -276,6 +276,15 @@ class MailboxCleanup implements MailboxCleanupApi {
     if (status.libraryId.isEmpty || peerDeviceId.isEmpty) {
       return const CleanupReport(deleted: 0, failed: []);
     }
+    // 已隐藏且在任何同步位置上都已经看不到的本地残留记录（locations 为空），
+    // 直接从本机台账移除，不再为了一个早已不存在的云端目录去等/撞网盘请求。
+    final target = (await _repo.peers())
+        .where((p) => p.deviceId == peerDeviceId)
+        .firstOrNull;
+    if (target != null && target.hidden && target.locations.isEmpty) {
+      await _repo.removePeer(peerDeviceId);
+      return const CleanupReport(deleted: 0, failed: []);
+    }
     final locs = await _locations.locations();
     var deleted = 0;
     final failed = <CleanupSkip>[];
