@@ -304,7 +304,7 @@ void main() {
       expect(peers.where((p) => p.deviceId == stalePeer), isEmpty);
     });
 
-    test('removePeer：已隐藏且 locations 为空的残留设备直接移除本地记录，不碰网盘',
+    test('removePeer：已隐藏且 locations 为空的残留设备直接移除本地记录，不碰网盘也不依赖已解锁 libraryId',
         skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () async {
       final nas = FakeStorageProvider();
       final loc = _loc('acct-nas', nas);
@@ -314,7 +314,7 @@ void main() {
       final config = AppConfig.forTesting();
       final setup = MailboxSetup(repo: repo, keys: keys, config: config);
 
-      await setup.create(_passphrase, [loc]);
+      // 刻意不调 setup.create / setKey，模拟启动后同步还没解锁完成（status.libraryId 为空）。
       const orphanPeer = 'dev-orphan-android';
       await repo.touchPeer(
         orphanPeer,

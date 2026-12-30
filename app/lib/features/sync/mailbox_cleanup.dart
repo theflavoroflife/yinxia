@@ -272,18 +272,29 @@ class MailboxCleanup implements MailboxCleanupApi {
 
   @override
   Future<CleanupReport> removePeer(String peerDeviceId) async {
-    final status = await _repo.status();
-    if (status.libraryId.isEmpty || peerDeviceId.isEmpty) {
+    if (peerDeviceId.isEmpty) {
       return const CleanupReport(deleted: 0, failed: []);
     }
     // 已隐藏且在任何同步位置上都已经看不到的本地残留记录（locations 为空），
-    // 直接从本机台账移除，不再为了一个早已不存在的云端目录去等/撞网盘请求。
+    // 直接从本机台账移除——既不需要等网盘，也不需要等本轮同步解锁 libraryId。
     final target = (await _repo.peers())
         .where((p) => p.deviceId == peerDeviceId)
         .firstOrNull;
     if (target != null && target.hidden && target.locations.isEmpty) {
       await _repo.removePeer(peerDeviceId);
       return const CleanupReport(deleted: 0, failed: []);
+    }
+    final status = await _repo.status();
+    if (status.libraryId.isEmpty) {
+      return CleanupReport(
+        deleted: 0,
+        failed: [
+          CleanupSkip(
+            displayName: yxTr('同步库'),
+            reason: yxTr('尚未解锁同步库，请稍候或先点一次「立即同步」后再删除'),
+          ),
+        ],
+      );
     }
     final locs = await _locations.locations();
     var deleted = 0;
