@@ -498,18 +498,22 @@ class _AppShellState extends ConsumerState<AppShell> {
           ],
         ),
       ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const PlayerBar(),
-          // 内容区上压着二级页时底部 Tab 让位（只留返回键和迷你播放栏），
-          // 和没有嵌套 Navigator 之前一样。
-          ValueListenableBuilder<int>(
-            valueListenable: _mobileSubPages,
-            builder: (context, count, _) =>
-                count > 0 ? const SizedBox.shrink() : _mobileNavBar(),
-          ),
-        ],
+      bottomNavigationBar: ValueListenableBuilder<int>(
+        valueListenable: _mobileSubPages,
+        builder: (context, count, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (count > 0)
+              Material(
+                color: YxColors.of(context).card,
+                child: const SafeArea(top: false, child: PlayerBar()),
+              )
+            else ...[
+              const PlayerBar(),
+              _mobileNavBar(),
+            ],
+          ],
+        ),
       ),
     ));
   }

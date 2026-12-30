@@ -200,6 +200,7 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
     final colors = YxColors.of(context);
     final api = ref.watch(webAggregatorApiProvider);
     final configured = api != null && api.isConfigured;
+    final horizontalPad = MediaQuery.of(context).size.width < 600 ? 16.0 : 20.0;
 
     final activeStreamKey = ref.watch(
       playerServiceProvider.select((s) {
@@ -220,7 +221,8 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                padding:
+                    EdgeInsets.fromLTRB(horizontalPad, 12, horizontalPad, 8),
                 child: Row(
                   children: [
                     Expanded(
@@ -273,7 +275,8 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                padding:
+                    EdgeInsets.fromLTRB(horizontalPad, 0, horizontalPad, 6),
                 child: Wrap(
                   spacing: 8,
                   runSpacing: 6,
@@ -298,7 +301,8 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                padding:
+                    EdgeInsets.fromLTRB(horizontalPad, 0, horizontalPad, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

@@ -656,11 +656,12 @@ class TrackListHeader extends StatelessWidget {
 
     if (!wide) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 SizedBox.square(
                   dimension: narrowCoverSize,

@@ -58,9 +58,12 @@ class PlaylistDetailPage extends ConsumerWidget {
         false;
     final syncOn = ref.watch(appConfigProvider).syncMode != SyncMode.off;
     final back = onBack;
+    final canPop = back == null && Navigator.of(context).canPop();
     final toolbar = AppBar(
       primary: back == null,
-      leading: back == null ? null : BackButton(onPressed: back),
+      leading: back != null
+          ? BackButton(onPressed: back)
+          : (canPop ? const BackButton() : null),
       // 有曲目时页头自己写着歌单名（宽屏内嵌、窄屏推成路由都一样，窄屏
       // 2026-12-10 起页头是横排的，名字就在封面旁边），AppBar 不重复写。
       title: trackRows.valueOrNull?.isNotEmpty == true
