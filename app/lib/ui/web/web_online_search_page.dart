@@ -166,20 +166,22 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
         ),
     ];
 
+    final prevStatus = session.rowStatus[key];
     setState(() {
       _busyKeys.add(key);
       session.rowStatus[key] = context.tr('正在解析免登录直链…');
     });
     try {
       await player.playStreamQueue(queueItems, startIndex: startIdx);
-      final hit = session.resolvedCache[key];
       if (!mounted) return;
-      if (hit != null) {
-        setState(() {
-          session.rowStatus[key] =
-              context.tr('正在试听（{ext}）', {'ext': hit.ext.toUpperCase()});
-        });
-      }
+      // 播放状态由行高亮与律动图标实时反映，不再把「正在试听」永久留在 rowStatus 里。
+      setState(() {
+        if (prevStatus != null && prevStatus != context.tr('正在解析免登录直链…')) {
+          session.rowStatus[key] = prevStatus;
+        } else {
+          session.rowStatus.remove(key);
+        }
+      });
     } on Object catch (e) {
       session.rowStatus[key] = e.toString();
       if (!mounted) return;

@@ -145,6 +145,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
         ),
     ];
 
+    final prevStatus = _rowStatus[key];
     setState(() {
       _busyKeys.add(key);
       _rowStatus[key] = context.tr('正在解析免登录直链…');
@@ -152,14 +153,16 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
     });
     try {
       await player.playStreamQueue(queueItems, startIndex: startIdx);
-      final hit = session.resolvedCache[key];
       if (!mounted) return;
-      if (hit != null) {
-        setState(() {
-          _rowStatus[key] =
-              context.tr('正在试听（{ext}）', {'ext': hit.ext.toUpperCase()});
-        });
-      }
+      // 播放状态由行高亮与律动图标实时反映，不再把「正在试听」永久留在 rowStatus 里；
+      // 若此前已有「已下载」文案则还原它。
+      setState(() {
+        if (prevStatus != null && prevStatus != context.tr('正在解析免登录直链…')) {
+          _rowStatus[key] = prevStatus;
+        } else {
+          _rowStatus.remove(key);
+        }
+      });
     } on Object catch (e) {
       session.rowStatus[key] = e.toString();
       if (!mounted) return;
