@@ -267,6 +267,13 @@ Json handleSyncPeersHide(CoreContext& ctx, const Json& args) {
   return Json{{"ok", true}};
 }
 
+Json handleSyncPeersRemove(CoreContext& ctx, const Json& args) {
+  auto txn = ctx.db().begin();
+  sync::removePeer(ctx.db(), requireString(args, "deviceId"));
+  txn.commit();
+  return Json{{"ok", true}};
+}
+
 Json handleSyncRotateDeviceId(CoreContext& ctx, const Json& /*args*/) {
   sync::RotatedDevice rotated;
   {

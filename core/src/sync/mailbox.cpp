@@ -557,6 +557,13 @@ void setPeerHidden(Database& db, std::string_view deviceId, bool hidden) {
   st.step();
 }
 
+void removePeer(Database& db, std::string_view deviceId) {
+  if (deviceId.empty()) throw std::invalid_argument("invalid_arg: deviceId is required");
+  auto st = db.prepare("DELETE FROM sync_peers WHERE device_id = ?");
+  st.bindText(1, deviceId);
+  st.step();
+}
+
 // meta 键 sync_retired_devices：JSON 数组，换下来的旧设备 id。
 inline constexpr std::string_view kMetaRetiredDevices = "sync_retired_devices";
 

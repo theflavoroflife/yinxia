@@ -59,6 +59,8 @@ Json handleSyncPeersList(CoreContext& ctx, const Json& args);
 Json handleSyncPeersTouch(CoreContext& ctx, const Json& args);
 // {deviceId, hidden} -> {ok}
 Json handleSyncPeersHide(CoreContext& ctx, const Json& args);
+// {deviceId} -> {ok}   从本机对端台账里删除这一行
+Json handleSyncPeersRemove(CoreContext& ctx, const Json& args);
 
 // {} -> {deviceId, previous}   换设备 id（§19.10.5），发布进度清零
 Json handleSyncRotateDeviceId(CoreContext& ctx, const Json& args);

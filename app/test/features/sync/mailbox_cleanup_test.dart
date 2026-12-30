@@ -269,7 +269,7 @@ void main() {
       expect(nas.names(myDir), contains('device.yxs'));
     });
 
-    test('removePeer：删除同步位置上旧对端设备目录并在本机隐藏，不影响本机已合并数据',
+    test('removePeer：删除同步位置上旧对端设备目录并在本机移除记录，不影响本机已合并数据',
         skip: coreLibraryAvailable ? null : kNoCoreLibraryReason, () async {
       final nas = FakeStorageProvider();
       final loc = _loc('acct-nas', nas);
@@ -287,6 +287,7 @@ void main() {
       nas.files['$staleDir/seg-000000000001-000000000002.yxs'] =
           Uint8List.fromList([4, 5, 6]);
       await repo.touchPeer(stalePeer, name: '旧手机', platform: 'android');
+      await repo.hidePeer(stalePeer, true);
 
       final cleanup = MailboxCleanup(
           repo: repo, setup: setup, locations: _FixedLocations([loc]));
@@ -295,7 +296,7 @@ void main() {
       expect(report.deleted, 1);
       expect(nas.names(staleDir), isEmpty);
       final peers = await repo.peers();
-      expect(peers.singleWhere((p) => p.deviceId == stalePeer).hidden, isTrue);
+      expect(peers.where((p) => p.deviceId == stalePeer), isEmpty);
     });
   });
 }

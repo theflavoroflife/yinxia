@@ -312,7 +312,11 @@ class MailboxCleanup implements MailboxCleanupApi {
         ));
       }
     }
-    await _repo.hidePeer(peerDeviceId, true);
+    if (failed.isEmpty) {
+      await _repo.removePeer(peerDeviceId);
+    } else {
+      await _repo.hidePeer(peerDeviceId, true);
+    }
     return CleanupReport(deleted: deleted, failed: failed);
   }
 }

@@ -163,6 +163,9 @@ class MailboxRepository implements RelayStore {
   Future<void> hidePeer(String deviceId, bool hidden) => _core.call(
       CoreMethods.syncPeersHide, {'deviceId': deviceId, 'hidden': hidden});
 
+  Future<void> removePeer(String deviceId) =>
+      _core.call(CoreMethods.syncPeersRemove, {'deviceId': deviceId});
+
   // —— 换设备 id（§19.10.5）——
 
   Future<({String deviceId, String previous})> rotateDeviceId() async {

@@ -137,6 +137,7 @@ const std::unordered_map<std::string, Handler>& methodTable() {
       {"sync.peers.list", handleSyncPeersList},
       {"sync.peers.touch", handleSyncPeersTouch},
       {"sync.peers.hide", handleSyncPeersHide},
+      {"sync.peers.remove", handleSyncPeersRemove},
       {"sync.rotateDeviceId", handleSyncRotateDeviceId},
       {"backup.export", handleBackupExport},
       {"backup.import", handleBackupImport},

@@ -680,6 +680,9 @@ TEST_CASE("mailbox: publish cursors, peer ledger and device id rotation", "[sync
   CHECK(listPeers(db)[1].hidden);
   setPeerHidden(db, "dev-c", false);
   CHECK_FALSE(listPeers(db)[1].hidden);
+  removePeer(db, "dev-c");
+  REQUIRE(listPeers(db).size() == 1);
+  CHECK(listPeers(db)[0].deviceId == "dev-b");
 
   // locations（§19.14）：给了就整份替换，没给不动；空数组是「不知道」。
   CHECK(listPeers(db)[0].locations.empty());
@@ -715,7 +718,7 @@ TEST_CASE("mailbox: publish cursors, peer ledger and device id rotation", "[sync
   CHECK(retiredDeviceIds(db)[0] == old);
   CHECK(getPublishCursor(db, "acct-1") == 0);
   CHECK(getPublishCursor(db, "acct-2") == 0);
-  CHECK(listPeers(db).size() == 2);
+  CHECK(listPeers(db).size() == 1);
   // 再换一次：清单追加、不重复。
   rotateDeviceId(db);
   rotateDeviceId(db);

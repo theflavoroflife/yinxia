@@ -212,6 +212,9 @@ abstract final class CoreMethods {
   /// `{deviceId, hidden}` -> `{ok}`。只是不在列表里显示，目录不删。
   static const syncPeersHide = 'sync.peers.hide';
 
+  /// `{deviceId}` -> `{ok}`。从本机对端台账里彻底删除这一行（清理云端目录成功后）。
+  static const syncPeersRemove = 'sync.peers.remove';
+
   /// `{}` -> `{deviceId, previous}`。本机库从旧备份还原、seq 倒退了的时候用
   /// （§19.10.5）：换一个设备 id，发布进度清零。
   static const syncRotateDeviceId = 'sync.rotateDeviceId';

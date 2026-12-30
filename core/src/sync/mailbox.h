@@ -165,6 +165,8 @@ struct PeerInfo {
 // 有则更新（只覆盖给了值的字段），没有则建一行。不改变 last_seq。不开事务。
 void touchPeer(Database& db, const PeerInfo& info);
 void setPeerHidden(Database& db, std::string_view deviceId, bool hidden);
+// 从本机对端台账里彻底删掉这一行（清理旧设备云端目录成功后用）。
+void removePeer(Database& db, std::string_view deviceId);
 
 // ---- 换设备 id ----
 
