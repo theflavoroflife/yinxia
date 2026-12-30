@@ -1762,6 +1762,17 @@ class _RootRow extends ConsumerWidget {
           .read(libraryRepositoryProvider)
           .removeRoot(root.id, deleteTracks: deleteTracks);
       // removeRoot 会发 library.changed，列表自己刷新。
+    } on CoreException catch (e) {
+      if (e.code == 'not_found') {
+        // 核心里已经没有这条根目录（多半是已移除但界面尚未刷新），直接刷新列表收尾。
+        ref.invalidate(libraryRootsProvider);
+        ref.invalidate(libraryStatsProvider);
+        return;
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('移除失败：{error}', {'error': e}))));
+      }
     } on Object catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
