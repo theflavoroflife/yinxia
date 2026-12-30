@@ -1492,4 +1492,5 @@ const Map<String, String> kStringsFr = <String, String>{
   '请先配置 Cloudflare Worker 服务地址': 'Veuillez d\'abord configurer l\'URL Cloudflare Worker',
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Erreur réseau : passage au titre hors ligne suivant',
   '网络异常，当前列表暂无离线可播曲目': 'Erreur réseau : aucun titre hors ligne dans cette file',
+  '省流副本播放失败，已自动切换为原始音质播放': 'Échec de la version allégée ; passage en qualité originale',
 };

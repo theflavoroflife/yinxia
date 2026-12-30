@@ -1581,5 +1581,50 @@ void main() {
       expect(s.streamIndex, 1);
       expect(s.status, PlayerStatus.playing);
     });
+
+    test('省流副本播放失败时：自动绕过省流重试原始音质并提示', () async {
+      final b = FakeAudioBackend();
+      final notices = <String>[];
+      var bypassed = false;
+      final resolved = <String>[];
+      final s = PlayerService(
+        backend: b,
+        recordPlay: (_) async {},
+        savePosition: (_, __) async {},
+        persistSession: (_) async {},
+        resolvePath: (id) async {
+          resolved.add('$id:${bypassed ? 'orig' : 'saver'}');
+          return bypassed ? '/music/$id.flac' : '/cache/$id.m4a';
+        },
+        bypassVariantOnFailure: (id) {
+          if (bypassed) return false;
+          bypassed = true;
+          return true;
+        },
+      );
+      final sub = s.notices.listen(notices.add);
+      addTearDown(() async {
+        await sub.cancel();
+        await s.shutdown();
+        s.dispose();
+        await b.close();
+      });
+
+      await s.playQueue(['t1', 't2']);
+      await pumpEventQueue();
+      expect(s.currentId, 't1');
+
+      // 模拟省流 .m4a 解码失败。
+      b.fail('decode error on m4a');
+      await pumpEventQueue();
+
+      expect(s.currentId, 't1', reason: '应留在当前曲目重试原始音质，而不是直接跳下一首');
+      expect(s.status, PlayerStatus.playing);
+      expect(resolved, ['t1:saver', 't1:orig']);
+      expect(
+        notices.any((m) => m.contains('省流副本播放失败，已自动切换为原始音质播放')),
+        isTrue,
+      );
+    });
   });
 }

@@ -1492,4 +1492,5 @@ const Map<String, String> kStringsId = <String, String>{
   '请先配置 Cloudflare Worker 服务地址': 'Harap atur URL Cloudflare Worker terlebih dahulu',
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Gangguan jaringan: lompat ke lagu berikutnya yang bisa diputar offline',
   '网络异常，当前列表暂无离线可播曲目': 'Gangguan jaringan: tidak ada lagu offline di antrean ini',
+  '省流副本播放失败，已自动切换为原始音质播放': 'Salinan hemat gagal diputar; beralih ke kualitas asli',
 };

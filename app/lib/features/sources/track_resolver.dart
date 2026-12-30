@@ -44,6 +44,16 @@ class TrackResolver {
   static const _meteredPrefetchMaxBytes = 12 * 1024 * 1024;
   int _prefetchGen = 0;
   StreamIterator<List<int>>? _prefetchStream;
+  final Set<String> _lastServedVariantTrackIds = {};
+  final Set<String> _bypassedVariantTrackIds = {};
+
+  /// 若 [trackId] 上一次实际播的是云端省流 `.m4a` 副本（含本地缓存里的 `.m4a`），
+  /// 将其标记为绕过省流并强制回退原始音质。仅首次标记返回 true，防死循环。
+  bool bypassVariantForTrack(String trackId) {
+    if (trackId.isEmpty) return false;
+    if (!_lastServedVariantTrackIds.remove(trackId)) return false;
+    return _bypassedVariantTrackIds.add(trackId);
+  }
 
   /// 取消正在进行的后台下一首预缓存（用户切到别的歌、改模式或退出时调用）。
   void cancelPrefetch() {
@@ -205,12 +215,22 @@ class TrackResolver {
       final mode = _qualityMode();
       for (final candidate in choices.isEmpty ? [track] : choices) {
         final cached = await _cachedFile(cache, candidate);
+        final effectiveMode = _bypassedVariantTrackIds.contains(candidate.id)
+            ? StreamQualityMode.original
+            : mode;
         if (cached != null &&
             isCachedFileAcceptableForQuality(
               track: candidate,
               cachedFileName: cached.uri.pathSegments.last,
-              mode: mode,
+              mode: effectiveMode,
             )) {
+          final fileName = cached.uri.pathSegments.last.toLowerCase();
+          if (needsStreamVariant(candidate) &&
+              fileName.endsWith('.$kStreamVariantExt')) {
+            _lastServedVariantTrackIds.add(candidate.id);
+          } else {
+            _lastServedVariantTrackIds.remove(candidate.id);
+          }
           return cached.path;
         }
         final root = roots.where((r) => r.id == candidate.rootId).firstOrNull;
@@ -292,7 +312,8 @@ class TrackResolver {
     if (variants != null &&
         root.kind == 'gdrive' &&
         track.locator != null &&
-        track.locator!.isNotEmpty) {
+        track.locator!.isNotEmpty &&
+        !_bypassedVariantTrackIds.contains(track.id)) {
       final mode = _qualityMode();
       final metered =
           mode == StreamQualityMode.auto ? await _isMetered() : false;
@@ -301,6 +322,7 @@ class TrackResolver {
           final variant =
               await variants.lookup(account, provider, track.locator!);
           if (variant != null) {
+            _lastServedVariantTrackIds.add(track.id);
             return (provider: provider, file: variant);
           }
         } on Object {
@@ -308,6 +330,7 @@ class TrackResolver {
         }
       }
     }
+    _lastServedVariantTrackIds.remove(track.id);
     final base = root.locator ?? '';
     final path = base.isEmpty ? track.path : '$base/${track.path}';
     final file = track.size > 0

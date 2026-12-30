@@ -20,3 +20,6 @@ final trackPrefetcherProvider = Provider<TrackPrefetcher>((ref) {
 final trackOfflinePlayableProvider =
     Provider<Future<bool> Function(String trackId)>(
         (ref) => ref.watch(trackResolverProvider).isPlayableOffline);
+
+final trackVariantBypassProvider = Provider<bool Function(String trackId)>(
+    (ref) => ref.watch(trackResolverProvider).bypassVariantForTrack);

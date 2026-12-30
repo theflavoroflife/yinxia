@@ -162,6 +162,7 @@ class PlayerService extends ChangeNotifier {
     Future<void> Function(String trackId)? prefetchNext,
     void Function()? cancelPrefetch,
     Future<bool> Function(String trackId)? isPlayableOffline,
+    bool Function(String trackId)? bypassVariantOnFailure,
   })  : _primary = backend,
         _backend = backend,
         _createStandby = createStandby,
@@ -173,7 +174,8 @@ class PlayerService extends ChangeNotifier {
         _resolveTitle = resolveTitle,
         _prefetchNext = prefetchNext,
         _cancelPrefetch = cancelPrefetch,
-        _isPlayableOffline = isPlayableOffline {
+        _isPlayableOffline = isPlayableOffline,
+        _bypassVariantOnFailure = bypassVariantOnFailure {
     _attach(backend);
   }
 
@@ -203,6 +205,7 @@ class PlayerService extends ChangeNotifier {
   final Future<void> Function(String trackId)? _prefetchNext;
   final void Function()? _cancelPrefetch;
   final Future<bool> Function(String trackId)? _isPlayableOffline;
+  final bool Function(String trackId)? _bypassVariantOnFailure;
 
   Future<String?> _resolveForPlayback(
     String trackId, {
@@ -1614,6 +1617,18 @@ class PlayerService extends ChangeNotifier {
     _stopRamp();
     // 换位之后新曲出错了：旧曲还叠在下面出声，先让它停。
     _cancelHandover();
+    // 若刚才播的是云端省流 .m4a 副本且解码/拉流失败，先自动绕过省流并重试原始音质。
+    if (id != null && (_bypassVariantOnFailure?.call(id) ?? false)) {
+      _notices.add(yxTr('省流副本播放失败，已自动切换为原始音质播放'));
+      await _openCurrent(
+        autoPlay: autoPlay,
+        fadePrevious: false,
+        interactiveAuth: false,
+        skipUnplayable: true,
+        stepForward: true,
+      );
+      return;
+    }
     // 一串连败只报第一条：一队坏文件不该刷出几百条 SnackBar。
     if (_failStreak == 0) {
       _emitFailureNotice(id, reason);
@@ -1789,9 +1804,25 @@ class PlayerService extends ChangeNotifier {
     }
     // libmpv 一次解码失败常连发好几条 error，再跟一个 end-file。
     if (_status == PlayerStatus.error) return;
-    // 其余是**播放中途**的解码错误：同样「通知 + 自动下一首」。
+    // 其余是**播放中途**的解码错误：若刚才播的是省流 .m4a 副本，先自动回退原始音质并提示。
     final token = _openToken;
     final id = _queue.currentId;
+    if (id != null && (_bypassVariantOnFailure?.call(id) ?? false)) {
+      _notices.add(yxTr('省流副本播放失败，已自动切换为原始音质播放'));
+      _status = PlayerStatus.error;
+      notifyListeners();
+      unawaited(Future<void>(() async {
+        if (!_isCurrent(token)) return;
+        await _openCurrent(
+          autoPlay: true,
+          fadePrevious: false,
+          interactiveAuth: false,
+          skipUnplayable: true,
+          stepForward: true,
+        );
+      }));
+      return;
+    }
     _status = PlayerStatus.error;
     notifyListeners();
     if (!_isCurrent(token)) return;

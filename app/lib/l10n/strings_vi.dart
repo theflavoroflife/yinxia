@@ -1492,4 +1492,5 @@ const Map<String, String> kStringsVi = <String, String>{
   '请先配置 Cloudflare Worker 服务地址': 'Vui lòng cấu hình địa chỉ Cloudflare Worker trước',
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Lỗi mạng, đã chuyển sang bài tiếp theo có thể phát ngoại tuyến',
   '网络异常，当前列表暂无离线可播曲目': 'Lỗi mạng, không có bài nào phát ngoại tuyến trong danh sách này',
+  '省流副本播放失败，已自动切换为原始音质播放': 'Phát bản tiết kiệm thất bại, đã chuyển sang chất lượng gốc',
 };

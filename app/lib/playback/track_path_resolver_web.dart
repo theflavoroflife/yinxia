@@ -33,3 +33,8 @@ final trackOfflinePlayableProvider =
     Provider<Future<bool> Function(String trackId)>(
   (ref) => (_) async => false,
 );
+
+/// 网页端暂不绕过省流副本（默认返回 false）。
+final trackVariantBypassProvider = Provider<bool Function(String trackId)>(
+  (ref) => (_) => false,
+);
