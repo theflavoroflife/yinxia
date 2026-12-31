@@ -44,6 +44,7 @@ class LyricsView extends ConsumerStatefulWidget {
     this.streamMeta,
     required this.positionMs,
     required this.onSeek,
+    this.onTapToClose,
     this.isPreview = false,
     this.playing = false,
     this.rate = 1.0,
@@ -58,6 +59,10 @@ class LyricsView extends ConsumerStatefulWidget {
 
   /// 点同步歌词的某一句：跳到它的 timeMs。
   final ValueChanged<int> onSeek;
+
+  /// 可选（手机竖屏播放页用）：点歌词区域（含同步行、纯文本、空白）切回唱片。
+  /// 不传时（桌面双栏布局），点同步歌词行仍然跳到对应时间。
+  final VoidCallback? onTapToClose;
 
   /// 在线试听（不进库，没有可找 .lrc 的文件）。只影响空状态的文案。
   final bool isPreview;
@@ -452,6 +457,11 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           EdgeInsets.fromLTRB(8, isOriginal ? 6 : 1, 8, isOriginal ? 6 : 5),
       style: style,
       onTap: () {
+        final close = widget.onTapToClose;
+        if (close != null) {
+          close();
+          return;
+        }
         _userScrolledAt = null; // 点了就是要跟着走
         widget.onSeek(line.timeMs ?? 0);
       },

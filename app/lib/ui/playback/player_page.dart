@@ -113,27 +113,35 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ),
         );
 
-    final lyrics = LyricsView(
-      trackId: service.currentId,
-      streamMeta: track == null ? service.streamMeta : null,
-      positionMs: service.positionMs,
-      onSeek: (ms) => service.seek(ms),
-      // 试听不走队列，currentId 是 null 但播放器并不闲着。
-      isPreview:
-          service.currentId == null && service.status != PlayerStatus.idle,
-      // 逐字高亮在两次进度更新之间按墙钟往前推，要知道在不在播、多快。
-      playing: playing,
-      rate: service.rate,
-    );
+    LyricsView buildLyrics({VoidCallback? onTapToClose}) => LyricsView(
+          trackId: service.currentId,
+          streamMeta: track == null ? service.streamMeta : null,
+          positionMs: service.positionMs,
+          onSeek: (ms) => service.seek(ms),
+          onTapToClose: onTapToClose,
+          // 试听不走队列，currentId 是 null 但播放器并不闲着。
+          isPreview:
+              service.currentId == null && service.status != PlayerStatus.idle,
+          // 逐字高亮在两次进度更新之间按墙钟往前推，要知道在不在播、多快。
+          playing: playing,
+          rate: service.rate,
+        );
 
     if (!wide) {
+      final mobileLyrics = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => setState(() => _showLyrics = false),
+        child: buildLyrics(
+          onTapToClose: () => setState(() => _showLyrics = false),
+        ),
+      );
       return _buildMobileImmersive(
         context,
         service: service,
         track: track,
         loadingTrack: nowPlaying.isLoading,
         deck: deck,
-        lyrics: lyrics,
+        lyrics: mobileLyrics,
         controlsInCaption: controlsInCaption,
       );
     }
@@ -203,7 +211,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         Expanded(
                           child: Theme(
                             data: buildPlayerLyricsTheme(Theme.of(context)),
-                            child: lyrics,
+                            child: buildLyrics(),
                           ),
                         ),
                       ],
