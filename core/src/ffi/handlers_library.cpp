@@ -143,6 +143,7 @@ Json handleTracksQuery(CoreContext& ctx, const Json& args) {
         throw std::runtime_error("invalid_arg: filter must be an object");
       }
       filter.rootId = optString(*it, "rootId");
+      filter.sourceKind = optString(*it, "sourceKind");
       filter.search = optString(*it, "search");
       // 详情页的精确键（§7.2）：专辑 (albumArtist, album)、艺术家 artist。
       // 空串是合法值（未知专辑/未知艺术家），靠「键在场」而非「非空」区分。

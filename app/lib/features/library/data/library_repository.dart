@@ -88,11 +88,20 @@ class TrackSort {
 }
 
 class TrackFilter {
-  const TrackFilter(
-      {this.rootId, this.search, this.album, this.albumArtist, this.artist});
+  const TrackFilter({
+    this.rootId,
+    this.sourceKind,
+    this.search,
+    this.album,
+    this.albumArtist,
+    this.artist,
+  });
 
   /// 只看某个 root 下的曲目。
   final String? rootId;
+
+  /// 只看某种来源类型的曲目（`local` / `gdrive` / `webdav` / `baidu`）。
+  final String? sourceKind;
 
   /// 在标题/艺术家/专辑上做 LIKE 匹配。注意核心目前**不转义** `%` 和 `_`
   /// （见 repo_library.cpp 的说明），用户输入里的这两个字符会当通配符。
@@ -110,6 +119,7 @@ class TrackFilter {
 
   bool get isEmpty =>
       rootId == null &&
+      sourceKind == null &&
       search == null &&
       album == null &&
       albumArtist == null &&
@@ -117,6 +127,7 @@ class TrackFilter {
 
   Map<String, dynamic> toJson() => {
         if (rootId != null) 'rootId': rootId,
+        if (sourceKind != null) 'sourceKind': sourceKind,
         if (search != null) 'search': search,
         if (album != null) 'album': album,
         if (albumArtist != null) 'albumArtist': albumArtist,

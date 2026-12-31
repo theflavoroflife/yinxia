@@ -1493,4 +1493,7 @@ const Map<String, String> kStringsDe = <String, String>{
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Netzwerkfehler: Zum nächsten offline spielbaren Titel gesprungen',
   '网络异常，当前列表暂无离线可播曲目': 'Netzwerkfehler: Keine offline spielbaren Titel in dieser Warteschlange',
   '省流副本播放失败，已自动切换为原始音质播放': 'Datensparversion fehlgeschlagen; auf Originalqualität gewechselt',
+  '全部': 'Alle',
+  '同步库': 'Sync-Bibliothek',
+  '尚未解锁同步库，请稍候或先点一次「立即同步」后再删除': 'Die Sync-Bibliothek ist noch nicht entsperrt. Bitte warte kurz oder tippe einmal auf „Jetzt synchronisieren“, bevor du löschst.',
 };

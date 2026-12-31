@@ -1493,4 +1493,7 @@ const Map<String, String> kStringsEn = <String, String>{
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Network error; jumped to the next offline-playable track',
   '网络异常，当前列表暂无离线可播曲目': 'Network error; no offline-playable tracks in this queue',
   '省流副本播放失败，已自动切换为原始音质播放': 'Data-saver copy failed; switched to original quality',
+  '全部': 'All',
+  '同步库': 'Sync library',
+  '尚未解锁同步库，请稍候或先点一次「立即同步」后再删除': 'The sync library is not unlocked yet. Please wait a moment or tap "Sync now" before deleting.',
 };

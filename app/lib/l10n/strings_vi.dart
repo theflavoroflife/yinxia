@@ -1493,4 +1493,7 @@ const Map<String, String> kStringsVi = <String, String>{
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Lỗi mạng, đã chuyển sang bài tiếp theo có thể phát ngoại tuyến',
   '网络异常，当前列表暂无离线可播曲目': 'Lỗi mạng, không có bài nào phát ngoại tuyến trong danh sách này',
   '省流副本播放失败，已自动切换为原始音质播放': 'Phát bản tiết kiệm thất bại, đã chuyển sang chất lượng gốc',
+  '全部': 'Tất cả',
+  '同步库': 'Thư viện đồng bộ',
+  '尚未解锁同步库，请稍候或先点一次「立即同步」后再删除': 'Thư viện đồng bộ chưa được mở khóa. Vui lòng đợi một lát hoặc nhấn "Đồng bộ ngay" trước khi xóa.',
 };

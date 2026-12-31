@@ -896,6 +896,7 @@ class CloudLibraryStore {
     final limit = asInt(args['limit'], 200);
 
     final rootId = asStringOrNull(filter['rootId']);
+    final sourceKind = asStringOrNull(filter['sourceKind']);
     final search = asStringOrNull(filter['search'])?.trim();
     final hasAlbum = filter.containsKey('album') && filter['album'] != null;
     final album = asString(filter['album']);
@@ -908,6 +909,7 @@ class CloudLibraryStore {
     final matched = <Track>[];
     for (final t in _tracks.values) {
       if (rootId != null && t.rootId != rootId) continue;
+      if (sourceKind != null && _roots[t.rootId]?.kind != sourceKind) continue;
       if (hasAlbum && t.album != album) continue;
       if (hasAlbumArtist && t.albumArtist != albumArtist) continue;
       if (hasArtist && t.artist != artist) continue;

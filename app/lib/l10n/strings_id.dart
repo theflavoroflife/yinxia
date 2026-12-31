@@ -1493,4 +1493,7 @@ const Map<String, String> kStringsId = <String, String>{
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Gangguan jaringan: lompat ke lagu berikutnya yang bisa diputar offline',
   '网络异常，当前列表暂无离线可播曲目': 'Gangguan jaringan: tidak ada lagu offline di antrean ini',
   '省流副本播放失败，已自动切换为原始音质播放': 'Salinan hemat gagal diputar; beralih ke kualitas asli',
+  '全部': 'Semua',
+  '同步库': 'Pustaka sinkronisasi',
+  '尚未解锁同步库，请稍候或先点一次「立即同步」后再删除': 'Pustaka sinkronisasi belum terbuka. Tunggu sebentar atau ketuk "Sinkronkan sekarang" sebelum menghapus.',
 };

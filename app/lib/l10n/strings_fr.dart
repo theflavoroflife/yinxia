@@ -1493,4 +1493,7 @@ const Map<String, String> kStringsFr = <String, String>{
   '网络异常，已自动跳到下一首可离线播放的曲目': 'Erreur réseau : passage au titre hors ligne suivant',
   '网络异常，当前列表暂无离线可播曲目': 'Erreur réseau : aucun titre hors ligne dans cette file',
   '省流副本播放失败，已自动切换为原始音质播放': 'Échec de la version allégée ; passage en qualité originale',
+  '全部': 'Tout',
+  '同步库': 'Bibliothèque de synchronisation',
+  '尚未解锁同步库，请稍候或先点一次「立即同步」后再删除': 'La bibliothèque de synchronisation n’est pas encore déverrouillée. Patientez un instant ou appuyez sur « Synchroniser maintenant » avant de supprimer.',
 };

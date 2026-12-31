@@ -295,7 +295,29 @@ class TrackQueryController extends StateNotifier<TrackQueryState> {
     if (s == state.filter.search) return;
     await _load(
       state.copyWith(
-          filter: TrackFilter(rootId: state.filter.rootId, search: s)),
+        filter: TrackFilter(
+          rootId: state.filter.rootId,
+          sourceKind: state.filter.sourceKind,
+          search: s,
+        ),
+      ),
+      append: false,
+    );
+  }
+
+  /// 按音乐来源筛选（null = 全部，`local` / `gdrive` / `webdav` / `baidu`）。
+  Future<void> setSourceKind(String? sourceKind) async {
+    final normalized =
+        (sourceKind == null || sourceKind.isEmpty) ? null : sourceKind;
+    if (normalized == state.filter.sourceKind) return;
+    await _load(
+      state.copyWith(
+        filter: TrackFilter(
+          rootId: state.filter.rootId,
+          sourceKind: normalized,
+          search: state.filter.search,
+        ),
+      ),
       append: false,
     );
   }

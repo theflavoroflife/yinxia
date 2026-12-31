@@ -20,6 +20,7 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../config/app_config.dart';
 import '../../../config/providers.dart' show appConfigProvider;
+import '../../../core/models/library.dart' show LibraryRoot;
 import '../../../core/models/track.dart';
 import '../../../features/library/data/library_repository.dart';
 import '../../../features/library/providers.dart';
@@ -78,6 +79,9 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     final narrow = width < trackTableMinWidth;
     // 宽屏搜索框在壳的顶栏里，这里不再画。
     final ownSearch = width < _shellTopBarWidth;
+    final rootList = roots.valueOrNull ?? const <LibraryRoot>[];
+    final sourceKinds = _collectSourceCounts(rootList);
+    final showSourceFilter = sourceKinds.length >= 2;
     return Column(
       children: [
         if (ownSearch)
@@ -95,6 +99,16 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                     ],
                   )
                 : const DailyRandomToggleButton(),
+          ),
+        if (showSourceFilter)
+          _SourceFilterBar(
+            counts: sourceKinds,
+            selected: query.filter.sourceKind,
+            horizontalPadding: narrow ? 16 : (ownSearch ? 16 : 28),
+            topPadding: ownSearch ? 0 : 10,
+            bottomPadding: narrow ? 6 : 2,
+            onSelected: (kind) =>
+                ref.read(trackQueryProvider.notifier).setSourceKind(kind),
           ),
         if (!narrow)
           TrackTableHeader(
@@ -182,6 +196,167 @@ class _SearchBar extends StatelessWidget {
 
 /// 「格式」那一列的宽度。
 const _formatWidth = 60.0;
+
+/// 曲目来源统计（按固定展示顺序排列）：本机 → Google Drive → NAS → 百度网盘 → 其他。
+const _sourceOrder = ['local', 'gdrive', 'webdav', 'baidu'];
+
+List<({String kind, int count})> _collectSourceCounts(List<LibraryRoot> roots) {
+  final map = <String, int>{};
+  for (final r in roots) {
+    map[r.kind] = (map[r.kind] ?? 0) + r.trackCount;
+  }
+  final ordered = <({String kind, int count})>[];
+  for (final k in _sourceOrder) {
+    final c = map.remove(k);
+    if (c != null) ordered.add((kind: k, count: c));
+  }
+  for (final e in map.entries) {
+    ordered.add((kind: e.key, count: e.value));
+  }
+  return ordered;
+}
+
+/// 音乐库顶部的来源筛选胶囊条：与「每日随机」胶囊保持同一套轻量视觉语言。
+/// 仅在曲库存在 2 种及以上来源时显示；窄屏可平滑横滑，不换行不溢出。
+class _SourceFilterBar extends StatelessWidget {
+  const _SourceFilterBar({
+    required this.counts,
+    required this.selected,
+    required this.onSelected,
+    required this.horizontalPadding,
+    required this.topPadding,
+    required this.bottomPadding,
+  });
+
+  final List<({String kind, int count})> counts;
+  final String? selected;
+  final ValueChanged<String?> onSelected;
+  final double horizontalPadding;
+  final double topPadding;
+  final double bottomPadding;
+
+  static String _label(BuildContext context, String? kind) => switch (kind) {
+        null => context.tr('全部'),
+        'local' => context.tr('本机'),
+        'gdrive' => 'Google Drive',
+        'webdav' => 'NAS',
+        'baidu' => context.tr('百度网盘'),
+        _ => context.tr('远程音乐源'),
+      };
+
+  static IconData _icon(String? kind) => switch (kind) {
+        null => Icons.library_music_outlined,
+        'local' => Icons.folder_outlined,
+        'gdrive' => Icons.cloud_outlined,
+        'webdav' => Icons.dns_outlined,
+        'baidu' => Icons.cloud_queue_outlined,
+        _ => Icons.storage_outlined,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final total = counts.fold<int>(0, (sum, e) => sum + e.count);
+    final items = <(String?, int)>[
+      (null, total),
+      for (final e in counts) (e.kind, e.count),
+    ];
+    return SizedBox(
+      height: 28 + topPadding + bottomPadding,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(
+            horizontalPadding, topPadding, horizontalPadding, bottomPadding),
+        child: Row(
+          children: [
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              _SourcePill(
+                icon: _icon(items[i].$1),
+                label: _label(context, items[i].$1),
+                count: items[i].$2,
+                active: selected == items[i].$1,
+                onTap: () => onSelected(items[i].$1),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SourcePill extends StatelessWidget {
+  const _SourcePill({
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    final fg = active ? colors.primary : colors.textSecondary;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: active
+                ? colors.primary.withValues(alpha: 0.12)
+                : colors.fill.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: active
+                  ? colors.primary.withValues(alpha: 0.42)
+                  : colors.divider.withValues(alpha: 0.6),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  color: fg,
+                ),
+              ),
+              if (count > 0) ...[
+                const SizedBox(width: 4),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                    color: active
+                        ? colors.primary.withValues(alpha: 0.78)
+                        : colors.textTertiary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// 「每日随机」切换按钮：按当天 0 点时间戳作为随机种子排列歌曲列表，
 /// 宽屏挂在「音乐库」页头曲目数旁，窄屏挂在搜索栏右侧。
