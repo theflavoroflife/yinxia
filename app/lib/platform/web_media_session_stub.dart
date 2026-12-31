@@ -3,6 +3,8 @@
 class WebMediaSession {
   WebMediaSession();
 
+  static void rebindActive() {}
+
   bool get supported => false;
 
   void attach({

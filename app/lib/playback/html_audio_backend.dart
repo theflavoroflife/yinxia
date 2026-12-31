@@ -25,6 +25,7 @@ import 'dart:math' as math;
 import 'package:web/web.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import '../platform/web_media_session.dart';
 import 'audio_backend.dart';
 import 'html_media_errors.dart';
 
@@ -49,6 +50,10 @@ class HtmlAudioBackend implements AudioBackend {
       _resumeAudioContext();
       _startPolling();
       _playing.add(true);
+      WebMediaSession.rebindActive();
+    }).toJS;
+    _element.onplaying = ((Event _) {
+      WebMediaSession.rebindActive();
     }).toJS;
     _element.onpause = ((Event _) {
       _stopPolling();

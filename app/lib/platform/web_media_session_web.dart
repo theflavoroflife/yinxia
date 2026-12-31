@@ -6,7 +6,22 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
 class WebMediaSession {
-  WebMediaSession();
+  WebMediaSession() {
+    _active = this;
+  }
+
+  static WebMediaSession? _active;
+
+  /// 供 HtmlAudioBackend 在原生 `<audio>` 的 `playing` / `loadedmetadata` 事件里
+  /// 同步调用：iOS Safari 要求在音频真正进入播放态时绑定 `previoustrack` /
+  /// `nexttrack`，否则锁屏控件会回退成「后退 10 秒 / 前进 10 秒」。
+  static void rebindActive() {
+    final active = _active;
+    if (active == null || !active._attached) return;
+    final ms = active._session();
+    if (ms == null) return;
+    active._bindHandlers(ms);
+  }
 
   JSObject? _session() {
     final nav = globalContext['navigator'];
@@ -23,7 +38,6 @@ class WebMediaSession {
   String _lastStatus = '';
   JSFunction? _playFn;
   JSFunction? _pauseFn;
-  JSFunction? _stopFn;
   JSFunction? _prevFn;
   JSFunction? _nextFn;
   JSFunction? _seekToFn;
@@ -39,14 +53,16 @@ class WebMediaSession {
 
     // iOS Safari 锁屏卡片：显式清掉 seekbackward / seekforward，避免系统把
     // 中间两侧回退成「后退 10 秒 / 前进 10 秒」而不是「上一首 / 下一首」。
+    // 也不注册 stop（音乐播放器不需要 stop，部分 WebKit 版本会干扰按钮布局）。
     bind('seekbackward', null);
     bind('seekforward', null);
+    bind('stop', null);
     bind('play', _playFn);
     bind('pause', _pauseFn);
-    bind('stop', _stopFn);
+    bind('seekto', _seekToFn);
+    // previoustrack / nexttrack 放在最后绑定，确保在 iOS NowPlaying 判定中优先生效。
     bind('previoustrack', _prevFn);
     bind('nexttrack', _nextFn);
-    bind('seekto', _seekToFn);
   }
 
   void attach({
@@ -60,7 +76,6 @@ class WebMediaSession {
 
     _playFn = (() => onButton('play')).toJS;
     _pauseFn = (() => onButton('pause')).toJS;
-    _stopFn = (() => onButton('stop')).toJS;
     _prevFn = (() => onButton('previous')).toJS;
     _nextFn = (() => onButton('next')).toJS;
     _seekToFn = ((JSAny? details) {
@@ -140,12 +155,6 @@ class WebMediaSession {
       }
     }
 
-    // iOS Safari 会在切歌 / 开始播放时丢弃启动阶段注册的 MediaSession 处理器，
-    // 回退成默认「↺10 / ↻10」。每次换歌或开始播放时重新绑定一次并清空 seekbackward/forward。
-    if (_attached && (metaChanged || becamePlaying)) {
-      _bindHandlers(ms);
-    }
-
     if (durationMs > 0) {
       final durationSec = durationMs / 1000.0;
       final clampedPos = (positionMs / 1000.0).clamp(0.0, durationSec);
@@ -159,9 +168,16 @@ class WebMediaSession {
         // 部分移动端浏览器不支持或不允许在未就绪时设 positionState。
       }
     }
+
+    // iOS Safari 会在切歌 / 开始播放 / 设完 positionState 后丢弃启动阶段注册的
+    // MediaSession 处理器，回退成默认「↺10 / ↻10」。放到最后再绑一次确保生效。
+    if (_attached && (metaChanged || becamePlaying)) {
+      _bindHandlers(ms);
+    }
   }
 
   void dispose() {
+    if (identical(_active, this)) _active = null;
     if (!_attached) return;
     _attached = false;
     final ms = _session();
