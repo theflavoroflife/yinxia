@@ -35,10 +35,13 @@ class MediaProxy {
       .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
       .join();
   Future<HttpServer>? _server;
+  HttpServer? _activeServer;
+  bool _closed = false;
   final _streams = <Socket>{};
 
   Future<String> urlFor(String trackId) async {
-    final server = await (_server ??= _start());
+    _closed = false;
+    final server = await _ensureServer();
     return Uri(
         scheme: 'http',
         host: '127.0.0.1',
@@ -46,19 +49,108 @@ class MediaProxy {
         pathSegments: [_secret, 't', trackId]).toString();
   }
 
+  /// 确保本地回环代理正在监听：iOS 切后台/锁屏挂起后系统可能回收监听 socket，
+  /// 且底层未必立即触发 onDone。这里在复用旧端口前做一次极快的本机 TCP 探活，
+  /// 连不上就立即丢弃旧实例并重新绑定新端口。
+  Future<HttpServer> _ensureServer() async {
+    final pending = _server;
+    if (pending != null) {
+      try {
+        final server = await pending;
+        if (identical(server, _activeServer) && await _isAlive(server.port)) {
+          return server;
+        }
+        await _discardServer(server);
+      } on Object {
+        if (identical(_server, pending)) _server = null;
+      }
+    }
+    final next = _start();
+    _server = next;
+    try {
+      return await next;
+    } on Object {
+      if (identical(_server, next)) _server = null;
+      rethrow;
+    }
+  }
+
+  Future<bool> _isAlive(int port) async {
+    Socket? probe;
+    try {
+      probe = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(milliseconds: 250),
+      );
+      return true;
+    } on Object {
+      return false;
+    } finally {
+      probe?.destroy();
+    }
+  }
+
+  Future<void> _discardServer(HttpServer server) async {
+    if (identical(_activeServer, server)) {
+      _activeServer = null;
+      _server = null;
+    }
+    try {
+      await server.close(force: true);
+    } on Object {
+      // 已被系统回收的 socket 关闭时忽略异常。
+    }
+  }
+
   Future<HttpServer> _start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.listen((request) => unawaited(_serve(request)));
+    _activeServer = server;
+    server.listen(
+      (request) => unawaited(_serve(request)),
+      onError: (_) {
+        if (identical(_activeServer, server)) {
+          _activeServer = null;
+          _server = null;
+        }
+      },
+      onDone: () {
+        if (identical(_activeServer, server)) {
+          _activeServer = null;
+          _server = null;
+        }
+      },
+    );
     return server;
   }
 
   Future<void> close() async {
-    final server = await _server;
-    await server?.close(force: true);
-    for (final socket in _streams) {
+    _closed = true;
+    final pending = _server;
+    _server = null;
+    final active = _activeServer;
+    _activeServer = null;
+    if (pending != null) {
+      try {
+        await (await pending).close(force: true);
+      } on Object {
+        // 忽略。
+      }
+    } else if (active != null) {
+      try {
+        await active.close(force: true);
+      } on Object {
+        // 忽略。
+      }
+    }
+    for (final socket in _streams.toList()) {
       socket.destroy();
     }
+    _streams.clear();
   }
+
+  /// 供单测模拟系统直接关掉底层监听 socket。
+  HttpServer? get debugActiveServer => _closed ? null : _activeServer;
 
   Future<void> _serve(HttpRequest request) async {
     final response = request.response;
