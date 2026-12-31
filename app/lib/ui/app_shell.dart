@@ -579,6 +579,8 @@ class _AppShellState extends ConsumerState<AppShell> {
               if (_librarySub == YxSection.songs) ...[
                 const SizedBox(width: 12),
                 const DailyRandomToggleButton(),
+                const SizedBox(width: 8),
+                const SourceFilterDropdown(),
               ],
               const Spacer(),
               // 网页上没有「文件夹」标签（design.md §23.4）。

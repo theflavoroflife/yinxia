@@ -79,9 +79,6 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     final narrow = width < trackTableMinWidth;
     // 宽屏搜索框在壳的顶栏里，这里不再画。
     final ownSearch = width < _shellTopBarWidth;
-    final rootList = roots.valueOrNull ?? const <LibraryRoot>[];
-    final sourceKinds = _collectSourceCounts(rootList);
-    final showSourceFilter = sourceKinds.length >= 2;
     return Column(
       children: [
         if (ownSearch)
@@ -89,26 +86,24 @@ class _SongsPageState extends ConsumerState<SongsPage> {
             controller: _search,
             focusNode: ref.watch(searchFocusProvider),
             onChanged: _onSearchChanged,
-            // 窄屏有快捷随机按钮 + 排序菜单；中间档（600–900px）放一个「每日随机」开关。
+            // 窄屏有来源筛选 + 快捷随机按钮 + 排序菜单；中间档（600–900px）放「每日随机」+ 来源下拉。
             trailing: narrow
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      const SourceFilterDropdown(compact: true),
                       const DailyRandomToggleButton(compact: true),
                       _SortMenu(sort: query.sort),
                     ],
                   )
-                : const DailyRandomToggleButton(),
-          ),
-        if (showSourceFilter)
-          _SourceFilterBar(
-            counts: sourceKinds,
-            selected: query.filter.sourceKind,
-            horizontalPadding: narrow ? 16 : (ownSearch ? 16 : 28),
-            topPadding: ownSearch ? 0 : 10,
-            bottomPadding: narrow ? 6 : 2,
-            onSelected: (kind) =>
-                ref.read(trackQueryProvider.notifier).setSourceKind(kind),
+                : const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      DailyRandomToggleButton(),
+                      SizedBox(width: 8),
+                      SourceFilterDropdown(),
+                    ],
+                  ),
           ),
         if (!narrow)
           TrackTableHeader(
@@ -216,27 +211,15 @@ List<({String kind, int count})> _collectSourceCounts(List<LibraryRoot> roots) {
   return ordered;
 }
 
-/// 音乐库顶部的来源筛选胶囊条：与「每日随机」胶囊保持同一套轻量视觉语言。
-/// 仅在曲库存在 2 种及以上来源时显示；窄屏可平滑横滑，不换行不溢出。
-class _SourceFilterBar extends StatelessWidget {
-  const _SourceFilterBar({
-    required this.counts,
-    required this.selected,
-    required this.onSelected,
-    required this.horizontalPadding,
-    required this.topPadding,
-    required this.bottomPadding,
-  });
+/// 音乐库来源筛选下拉按钮：紧跟在「每日随机」后面，与「每日随机」胶囊保持同一套尺寸与配色。
+/// 默认「全部」；仅在曲库存在 2 种及以上来源时显示。
+class SourceFilterDropdown extends ConsumerWidget {
+  const SourceFilterDropdown({super.key, this.compact = false});
 
-  final List<({String kind, int count})> counts;
-  final String? selected;
-  final ValueChanged<String?> onSelected;
-  final double horizontalPadding;
-  final double topPadding;
-  final double bottomPadding;
+  final bool compact;
 
   static String _label(BuildContext context, String? kind) => switch (kind) {
-        null => context.tr('全部'),
+        null || '' => context.tr('全部'),
         'local' => context.tr('本机'),
         'gdrive' => 'Google Drive',
         'webdav' => 'NAS',
@@ -245,7 +228,7 @@ class _SourceFilterBar extends StatelessWidget {
       };
 
   static IconData _icon(String? kind) => switch (kind) {
-        null => Icons.library_music_outlined,
+        null || '' => Icons.library_music_outlined,
         'local' => Icons.folder_outlined,
         'gdrive' => Icons.cloud_outlined,
         'webdav' => Icons.dns_outlined,
@@ -254,106 +237,113 @@ class _SourceFilterBar extends StatelessWidget {
       };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final roots =
+        ref.watch(libraryRootsProvider).valueOrNull ?? const <LibraryRoot>[];
+    final counts = _collectSourceCounts(roots);
+    if (counts.length < 2) return const SizedBox.shrink();
+
+    final selected =
+        ref.watch(trackQueryProvider.select((s) => s.filter.sourceKind));
+    final active = selected != null && selected.isNotEmpty;
     final total = counts.fold<int>(0, (sum, e) => sum + e.count);
-    final items = <(String?, int)>[
-      (null, total),
-      for (final e in counts) (e.kind, e.count),
-    ];
-    return SizedBox(
-      height: 28 + topPadding + bottomPadding,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(
-            horizontalPadding, topPadding, horizontalPadding, bottomPadding),
-        child: Row(
-          children: [
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const SizedBox(width: 8),
-              _SourcePill(
-                icon: _icon(items[i].$1),
-                label: _label(context, items[i].$1),
-                count: items[i].$2,
-                active: selected == items[i].$1,
-                onTap: () => onSelected(items[i].$1),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SourcePill extends StatelessWidget {
-  const _SourcePill({
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.active,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final int count;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
     final colors = YxColors.of(context);
     final fg = active ? colors.primary : colors.textSecondary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 11),
-          decoration: BoxDecoration(
-            color: active
-                ? colors.primary.withValues(alpha: 0.12)
-                : colors.fill.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: active
-                  ? colors.primary.withValues(alpha: 0.42)
-                  : colors.divider.withValues(alpha: 0.6),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 14, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                  color: fg,
+
+    final entries = <(String, int)>[
+      ('', total),
+      for (final e in counts) (e.kind, e.count),
+    ];
+
+    return PopupMenuButton<String>(
+      tooltip: _label(context, selected),
+      position: PopupMenuPosition.under,
+      color: colors.menu,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      onSelected: (value) => ref
+          .read(trackQueryProvider.notifier)
+          .setSourceKind(value.isEmpty ? null : value),
+      itemBuilder: (menuContext) => [
+        for (final (kind, count) in entries)
+          PopupMenuItem<String>(
+            value: kind,
+            height: 38,
+            child: Row(
+              children: [
+                Icon(
+                  _icon(kind),
+                  size: 16,
+                  color: (selected ?? '') == kind
+                      ? colors.primary
+                      : colors.textSecondary,
                 ),
-              ),
-              if (count > 0) ...[
-                const SizedBox(width: 4),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _label(menuContext, kind),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: (selected ?? '') == kind
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: (selected ?? '') == kind
+                          ? colors.primary
+                          : colors.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
                 Text(
                   '$count',
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: active ? FontWeight.w500 : FontWeight.w400,
-                    color: active
-                        ? colors.primary.withValues(alpha: 0.78)
-                        : colors.textTertiary,
+                    fontSize: 12,
+                    color: colors.textTertiary,
                   ),
                 ),
               ],
-            ],
+            ),
           ),
-        ),
-      ),
+      ],
+      child: compact
+          ? SizedBox(
+              width: 36,
+              height: 36,
+              child: Center(
+                child: Icon(_icon(selected), size: 20, color: fg),
+              ),
+            )
+          : Container(
+              height: 28,
+              padding: const EdgeInsets.only(left: 10, right: 6),
+              decoration: BoxDecoration(
+                color: active
+                    ? colors.primary.withValues(alpha: 0.12)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: active
+                      ? colors.primary.withValues(alpha: 0.45)
+                      : colors.divider,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(_icon(selected), size: 14, color: fg),
+                  const SizedBox(width: 4),
+                  Text(
+                    _label(context, selected),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                      color: fg,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: fg),
+                ],
+              ),
+            ),
     );
   }
 }
