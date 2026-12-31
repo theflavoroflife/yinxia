@@ -240,6 +240,35 @@ class _TrackRowState extends ConsumerState<TrackRow> {
     widget.onTap();
   }
 
+  /// 鼠标在「内容区」上次左键按下的时间与位置：用 Listener 直接判双击，
+  /// 不再往 GestureArena 里放 DoubleTapGestureRecognizer——之前嵌套在
+  /// InkWell 里的 DoubleTapGestureRecognizer 在行被卸载时 dispose/release
+  /// 会触发 GestureArena.sweep，把胜利判给外层已 detach 的 InkWell，导致
+  /// getTransformTo / sendSemanticsEvent 空指针崩溃（2026-12-31 崩溃日志）。
+  Duration? _lastContentClickAt;
+  Offset? _lastContentClickPos;
+
+  void _onContentPointerDown(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    if (event.buttons & kPrimaryButton == 0) return;
+    final now = event.timeStamp;
+    final prevAt = _lastContentClickAt;
+    final prevPos = _lastContentClickPos;
+    final isDouble = prevAt != null &&
+        prevPos != null &&
+        now >= prevAt &&
+        now - prevAt <= kDoubleTapTimeout &&
+        (event.position - prevPos).distance <= kDoubleTapSlop;
+    if (isDouble) {
+      _lastContentClickAt = null;
+      _lastContentClickPos = null;
+      widget.onTap();
+    } else {
+      _lastContentClickAt = now;
+      _lastContentClickPos = event.position;
+    }
+  }
+
   /// 这一行所在的表（没包 SelectableTrackList 时是 null，只能单选）。表
   /// 靠「建出来的行」这份名单找光标那一行、把它滚进视口，所以 build 里
   /// 登记一次；列表里删了一首、这一行被复用去显示另一首时换掉登记。
@@ -249,6 +278,8 @@ class _TrackRowState extends ConsumerState<TrackRow> {
   void _register(TrackListScope? scope) {
     final id = widget.track.id;
     if (scope == _scope && id == _registeredId) return;
+    _lastContentClickAt = null;
+    _lastContentClickPos = null;
     final previous = _registeredId;
     if (previous != null) _scope?.unregister(previous, context);
     _scope = scope;
@@ -297,10 +328,11 @@ class _TrackRowState extends ConsumerState<TrackRow> {
     // 双击播放只盖「内容」这一段，不含行尾按钮：对着红心 / ⋯ 连点两下是
     // 在点按钮，不该把歌唱起来。behavior 必须 opaque：Row 里大量列宽是空白，
     // 默认 deferToChild 会导致双击落在文字右侧空白处时完全不触发播放。
-    Widget doubleTapArea(Widget child) => GestureDetector(
+    // 用 Listener 自己判双击而不走 GestureDetector(onDoubleTap)，避免行卸载时
+    // GestureArena sweep 回调已 detach 的 InkWell（空指针崩溃）。
+    Widget doubleTapArea(Widget child) => Listener(
           behavior: HitTestBehavior.opaque,
-          supportedDevices: const {PointerDeviceKind.mouse},
-          onDoubleTap: widget.onTap,
+          onPointerDown: _onContentPointerDown,
           child: child,
         );
 
