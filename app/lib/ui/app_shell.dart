@@ -554,12 +554,26 @@ class _AppShellState extends ConsumerState<AppShell> {
     return _titled(_section);
   }
 
+  /// 音乐库标题后面的曲目数：在「歌曲」标签且选了来源筛选（如「排除群晖」/
+  /// 「群晖 NAS」/「Google Drive」）时显示筛选后的曲目数，其余情况显示总曲库数。
+  int? _libraryTrackCount() {
+    final stats = ref.watch(libraryStatsProvider).valueOrNull;
+    if (_librarySub == YxSection.songs) {
+      final filtered = ref.watch(trackQueryProvider.select((s) {
+        final sk = s.filter.sourceKind;
+        return (active: sk != null && sk.isNotEmpty, total: s.total);
+      }));
+      if (filtered.active) return filtered.total;
+    }
+    return stats?.tracks;
+  }
+
   /// 宽屏的「音乐库」：标题 + 曲目数 + 页内标签（歌曲 / 专辑 / 艺术家 /
   /// 文件夹），下面是当前标签那一页。网易云的本地音乐页就是这个结构。
   Widget _localPage() {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
-    final stats = ref.watch(libraryStatsProvider).valueOrNull;
+    final trackCount = _libraryTrackCount();
     return Column(
       children: [
         Padding(
@@ -570,9 +584,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                   style: theme.textTheme.titleLarge),
               const SizedBox(width: 12),
               Text(
-                stats == null
+                trackCount == null
                     ? ''
-                    : context.tr('{count} 首', {'count': stats.tracks}),
+                    : context.tr('{count} 首', {'count': trackCount}),
                 style: theme.textTheme.bodyMedium
                     ?.copyWith(color: colors.textSecondary),
               ),
@@ -650,7 +664,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _libraryHeading() {
     final theme = Theme.of(context);
     final colors = YxColors.of(context);
-    final stats = ref.watch(libraryStatsProvider).valueOrNull;
+    final trackCount = _libraryTrackCount();
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
       child: Row(
@@ -659,9 +673,9 @@ class _AppShellState extends ConsumerState<AppShell> {
               style: theme.textTheme.titleLarge),
           const SizedBox(width: 8),
           Text(
-            stats == null
+            trackCount == null
                 ? ''
-                : context.tr('{count} 首', {'count': stats.tracks}),
+                : context.tr('{count} 首', {'count': trackCount}),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: colors.textSecondary),
           ),
