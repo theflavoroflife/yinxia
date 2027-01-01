@@ -206,21 +206,39 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
               style: Theme.of(context).textTheme.bodySmall?.merge(secondary),
             ),
             const SizedBox(height: 10),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            SizedBox(
+              width: double.infinity,
               child: SegmentedButton<StreamQualityMode>(
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                ),
                 segments: [
                   ButtonSegment(
                     value: StreamQualityMode.auto,
-                    label: Text(context.tr('自动（流量省流）')),
+                    label: Text(
+                      context.tr('自动'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   ButtonSegment(
                     value: StreamQualityMode.saver,
-                    label: Text(context.tr('省流优先')),
+                    label: Text(
+                      context.tr('省流优先'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   ButtonSegment(
                     value: StreamQualityMode.original,
-                    label: Text(context.tr('原音质')),
+                    label: Text(
+                      context.tr('原音质'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
                 selected: {config.playbackStreamQuality},
