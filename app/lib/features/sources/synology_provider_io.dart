@@ -175,24 +175,32 @@ class SynologyProvider extends StorageProvider {
       'serverID': qcId,
       'platform': 'web',
     });
-    // 若国际入口未找到且当前用的是 global.quickconnect.to，自动回退试中国区入口。
-    if ((info['errno'] as int? ?? -1) != 0 &&
-        endpoint.host == 'global.quickconnect.to') {
-      final cnEndpoint = Uri.parse('https://global.quickconnect.cn/Serv.php');
-      try {
-        final cnInfo = await queryServ(cnEndpoint, {
-          'version': 1,
-          'command': 'get_server_info',
-          'id': 'dsm_portal_https',
-          'serverID': qcId,
-          'platform': 'web',
-        });
-        if ((cnInfo['errno'] as int? ?? -1) == 0) {
-          endpoint = cnEndpoint;
-          info = cnInfo;
+    // 若首站返回 errno != 0（如国际站返回 sites: ["cnc.quickconnect.cn"]），
+    // 按 sites 列表及中国区入口逐个回退查询。
+    if ((info['errno'] as int? ?? -1) != 0) {
+      final fallbackHosts = <String>[
+        for (final site in (info['sites'] as List? ?? const []))
+          if (site is String && site.trim().isNotEmpty) site.trim(),
+        if (endpoint.host != 'global.quickconnect.cn') 'global.quickconnect.cn',
+      ];
+      for (final host in fallbackHosts) {
+        final nextEndpoint = Uri.https(host, '/Serv.php');
+        try {
+          final nextInfo = await queryServ(nextEndpoint, {
+            'version': 1,
+            'command': 'get_server_info',
+            'id': 'dsm_portal_https',
+            'serverID': qcId,
+            'platform': 'web',
+          });
+          if ((nextInfo['errno'] as int? ?? -1) == 0) {
+            endpoint = nextEndpoint;
+            info = nextInfo;
+            break;
+          }
+        } on Object {
+          // 忽略单个站点回退失败，继续试下一个。
         }
-      } on Object {
-        // 忽略中国区回退失败，保持原始错误提示。
       }
     }
     if ((info['errno'] as int? ?? -1) != 0) {
@@ -202,7 +210,7 @@ class SynologyProvider extends StorageProvider {
       );
     }
 
-    // 区域调度：若返回了 control_host（如 cn.quickconnect.to），优先切过去查中转信息。
+    // 区域调度：若返回了 control_host（如 cnc.quickconnect.cn），优先切过去查中转信息。
     final env = info['env'] as Map<String, dynamic>? ?? const {};
     final controlHost = (env['control_host'] as String?)?.trim() ?? '';
     if (controlHost.isNotEmpty &&
@@ -225,34 +233,40 @@ class SynologyProvider extends StorageProvider {
 
     final service = info['service'] as Map<String, dynamic>? ?? const {};
     final server = info['server'] as Map<String, dynamic>? ?? const {};
-    final port =
-        (service['ext_port'] as int?) ?? (service['port'] as int?) ?? 5001;
+    // 群晖未配端口映射时 ext_port 返回 0 而非 null，需回退到 service.port（通常 5001）。
+    final extPort = (service['ext_port'] as int?) ?? 0;
+    final localPort = (service['port'] as int?) ?? 5001;
+    final port = extPort > 0 ? extPort : (localPort > 0 ? localPort : 5001);
     final relayPort = (service['relay_port'] as int?) ?? 443;
+    final httpsPort = (service['https_port'] as int?) ?? 443;
+    final qcDomain = endpoint.host.endsWith('.quickconnect.cn') ||
+            controlHost.endsWith('.quickconnect.cn')
+        ? 'quickconnect.cn'
+        : 'quickconnect.to';
 
-    // 1. 先尝试官方直连 DDNS / 外网 IP / 局域网 IP。
+    // 1. 先尝试局域网/公网直连（注意：ext_port == 0 时公网 IP 通常不通，局域网仍可用 localPort）。
+    final interfaces = server['interface'] as List? ?? const [];
+    for (final iface in interfaces) {
+      if (iface is Map<String, dynamic>) {
+        final ip = iface['ip'] as String?;
+        if (ip != null && ip.isNotEmpty) {
+          addCandidate(ip, localPort > 0 ? localPort : 5001);
+        }
+      }
+    }
     final ddns = server['ddns'] as String?;
     if (ddns != null && ddns.isNotEmpty && ddns != 'NULL') {
       addCandidate(ddns, port);
     }
     final external = server['external'] as Map<String, dynamic>? ?? const {};
     final extIp = external['ip'] as String?;
-    if (extIp != null && extIp.isNotEmpty) {
-      addCandidate(extIp, port);
-    }
-    final interfaces = server['interface'] as List? ?? const [];
-    for (final iface in interfaces) {
-      if (iface is Map<String, dynamic>) {
-        final ip = iface['ip'] as String?;
-        if (ip != null && ip.isNotEmpty) addCandidate(ip, port);
-      }
+    if (extIp != null && extIp.isNotEmpty && extPort > 0) {
+      addCandidate(extIp, extPort);
     }
 
     // 2. 官方中转隧道候选（未下发 relay_ip 时主动 request_tunnel）。
     final envRelay = (env['relay_host'] as String?)?.trim() ?? '';
-    final region = (info['env'] is Map<String, dynamic>)
-        ? ((info['env'] as Map<String, dynamic>)['relay_region'] as String? ??
-            '')
-        : '';
+    final region = (env['relay_region'] as String?)?.trim() ?? '';
     var relayIp = (service['relay_ip'] as String?)?.trim() ?? '';
     var relayDn = (service['relay_dn'] as String?)?.trim() ?? '';
     if (relayIp.isEmpty && relayDn.isEmpty) {
@@ -271,17 +285,18 @@ class SynologyProvider extends StorageProvider {
         // 中转请求失败时仍保留兜底域名。
       }
     }
-    if (relayDn.isNotEmpty) {
-      addCandidate(relayDn, relayPort == 0 ? 443 : relayPort);
-    }
+    // 优先使用浏览器同款区域 HTTPS 域名（如 https://leving.cn6.quickconnect.cn）。
     if (region.isNotEmpty) {
-      addCandidate('$qcId.$region.quickconnect.to', 443);
+      addCandidate('$qcId.$region.$qcDomain', httpsPort > 0 ? httpsPort : 443);
+    }
+    addCandidate('$qcId.$qcDomain', httpsPort > 0 ? httpsPort : 443);
+    if (relayDn.isNotEmpty) {
+      addCandidate(relayDn, relayPort > 0 ? relayPort : 443);
     }
     if (envRelay.isNotEmpty) {
       addCandidate('$qcId.$envRelay', 443);
     }
-    addCandidate('$qcId.quickconnect.to', 443);
-    addCandidate('$qcId.direct.quickconnect.to', port);
+    addCandidate('$qcId.direct.$qcDomain', port);
     return out;
   }
 
