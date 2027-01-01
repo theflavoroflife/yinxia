@@ -236,7 +236,9 @@ class AccountRepository {
       qcId: qcId,
       username: username,
       password: credential.password,
-      client: _httpClientFor(useProxy: useProxy, trustFirst: true),
+      // QuickConnect 涉及多个不同域名（global.quickconnect.to / cnc.quickconnect.cn /
+      // *.quickconnect.cn），不能用单指纹 trustFirst 绑定，否则跨域名会被误拒。
+      client: _httpClientFor(useProxy: useProxy, trustFirst: false),
       discoveryEndpoint: _synologyDiscoveryEndpoint,
       directBase: _synologyDirectBase,
     );
@@ -714,7 +716,7 @@ class AccountRepository {
                 username: credential.username,
                 password: credential.password,
                 client: _httpClientFor(
-                    useProxy: account.useProxy, trustFirst: true),
+                    useProxy: account.useProxy, trustFirst: false),
                 discoveryEndpoint: _synologyDiscoveryEndpoint,
                 directBase: _synologyDirectBase,
               ));
