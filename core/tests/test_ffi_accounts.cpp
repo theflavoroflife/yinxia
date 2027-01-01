@@ -416,3 +416,45 @@ TEST_CASE("synology account is read-only and validates QuickConnect identity and
                        {"locator", "music"}}
                       .dump()) == "invalid_arg");
 }
+
+TEST_CASE("library.remote.importCatalog does not resurrect a locally deleted gdrive root", "[ffi][accounts]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+  const auto drive = data(ctx.ptr, "account.upsert",
+                          upsert("gdrive", "music@example.com", json::object()).dump())["id"]
+                         .get<std::string>();
+
+  const auto rootId = data(ctx.ptr, "library.addRoot",
+                           json{{"kind", "gdrive"},
+                                {"accountId", drive},
+                                {"path", "gdrive://folder/old_empty"},
+                                {"locator", "old_empty"},
+                                {"displayName", "music"}}
+                               .dump())["rootId"]
+                          .get<std::string>();
+
+  // 在本机移除该远程目录（会在 change_log 里写一条 entity='roots' op='delete' 墓碑）。
+  data(ctx.ptr, "library.removeRoot",
+       json{{"rootId", rootId}, {"deleteTracks", true}}.dump());
+  REQUIRE(data(ctx.ptr, "library.roots")["items"].empty());
+
+  // 模拟另一台设备带着删除前的旧 catalog.yxs 同步过来：必须跳过，绝不复活！
+  const json staleCatalog = {
+      {"accountId", drive},
+      {"updatedAt", 1000},
+      {"roots",
+       json::array({{{"id", "remote-old"},
+                     {"kind", "gdrive"},
+                     {"path", "gdrive://folder/old_empty"},
+                     {"displayName", "music"},
+                     {"locator", "old_empty"},
+                     {"lastScanAt", 1000},
+                     {"addedAt", 900}}})},
+      {"tracks", json::array()},
+  };
+  const auto res = data(ctx.ptr, "library.remote.importCatalog", staleCatalog.dump());
+  CHECK(res["rootsAdded"] == 0);
+  CHECK(res["staleRoots"] == 1);
+  CHECK(data(ctx.ptr, "library.roots")["items"].empty());
+}

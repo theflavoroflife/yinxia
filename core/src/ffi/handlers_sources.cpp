@@ -440,8 +440,33 @@ Json handleRemoteImportCatalog(CoreContext& ctx, const Json& args) {
       continue;
     }
 
+    // 若本机已删除过该远程目录，且对端清单里的添加/扫描时间不比删除更晚，
+    // 直接跳过，避免同步旧 catalog 把已删目录重新插入「复活」。
+    const int64_t remoteAddedAt = optPositiveInt(r, "addedAt").value_or(0);
+    const int64_t remoteFreshAt = std::max(remoteAddedAt, rootScanAt);
+    bool deletedLocally = false;
+    {
+      auto tomb = db.prepare(
+          "SELECT updated_at, payload FROM change_log "
+          "WHERE entity='roots' AND op='delete' ORDER BY seq DESC");
+      while (tomb.step()) {
+        const auto tombAt = tomb.columnInt64(0);
+        if (remoteFreshAt > 0 && tombAt < remoteFreshAt) continue;
+        const auto raw = tomb.columnText(1);
+        if (raw.find(path) != std::string::npos ||
+            raw.find(*locator) != std::string::npos) {
+          deletedLocally = true;
+          break;
+        }
+      }
+    }
+    if (deletedLocally) {
+      ++staleRoots;
+      continue;
+    }
+
     const auto newId = util::uuidv7();
-    const int64_t addedAt = optPositiveInt(r, "addedAt").value_or(now);
+    const int64_t addedAt = remoteAddedAt > 0 ? remoteAddedAt : now;
     const int64_t priority = optInt(r, "priority").value_or(30);
     const auto displayName = optNonEmptyString(r, "displayName");
     auto ins = db.prepare(
