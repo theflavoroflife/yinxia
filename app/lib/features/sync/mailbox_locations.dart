@@ -60,6 +60,8 @@ class AccountSyncLocations implements SyncLocationSource {
   Future<List<SyncLocation>> locations({bool includeUnused = false}) async {
     final out = <SyncLocation>[];
     for (final account in await _accounts.list()) {
+      // 群晖 QuickConnect 是只读音乐源，不能作为同步位置。
+      if (account.kind == 'synology') continue;
       if (!account.useForSync && !includeUnused) continue;
       out.add(await locationFor(account));
     }
