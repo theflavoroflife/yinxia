@@ -1525,4 +1525,6 @@ const Map<String, String> kStringsEn = <String, String>{
   '读取群晖音频失败（HTTP {code}）': 'Failed to read audio from Synology NAS (HTTP {code})',
   '连接群晖': 'Connect Synology',
   '排除群晖': 'Exclude Synology',
+  '点击复制歌名': 'Click to copy title',
+  '已复制「{title}」': 'Copied "{title}"',
 };

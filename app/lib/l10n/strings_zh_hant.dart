@@ -1525,4 +1525,6 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '读取群晖音频失败（HTTP {code}）': '讀取群暉音訊失敗（HTTP {code}）',
   '连接群晖': '連線群暉',
   '排除群晖': '排除群暉',
+  '点击复制歌名': '點擊複製歌名',
+  '已复制「{title}」': '已複製「{title}」',
 };

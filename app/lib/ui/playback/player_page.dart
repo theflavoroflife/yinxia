@@ -6,7 +6,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart'
-    show LogicalKeyboardKey, SystemUiOverlayStyle;
+    show Clipboard, ClipboardData, LogicalKeyboardKey, SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
@@ -524,8 +524,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                         CrossAxisAlignment.start,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Text(
+                                      _copyableTitle(
+                                        context,
                                         titleText,
+                                        enabled: service.currentId != null,
                                         style: const TextStyle(
                                           fontSize: 21,
                                           fontWeight: FontWeight.w600,
@@ -533,7 +535,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                           height: 1.25,
                                         ),
                                         maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.start,
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
@@ -776,6 +778,45 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         ),
       );
 
+  Widget _copyableTitle(
+    BuildContext context,
+    String title, {
+    required bool enabled,
+    required TextStyle? style,
+    required int maxLines,
+    required TextAlign textAlign,
+  }) {
+    final text = Text(
+      title,
+      style: style,
+      textAlign: textAlign,
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+    );
+    if (!enabled || title.isEmpty) return text;
+    return Tooltip(
+      message: context.tr('点击复制歌名'),
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () async {
+            await Clipboard.setData(ClipboardData(text: title));
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(
+                content: Text(context.tr('已复制「{title}」', {'title': title})),
+                duration: const Duration(milliseconds: 1400),
+              ));
+          },
+          child: text,
+        ),
+      ),
+    );
+  }
+
   String _displayTitle(
     BuildContext context,
     PlayerService service,
@@ -828,8 +869,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         : YxColors.of(context).textSecondary;
     return Column(
       children: [
-        Text(
+        _copyableTitle(
+          context,
           _displayTitle(context, service, track, loadingTrack),
+          enabled: service.currentId != null,
           style: theme.textTheme.headlineSmall?.copyWith(
             fontSize: immersive ? 24 : null,
             fontWeight: immersive ? FontWeight.w600 : null,
@@ -838,7 +881,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ),
           textAlign: TextAlign.center,
           maxLines: 2,
-          overflow: TextOverflow.ellipsis,
         ),
         if (subtitle.isNotEmpty) ...[
           const SizedBox(height: 8),
