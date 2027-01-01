@@ -19,10 +19,18 @@ import 'remote_scan_scheduler.dart';
 import 'remote_scanner.dart';
 import 'stream_variant_builder_io.dart' show streamVariantBuilderProvider;
 
-/// 依次增量扫描所有已就绪的远程目录，返回汇总结果。
+/// 自动扫描是否包含该远程根目录：群晖 NAS 平常休眠，不纳入定时自动扫描，
+/// 只在用户手动点「重新扫描」时扫描。
+bool isAutoScannableRemoteRoot(LibraryRoot r) =>
+    r.isRemote &&
+    r.kind != 'synology' &&
+    r.enabled &&
+    r.state == 'ready' &&
+    r.accountId != null;
+
+/// 依次增量扫描所有允许自动扫描的远程目录，返回汇总结果。
 ///
-/// 由定时调度器与设置页「立即扫描」共用；调用前应通过 [RemoteScanScheduler]
-/// 的互斥锁防并发。
+/// 由定时调度器调用；调用前应通过 [RemoteScanScheduler] 的互斥锁防并发。
 Future<RemoteScanSummary> scanReadyRemoteRoots(
   Ref ref, {
   void Function(LibraryRoot root, RemoteScanProgress progress)? onProgress,
@@ -31,10 +39,8 @@ Future<RemoteScanSummary> scanReadyRemoteRoots(
   final accounts = ref.read(accountRepositoryProvider);
   final scanner = await ref.read(remoteScannerProvider.future);
   final roots = await library.roots();
-  final targets = roots
-      .where((r) =>
-          r.isRemote && r.enabled && r.state == 'ready' && r.accountId != null)
-      .toList(growable: false);
+  final targets =
+      roots.where(isAutoScannableRemoteRoot).toList(growable: false);
   if (targets.isEmpty) return const RemoteScanSummary(skipped: true);
 
   var scannedRoots = 0;
@@ -118,15 +124,12 @@ final remoteScanSchedulerProvider = Provider<RemoteScanScheduler?>((ref) {
   // 监听根目录列表变化：纯本地用户没有远程目录时不挂后台定时器，一旦添加首个
   // 远程文件夹自动重建并启动定时增量扫描。
   final roots = ref.watch(libraryRootsProvider).valueOrNull;
-  final hasReadyRemote = roots == null ||
-      roots.any((r) =>
-          r.isRemote && r.enabled && r.state == 'ready' && r.accountId != null);
+  final hasReadyRemote = roots == null || roots.any(isAutoScannableRemoteRoot);
   final scheduler = RemoteScanScheduler(
     minutes: config.remoteAutoScanMinutes,
     readLastScanAtMs: () async {
       final list = await ref.read(libraryRepositoryProvider).roots();
-      final ready = list.where((r) =>
-          r.isRemote && r.enabled && r.state == 'ready' && r.accountId != null);
+      final ready = list.where(isAutoScannableRemoteRoot);
       if (ready.isEmpty) return 0;
       var latest = config.remoteLastAutoScanAt;
       for (final root in ready) {

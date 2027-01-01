@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yinxia/config/app_config.dart';
 import 'package:yinxia/config/app_config_store.dart';
+import 'package:yinxia/core/models/library.dart';
 import 'package:yinxia/features/sources/remote_scan_scheduler.dart';
+import 'package:yinxia/features/sources/remote_scan_scheduler_provider_io.dart';
 
 void main() {
   group('RemoteScanScheduler', () {
@@ -159,6 +161,31 @@ void main() {
       reloaded.remoteAutoScanMinutes = 9999; // 上限 1440
       expect(reloaded.remoteAutoScanMinutes, 1440);
       expect(AppConfig.forTesting().remoteAutoScan, isTrue);
+    });
+  });
+
+  group('isAutoScannableRemoteRoot', () {
+    LibraryRoot makeRoot(String kind,
+            {bool enabled = true, String state = 'ready'}) =>
+        LibraryRoot.fromJson({
+          'id': 'r-$kind',
+          'kind': kind,
+          'path': '$kind://test/music',
+          'enabled': enabled,
+          'state': state,
+          'accountId': 'acc-1',
+        });
+
+    test('跳过只读群晖 NAS，保留 Google Drive 与 WebDAV', () {
+      expect(isAutoScannableRemoteRoot(makeRoot('synology')), isFalse);
+      expect(isAutoScannableRemoteRoot(makeRoot('gdrive')), isTrue);
+      expect(isAutoScannableRemoteRoot(makeRoot('webdav')), isTrue);
+      expect(isAutoScannableRemoteRoot(makeRoot('baidu')), isTrue);
+      expect(isAutoScannableRemoteRoot(makeRoot('local')), isFalse);
+      expect(isAutoScannableRemoteRoot(makeRoot('gdrive', enabled: false)),
+          isFalse);
+      expect(isAutoScannableRemoteRoot(makeRoot('gdrive', state: 'offline')),
+          isFalse);
     });
   });
 }
