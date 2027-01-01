@@ -67,27 +67,32 @@ class OnlineLyricsService {
 
     OnlineLyrics? fallback;
     var unreachable = false; // 有没有哪家没问成（网络错误）
-    for (final provider in _providers) {
-      final OnlineLyrics found;
-      try {
-        final result = await provider.lookup(query);
-        if (result == null) continue; // 这家明确说没有
-        found = result;
-      } on SourceHttpException {
-        unreachable = true;
-        continue; // 没问成：换下一家，这次不算数
-      }
-      try {
-        final lyrics = await _parse(found);
-        if (lyrics.synced) {
-          await _cache.writeHit(key,
-              durationMs: query.durationMs, lyrics: found);
-          return lyrics;
+    // 首轮按原查询搜；如果没找到带时间轴歌词，再按「去括号 / 分隔符切分前后段」回退试搜。
+    final attempts = <LyricsQuery>[query, ...fallbackLyricsQueries(query)];
+    for (final attempt in attempts) {
+      for (final provider in _providers) {
+        final OnlineLyrics found;
+        try {
+          final result = await provider.lookup(attempt);
+          if (result == null) continue; // 这家明确说没有
+          found = result;
+        } on SourceHttpException {
+          unreachable = true;
+          continue; // 没问成：换下一家，这次不算数
         }
-        if (lyrics.lines.isNotEmpty) fallback ??= found;
-      } on Object {
-        // 这家给的文本解不出东西：当它没给。
+        try {
+          final lyrics = await _parse(found);
+          if (lyrics.synced) {
+            await _cache.writeHit(key,
+                durationMs: query.durationMs, lyrics: found);
+            return lyrics;
+          }
+          if (lyrics.lines.isNotEmpty) fallback ??= found;
+        } on Object {
+          // 这家给的文本解不出东西：当它没给。
+        }
       }
+      if (fallback != null) break;
     }
 
     if (fallback != null) {

@@ -155,6 +155,58 @@ final _trailingVersionSuffix = RegExp(
   return (title: trimmedTitle, artist: trimmedArtist);
 }
 
+/// 首轮在线歌词检索未命中时的回退候选查询（按顺序去重，保留时长供打分校验）：
+/// 1. 去掉 `（）` / `()` / `[]` / `【】` 等括号内容及版本后缀后的主干歌名；
+/// 2. 按常见分隔符（`-` / `–` / `—` / `_` / `|` / `·` / `/`）切分前后段，
+///    先试「前段=歌手、后段=歌名」，再试「前段=歌名、后段=歌手」。
+List<LyricsQuery> fallbackLyricsQueries(LyricsQuery query) {
+  final out = <LyricsQuery>[];
+  final seen = <String>{query.cacheKey};
+
+  void add(String title, String artist) {
+    final t = title.trim();
+    final a = artist.trim();
+    if (t.isEmpty) return;
+    final candidate = LyricsQuery(
+      title: t,
+      artist: a,
+      album: query.album,
+      durationMs: query.durationMs,
+    );
+    if (seen.add(candidate.cacheKey)) out.add(candidate);
+  }
+
+  final rawTitle = query.title.trim();
+  // 1) 去掉括号内容 / 版本后缀（如「深渊（现场版）」→「深渊」）。
+  final stripped = stripTitleVersionSuffix(rawTitle);
+  if (stripped.isNotEmpty && stripped != rawTitle) {
+    add(stripped, query.artist);
+  }
+
+  // 2) 按特殊字符切分前后两段（先去掉开头曲目编号和括号内容）。
+  final base = (stripped.isNotEmpty ? stripped : rawTitle).replaceFirst(
+    RegExp(r'^\d{1,3}\s*(?:[.\-_、]\s*)+'),
+    '',
+  );
+  final sep = RegExp(r'\s*(?:[-–—_|·/])\s*');
+  final parts =
+      base.split(sep).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  if (parts.length == 2) {
+    final left = parts[0];
+    final right = parts[1];
+    // 先试「前段=歌手，后段=歌名」
+    add(right, left);
+    // 再试「前段=歌名，后段=歌手」
+    add(left, right);
+  } else if (parts.length > 2) {
+    // 多段时尝试第一段与最后一段互为歌手/歌名。
+    add(parts.last, parts.first);
+    add(parts.first, parts.last);
+  }
+
+  return out;
+}
+
 /// 去掉标题里的括号附注以及末尾无括号版本后缀（如 `暗涌 MTV版` → `暗涌`）。
 /// 如果剥离后主干变空（例如歌名本身就叫 `Live`），保留原标题不动。
 String stripTitleVersionSuffix(String title) {

@@ -285,4 +285,36 @@ void main() {
       );
     });
   });
+
+  group('fallbackLyricsQueries', () {
+    test('去括号并按特殊分隔符正反切分前后段，保留时长且去重', () {
+      final list = fallbackLyricsQueries(const LyricsQuery(
+        title: '许茹芸_深渊（电视剧插曲）',
+        durationMs: 240000,
+      ));
+      expect(
+        list.map((q) => (q.title, q.artist, q.durationMs)).toList(),
+        [
+          ('许茹芸_深渊', '', 240000),
+          ('深渊', '许茹芸', 240000),
+          ('许茹芸', '深渊', 240000),
+        ],
+      );
+    });
+
+    test('支持多段分隔符与括号内版本词剥离', () {
+      final list = fallbackLyricsQueries(const LyricsQuery(
+        title: '01-张学友-春风秋雨 (Live)',
+        durationMs: 215000,
+      ));
+      expect(
+        list.map((q) => (q.title, q.artist)).toList(),
+        [
+          ('01-张学友-春风秋雨', ''),
+          ('春风秋雨', '张学友'),
+          ('张学友', '春风秋雨'),
+        ],
+      );
+    });
+  });
 }
