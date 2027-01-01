@@ -150,7 +150,7 @@ class SynologyProvider extends StorageProvider {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(body));
       final res = await req.close().timeout(const Duration(seconds: 10));
-      final text = await utf8.decodeStream(res);
+      final text = await _readText(res);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw StorageException(
           StorageErrorCode.offline,
@@ -317,7 +317,7 @@ class SynologyProvider extends StorageProvider {
         await res.drain<void>();
         return false;
       }
-      final body = await utf8.decodeStream(res);
+      final body = await _readText(res);
       final decoded = jsonDecode(body);
       return decoded is Map<String, dynamic> && decoded['success'] == true;
     } on Object {
@@ -385,10 +385,19 @@ class SynologyProvider extends StorageProvider {
     throw StateError('unreachable');
   }
 
+  static Future<String> _readText(HttpClientResponse res) async {
+    final encoding =
+        res.headers.value(HttpHeaders.contentEncodingHeader)?.toLowerCase() ??
+            '';
+    final stream =
+        encoding.contains('gzip') ? res.transform(gzip.decoder) : res;
+    return utf8.decodeStream(stream);
+  }
+
   Future<Map<String, dynamic>> _getJson(Uri uri) async {
     final req = await _client.getUrl(uri).timeout(const Duration(seconds: 15));
     final res = await req.close().timeout(const Duration(seconds: 15));
-    final text = await utf8.decodeStream(res);
+    final text = await _readText(res);
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw StorageException(
         StorageErrorCode.authRequired,

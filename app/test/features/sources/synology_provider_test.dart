@@ -217,7 +217,7 @@ void main() {
       await nasServer.close(force: true);
     });
 
-    test('discovers server via Serv.php and logs in', () async {
+    test('discovers server via Serv.php and decodes gzip responses', () async {
       final commands = <String>[];
       final serv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => serv.close(force: true));
@@ -226,33 +226,37 @@ void main() {
             jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
         commands.add(body['command'] as String);
         req.response.headers.contentType = ContentType.json;
-        if (body['command'] == 'get_server_info') {
-          req.response.write(jsonEncode({
-            'errno': 0,
-            'server': {
-              'interface': [
-                {'ip': '127.0.0.1'},
-              ],
-            },
-            'service': {
-              'port': nasServer.port,
-              'relay_ip': '',
-              'relay_dn': '',
-            },
-          }));
-        } else {
-          req.response.write(jsonEncode({
-            'errno': 0,
-            'service': {'relay_dn': ''},
-          }));
-        }
+        req.response.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+        final payload = body['command'] == 'get_server_info'
+            ? {
+                'errno': 0,
+                'server': {
+                  'interface': [
+                    {'ip': '127.0.0.1'},
+                  ],
+                },
+                'service': {
+                  'port': nasServer.port,
+                  'relay_ip': '',
+                  'relay_dn': '',
+                },
+              }
+            : {
+                'errno': 0,
+                'service': {'relay_dn': ''},
+              };
+        req.response.add(gzip.encode(utf8.encode(jsonEncode(payload))));
         await req.response.close();
       });
+
+      final autoOffClient = HttpClient()..autoUncompress = false;
+      addTearDown(() => autoOffClient.close(force: true));
 
       final provider = SynologyProvider(
         qcId: 'mynas',
         username: 'music',
         password: 'secret',
+        client: autoOffClient,
         discoveryEndpoint: Uri.parse('http://127.0.0.1:${serv.port}/Serv.php'),
         directBase: nasBase,
       );
@@ -266,6 +270,7 @@ void main() {
         qcId: 'mynas',
         username: 'music',
         password: 'secret',
+        client: autoOffClient,
         discoveryEndpoint: Uri.parse('http://127.0.0.1:${serv.port}/Serv.php'),
       );
       addTearDown(provider2.close);
