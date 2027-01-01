@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
 import '../library/providers.dart'
-    show coreClientProvider, libraryRepositoryProvider;
+    show coreClientProvider, libraryChangedProvider, libraryRepositoryProvider;
 import '../sync/sync_trigger_provider.dart';
 import 'data/playlist_repository.dart';
 
@@ -22,8 +22,10 @@ final playlistRepositoryProvider = Provider<PlaylistRepository>(
 
 /// 收藏的曲目 id 集合。歌曲列表的红心列靠它判断点亮状态。
 /// limit 500：收藏列表本身没有分页 UI，超了也只是列表截断，先够用。
+/// 监听 libraryChangedProvider：删歌 / 移除目录后自动同步更新。
 final favoriteIdsProvider =
     FutureProvider.autoDispose<Set<String>>((ref) async {
+  ref.watch(libraryChangedProvider);
   final page =
       await ref.watch(playlistRepositoryProvider).favorites(limit: 500);
   return {for (final f in page.items) f.trackId};
@@ -32,6 +34,7 @@ final favoriteIdsProvider =
 /// 批量查「我喜欢的」曲目，按收藏时间倒序，只展示可解析的本地曲目。
 final favoriteTracksProvider =
     FutureProvider.autoDispose<List<Track>>((ref) async {
+  ref.watch(libraryChangedProvider);
   final library = ref.watch(libraryRepositoryProvider);
   final favorites =
       await ref.watch(playlistRepositoryProvider).favorites(limit: 500);
@@ -45,6 +48,7 @@ final favoriteTracksProvider =
 
 /// 歌单列表。
 final playlistsProvider = FutureProvider.autoDispose<List<Playlist>>((ref) {
+  ref.watch(libraryChangedProvider);
   return ref.watch(playlistRepositoryProvider).list();
 });
 
@@ -57,11 +61,13 @@ final playlistItemsProvider =
 typedef PlaylistTrackRow = ({PlaylistItem item, Track? track});
 
 /// 把歌单条目与批量查询结果绑在同一份快照上，保留在线或缺失条目的位置。
+/// 监听 libraryChangedProvider：删歌 / 移除目录后自动刷新真实可见曲目数。
 final playlistTrackRowsProvider =
     FutureProvider.autoDispose.family<List<PlaylistTrackRow>, String>((
   ref,
   id,
 ) async {
+  ref.watch(libraryChangedProvider);
   final library = ref.watch(libraryRepositoryProvider);
   final items = await ref.watch(playlistItemsProvider(id).future);
   final tracks = await library.getTracksById(

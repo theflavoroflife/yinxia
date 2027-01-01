@@ -204,8 +204,15 @@ class PlaylistTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // 同步关着时「仅本机」没有意义，菜单里不列。
     final syncOn = ref.watch(appConfigProvider).syncMode != SyncMode.off;
-    final items =
-        ref.watch(playlistItemsProvider(playlist.id)).valueOrNull ?? const [];
+    // 用 playlistTrackRowsProvider 过滤掉已删除/失效的占位条目，保证列表里的
+    // 「N 首」和封面拼图与点进详情页后真实可见的曲目一致。
+    final rows = ref.watch(playlistTrackRowsProvider(playlist.id)).valueOrNull;
+    final items = rows == null
+        ? const <PlaylistItem>[]
+        : [
+            for (final r in rows)
+              if (r.track != null) r.item,
+          ];
     return ListTile(
       leading: playlist.localOnly
           ? Tooltip(message: context.tr('仅本机，不同步'), child: _cover(items))
