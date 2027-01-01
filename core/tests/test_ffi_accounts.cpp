@@ -367,3 +367,52 @@ TEST_CASE("library.remote.importCatalog syncs deletions from newer catalogs and 
   CHECK(r4["imported"] == 0);
   CHECK(data(ctx.ptr, "library.tracks.query", R"({"limit":10})")["items"].size() == 2);
 }
+
+TEST_CASE("synology account is read-only and validates QuickConnect identity and roots", "[ffi][accounts]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  // 非法 identity（不以 qcId| 开头）必须拒绝。
+  CHECK(errorCode(ctx.ptr, "account.upsert",
+                  upsert("synology", "other|alice", {{"qcId", "mynas"}}).dump()) == "invalid_arg");
+
+  // 即使传 useForSync: true，核心也强制设为 false。
+  auto req = upsert("synology", "mynas|alice", {{"qcId", "mynas"}});
+  req["useForSync"] = true;
+  const auto id = data(ctx.ptr, "account.upsert", req.dump())["id"].get<std::string>();
+  const auto accounts = data(ctx.ptr, "account.list")["accounts"];
+  REQUIRE(accounts.size() == 1);
+  CHECK(accounts[0]["kind"] == "synology");
+  CHECK(accounts[0]["useForSync"] == false);
+  CHECK(accounts[0]["config"]["qcId"] == "mynas");
+
+  // 合法根路径通过，且缺省优先级为 25（介于 WebDAV 20 和 Google Drive 30 之间）。
+  const auto rootId = data(ctx.ptr, "library.addRoot",
+                           json{{"kind", "synology"},
+                                {"accountId", id},
+                                {"path", "synology://mynas/music/Rock"},
+                                {"locator", "music/Rock"},
+                                {"displayName", "Rock"}}
+                               .dump())["rootId"]
+                          .get<std::string>();
+  const auto roots = data(ctx.ptr, "library.roots")["items"];
+  REQUIRE(roots.size() == 1);
+  CHECK(roots[0]["id"] == rootId);
+  CHECK(roots[0]["kind"] == "synology");
+  CHECK(roots[0]["priority"] == 25);
+
+  // 前导斜杠的 locator 或不匹配的 path 必须拒绝。
+  CHECK(errorCode(ctx.ptr, "library.addRoot",
+                  json{{"kind", "synology"},
+                       {"accountId", id},
+                       {"path", "synology://mynas/music"},
+                       {"locator", "/music"}}
+                      .dump()) == "invalid_arg");
+  CHECK(errorCode(ctx.ptr, "library.addRoot",
+                  json{{"kind", "synology"},
+                       {"accountId", id},
+                       {"path", "synology://other/music"},
+                       {"locator", "music"}}
+                      .dump()) == "invalid_arg");
+}

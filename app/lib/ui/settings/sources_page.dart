@@ -91,6 +91,16 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     if (saved == true && mounted) ref.invalidate(storageAccountsProvider);
   }
 
+  Future<void> _connectSynology() async {
+    final repo = ref.read(accountRepositoryProvider);
+    final saved = await showDialog<bool>(
+        context: context, builder: (_) => _SynologyConnectDialog(repo));
+    if (saved == true && mounted) {
+      ref.invalidate(storageAccountsProvider);
+      _notice(context.tr('群晖 NAS 已连接，可以添加音乐文件夹'));
+    }
+  }
+
   Future<void> _connectGoogle([StorageAccount? account]) async {
     if (_googleBusy) return;
     final repo = ref.read(accountRepositoryProvider);
@@ -649,6 +659,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                             : context.tr('连接 Google Drive')),
                       ),
                     OutlinedButton.icon(
+                      onPressed: _connectSynology,
+                      icon: const Icon(Icons.dns_rounded, size: 18),
+                      label: Text(context.tr('连接群晖')),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: _connect,
                       icon: const Icon(Icons.dns_outlined, size: 18),
                       label: Text(context.tr('连接 WebDAV')),
@@ -764,12 +779,15 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   Widget _accountRow(StorageAccount account) {
     final google = account.kind == 'gdrive';
     final baidu = account.kind == 'baidu';
+    final synology = account.kind == 'synology';
     // 百度账号能看的只有应用目录 /apps/<应用名>，当「地址」显示给用户。
     final endpoint = google
         ? account.identity
         : baidu
             ? '/apps/${account.config['appName']}'
-            : account.config['baseUrl'] as String? ?? '';
+            : synology
+                ? '${account.config['qcId']}'
+                : account.config['baseUrl'] as String? ?? '';
     final enabled = _scanning == null && !_googleBusy && !_baiduBusy;
     return LayoutBuilder(builder: (context, constraints) {
       final add = enabled ? () => _addFolder(account) : null;
@@ -779,7 +797,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 ? Icons.cloud_outlined
                 : baidu
                     ? Icons.folder_special_outlined
-                    : Icons.dns_outlined),
+                    : synology
+                        ? Icons.dns_rounded
+                        : Icons.dns_outlined),
         title: Text(account.displayName,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(
@@ -834,15 +854,15 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                       ? menuContext.tr('不经代理（直连）')
                       : menuContext.tr('走代理')),
                 ),
-                // 「用作同步位置」（design.md §19.14）。Google Drive 的同步数据
-                // 放在应用数据目录里，升级前连的账号要重新授权一次才有写权限
-                // ——向导里会说明。
-                PopupMenuItem(
-                  value: 'sync',
-                  child: Text(account.useForSync
-                      ? menuContext.tr('不再用作同步位置')
-                      : menuContext.tr('用作同步位置')),
-                ),
+                // 「用作同步位置」（design.md §19.14）。群晖 QuickConnect 是只读
+                // 音乐源，不支持作为同步位置。
+                if (!synology)
+                  PopupMenuItem(
+                    value: 'sync',
+                    child: Text(account.useForSync
+                        ? menuContext.tr('不再用作同步位置')
+                        : menuContext.tr('用作同步位置')),
+                  ),
                 PopupMenuItem(
                     value: 'remove', child: Text(menuContext.tr('移除账号'))),
               ],
@@ -925,6 +945,7 @@ final _idleScanNotifier = ValueNotifier<bool>(false);
 String _sourceLabel(BuildContext context, String kind) => switch (kind) {
       'gdrive' => 'Google Drive',
       'webdav' => 'WebDAV',
+      'synology' => context.tr('群晖 NAS'),
       'baidu' => context.tr('百度网盘'),
       _ => context.tr('远程音乐源'),
     };
@@ -1288,6 +1309,121 @@ class _ConnectDialogState extends State<_ConnectDialog> {
       );
 }
 
+class _SynologyConnectDialog extends StatefulWidget {
+  const _SynologyConnectDialog(this.repo);
+  final AccountRepository repo;
+  @override
+  State<_SynologyConnectDialog> createState() => _SynologyConnectDialogState();
+}
+
+class _SynologyConnectDialogState extends State<_SynologyConnectDialog> {
+  final _qcId = TextEditingController();
+  final _name = TextEditingController();
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final controller in [_qcId, _name, _username, _password]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repo.connectSynology(
+        quickConnectId: _qcId.text,
+        displayName: _name.text,
+        credential: (username: _username.text, password: _password.text),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = context.tr('连接失败：{error}', {'error': e});
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: !_busy,
+        child: AlertDialog(
+          title: Text(context.tr('连接群晖')),
+          content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                  child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                      controller: _qcId,
+                      enabled: !_busy,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                        labelText: context.tr('QuickConnect ID'),
+                        hintText: context
+                            .tr('例如 mynas 或 https://mynas.quickconnect.to'),
+                      )),
+                  TextField(
+                      controller: _name,
+                      enabled: !_busy,
+                      decoration:
+                          InputDecoration(labelText: context.tr('名称（可选）'))),
+                  TextField(
+                      controller: _username,
+                      enabled: !_busy,
+                      autocorrect: false,
+                      decoration:
+                          InputDecoration(labelText: context.tr('用户名'))),
+                  TextField(
+                      controller: _password,
+                      enabled: !_busy,
+                      obscureText: true,
+                      onSubmitted: (_) => _busy ? null : _save(),
+                      decoration: InputDecoration(labelText: context.tr('密码'))),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      context.tr('只读浏览与播放 NAS 上的音乐，不写入或修改文件。'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                  ],
+                ],
+              ))),
+          actions: [
+            TextButton(
+                onPressed: _busy ? null : () => Navigator.pop(context),
+                child: Text(context.tr('取消'))),
+            FilledButton(
+                onPressed: _busy ? null : _save,
+                child: Text(_busy ? context.tr('正在连接…') : context.tr('连接'))),
+          ],
+        ),
+      );
+}
+
 class _FolderDialog extends StatefulWidget {
   const _FolderDialog(this.provider, {this.appName});
   final StorageProvider provider;
@@ -1346,6 +1482,7 @@ class _FolderDialogState extends State<_FolderDialog> {
         'gdrive' => _fromExternalRoot ? '' : 'My Drive',
         'baidu' =>
           context.tr('我的应用数据/{appName}', {'appName': widget.appName ?? ''}),
+        'synology' => context.tr('群晖共享文件夹'),
         _ => '',
       };
 
@@ -1620,11 +1757,14 @@ class _FolderDialogState extends State<_FolderDialog> {
               child: Text(context.tr('粘贴 Drive 文件夹链接'))),
         if (_query.isEmpty)
           FilledButton(
-              onPressed: () =>
-                  Navigator.pop(context, (path: _path, locator: _locator)),
+              onPressed: widget.provider.kind == 'synology' && _trail.isEmpty
+                  ? null
+                  : () =>
+                      Navigator.pop(context, (path: _path, locator: _locator)),
               child: Text(switch (widget.provider.kind) {
                 'gdrive' when _trail.isEmpty => context.tr('添加整个 My Drive'),
                 'baidu' when _trail.isEmpty => context.tr('添加整个应用目录'),
+                'synology' when _trail.isEmpty => context.tr('请先选择共享文件夹'),
                 _ => context.tr('添加当前文件夹'),
               })),
       ],

@@ -42,6 +42,7 @@ import 'track_file_actions.dart';
       'local' => yxTr('本机'),
       'gdrive' => 'Google Drive',
       'webdav' => 'WebDAV',
+      'synology' => yxTr('群晖 NAS'),
       'baidu' => yxTr('百度网盘'),
       _ => yxTr('远程音乐源'),
     },

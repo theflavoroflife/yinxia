@@ -53,3 +53,10 @@ String baiduRootUri(String uk, String path) => path.isEmpty
     ? Uri(scheme: 'baidu', host: uk).toString()
     : Uri(scheme: 'baidu', host: uk, pathSegments: remoteSegments(path))
         .toString();
+
+/// 群晖 QuickConnect 根：`synology://<qcId>/<共享目录相对路径>`（只读音乐源）。
+/// [path] 不带前导斜杠（如 `music/Rock`），和核心 `handlers_sources.cpp` 里的校验规则一致。
+String synologyRootUri(String qcId, String path) => path.isEmpty
+    ? 'synology://$qcId/'
+    : Uri(scheme: 'synology', host: qcId, pathSegments: remoteSegments(path))
+        .toString();

@@ -28,6 +28,7 @@ import 'google_auth.dart';
 import 'http_factory.dart';
 import 'root_uri.dart';
 import 'storage_provider.dart';
+import 'synology_provider.dart';
 import 'webdav_provider.dart';
 
 class AccountRepository {
@@ -41,6 +42,8 @@ class AccountRepository {
       Uri? baiduOauthEndpoint,
       Uri? baiduEndpoint,
       Uri? baiduLocateEndpoint,
+      Uri? synologyDiscoveryEndpoint,
+      Uri? synologyDirectBase,
       ProxyRules? proxyRules})
       : _proxy = proxyRules ??
             // 没指定：「跟随系统」且不读真注册表——用例里不受这台机器的代理
@@ -57,7 +60,9 @@ class AccountRepository {
         _baiduApp = baiduApp ?? BaiduApp.environment,
         _baiduOauthEndpoint = baiduOauthEndpoint,
         _baiduEndpoint = baiduEndpoint,
-        _baiduLocateEndpoint = baiduLocateEndpoint;
+        _baiduLocateEndpoint = baiduLocateEndpoint,
+        _synologyDiscoveryEndpoint = synologyDiscoveryEndpoint,
+        _synologyDirectBase = synologyDirectBase;
 
   /// 生产环境用的那一份：Windows 与 Android 均走桌面 OAuth JSON + 系统浏览器 +
   /// 本机回环回调（不依赖 Google Play 服务与签名 SHA-1）；iOS 走同一份 OAuth JSON，
@@ -96,6 +101,8 @@ class AccountRepository {
   final Uri? _baiduOauthEndpoint;
   final Uri? _baiduEndpoint;
   final Uri? _baiduLocateEndpoint;
+  final Uri? _synologyDiscoveryEndpoint;
+  final Uri? _synologyDirectBase;
   final _providers = <String, StorageProvider>{};
 
   /// 这台设备上 Google 授权由 Google Play 服务完成（Android）。
@@ -196,6 +203,65 @@ class AccountRepository {
     final id = data['id'] as String;
     try {
       await _credentials.write(id, credential);
+    } catch (_) {
+      if (existing == null) {
+        await _core.call(CoreMethods.accountRemove, {'id': id});
+      }
+      rethrow;
+    }
+    _providers.remove(id)?.close();
+    return id;
+  }
+
+  /// 群晖 QuickConnect 只读音乐源（不写入、不作为同步位置）：
+  /// 用 QuickConnect ID + 用户名 + 密码探测并登录 DSM FileStation，账号落库时
+  /// useForSync 固定 false。
+  Future<String> connectSynology({
+    required String quickConnectId,
+    required String displayName,
+    required StorageCredential credential,
+  }) async {
+    final qcId = normalizeQuickConnectId(quickConnectId);
+    final username = credential.username.trim();
+    if (username.isEmpty || credential.password.isEmpty) {
+      throw StorageException(
+          StorageErrorCode.authRequired, yxTr('请输入群晖用户名和密码'));
+    }
+    final identity = '$qcId|$username';
+    final existing = (await list())
+        .where((a) => a.kind == 'synology' && a.identity == identity)
+        .firstOrNull;
+    final useProxy = existing?.useProxy ?? false;
+    final probe = SynologyProvider(
+      qcId: qcId,
+      username: username,
+      password: credential.password,
+      client: _httpClientFor(useProxy: useProxy, trustFirst: true),
+      discoveryEndpoint: _synologyDiscoveryEndpoint,
+      directBase: _synologyDirectBase,
+    );
+    try {
+      await probe.ensureAuthorized();
+    } finally {
+      probe.close();
+    }
+    final data = await _core.call(CoreMethods.accountUpsert, {
+      if (existing != null) 'id': existing.id,
+      'kind': 'synology',
+      'identity': identity,
+      'displayName': displayName.trim().isEmpty ? qcId : displayName.trim(),
+      'useForSync': false,
+      'config': {
+        'qcId': qcId,
+        'useProxy': useProxy,
+      },
+    });
+    final id = data['id'] as String;
+    try {
+      await _credentials.write(
+        id,
+        (username: username, password: credential.password),
+      );
     } catch (_) {
       if (existing == null) {
         await _core.call(CoreMethods.accountRemove, {'id': id});
@@ -635,6 +701,24 @@ class AccountRepository {
           () => _baiduProvider(id, app,
               session: session, useProxy: account.useProxy));
     }
+    if (account.kind == 'synology') {
+      final qcId = account.config['qcId'] as String? ?? '';
+      if (qcId.isEmpty) {
+        throw StorageException(
+            StorageErrorCode.authRequired, yxTr('群晖 QuickConnect 配置已损坏，请重新连接'));
+      }
+      return _providers.putIfAbsent(
+          id,
+          () => SynologyProvider(
+                qcId: qcId,
+                username: credential.username,
+                password: credential.password,
+                client: _httpClientFor(
+                    useProxy: account.useProxy, trustFirst: true),
+                discoveryEndpoint: _synologyDiscoveryEndpoint,
+                directBase: _synologyDirectBase,
+              ));
+    }
     if (account.kind != 'webdav') {
       throw StorageException(StorageErrorCode.unsupported, yxTr('不支持该音乐源'));
     }
@@ -677,6 +761,25 @@ class AccountRepository {
         'locator': path,
         'displayName':
             path.isEmpty ? account.displayName : path.split('/').last,
+      });
+      return result['rootId'] as String;
+    }
+    if (account.kind == 'synology') {
+      final qcId = account.config['qcId'] as String? ?? '';
+      var cleanPath = path.trim();
+      while (cleanPath.startsWith('/')) {
+        cleanPath = cleanPath.substring(1);
+      }
+      while (cleanPath.endsWith('/')) {
+        cleanPath = cleanPath.substring(0, cleanPath.length - 1);
+      }
+      final result = await _core.call(CoreMethods.libraryAddRoot, {
+        'kind': 'synology',
+        'accountId': account.id,
+        'path': synologyRootUri(qcId, cleanPath),
+        'locator': cleanPath,
+        'displayName':
+            cleanPath.isEmpty ? account.displayName : cleanPath.split('/').last,
       });
       return result['rootId'] as String;
     }
