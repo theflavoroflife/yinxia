@@ -401,8 +401,15 @@ ThemeData buildYxTheme(YxPalette p) {
       color: p.card,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(YxRadii.card)),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        side: BorderSide(
+          color: p.divider.withValues(
+            alpha: scheme.brightness == Brightness.dark ? 0.55 : 0.45,
+          ),
+          width: 0.75,
+        ),
+      ),
     ),
     listTileTheme: ListTileThemeData(
       iconColor: p.textSecondary,
@@ -414,7 +421,11 @@ ThemeData buildYxTheme(YxPalette p) {
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(YxRadii.button)),
     ),
-    dividerTheme: DividerThemeData(color: p.divider, thickness: 1, space: 1),
+    dividerTheme: DividerThemeData(
+      color: p.divider.withValues(alpha: 0.65),
+      thickness: 1,
+      space: 1,
+    ),
     // 手机端的底部 Tab（§7.1 落地注「手机端重排」）：网易云手机端的底栏没有
     // Material 那颗「药丸」，选中项只是图标和字变成主色；高度也比默认的 80 矮。
     navigationBarTheme: NavigationBarThemeData(
@@ -499,25 +510,33 @@ ThemeData buildYxTheme(YxPalette p) {
     popupMenuTheme: PopupMenuThemeData(
       color: p.menu,
       surfaceTintColor: Colors.transparent,
-      shadowColor: Colors.black.withValues(alpha: 0.16),
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(YxRadii.card)),
+      elevation: 6,
+      shadowColor: Colors.black.withValues(
+        alpha: scheme.brightness == Brightness.dark ? 0.36 : 0.14,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        side: BorderSide(color: p.divider.withValues(alpha: 0.7), width: 0.75),
+      ),
       textStyle: textTheme.bodyMedium?.copyWith(color: p.textPrimary),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: p.card,
+      backgroundColor: p.menu,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(YxRadii.card)),
+      elevation: 8,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        side: BorderSide(color: p.divider.withValues(alpha: 0.7), width: 0.75),
+      ),
       titleTextStyle: textTheme.titleMedium,
       contentTextStyle: textTheme.bodyMedium?.copyWith(color: p.textSecondary),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: p.card,
+      backgroundColor: p.menu,
       surfaceTintColor: Colors.transparent,
       showDragHandle: true,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: YxRadii.card)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
     ),
     // 标签（发现页的风格、手机上「音乐库」的子分区）：描边的小圆角块，
     // 选中时描边和字变主色、底是主色 8%——网易云的标签就是这个样子。

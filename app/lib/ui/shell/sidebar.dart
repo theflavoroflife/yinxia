@@ -68,6 +68,13 @@ class YxSidebar extends ConsumerWidget {
                     decoration: BoxDecoration(
                       gradient: colors.primaryGradient,
                       borderRadius: BorderRadius.circular(8),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.primary.withValues(alpha: 0.28),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
                     child: const Icon(Icons.music_note,
                         size: 18, color: Colors.white),
