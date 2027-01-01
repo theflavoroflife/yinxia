@@ -101,7 +101,7 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
 
   String _sourceLabel(BuildContext context, AggregatorSource src) =>
       switch (src) {
-        AggregatorSource.qq => context.tr('QQ 聚合'),
+        AggregatorSource.qq => 'QQ',
         AggregatorSource.netease => context.tr('网易云'),
         AggregatorSource.kugou => context.tr('酷狗'),
         AggregatorSource.kuwo => context.tr('酷我'),
@@ -277,27 +277,43 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
               Padding(
                 padding:
                     EdgeInsets.fromLTRB(horizontalPad, 0, horizontalPad, 6),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final src in _supportedSources)
-                      FilterChip(
-                        label: Text(_sourceLabel(context, src)),
-                        selected: _session.sources.contains(src),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (v) {
-                          setState(() {
-                            if (v) {
-                              _session.sources.add(src);
-                            } else if (_session.sources.length > 1) {
-                              _session.sources.remove(src);
-                            }
-                          });
-                        },
-                      ),
-                  ],
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < _supportedSources.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 6),
+                        Builder(
+                          builder: (context) {
+                            final src = _supportedSources[i];
+                            return FilterChip(
+                              label: Text(
+                                _sourceLabel(context, src),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              labelPadding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              selected: _session.sources.contains(src),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              onSelected: (v) {
+                                setState(() {
+                                  if (v) {
+                                    _session.sources.add(src);
+                                  } else if (_session.sources.length > 1) {
+                                    _session.sources.remove(src);
+                                  }
+                                });
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
               Padding(

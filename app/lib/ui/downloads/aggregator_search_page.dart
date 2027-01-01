@@ -224,7 +224,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
 
   String _sourceLabel(BuildContext context, AggregatorSource src) =>
       switch (src) {
-        AggregatorSource.qq => context.tr('QQ 聚合'),
+        AggregatorSource.qq => 'QQ',
         AggregatorSource.netease => context.tr('网易云'),
         AggregatorSource.kugou => context.tr('酷狗'),
         AggregatorSource.kuwo => context.tr('酷我'),
@@ -384,28 +384,46 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final src in AggregatorSource.values)
-                      FilterChip(
-                        label: Text(_sourceLabel(context, src)),
-                        selected: _sources.contains(src),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (v) {
-                          setState(() {
-                            if (v) {
-                              _sources.add(src);
-                            } else if (_sources.length > 1) {
-                              _sources.remove(src);
-                            }
-                          });
-                        },
-                      ),
-                  ],
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0;
+                          i < AggregatorSource.values.length;
+                          i++) ...[
+                        if (i > 0) const SizedBox(width: 6),
+                        Builder(
+                          builder: (context) {
+                            final src = AggregatorSource.values[i];
+                            return FilterChip(
+                              label: Text(
+                                _sourceLabel(context, src),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              labelPadding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              selected: _sources.contains(src),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              onSelected: (v) {
+                                setState(() {
+                                  if (v) {
+                                    _sources.add(src);
+                                  } else if (_sources.length > 1) {
+                                    _sources.remove(src);
+                                  }
+                                });
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
               Padding(
