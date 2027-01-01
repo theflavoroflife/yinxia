@@ -211,6 +211,23 @@ List<({String kind, int count})> _collectSourceCounts(List<LibraryRoot> roots) {
   return ordered;
 }
 
+/// 按当前来源筛选（`null`/`''` 全部、`!synology` 排除群晖、或某个 `kind`）
+/// 统计与下拉菜单完全一致的曲目数。
+int sourceFilterTrackCount(List<LibraryRoot> roots, String? sourceKind) {
+  if (sourceKind == null || sourceKind.isEmpty) {
+    return roots.fold<int>(0, (sum, r) => sum + r.trackCount);
+  }
+  if (sourceKind.startsWith('!')) {
+    final excluded = sourceKind.substring(1);
+    return roots
+        .where((r) => r.kind != excluded)
+        .fold<int>(0, (sum, r) => sum + r.trackCount);
+  }
+  return roots
+      .where((r) => r.kind == sourceKind)
+      .fold<int>(0, (sum, r) => sum + r.trackCount);
+}
+
 /// 音乐库来源筛选下拉按钮：紧跟在「每日随机」后面，与「每日随机」胶囊保持同一套尺寸与配色。
 /// 默认「全部」；仅在曲库存在 2 种及以上来源时显示。
 class SourceFilterDropdown extends ConsumerWidget {

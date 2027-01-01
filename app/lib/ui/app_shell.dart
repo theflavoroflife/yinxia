@@ -43,6 +43,7 @@ import '../features/library/providers.dart'
         coreClientProvider,
         folderWatcherProvider,
         libraryRepositoryProvider,
+        libraryRootsProvider,
         libraryStatsProvider,
         trackQueryProvider;
 import '../features/playlist/providers.dart'
@@ -554,15 +555,23 @@ class _AppShellState extends ConsumerState<AppShell> {
     return _titled(_section);
   }
 
-  /// 音乐库标题后面的曲目数：在「歌曲」标签下始终与下方列表一致（读
-  /// `trackQueryProvider.total`，受来源筛选与「合并重复歌曲」影响）；其余标签
-  /// 显示总曲库数。
+  /// 音乐库标题后面的曲目数：与右上角来源筛选下拉菜单当前选中项的数字完全一致
+  /// （选「全部」显示全部目录之和，选「排除群晖」/ 某来源显示对应合计；若正在
+  /// 搜索则显示搜索命中数）。
   int? _libraryTrackCount() {
     if (_librarySub == YxSection.songs) {
-      final total = ref.watch(trackQueryProvider.select((s) => s.total));
-      final loaded = ref.watch(libraryStatsProvider).valueOrNull;
-      if (loaded != null || total > 0) return total;
-      return null;
+      final query = ref.watch(trackQueryProvider.select((s) => (
+            sourceKind: s.filter.sourceKind,
+            search: s.filter.search,
+            total: s.total,
+          )));
+      if (query.search != null && query.search!.isNotEmpty) {
+        return query.total;
+      }
+      final roots = ref.watch(libraryRootsProvider).valueOrNull;
+      if (roots != null) {
+        return sourceFilterTrackCount(roots, query.sourceKind);
+      }
     }
     return ref.watch(libraryStatsProvider).valueOrNull?.tracks;
   }
