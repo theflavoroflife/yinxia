@@ -22,6 +22,14 @@ void main() {
         'demo_01',
       );
       expect(normalizeQuickConnectId('home-nas.quickconnect.cn'), 'home-nas');
+      expect(
+        normalizeQuickConnectId('https://leving.cn6.quickconnect.cn/'),
+        'leving',
+      );
+      expect(
+        normalizeQuickConnectId('https://leving.direct.quickconnect.to:5001/'),
+        'leving',
+      );
     });
 
     test('rejects invalid quickconnect ids', () {

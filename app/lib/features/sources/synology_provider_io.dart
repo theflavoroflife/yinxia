@@ -11,7 +11,8 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 
 import 'storage_provider.dart';
 
-/// 规范化用户输入的 QuickConnect ID（兼容直接粘贴 `https://foo.quickconnect.to`）。
+/// 规范化用户输入的 QuickConnect ID（兼容直接粘贴 `https://foo.quickconnect.to`
+/// 或带区域中转子域的 `https://leving.cn6.quickconnect.cn/`）。
 String normalizeQuickConnectId(String raw) {
   var value = raw.trim();
   if (value.isEmpty) return '';
@@ -22,18 +23,13 @@ String normalizeQuickConnectId(String raw) {
     }
   }
   value = value.replaceAll(RegExp(r'/.*$'), '');
-  for (final suffix in const [
-    '.cn.quickconnect.to',
-    '.quickconnect.to',
-    '.cn.quickconnect.cn',
-    '.quickconnect.cn',
-  ]) {
-    if (value.toLowerCase().endsWith(suffix)) {
-      value = value.substring(0, value.length - suffix.length);
-      break;
-    }
-  }
+  value = value.replaceAll(RegExp(r':\d+$'), '');
   value = value.trim().toLowerCase();
+  // 去掉可选区域/直连子域（如 .cn6 / .cn / .sg1 / .direct）与 .quickconnect.(to|cn)。
+  value = value.replaceFirst(
+    RegExp(r'(\.[a-z0-9-]+)?\.quickconnect\.(to|cn)$'),
+    '',
+  );
   if (value.isEmpty || !RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(value)) {
     throw StorageException(
       StorageErrorCode.protocol,
@@ -179,6 +175,26 @@ class SynologyProvider extends StorageProvider {
       'serverID': qcId,
       'platform': 'web',
     });
+    // 若国际入口未找到且当前用的是 global.quickconnect.to，自动回退试中国区入口。
+    if ((info['errno'] as int? ?? -1) != 0 &&
+        endpoint.host == 'global.quickconnect.to') {
+      final cnEndpoint = Uri.parse('https://global.quickconnect.cn/Serv.php');
+      try {
+        final cnInfo = await queryServ(cnEndpoint, {
+          'version': 1,
+          'command': 'get_server_info',
+          'id': 'dsm_portal_https',
+          'serverID': qcId,
+          'platform': 'web',
+        });
+        if ((cnInfo['errno'] as int? ?? -1) == 0) {
+          endpoint = cnEndpoint;
+          info = cnInfo;
+        }
+      } on Object {
+        // 忽略中国区回退失败，保持原始错误提示。
+      }
+    }
     if ((info['errno'] as int? ?? -1) != 0) {
       throw StorageException(
         StorageErrorCode.notFound,
