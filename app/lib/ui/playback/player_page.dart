@@ -146,142 +146,221 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       );
     }
 
-    final colors = YxColors.of(context);
-    final body = Column(children: [
-      Expanded(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1400),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 12, 28, 16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: colors.divider),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color.alphaBlend(
-                                colors.primary.withValues(alpha: .075),
-                                colors.card),
-                            colors.card,
+    final darkTheme = buildYxDarkTheme();
+    final qualityBadge = _qualityBadge(track);
+    final body = DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: [0.0, 0.54, 1.0],
+          colors: [
+            YxPlayerAtmosphere.bgTop,
+            YxPlayerAtmosphere.bgMid,
+            YxPlayerAtmosphere.bgBottom,
+          ],
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 左侧唱盘后方的柔和氛围光晕，让黑胶盘面与背景自然拉开层次。
+          const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(-0.42, -0.14),
+                  radius: 0.72,
+                  colors: [
+                    YxPlayerAtmosphere.radialGlow,
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Column(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1280),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(48, 8, 48, 12),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // 左侧开放式黑胶舞台（去掉硬边框卡片，融入整窗氛围）。
+                            Expanded(
+                              flex: 5,
+                              child: LayoutBuilder(builder: (context, bounds) {
+                                final room = math.min(
+                                  bounds.maxWidth - 24,
+                                  bounds.maxHeight - 132,
+                                );
+                                final dimension = room.clamp(160.0, 396.0);
+                                return Center(
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(
+                                          width: dimension,
+                                          child: deck(),
+                                        ),
+                                        const SizedBox(height: 18),
+                                        _trackDetails(
+                                          context,
+                                          service,
+                                          track,
+                                          loadingTrack: nowPlaying.isLoading,
+                                          qualityBadge: qualityBadge,
+                                          immersive: true,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                            const SizedBox(width: 48),
+                            // 右侧沉浸歌词舞台：上下边缘柔化渐隐，无生硬分割线。
+                            Expanded(
+                              flex: 6,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 560),
+                                  child: ShaderMask(
+                                    blendMode: BlendMode.dstIn,
+                                    shaderCallback: (rect) =>
+                                        const LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      stops: [0.0, 0.10, 0.88, 1.0],
+                                      colors: [
+                                        Colors.transparent,
+                                        Colors.white,
+                                        Colors.white,
+                                        Colors.transparent,
+                                      ],
+                                    ).createShader(rect),
+                                    child: Theme(
+                                      data: buildPlayerLyricsTheme(darkTheme),
+                                      child: buildLyrics(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                      child: LayoutBuilder(builder: (context, bounds) {
-                        final room = math.min(
-                            bounds.maxWidth - 48, bounds.maxHeight - 92);
-                        final dimension = room.clamp(120.0, 420.0);
-                        return Center(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-                            child: Column(
-                              children: [
-                                SizedBox(width: dimension, child: deck()),
-                                _trackDetails(
-                                  context,
-                                  service,
-                                  track,
-                                  loadingTrack: nowPlaying.isLoading,
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
                     ),
                   ),
-                  const SizedBox(width: 24),
-                  Expanded(
-                    flex: 1,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-                          child: Text(context.tr('歌词'),
-                              style: Theme.of(context).textTheme.titleMedium),
-                        ),
-                        const Divider(height: 1),
-                        Expanded(
-                          child: Theme(
-                            data: buildPlayerLyricsTheme(Theme.of(context)),
-                            child: buildLyrics(),
-                          ),
-                        ),
+                ),
+                // 底部无边框渐隐控制栏，直接融入氛围底色。
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.35, 1.0],
+                      colors: [
+                        Colors.transparent,
+                        YxPlayerAtmosphere.bgBottom.withValues(alpha: 0.72),
+                        YxPlayerAtmosphere.bgBottom,
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-      DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.card,
-          border: Border(top: BorderSide(color: colors.divider)),
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 10),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: _wideControls(context, service, track),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ]);
-
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: YxShell.topBarHeight,
-        title: Text(context.tr('正在播放')),
-        leading: Navigator.canPop(context)
-            ? controlsInCaption(
-                IconButton(
-                  tooltip: context.tr('收起播放页'),
-                  icon: const Icon(Icons.keyboard_arrow_down),
-                  onPressed: () => Navigator.of(context).pop(),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 880),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(32, 12, 32, 18),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: _wideControls(context, service, track),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              )
-            : null,
-        actions: [
-          controlsInCaption(Row(mainAxisSize: MainAxisSize.min, children: [
-            if (track case final t? when lyricsEditorSupported)
-              IconButton(
-                tooltip: context.tr('编辑歌词'),
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => showLyricsEditor(context, ref, t.id),
-              ),
-            if (ref.watch(desktopHostProvider).supported) ...[
-              _desktopFloatingLyricsActions(ref),
-              const SizedBox(width: 4),
-            ],
-            PlayerRateButton(rate: service.rate),
-            const SizedBox(width: 8),
-            if (customFrame) const WindowButtons(),
-          ]))
+              ],
+            ),
+          ),
         ],
       ),
-      body: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              Navigator.maybeOf(context)?.pop(),
-        },
-        child: Focus(
-          autofocus: true,
-          child: SafeArea(child: body),
+    );
+
+    return Theme(
+      data: darkTheme,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Scaffold(
+          backgroundColor: YxPlayerAtmosphere.bgBottom,
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            surfaceTintColor: Colors.transparent,
+            toolbarHeight: YxShell.topBarHeight,
+            foregroundColor: YxPlayerAtmosphere.textPrimary,
+            title: Text(
+              context.tr('正在播放'),
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: YxPlayerAtmosphere.textSecondary,
+                letterSpacing: 0.4,
+              ),
+            ),
+            leading: Navigator.canPop(context)
+                ? controlsInCaption(
+                    IconButton(
+                      tooltip: context.tr('收起播放页'),
+                      color: YxPlayerAtmosphere.textPrimary,
+                      icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                          size: 26),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  )
+                : null,
+            actions: [
+              controlsInCaption(Row(mainAxisSize: MainAxisSize.min, children: [
+                if (track case final t? when lyricsEditorSupported)
+                  IconButton(
+                    tooltip: context.tr('编辑歌词'),
+                    color: YxPlayerAtmosphere.textSecondary,
+                    icon: const Icon(Icons.edit_outlined, size: 20),
+                    onPressed: () => showLyricsEditor(context, ref, t.id),
+                  ),
+                if (ref.watch(desktopHostProvider).supported) ...[
+                  _desktopFloatingLyricsActions(ref),
+                  const SizedBox(width: 4),
+                ],
+                PlayerRateButton(rate: service.rate),
+                const SizedBox(width: 8),
+                if (customFrame) const WindowButtons(),
+              ]))
+            ],
+          ),
+          body: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  Navigator.maybeOf(context)?.pop(),
+            },
+            child: Focus(
+              autofocus: true,
+              child: body,
+            ),
+          ),
         ),
       ),
     );
@@ -738,26 +817,61 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     PlayerService service,
     Track? track, {
     required bool loadingTrack,
+    String? qualityBadge,
+    bool immersive = false,
   }) {
     final theme = Theme.of(context);
     final subtitle = _displaySubtitle(service, track);
+    final titleColor = immersive ? YxPlayerAtmosphere.textPrimary : null;
+    final subColor = immersive
+        ? YxPlayerAtmosphere.textSecondary
+        : YxColors.of(context).textSecondary;
     return Column(
       children: [
         Text(
           _displayTitle(context, service, track, loadingTrack),
-          style: theme.textTheme.headlineSmall,
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontSize: immersive ? 24 : null,
+            fontWeight: immersive ? FontWeight.w600 : null,
+            letterSpacing: immersive ? -0.3 : null,
+            color: titleColor,
+          ),
           textAlign: TextAlign.center,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
         if (subtitle.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(subtitle,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: YxColors.of(context).textSecondary)),
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(color: subColor),
+          ),
+        ],
+        if (qualityBadge != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              color: YxPlayerAtmosphere.playRingFill,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: YxPlayerAtmosphere.playRingBorder,
+                width: 0.8,
+              ),
+            ),
+            child: Text(
+              qualityBadge,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.4,
+                color: YxPlayerAtmosphere.textSecondary,
+              ),
+            ),
+          ),
         ],
       ],
     );
@@ -769,13 +883,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     PlayerService service,
     Track? track,
   ) {
-    final theme = Theme.of(context);
-    final colors = YxColors.of(context);
     final playing = service.status == PlayerStatus.playing;
     final shownPositionMs = _scrubMs ?? service.positionMs;
-    final timeStyle = theme.textTheme.bodySmall?.copyWith(
-      color: colors.textTertiary,
-      fontFeatures: const [FontFeature.tabularFigures()],
+    const timeStyle = TextStyle(
+      fontSize: 12,
+      color: YxPlayerAtmosphere.textTertiary,
+      fontFeatures: [FontFeature.tabularFigures()],
     );
     return [
       Row(
@@ -783,7 +896,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           Text(
             formatTrackTime(shownPositionMs),
             style: _scrubMs != null
-                ? timeStyle?.copyWith(color: colors.textPrimary)
+                ? timeStyle.copyWith(color: YxPlayerAtmosphere.textPrimary)
                 : timeStyle,
           ),
           const Expanded(child: SizedBox()),
@@ -794,83 +907,101 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       YxProgressSlider(
         positionMs: service.positionMs,
         durationMs: service.durationMs,
-        style: YxProgressStyle.brand,
+        style: YxProgressStyle.atmosphere,
         showThumbAtRest: true,
-        height: 26,
-        restingTrackHeight: 3.0,
-        activeTrackHeight: 5.0,
+        height: 24,
+        restingTrackHeight: 2.8,
+        activeTrackHeight: 4.5,
         restingThumbRadius: 4.5,
-        activeThumbRadius: 7.0,
+        activeThumbRadius: 6.5,
         onScrubbingChanged: (ms) => setState(() => _scrubMs = ms),
         onSeek: (ms) => service.seek(ms),
       ),
-      const SizedBox(height: 8),
-      Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 24,
-        runSpacing: 8,
+      const SizedBox(height: 10),
+      Row(
         children: [
+          // 左侧占位，与右侧工具对称，确保主控 5 键视觉绝对居中。
+          Expanded(
+            child: Row(
+              children: [
+                if (track != null) ...[
+                  FavoriteButton(trackId: track.id, size: 22),
+                  const SizedBox(width: 8),
+                  PlayerDownloadButton(track: track),
+                ],
+              ],
+            ),
+          ),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              PlayerModeButton(mode: service.mode),
-              const SizedBox(width: 14),
+              PlayerModeButton(
+                mode: service.mode,
+              ),
+              const SizedBox(width: 18),
               IconButton(
                 tooltip: context.tr('上一首'),
-                iconSize: 34,
+                iconSize: 32,
+                color: YxPlayerAtmosphere.textPrimary,
                 icon: const Icon(Icons.skip_previous_rounded),
                 onPressed:
                     (service.currentId == null && !service.hasStreamQueue)
                         ? null
                         : service.previous,
               ),
-              const SizedBox(width: 14),
-              IconButton.filled(
-                tooltip: playing ? context.tr('暂停') : context.tr('播放'),
-                iconSize: 34,
-                style: IconButton.styleFrom(
-                  shape: const CircleBorder(),
-                  fixedSize: const Size(52, 52),
-                ),
-                icon: Icon(
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                onPressed:
-                    (service.currentId == null && service.streamMeta == null)
+              const SizedBox(width: 18),
+              SizedBox.square(
+                dimension: 56,
+                child: Material(
+                  color: YxPlayerAtmosphere.playRingFill,
+                  shape: const CircleBorder(
+                    side: BorderSide(
+                      color: YxPlayerAtmosphere.playRingBorder,
+                      width: 1.2,
+                    ),
+                  ),
+                  child: IconButton(
+                    tooltip: playing ? context.tr('暂停') : context.tr('播放'),
+                    iconSize: 34,
+                    color: YxPlayerAtmosphere.textPrimary,
+                    icon: Icon(playing
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded),
+                    onPressed: (service.currentId == null &&
+                            service.streamMeta == null)
                         ? null
                         : service.toggle,
+                  ),
+                ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 18),
               IconButton(
                 tooltip: context.tr('下一首'),
-                iconSize: 34,
+                iconSize: 32,
+                color: YxPlayerAtmosphere.textPrimary,
                 icon: const Icon(Icons.skip_next_rounded),
                 onPressed:
                     (service.currentId == null && !service.hasStreamQueue)
                         ? null
                         : service.next,
               ),
-            ],
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (track != null) ...[
-                FavoriteButton(trackId: track.id, size: 22),
-                const SizedBox(width: 10),
-                PlayerDownloadButton(track: track),
-                const SizedBox(width: 10),
-              ],
-              const SleepTimerButton(iconSize: 21),
-              const SizedBox(width: 10),
+              const SizedBox(width: 18),
               IconButton(
                 tooltip: context.tr('播放队列'),
+                iconSize: 22,
+                color: YxPlayerAtmosphere.textSecondary,
                 icon: const Icon(Icons.queue_music_rounded),
                 onPressed: (service.queueIds.isEmpty && !service.hasStreamQueue)
                     ? null
                     : () => showPlayerQueue(context, ref),
               ),
             ],
+          ),
+          const Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: SleepTimerButton(iconSize: 21),
+            ),
           ),
         ],
       ),

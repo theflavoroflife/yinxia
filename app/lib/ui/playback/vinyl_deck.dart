@@ -252,14 +252,24 @@ class _DiscPainter extends CustomPainter {
     final radius = size.width / 2;
     final bounds = Rect.fromCircle(center: center, radius: radius);
     canvas.drawCircle(center, radius, Paint()..color = YxVinyl.edge);
-    canvas.drawCircle(center, radius * .982, Paint()..color = YxVinyl.shell);
+    canvas.drawCircle(center, radius * .984, Paint()..color = YxVinyl.shell);
+    // 更细腻的黑胶同心音轨纹路（大尺寸 PC 盘面下更有质感）。
     final groove = Paint()
       ..color = YxVinyl.groove
       ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(.35, size.width / 640);
-    for (var i = 0; i < 28; i++) {
-      canvas.drawCircle(center, radius * (.64 + .33 * i / 28), groove);
+      ..strokeWidth = math.max(.35, size.width / 680);
+    for (var i = 0; i < 36; i++) {
+      canvas.drawCircle(center, radius * (.635 + .335 * i / 36), groove);
     }
+    // 盘面外沿一道极细的高光倒角圈。
+    canvas.drawCircle(
+      center,
+      radius * .982,
+      Paint()
+        ..color = Colors.white.withValues(alpha: .07)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(.6, size.width / 420),
+    );
     const transparent = Colors.transparent;
     final highlights = Paint()
       ..shader = const SweepGradient(
