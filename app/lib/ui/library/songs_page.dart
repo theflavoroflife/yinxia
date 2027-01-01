@@ -220,6 +220,7 @@ class SourceFilterDropdown extends ConsumerWidget {
 
   static String _label(BuildContext context, String? kind) => switch (kind) {
         null || '' => context.tr('全部'),
+        '!synology' => context.tr('排除群晖'),
         'local' => context.tr('本机'),
         'gdrive' => 'Google Drive',
         'webdav' => 'NAS',
@@ -230,6 +231,7 @@ class SourceFilterDropdown extends ConsumerWidget {
 
   static IconData _icon(String? kind) => switch (kind) {
         null || '' => Icons.library_music_outlined,
+        '!synology' => Icons.bedtime_outlined,
         'local' => Icons.folder_outlined,
         'gdrive' => Icons.cloud_outlined,
         'webdav' => Icons.dns_outlined,
@@ -252,8 +254,14 @@ class SourceFilterDropdown extends ConsumerWidget {
     final colors = YxColors.of(context);
     final fg = active ? colors.primary : colors.textSecondary;
 
+    final synologyCount = counts
+        .where((e) => e.kind == 'synology')
+        .fold<int>(0, (sum, e) => sum + e.count);
+    final nonSynologyTypes = counts.where((e) => e.kind != 'synology').length;
     final entries = <(String, int)>[
       ('', total),
+      if (synologyCount > 0 && nonSynologyTypes >= 2)
+        ('!synology', total - synologyCount),
       for (final e in counts) (e.kind, e.count),
     ];
 

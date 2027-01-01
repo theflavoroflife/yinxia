@@ -1524,4 +1524,5 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '请输入群晖用户名和密码': '請輸入群暉使用者名稱和密碼',
   '读取群晖音频失败（HTTP {code}）': '讀取群暉音訊失敗（HTTP {code}）',
   '连接群晖': '連線群暉',
+  '排除群晖': '排除群暉',
 };

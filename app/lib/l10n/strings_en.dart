@@ -1524,4 +1524,5 @@ const Map<String, String> kStringsEn = <String, String>{
   '请输入群晖用户名和密码': 'Please enter your Synology username and password',
   '读取群晖音频失败（HTTP {code}）': 'Failed to read audio from Synology NAS (HTTP {code})',
   '连接群晖': 'Connect Synology',
+  '排除群晖': 'Exclude Synology',
 };

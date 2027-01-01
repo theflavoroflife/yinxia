@@ -500,3 +500,30 @@ TEST_CASE("repo_tracks: random sort is deterministic per seed and changes across
   std::sort(sorted2.begin(), sorted2.end());
   CHECK(sorted1 == sorted2);
 }
+
+TEST_CASE("repo_tracks: sourceKind supports exact match and !exclude prefix", "[repo_tracks]") {
+  Database db = freshDb();
+  db.prepare(
+      "INSERT INTO roots(id,path,enabled,added_at,kind,priority) "
+      "VALUES('r-local','C:/music',1,0,'local',10),"
+      "('r-gdrive','gdrive://folder/abc',1,0,'gdrive',30),"
+      "('r-syno','synology://mynas/music',1,0,'synology',25)")
+      .step();
+  {
+    auto tx = db.begin();
+    upsertFromScan(db, basicInput("r-local", "a.mp3", "Local A"), 1, "dev");
+    upsertFromScan(db, basicInput("r-gdrive", "b.mp3", "Drive B"), 2, "dev");
+    upsertFromScan(db, basicInput("r-syno", "c.mp3", "Syno C"), 3, "dev");
+    tx.commit();
+  }
+
+  auto onlySyno = queryPage(db, TrackFilter{.sourceKind = "synology"}, TrackSort{}, 0, 10);
+  REQUIRE(onlySyno.total == 1);
+  CHECK(onlySyno.items.front().title == "Syno C");
+
+  auto noSyno = queryPage(db, TrackFilter{.sourceKind = "!synology"}, TrackSort{}, 0, 10);
+  REQUIRE(noSyno.total == 2);
+  for (const auto& t : noSyno.items) {
+    CHECK(t.title != "Syno C");
+  }
+}

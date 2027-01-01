@@ -120,7 +120,13 @@ std::string buildWhere(const TrackFilter& filter) {
            "WHERE t.deleted_at IS NULL) ranked WHERE n=1)";
   }
   if (filter.rootId) sql += " AND root_id = ?";
-  if (filter.sourceKind) sql += " AND root_id IN (SELECT id FROM roots WHERE kind = ?)";
+  if (filter.sourceKind) {
+    if (!filter.sourceKind->empty() && (*filter.sourceKind)[0] == '!') {
+      sql += " AND root_id IN (SELECT id FROM roots WHERE kind != ?)";
+    } else {
+      sql += " AND root_id IN (SELECT id FROM roots WHERE kind = ?)";
+    }
+  }
   if (filter.search) sql += " AND yx_match(?, title, artist, album) = 1";
   // 精确键走 = 匹配，且列序 (album_artist, album) 与 ix_tracks_album 一致，
   // 艺术家页那一下能吃上同一个索引的前缀。
@@ -135,7 +141,8 @@ int bindWhere(Statement& stmt, const TrackFilter& filter, int nextIndex) {
     stmt.bindText(nextIndex++, *filter.rootId);
   }
   if (filter.sourceKind) {
-    stmt.bindText(nextIndex++, *filter.sourceKind);
+    const auto& sk = *filter.sourceKind;
+    stmt.bindText(nextIndex++, (!sk.empty() && sk[0] == '!') ? sk.substr(1) : sk);
   }
   if (filter.search) {
     stmt.bindText(nextIndex++, *filter.search);

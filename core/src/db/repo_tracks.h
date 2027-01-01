@@ -177,7 +177,8 @@ enum class TrackSortField { kAddedAt, kTitle, kArtist, kAlbum, kDurationMs, kRan
 struct TrackFilter {
   bool dedupe = false;
   std::optional<std::string> rootId;
-  // 按音乐来源类型筛选（local / gdrive / webdav / baidu）。与 rootId 可独立使用，
+  // 按音乐来源类型筛选（local / gdrive / webdav / synology / baidu），
+  // 支持 "!<kind>" 排除某个来源（如 "!synology" 排除群晖）。与 rootId 可独立使用，
   // 同一来源挂了多个目录时能一次性合并筛选。
   std::optional<std::string> sourceKind;
   // v1 的朴素子串匹配：对 title/artist/album 做 LIKE '%search%'，不做大小写/
