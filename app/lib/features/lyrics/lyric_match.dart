@@ -18,13 +18,18 @@ class LyricsQuery {
     this.durationMs = 0,
   });
 
-  factory LyricsQuery.of(Track track) => LyricsQuery(
-        title: track.title,
-        // 曲目艺术家空着时退到专辑艺术家（和列表里显示的一致）。
-        artist: track.displayArtist,
-        album: track.album,
-        durationMs: track.durationMs,
-      );
+  factory LyricsQuery.of(Track track) {
+    final (:title, :artist) =
+        splitArtistTitle(track.title, track.displayArtist);
+    return LyricsQuery(
+      title: title,
+      // 曲目艺术家空着时退到专辑艺术家；若仍为空且标题形如「歌手 - 歌名」，
+      // 自动拆分后再交给三家歌词源检索和打分。
+      artist: artist,
+      album: track.album,
+      durationMs: track.durationMs,
+    );
+  }
 
   final String title;
   final String artist;
@@ -113,6 +118,42 @@ final _trailingVersionSuffix = RegExp(
   r'))+\s*$',
   caseSensitive: false,
 );
+
+/// 当音频缺标签、标题直接用了文件名（如 `许茹芸 - 深渊`、`01. 张学友 - 春风秋雨`）
+/// 时，把「歌手 - 歌名」拆开供在线歌词搜索和打分使用。
+/// - 必须带空白包围的分隔符（` - ` / ` – ` / ` — `），不误拆 `X-Ray` 这类连字符词；
+/// - 已有艺术家且标题以「该艺术家 - 」开头时，顺手去掉重复前缀。
+({String title, String artist}) splitArtistTitle(
+  String rawTitle,
+  String rawArtist,
+) {
+  final trimmedTitle = rawTitle.trim();
+  final trimmedArtist = rawArtist.trim();
+  if (trimmedTitle.isEmpty) return (title: '', artist: trimmedArtist);
+
+  // 去掉可选的开头曲目编号（如 `01. `、`01 - `、`02_`）。
+  final withoutTrackNo = trimmedTitle.replaceFirst(
+    RegExp(r'^\d{1,3}\s*(?:[.\-_、]\s*)+'),
+    '',
+  );
+  final sep = RegExp(r'\s+[-–—]\s+');
+  final match = sep.firstMatch(withoutTrackNo);
+  if (match == null) {
+    return (title: trimmedTitle, artist: trimmedArtist);
+  }
+  final left = withoutTrackNo.substring(0, match.start).trim();
+  final right = withoutTrackNo.substring(match.end).trim();
+  if (left.isEmpty || right.isEmpty) {
+    return (title: trimmedTitle, artist: trimmedArtist);
+  }
+  if (trimmedArtist.isEmpty) {
+    return (title: right, artist: left);
+  }
+  if (normalizeText(left) == normalizeText(trimmedArtist)) {
+    return (title: right, artist: trimmedArtist);
+  }
+  return (title: trimmedTitle, artist: trimmedArtist);
+}
 
 /// 去掉标题里的括号附注以及末尾无括号版本后缀（如 `暗涌 MTV版` → `暗涌`）。
 /// 如果剥离后主干变空（例如歌名本身就叫 `Live`），保留原标题不动。

@@ -253,4 +253,36 @@ void main() {
       expect(bestCandidate<String>(const [], qing, (_) => exact), isNull);
     });
   });
+
+  group('splitArtistTitle', () {
+    test('无艺术家标签时拆开「歌手 - 歌名」供歌词搜索与打分', () {
+      expect(
+        splitArtistTitle('许茹芸 - 深渊', ''),
+        (title: '深渊', artist: '许茹芸'),
+      );
+      expect(
+        splitArtistTitle('张学友 – 春风秋雨', ''),
+        (title: '春风秋雨', artist: '张学友'),
+      );
+      expect(
+        splitArtistTitle('01. 周杰伦 - 晴天', ''),
+        (title: '晴天', artist: '周杰伦'),
+      );
+    });
+
+    test('已有艺术家时仅在前缀匹配时剥离，不误拆正常带连字符的歌名', () {
+      expect(
+        splitArtistTitle('许茹芸 - 深渊', '许茹芸'),
+        (title: '深渊', artist: '许茹芸'),
+      );
+      expect(
+        splitArtistTitle('Semi-Charmed Life', ''),
+        (title: 'Semi-Charmed Life', artist: ''),
+      );
+      expect(
+        splitArtistTitle('Part I - Overture', 'Beethoven'),
+        (title: 'Part I - Overture', artist: 'Beethoven'),
+      );
+    });
+  });
 }
