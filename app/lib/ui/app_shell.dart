@@ -554,18 +554,17 @@ class _AppShellState extends ConsumerState<AppShell> {
     return _titled(_section);
   }
 
-  /// 音乐库标题后面的曲目数：在「歌曲」标签且选了来源筛选（如「排除群晖」/
-  /// 「群晖 NAS」/「Google Drive」）时显示筛选后的曲目数，其余情况显示总曲库数。
+  /// 音乐库标题后面的曲目数：在「歌曲」标签下始终与下方列表一致（读
+  /// `trackQueryProvider.total`，受来源筛选与「合并重复歌曲」影响）；其余标签
+  /// 显示总曲库数。
   int? _libraryTrackCount() {
-    final stats = ref.watch(libraryStatsProvider).valueOrNull;
     if (_librarySub == YxSection.songs) {
-      final filtered = ref.watch(trackQueryProvider.select((s) {
-        final sk = s.filter.sourceKind;
-        return (active: sk != null && sk.isNotEmpty, total: s.total);
-      }));
-      if (filtered.active) return filtered.total;
+      final total = ref.watch(trackQueryProvider.select((s) => s.total));
+      final loaded = ref.watch(libraryStatsProvider).valueOrNull;
+      if (loaded != null || total > 0) return total;
+      return null;
     }
-    return stats?.tracks;
+    return ref.watch(libraryStatsProvider).valueOrNull?.tracks;
   }
 
   /// 宽屏的「音乐库」：标题 + 曲目数 + 页内标签（歌曲 / 专辑 / 艺术家 /
