@@ -651,7 +651,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       children: [
         Padding(
           // 与 _libraryTabs 同样留白：8 + 12 = 20，字和页面内容左对齐。
-          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
           child: Row(
             children: [
               for (final s in const [
@@ -667,10 +667,22 @@ class _AppShellState extends ConsumerState<AppShell> {
                     setState(() => _discoverSub = s);
                   },
                 ),
+              const Spacer(),
+              if (_discoverSub == YxSection.onlineSearch &&
+                  kAggregatorHasDestinationPicker)
+                IconButton(
+                  tooltip: context.tr('更改保存位置'),
+                  icon: const Icon(Icons.folder_outlined, size: 22),
+                  onPressed: () => pickAggregatorDestination(context, ref),
+                ),
             ],
           ),
         ),
-        Expanded(child: _page(_discoverSub)),
+        Expanded(
+          child: _discoverSub == YxSection.onlineSearch
+              ? const AggregatorSearchPage(embedded: true, compactHeader: true)
+              : _page(_discoverSub),
+        ),
       ],
     );
   }

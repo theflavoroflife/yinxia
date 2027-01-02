@@ -1527,4 +1527,5 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '排除群晖': '排除群暉',
   '点击复制歌名': '點擊複製歌名',
   '已复制「{title}」': '已複製「{title}」',
+  '更改保存位置': '更改儲存位置',
 };

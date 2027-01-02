@@ -34,11 +34,25 @@ class DownloadsPage extends StatelessWidget {
   Widget build(BuildContext context) => const _MissingPage();
 }
 
+/// 网页端不支持选择下载保存目录，留空占位保持条件导出签名一致。
+const bool kAggregatorHasDestinationPicker = false;
+
+Future<bool> pickAggregatorDestination(
+  BuildContext context,
+  Object ref,
+) async =>
+    false;
+
 /// 网页端把「在线搜歌」接到 Cloudflare Worker 代理页上（不含下载文件）。
 class AggregatorSearchPage extends StatelessWidget {
-  const AggregatorSearchPage({super.key, this.embedded = false});
+  const AggregatorSearchPage({
+    super.key,
+    this.embedded = false,
+    this.compactHeader = false,
+  });
 
   final bool embedded;
+  final bool compactHeader;
 
   @override
   Widget build(BuildContext context) => WebOnlineSearchPage(embedded: embedded);

@@ -27,11 +27,38 @@ import '../theme/theme.dart';
 import 'online_search_widgets.dart';
 import 'target_folder_picker.dart';
 
+/// 弹出「在线搜歌」下载保存位置选择器（供手机端「发现」页签栏右侧图标与桌面端共用）。
+Future<bool> pickAggregatorDestination(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final fallbackDir = ref.read(downloadSettingsProvider).valueOrNull?.dir ?? '';
+  final cfg = ref.read(appConfigProvider);
+  final current = DownloadDestination.fromJson(cfg.qqDownloadDestinationJson);
+  final picked = await showTargetFolderPicker(
+    context,
+    current: current,
+    fallbackLocalDir: fallbackDir,
+  );
+  if (picked == null) return false;
+  cfg.qqDownloadDestinationJson = picked.toJson();
+  await cfg.save();
+  return true;
+}
+
 class AggregatorSearchPage extends ConsumerStatefulWidget {
-  const AggregatorSearchPage({super.key, this.embedded = false});
+  const AggregatorSearchPage({
+    super.key,
+    this.embedded = false,
+    this.compactHeader = false,
+  });
 
   /// 为 true 时嵌在壳的内容区里（侧栏「在线搜歌」），不重复画 AppBar。
   final bool embedded;
+
+  /// 为 true 时收起顶部的「保存到」横条和公开接口说明文字（手机端「发现」Tab 用，
+  /// 保存位置按钮由壳放在页签栏右侧，腾出更多歌曲列表空间）。
+  final bool compactHeader;
 
   @override
   ConsumerState<AggregatorSearchPage> createState() =>
@@ -286,54 +313,60 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                child: Material(
-                  color: colors.fill,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
+              if (!widget.compactHeader)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                  child: Material(
+                    color: colors.fill,
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => _pickDestination(fallbackDir),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 9),
-                      child: Row(
-                        children: [
-                          Icon(
-                            dest.isGoogleDrive
-                                ? Icons.cloud_upload_outlined
-                                : Icons.folder_outlined,
-                            size: 18,
-                            color: colors.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              context.tr('保存到：{path}', {
-                                'path': dest.displayLabel(
-                                    fallbackLocalDir: fallbackDir),
-                              }),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                          Text(
-                            context.tr('更改'),
-                            style: TextStyle(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _pickDestination(fallbackDir),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 9),
+                        child: Row(
+                          children: [
+                            Icon(
+                              dest.isGoogleDrive
+                                  ? Icons.cloud_upload_outlined
+                                  : Icons.folder_outlined,
+                              size: 18,
                               color: colors.primary,
-                              fontWeight: FontWeight.w500,
-                              fontSize: 13,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                context.tr('保存到：{path}', {
+                                  'path': dest.displayLabel(
+                                      fallbackLocalDir: fallbackDir),
+                                }),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            Text(
+                              context.tr('更改'),
+                              style: TextStyle(
+                                color: colors.primary,
+                                fontWeight: FontWeight.w500,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                padding: EdgeInsets.fromLTRB(
+                  widget.compactHeader ? 16 : 20,
+                  widget.compactHeader ? 8 : 12,
+                  widget.compactHeader ? 16 : 20,
+                  8,
+                ),
                 child: Row(
                   children: [
                     Expanded(
@@ -426,16 +459,17 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                child: Text(
-                  context.tr('使用公开聚合接口，无需登录 QQ；不发送任何账号凭证。若某源失效可取消勾选。'),
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: colors.textTertiary),
+              if (!widget.compactHeader)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  child: Text(
+                    context.tr('使用公开聚合接口，无需登录 QQ；不发送任何账号凭证。若某源失效可取消勾选。'),
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: colors.textTertiary),
+                  ),
                 ),
-              ),
               const Divider(height: 1),
               Expanded(
                 child: _searching

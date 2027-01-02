@@ -1527,4 +1527,5 @@ const Map<String, String> kStringsEs = <String, String>{
   '排除群晖': 'Exclude Synology',
   '点击复制歌名': 'Click to copy title',
   '已复制「{title}」': 'Copied "{title}"',
+  '更改保存位置': 'Change save location',
 };
