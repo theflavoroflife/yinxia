@@ -148,6 +148,44 @@ class QqWebLoginBridge(private val activity: Activity, messenger: BinaryMessenge
             webView = wv
 
             container.addView(bar)
+
+            // 登录方式切换行：QQ 账号 / 微信扫码
+            val modeBar = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(Color.parseColor("#FFFFFF"))
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+            }
+            val hintView = TextView(activity).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(Color.parseColor("#666666"))
+                gravity = Gravity.CENTER
+                setPadding(dp(12), 0, dp(12), dp(6))
+                text = "内置浏览器不支持跳 QQ 一键登录，请切到「微信扫码」或在电脑粘贴 Cookie"
+            }
+            val qqBtn = Button(activity).apply {
+                text = "QQ 账号"
+                setBackgroundColor(Color.TRANSPARENT)
+                setTextColor(Color.parseColor("#EC4141"))
+                setOnClickListener {
+                    hintView.text = "内置浏览器不支持跳 QQ 一键登录，请切到「微信扫码」或在电脑粘贴 Cookie"
+                    webView?.loadUrl(LOGIN_URL)
+                }
+            }
+            val wxBtn = Button(activity).apply {
+                text = "微信扫码"
+                setBackgroundColor(Color.TRANSPARENT)
+                setTextColor(Color.parseColor("#333333"))
+                setOnClickListener {
+                    hintView.text = "截图或用另一台设备微信扫码登录，成功后自动读取凭证"
+                    webView?.loadUrl(WECHAT_LOGIN_URL)
+                }
+            }
+            modeBar.addView(qqBtn)
+            modeBar.addView(wxBtn)
+
+            container.addView(modeBar)
+            container.addView(hintView)
             container.addView(progressBar)
             container.addView(wv)
 
@@ -227,5 +265,7 @@ class QqWebLoginBridge(private val activity: Activity, messenger: BinaryMessenge
         // 登录完成后自动跳回 y.qq.com 并写入 .qq.com Cookie。
         private const val LOGIN_URL =
             "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1&state=yinxia&display=mobile"
+        private const val WECHAT_LOGIN_URL =
+            "https://open.weixin.qq.com/connect/qrconnect?appid=wx48db31d50e334801&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D2&response_type=code&scope=snsapi_login&state=yinxia"
     }
 }

@@ -86,8 +86,18 @@ final class QqWebLoginBridge: NSObject {
 }
 
 private final class QqLoginViewController: UIViewController, WKNavigationDelegate, UIAdaptivePresentationControllerDelegate {
+  // QQ 音乐官方 OAuth：
+  // - QQ 移动 H5 入口（注：WKWebView 无法调起 QQ App 的「一键登录」，需用密码登录或切到微信扫码）
+  // - 微信官方网页扫码入口（响应式 viewport，可长按识别或他机扫码）
+  private static let qqLoginURL =
+    "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1&state=yinxia&display=mobile"
+  private static let wechatLoginURL =
+    "https://open.weixin.qq.com/connect/qrconnect?appid=wx48db31d50e334801&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D2&response_type=code&scope=snsapi_login&state=yinxia"
+
   private let completion: (String?) -> Void
   private var webView: WKWebView!
+  private var modeControl: UISegmentedControl!
+  private var hintLabel: UILabel!
   private var completed = false
 
   init(completion: @escaping (String?) -> Void) {
@@ -117,21 +127,55 @@ private final class QqLoginViewController: UIViewController, WKNavigationDelegat
       title: "读取凭证", style: .done, target: self, action: #selector(onReadCookie)
     )
 
+    modeControl = UISegmentedControl(items: ["QQ 账号", "微信扫码"])
+    modeControl.selectedSegmentIndex = 0
+    modeControl.translatesAutoresizingMaskIntoConstraints = false
+    modeControl.addTarget(self, action: #selector(onModeChanged), for: .valueChanged)
+    view.addSubview(modeControl)
+
+    hintLabel = UILabel()
+    hintLabel.translatesAutoresizingMaskIntoConstraints = false
+    hintLabel.font = .systemFont(ofSize: 12)
+    hintLabel.textColor = .secondaryLabel
+    hintLabel.textAlignment = .center
+    hintLabel.numberOfLines = 2
+    view.addSubview(hintLabel)
+
     let config = WKWebViewConfiguration()
     webView = WKWebView(frame: .zero, configuration: config)
     webView.translatesAutoresizingMaskIntoConstraints = false
     webView.navigationDelegate = self
     view.addSubview(webView)
+
     NSLayoutConstraint.activate([
-      webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      modeControl.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+      modeControl.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+      modeControl.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+
+      hintLabel.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 6),
+      hintLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+      hintLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+
+      webView.topAnchor.constraint(equalTo: hintLabel.bottomAnchor, constant: 6),
       webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
 
-    // 直开 QQ 音乐官方 OAuth 移动 H5 登录入口（服务端会下发带 h5sig 签名的 style=35 登录页），
-    // 登录完成后自动跳回 y.qq.com 并写入 .qq.com Cookie。
-    if let url = URL(string: "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1&state=yinxia&display=mobile") {
+    loadCurrentMode()
+  }
+
+  @objc private func onModeChanged() {
+    loadCurrentMode()
+  }
+
+  private func loadCurrentMode() {
+    let isWechat = modeControl.selectedSegmentIndex == 1
+    hintLabel.text = isWechat
+      ? "截图或用另一台设备微信扫码登录，成功后自动读取凭证"
+      : "内置浏览器不支持跳 QQ 一键登录，请切到「微信扫码」或在电脑粘贴 Cookie"
+    let raw = isWechat ? Self.wechatLoginURL : Self.qqLoginURL
+    if let url = URL(string: raw) {
       webView.load(URLRequest(url: url))
     }
   }
