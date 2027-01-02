@@ -205,7 +205,7 @@ class MediaControlsController {
 
   /// 当前应该显示的状态。
   MediaState _current() {
-    final hasQueue = player.queueIds.isNotEmpty;
+    final hasQueue = player.queueIds.isNotEmpty || player.hasStreamQueue;
     final status = switch (player.status) {
       // loading 算在播：浮窗按钮此时应该是「暂停」。
       PlayerStatus.playing || PlayerStatus.loading => MediaStatus.playing,
@@ -216,15 +216,18 @@ class MediaControlsController {
     };
     if (status == MediaStatus.closed) return MediaState.closed;
     final track = _track;
-    final durationMs =
-        player.durationMs > 0 ? player.durationMs : (track?.durationMs ?? 0);
+    final meta = track == null ? player.streamMeta : null;
+    final durationMs = player.durationMs > 0
+        ? player.durationMs
+        : (track?.durationMs ?? meta?.durationMs ?? 0);
     return MediaState(
       status: status,
       trackId: track?.id ?? player.currentId ?? '',
-      // 试听（playStream）没有库里的曲目：至少让卡片上有个名字。
-      title: track?.title ?? yxTr('音匣'),
-      artist: track?.artist ?? '',
-      album: track?.album ?? '',
+      // 在线试听（playStream / playStreamQueue）没有库里的曲目时，使用 streamMeta。
+      title: track?.title ??
+          (meta != null && meta.title.isNotEmpty ? meta.title : yxTr('音匣')),
+      artist: track?.artist ?? meta?.artist ?? '',
+      album: track?.album ?? meta?.album ?? '',
       coverPath: track == null ? '' : _cover,
       canPrevious: hasQueue,
       canNext: hasQueue,
