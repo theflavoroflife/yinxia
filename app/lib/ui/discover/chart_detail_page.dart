@@ -1,4 +1,5 @@
 // 发现页「热门榜单」与「每日推荐」详情页（PC / 手机共用）。
+// 视觉遵循 Apple HIG 与网易云桌面端层次：氛围渐变大头图 + 封面圆角卡 + 主色「播放全部」胶囊。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +24,128 @@ import '../common/track_table.dart';
 import '../downloads/online_search_widgets.dart';
 import '../theme/theme.dart';
 
+/// 榜单 / 每日推荐的统一编辑风配色（Apple Music Top Charts 风格：克制、有层次、不刺眼）。
+class EditorialPalette {
+  const EditorialPalette({
+    required this.start,
+    required this.end,
+    required this.icon,
+    required this.watermark,
+  });
+
+  final Color start;
+  final Color end;
+  final IconData icon;
+  final String watermark;
+}
+
+EditorialPalette discoverDailyPalette(int dayOfMonth) => EditorialPalette(
+      start: const Color(0xFFD93644),
+      end: const Color(0xFF7D1F33),
+      icon: Icons.favorite_rounded,
+      watermark: '$dayOfMonth',
+    );
+
+EditorialPalette discoverChartPalette(String chartId) => switch (chartId) {
+      '3778678' => const EditorialPalette(
+          start: Color(0xFFC93C32),
+          end: Color(0xFF5D1D24),
+          icon: Icons.local_fire_department_rounded,
+          watermark: 'HOT',
+        ),
+      '3779629' => const EditorialPalette(
+          start: Color(0xFF2855A6),
+          end: Color(0xFF15294F),
+          icon: Icons.new_releases_rounded,
+          watermark: 'NEW',
+        ),
+      '19723756' => const EditorialPalette(
+          start: Color(0xFF177A6C),
+          end: Color(0xFF0E3E44),
+          icon: Icons.trending_up_rounded,
+          watermark: 'UP',
+        ),
+      '2884035' => const EditorialPalette(
+          start: Color(0xFF6B42A1),
+          end: Color(0xFF2F1D52),
+          icon: Icons.auto_awesome_rounded,
+          watermark: 'INDIE',
+        ),
+      _ => const EditorialPalette(
+          start: Color(0xFF3A4252),
+          end: Color(0xFF1C2029),
+          icon: Icons.queue_music_rounded,
+          watermark: 'TOP',
+        ),
+    };
+
+/// 榜单 / 每日推荐封面方块（列表卡片与详情页大头图共用同一套质感）。
+class EditorialArtwork extends StatelessWidget {
+  const EditorialArtwork({
+    super.key,
+    required this.palette,
+    required this.size,
+    this.radius = 14,
+  });
+
+  final EditorialPalette palette;
+  final double size;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final isNumeric = int.tryParse(palette.watermark) != null;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [palette.start, palette.end],
+        ),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 0.75,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: palette.end.withValues(alpha: 0.32),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            right: isNumeric ? -4 : -8,
+            bottom: isNumeric ? -10 : -4,
+            child: Text(
+              palette.watermark,
+              style: TextStyle(
+                fontSize: isNumeric ? size * 0.56 : size * 0.28,
+                fontWeight: FontWeight.w800,
+                letterSpacing: isNumeric ? -2 : 0.8,
+                height: 1,
+                color: Colors.white.withValues(alpha: 0.16),
+              ),
+            ),
+          ),
+          Center(
+            child: Icon(
+              palette.icon,
+              size: size * 0.34,
+              color: Colors.white.withValues(alpha: 0.92),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 榜单标题本地化文案（使用字面量 tr 调用满足 l10n 静态扫描）。
 String discoverChartTitle(BuildContext context, String chartId) =>
     switch (chartId) {
@@ -42,6 +165,108 @@ String discoverChartSubtitle(BuildContext context, String chartId) =>
       '2884035' => context.tr('独立音乐与原创佳作'),
       _ => context.tr('华语流行热度风向标'),
     };
+
+/// 详情页顶部氛围大头图（PC 与手机自适应尺寸）。
+class _EditorialHeroHeader extends StatelessWidget {
+  const _EditorialHeroHeader({
+    required this.palette,
+    required this.title,
+    required this.subtitle,
+    required this.count,
+    required this.onPlayAll,
+  });
+
+  final EditorialPalette palette;
+  final String title;
+  final String subtitle;
+  final int count;
+  final VoidCallback onPlayAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+    final artSize = wide ? 124.0 : 96.0;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            palette.start.withValues(alpha: 0.24),
+            Colors.transparent,
+          ],
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        wide ? 24 : 18,
+        wide ? 20 : 12,
+        wide ? 24 : 18,
+        wide ? 20 : 16,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          EditorialArtwork(palette: palette, size: artSize, radius: 14),
+          SizedBox(width: wide ? 22 : 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: wide ? 26 : 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.4,
+                    color: colors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.35,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: onPlayAll,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: Text(context.tr('播放全部')),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      context.tr('{count} 首', {'count': count}),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: colors.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// 公开中文榜单详情页：展示榜单曲目并支持一键「播放全部」或点播单曲。
 class ChartDetailPage extends ConsumerStatefulWidget {
@@ -104,6 +329,7 @@ class _ChartDetailPageState extends ConsumerState<ChartDetailPage> {
   @override
   Widget build(BuildContext context) {
     final colors = YxColors.of(context);
+    final palette = discoverChartPalette(widget.chart.id);
     final activeStreamKey = ref.watch(
       playerServiceProvider.select((s) {
         if (!s.hasStreamQueue) return null;
@@ -114,7 +340,11 @@ class _ChartDetailPageState extends ConsumerState<ChartDetailPage> {
     );
 
     return Scaffold(
-      appBar: AppBar(title: Text(discoverChartTitle(context, widget.chart.id))),
+      appBar: AppBar(
+        backgroundColor: palette.start.withValues(alpha: 0.24),
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
       body: FutureBuilder<List<AggregatorTrack>>(
         future: _future,
         builder: (context, snap) {
@@ -137,28 +367,14 @@ class _ChartDetailPageState extends ConsumerState<ChartDetailPage> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        discoverChartSubtitle(context, widget.chart.id),
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodyMedium
-                            ?.copyWith(color: colors.textSecondary),
-                      ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: () => _play(tracks, 0),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                      label: Text(context.tr('播放全部')),
-                    ),
-                  ],
-                ),
+              _EditorialHeroHeader(
+                palette: palette,
+                title: discoverChartTitle(context, widget.chart.id),
+                subtitle: discoverChartSubtitle(context, widget.chart.id),
+                count: tracks.length,
+                onPlayAll: () => _play(tracks, 0),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, color: colors.divider.withValues(alpha: 0.6)),
               Expanded(
                 child: ListView.separated(
                   padding:
@@ -167,7 +383,7 @@ class _ChartDetailPageState extends ConsumerState<ChartDetailPage> {
                   separatorBuilder: (_, __) => Divider(
                     height: 1,
                     indent: 78,
-                    color: colors.divider.withValues(alpha: 0.5),
+                    color: colors.divider.withValues(alpha: 0.45),
                   ),
                   itemBuilder: (context, index) {
                     final t = tracks[index];
@@ -202,11 +418,16 @@ class DailyRecommendPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = YxColors.of(context);
+    final palette = discoverDailyPalette(DateTime.now().day);
     final favIds =
         ref.watch(favoriteIdsProvider).valueOrNull ?? const <String>{};
 
     return Scaffold(
-      appBar: AppBar(title: Text(context.tr('每日推荐'))),
+      appBar: AppBar(
+        backgroundColor: palette.start.withValues(alpha: 0.24),
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
       body: FutureBuilder<(List<Track>, Set<String>)>(
         future: () async {
           final page = await ref.read(libraryRepositoryProvider).queryTracks(
@@ -250,30 +471,16 @@ class DailyRecommendPage extends ConsumerWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.tr('根据你的红心收藏与听歌记录生成，每天自动换新'),
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodyMedium
-                            ?.copyWith(color: colors.textSecondary),
-                      ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: () => ref
-                          .read(playerServiceProvider)
-                          .playQueue(ids, startIndex: 0),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                      label: Text(context.tr('播放全部')),
-                    ),
-                  ],
-                ),
+              _EditorialHeroHeader(
+                palette: palette,
+                title: context.tr('每日推荐'),
+                subtitle: context.tr('根据你的红心收藏与听歌记录生成，每天自动换新'),
+                count: picks.length,
+                onPlayAll: () => ref
+                    .read(playerServiceProvider)
+                    .playQueue(ids, startIndex: 0),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, color: colors.divider.withValues(alpha: 0.6)),
               Expanded(
                 child: ListView.builder(
                   itemCount: picks.length,

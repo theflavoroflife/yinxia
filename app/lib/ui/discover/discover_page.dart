@@ -110,124 +110,155 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   }
 }
 
-/// 「发现音乐」顶部的「每日推荐」入口与 4 个公开中文榜单横向条。
+/// 「发现音乐」顶部的「每日推荐」与 4 个公开中文榜单编辑风卡片横排（Apple Music Top Charts 风格）。
 class _RecommendAndChartsSection extends StatelessWidget {
   const _RecommendAndChartsSection();
 
-  static const _chartIcons = <String, IconData>{
-    '3778678': Icons.local_fire_department_rounded,
-    '3779629': Icons.new_releases_rounded,
-    '19723756': Icons.trending_up_rounded,
-    '2884035': Icons.auto_awesome_rounded,
-  };
-
   @override
   Widget build(BuildContext context) {
-    final colors = YxColors.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+    final artSize = wide ? 142.0 : 124.0;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: 76,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                _DiscoverFeatureCard(
-                  icon: Icons.favorite_rounded,
-                  title: context.tr('每日推荐'),
-                  subtitle: context.tr('基于你的口味每日换新'),
-                  accent: colors.primary,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const DailyRecommendPage(),
-                    ),
+      padding: const EdgeInsets.fromLTRB(0, 6, 0, 10),
+      child: SizedBox(
+        height: artSize + 52,
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          scrollDirection: Axis.horizontal,
+          children: [
+            _EditorialShelfCard(
+              palette: discoverDailyPalette(DateTime.now().day),
+              size: artSize,
+              title: context.tr('每日推荐'),
+              subtitle: context.tr('基于你的口味每日换新'),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const DailyRecommendPage(),
+                ),
+              ),
+            ),
+            for (final chart in kDiscoverCharts) ...[
+              const SizedBox(width: 14),
+              _EditorialShelfCard(
+                palette: discoverChartPalette(chart.id),
+                size: artSize,
+                title: discoverChartTitle(context, chart.id),
+                subtitle: discoverChartSubtitle(context, chart.id),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChartDetailPage(chart: chart),
                   ),
                 ),
-                for (final chart in kDiscoverCharts) ...[
-                  const SizedBox(width: 10),
-                  _DiscoverFeatureCard(
-                    icon: _chartIcons[chart.id] ?? Icons.queue_music_rounded,
-                    title: discoverChartTitle(context, chart.id),
-                    subtitle: discoverChartSubtitle(context, chart.id),
-                    accent: colors.textPrimary,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ChartDetailPage(chart: chart),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _DiscoverFeatureCard extends StatelessWidget {
-  const _DiscoverFeatureCard({
-    required this.icon,
+/// 单个编辑风方封面卡片：上部圆角渐变封面（带柔和水印与右下角播放徽标），
+/// 下部留白排版主标题与副标题，符合 Apple HIG 封面与文字分离的呼吸感。
+class _EditorialShelfCard extends StatefulWidget {
+  const _EditorialShelfCard({
+    required this.palette,
+    required this.size,
     required this.title,
     required this.subtitle,
-    required this.accent,
     required this.onTap,
   });
 
-  final IconData icon;
+  final EditorialPalette palette;
+  final double size;
   final String title;
   final String subtitle;
-  final Color accent;
   final VoidCallback onTap;
+
+  @override
+  State<_EditorialShelfCard> createState() => _EditorialShelfCardState();
+}
+
+class _EditorialShelfCardState extends State<_EditorialShelfCard> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final colors = YxColors.of(context);
-    return SizedBox(
-      width: 156,
-      child: Card(
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Row(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: widget.size,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedScale(
+                scale: _hovered ? 1.03 : 1.0,
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                child: Stack(
                   children: [
-                    Icon(icon, size: 17, color: accent),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
+                    EditorialArtwork(
+                      palette: widget.palette,
+                      size: widget.size,
+                      radius: 14,
+                    ),
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: AnimatedOpacity(
+                        opacity: _hovered ? 1.0 : 0.78,
+                        duration: const Duration(milliseconds: 160),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.black.withValues(alpha: 0.34),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.24),
+                              width: 0.75,
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: colors.textSecondary,
-                  ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.15,
+                  color: colors.textPrimary,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: colors.textSecondary,
+                ),
+              ),
+            ],
           ),
         ),
       ),
