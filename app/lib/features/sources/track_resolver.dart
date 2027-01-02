@@ -7,6 +7,7 @@ import '../../core/models/library.dart';
 import '../../core/models/track.dart';
 import '../../l10n/yx_l10n.dart';
 import '../../playback/player_service.dart' show PlaybackAuthRequiredException;
+import '../../playback/smart_playback_router.dart';
 import '../library/data/library_repository.dart';
 import 'account_repository.dart';
 import 'media_proxy.dart';
@@ -24,9 +25,17 @@ class TrackResolver {
     StreamVariantCatalog? variants,
     StreamQualityMode Function()? qualityMode,
     Future<bool> Function()? isMetered,
+    SmartPlaybackRouter? smartRouter,
+    bool Function()? preferOnlineSources,
+    Set<String> Function()? forceOriginalIds,
+    void Function(ActivePlaybackSource source)? onSourceResolved,
   })  : _variants = variants,
         _qualityMode = qualityMode ?? (() => StreamQualityMode.auto),
-        _isMetered = isMetered ?? (() async => false) {
+        _isMetered = isMetered ?? (() async => false),
+        _smartRouter = smartRouter,
+        _preferOnlineSources = preferOnlineSources ?? (() => false),
+        _forceOriginalIds = forceOriginalIds ?? (() => const {}),
+        _onSourceResolved = onSourceResolved {
     _proxy = MediaProxy(_lookup, openCacheTee: _openCacheTee);
   }
 
@@ -38,6 +47,10 @@ class TrackResolver {
   final StreamVariantCatalog? _variants;
   final StreamQualityMode Function() _qualityMode;
   final Future<bool> Function() _isMetered;
+  final SmartPlaybackRouter? _smartRouter;
+  final bool Function() _preferOnlineSources;
+  final Set<String> Function() _forceOriginalIds;
+  final void Function(ActivePlaybackSource source)? _onSourceResolved;
   late final MediaProxy _proxy;
 
   /// 移动流量下若下一首没有省流副本且原文件超过 12 MB，不提前预取以免白烧流量。
@@ -51,6 +64,9 @@ class TrackResolver {
   /// 将其标记为绕过省流并强制回退原始音质。仅首次标记返回 true，防死循环。
   bool bypassVariantForTrack(String trackId) {
     if (trackId.isEmpty) return false;
+    if (_smartRouter?.bypassOnlineForTrack(trackId) ?? false) {
+      return true;
+    }
     if (!_lastServedVariantTrackIds.remove(trackId)) return false;
     return _bypassedVariantTrackIds.add(trackId);
   }
@@ -213,6 +229,7 @@ class TrackResolver {
       final cache = await _availableCache();
       var sawReauthRemote = false;
       final mode = _qualityMode();
+      // 1) L1：优先命中本机文件或已离线缓存（0 流量、秒播）。
       for (final candidate in choices.isEmpty ? [track] : choices) {
         final cached = await _cachedFile(cache, candidate);
         final effectiveMode = _bypassedVariantTrackIds.contains(candidate.id)
@@ -231,22 +248,84 @@ class TrackResolver {
           } else {
             _lastServedVariantTrackIds.remove(candidate.id);
           }
+          _onSourceResolved?.call(ActivePlaybackSource(
+            trackId: id,
+            label: yxTr('离线缓存'),
+            isOnlineFallback: false,
+          ));
           return cached.path;
         }
         final root = roots.where((r) => r.id == candidate.rootId).firstOrNull;
         if (root == null || !root.enabled) continue;
         if (!root.isRemote) {
           final path = absoluteTrackPath(candidate, roots);
-          if (File(path).existsSync()) return path;
-          continue;
+          if (File(path).existsSync()) {
+            _onSourceResolved?.call(ActivePlaybackSource(
+              trackId: id,
+              label: yxTr('本地'),
+              isOnlineFallback: false,
+            ));
+            return path;
+          }
         }
+      }
+
+      // 2) L2/L3：开启「省 VPN 流量智能播放路由」且未锁定原文件时，
+      //    优先尝试免登录国内在线源 → QQ Cookie 登录源。
+      final router = _smartRouter;
+      if (router != null &&
+          _preferOnlineSources() &&
+          !_forceOriginalIds().contains(id)) {
+        final hit = await router.resolveDomestic(track);
+        if (hit != null) {
+          _onSourceResolved?.call(ActivePlaybackSource(
+            trackId: id,
+            label: hit.label,
+            isOnlineFallback: true,
+          ));
+          return hit.url;
+        }
+      }
+
+      // 3) L4/L5：回退远程原文件（Google Drive 优先于群晖，避免频繁唤醒休眠中的 NAS）。
+      final remoteCandidates = [
+        for (final candidate in choices.isEmpty ? [track] : choices) candidate,
+      ];
+      int remoteOrder(Track t) {
+        final kind =
+            roots.where((r) => r.id == t.rootId).firstOrNull?.kind ?? '';
+        return switch (kind) {
+          'icloud' => 0,
+          'gdrive' => 1,
+          'webdav' => 2,
+          'baidu' => 3,
+          'synology' => 4,
+          _ => 5,
+        };
+      }
+
+      remoteCandidates.sort((a, b) => remoteOrder(a).compareTo(remoteOrder(b)));
+      for (final candidate in remoteCandidates) {
+        final root = roots.where((r) => r.id == candidate.rootId).firstOrNull;
+        if (root == null || !root.enabled || !root.isRemote) continue;
         if (root.accountId == null) continue;
         if (root.state != 'ready') {
           if (root.state == 'reauth') sawReauthRemote = true;
           continue;
         }
-        // 边播边缓存不再另起第二条下载连接：改为由 MediaProxy 在同一条流上
-        // 通过 _openCacheTee 边播边落盘，避免同一首歌消耗两倍流量。
+        final label = switch (root.kind) {
+          'gdrive' => 'Google Drive',
+          'synology' => yxTr('群晖 NAS'),
+          'icloud' => 'iCloud Drive',
+          'webdav' => 'WebDAV',
+          'baidu' => yxTr('百度网盘'),
+          _ => yxTr('远程音乐源'),
+        };
+        _onSourceResolved?.call(ActivePlaybackSource(
+          trackId: id,
+          label: label,
+          isOnlineFallback: false,
+        ));
         return await _proxy.urlFor(candidate.id);
       }
       if (sawReauthRemote) {

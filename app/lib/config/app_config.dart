@@ -188,6 +188,35 @@ class AppConfig {
   set playbackStreamQuality(StreamQualityMode value) =>
       _group('playback')['streamQuality'] = value.name;
 
+  /// 省 VPN 流量智能播放源路由：优先按 L1 本地/缓存 → L2 在线搜歌（国内源） →
+  /// L3 QQ Cookie 登录源 → L4 Google Drive → L5 群晖的顺序解析远程曲目。缺省关。
+  bool get playbackPreferOnlineSources {
+    final v = _group('playback')['preferOnlineSources'];
+    return v is bool ? v : false;
+  }
+
+  set playbackPreferOnlineSources(bool value) =>
+      _group('playback')['preferOnlineSources'] = value;
+
+  /// 锁定「始终播原文件」的曲目 ID 列表（跳过 L2/L3 在线源替代）。
+  List<String> get playbackForceOriginalTrackIds {
+    final v = _group('playback')['forceOriginalTrackIds'];
+    if (v is! List) return const [];
+    return [for (final item in v) '$item'];
+  }
+
+  set playbackForceOriginalTrackIds(List<String> value) =>
+      _group('playback')['forceOriginalTrackIds'] = List<String>.of(value);
+
+  /// 「在线搜歌」红心收藏的 JSON 数组（方案 1：不强制下载，按需解析直链/缓存播放）。
+  String get onlineFavoritesJson {
+    final v = _group('library')['onlineFavorites'];
+    return v is String ? v : '';
+  }
+
+  set onlineFavoritesJson(String value) =>
+      _group('library')['onlineFavorites'] = value;
+
   /// 均衡器开关。缺省关：默认声音就是录音师给的。
   bool get eqEnabled {
     final v = _group('playback')['eqEnabled'];

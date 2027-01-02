@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import '../../features/playlist/online_favorites.dart';
 import '../../features/playlist/providers.dart';
 import '../../playback/player_providers.dart';
 import '../common/views.dart';
@@ -79,7 +80,9 @@ class _FavoritesHeroCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = YxColors.of(context);
     final favorites = ref.watch(favoriteTracksProvider).valueOrNull;
-    final count = favorites?.length;
+    final onlineFavs = ref.watch(onlineFavoritesProvider);
+    final count =
+        favorites == null ? null : favorites.length + onlineFavs.length;
     final canPlay = favorites != null && favorites.isNotEmpty;
 
     return Card(

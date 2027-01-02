@@ -1552,4 +1552,10 @@ const Map<String, String> kStringsPt = <String, String>{
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'Pasta do iCloud Drive adicionada, preparando verificação',
   '连接 iCloud Drive': 'Conectar iCloud Drive',
   'YouTube 解析失败：{reason}': 'Falha ao resolver YouTube: {reason}',
+  '已在音乐库中，已为你收藏': 'Já está na biblioteca — adicionada aos Favoritos',
+  '已加入我喜欢的': 'Adicionada aos Favoritos',
+  '已取消收藏': 'Removida dos Favoritos',
+  '优先使用国内在线源省流量': 'Preferir fontes online para economizar tráfego VPN',
+  '播放远程曲目时按「本地/缓存 → 在线搜歌 → QQ 登录 → Google Drive → 群晖」选源': 'Para faixas remotas: Local/Cache → Busca online → Login QQ → Google Drive → Synology',
+  '本地': 'Local',
 };

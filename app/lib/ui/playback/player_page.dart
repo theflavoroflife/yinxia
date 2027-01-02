@@ -19,6 +19,8 @@ import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider, setFloatingLyricsLocked;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
+import '../../playback/smart_playback_router.dart'
+    show activePlaybackSourceProvider;
 import '../common/cover_image.dart';
 import '../common/track_cells.dart' show FavoriteButton;
 import '../shell/window_frame.dart';
@@ -892,27 +894,59 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             style: theme.textTheme.bodyMedium?.copyWith(color: subColor),
           ),
         ],
-        if (qualityBadge != null) ...[
+        if (qualityBadge != null ||
+            ref.watch(activePlaybackSourceProvider) != null) ...[
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            decoration: BoxDecoration(
-              color: YxPlayerAtmosphere.playRingFill,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: YxPlayerAtmosphere.playRingBorder,
-                width: 0.8,
-              ),
-            ),
-            child: Text(
-              qualityBadge,
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.4,
-                color: YxPlayerAtmosphere.textSecondary,
-              ),
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              if (qualityBadge != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: YxPlayerAtmosphere.playRingFill,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: YxPlayerAtmosphere.playRingBorder,
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Text(
+                    qualityBadge,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.4,
+                      color: YxPlayerAtmosphere.textSecondary,
+                    ),
+                  ),
+                ),
+              if (ref.watch(activePlaybackSourceProvider) case final src?
+                  when track != null && src.trackId == track.id)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: YxPlayerAtmosphere.playRingFill,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: YxPlayerAtmosphere.playRingBorder,
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Text(
+                    src.label,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: YxPlayerAtmosphere.textSecondary,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ],

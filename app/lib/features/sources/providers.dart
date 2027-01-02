@@ -5,8 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config/app_config.dart' show StreamQualityMode;
 import '../../core/ffi/core_methods.dart';
 import '../../config/providers.dart' show appConfigProvider;
+import '../../playback/smart_playback_router.dart';
 import '../../platform/yx_platform.dart';
+import '../downloads/aggregator_providers.dart' show aggregatorClientProvider;
+import '../downloads/qq_music_client.dart' show QqAudioQuality;
+import '../downloads/qq_music_providers.dart'
+    show qqMusicClientProvider, qqMusicCookieProvider;
 import '../library/providers.dart';
+import '../playlist/online_favorites.dart' show isSameSongRecording;
 import '../settings/providers.dart' show appInfoProvider;
 import '../../platform/android_storage.dart' show meteredNetworkProvider;
 import 'account_repository.dart';
@@ -107,6 +113,45 @@ final offlineCacheStatsProvider = FutureProvider.autoDispose((ref) async {
   return cache.stats();
 });
 
+final smartPlaybackRouterProvider = Provider<SmartPlaybackRouter>((ref) {
+  return SmartPlaybackRouter(
+    aggregator: ref.read(aggregatorClientProvider),
+    resolveQqCookie: (track) async {
+      final cookie =
+          (await ref.read(qqMusicCookieProvider.future).catchError((_) => ''))
+              .trim();
+      if (cookie.isEmpty) return null;
+      final client = ref.read(qqMusicClientProvider);
+      final keyword = track.displayArtist.isEmpty
+          ? track.title
+          : '${track.title} ${track.displayArtist}';
+      final songs = await client.searchSongs(keyword, cookie: cookie, limit: 6);
+      final durSec = track.durationMs > 0 ? track.durationMs ~/ 1000 : 0;
+      for (final s in songs) {
+        if (isSameSongRecording(
+          titleA: track.title,
+          artistA: track.displayArtist,
+          durationSecA: durSec,
+          titleB: s.title,
+          artistB: s.artist,
+          durationSecB: s.durationSec,
+        )) {
+          final resolved = await client.resolveDownloadUrl(
+            s,
+            preferredQuality: QqAudioQuality.mp3320,
+            cookie: cookie,
+            autoDowngrade: true,
+          );
+          if (resolved.url.startsWith('http')) {
+            return (url: resolved.url, label: 'QQ 登录');
+          }
+        }
+      }
+      return null;
+    },
+  );
+});
+
 final trackResolverProvider = Provider<TrackResolver>((ref) {
   final isMetered = ref.read(meteredNetworkProvider);
   final resolver = TrackResolver(
@@ -116,6 +161,14 @@ final trackResolverProvider = Provider<TrackResolver>((ref) {
       variants: ref.watch(streamVariantCatalogProvider),
       qualityMode: () => ref.read(appConfigProvider).playbackStreamQuality,
       isMetered: isMetered,
+      smartRouter: ref.watch(smartPlaybackRouterProvider),
+      preferOnlineSources: () =>
+          ref.read(appConfigProvider).playbackPreferOnlineSources,
+      forceOriginalIds: () =>
+          ref.read(appConfigProvider).playbackForceOriginalTrackIds.toSet(),
+      onSourceResolved: (source) {
+        ref.read(activePlaybackSourceProvider.notifier).state = source;
+      },
       autoCacheOnPlay: () => ref.read(appConfigProvider).cacheAutoOnPlay,
       onCacheChanged: () {
         ref.invalidate(cachedTrackIdsProvider);

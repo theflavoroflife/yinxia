@@ -250,6 +250,21 @@ class _PlaybackSettingsCardState extends ConsumerState<PlaybackSettingsCard> {
               ),
             ),
             const Divider(height: 24),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(context.tr('优先使用国内在线源省流量')),
+              subtitle: Text(
+                context
+                    .tr('播放远程曲目时按「本地/缓存 → 在线搜歌 → QQ 登录 → Google Drive → 群晖」选源'),
+              ),
+              value: config.playbackPreferOnlineSources,
+              onChanged: (value) async {
+                config.playbackPreferOnlineSources = value;
+                setState(() {});
+                await config.save();
+              },
+            ),
+            const Divider(height: 24),
             const EqualizerControls(),
           ],
         ),

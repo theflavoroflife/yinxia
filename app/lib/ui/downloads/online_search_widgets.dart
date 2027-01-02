@@ -167,8 +167,11 @@ class OnlineSearchTrackRow extends StatelessWidget {
     this.status,
     this.progress,
     this.playTooltip,
+    this.favoriteTooltip,
     this.downloadTooltip,
+    this.favorited = false,
     required this.onPlay,
+    this.onToggleFavorite,
     this.onDownload,
   });
 
@@ -180,8 +183,11 @@ class OnlineSearchTrackRow extends StatelessWidget {
   final String? status;
   final double? progress;
   final String? playTooltip;
+  final String? favoriteTooltip;
   final String? downloadTooltip;
+  final bool favorited;
   final VoidCallback onPlay;
+  final VoidCallback? onToggleFavorite;
   final VoidCallback? onDownload;
 
   static String _fmtDuration(int sec) {
@@ -322,6 +328,19 @@ class OnlineSearchTrackRow extends StatelessWidget {
               ),
             ],
             const SizedBox(width: 6),
+            if (onToggleFavorite != null)
+              IconButton(
+                tooltip: favoriteTooltip,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  favorited
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  size: 20,
+                  color: favorited ? colors.primary : colors.textSecondary,
+                ),
+                onPressed: onToggleFavorite,
+              ),
             IconButton(
               tooltip: playTooltip,
               visualDensity: VisualDensity.compact,

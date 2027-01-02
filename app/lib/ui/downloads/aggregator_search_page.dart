@@ -13,6 +13,14 @@ import '../../features/downloads/aggregator_models.dart';
 import '../../features/downloads/aggregator_providers.dart';
 import '../../features/downloads/download_destination.dart';
 import '../../features/downloads/providers.dart' show downloadSettingsProvider;
+import '../../features/library/data/library_repository.dart' show TrackFilter;
+import '../../features/library/providers.dart' show libraryRepositoryProvider;
+import '../../features/playlist/online_favorites.dart';
+import '../../features/playlist/providers.dart'
+    show
+        favoriteIdsProvider,
+        favoriteTracksProvider,
+        playlistRepositoryProvider;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart'
     show StreamPreviewMeta, StreamQueueItem;
@@ -239,6 +247,46 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
           _rowProgress.remove(key);
         });
       }
+    }
+  }
+
+  Future<void> _toggleFavorite(AggregatorTrack track) async {
+    final notifier = ref.read(onlineFavoritesProvider.notifier);
+    if (notifier.containsTrack(track)) {
+      await notifier.toggle(track);
+      return;
+    }
+    // 先检查本地音乐库是否已有同一首歌：有则直接收藏音乐库那首（不重复）。
+    try {
+      final res = await ref
+          .read(libraryRepositoryProvider)
+          .queryTracks(filter: TrackFilter(search: track.title), limit: 30);
+      final match = findMatchingLibraryTrack(track, res.items);
+      if (match != null) {
+        await ref.read(playlistRepositoryProvider).setFavorite(match.id, true);
+        ref.invalidate(favoriteIdsProvider);
+        ref.invalidate(favoriteTracksProvider);
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(
+              content: Text(context.tr('已在音乐库中，已为你收藏')),
+              duration: const Duration(milliseconds: 1800),
+            ));
+        }
+        return;
+      }
+    } on Object {
+      // 查库失败时退回直接写入在线收藏。
+    }
+    final added = await notifier.toggle(track);
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(added ? context.tr('已加入我喜欢的') : context.tr('已取消收藏')),
+          duration: const Duration(milliseconds: 1400),
+        ));
     }
   }
 
@@ -561,6 +609,10 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                                   final badge = g.hasAlternates
                                       ? '$primaryLabel +${g.tracks.length - 1}'
                                       : primaryLabel;
+                                  final onlineFavs =
+                                      ref.watch(onlineFavoritesProvider);
+                                  final isFav =
+                                      onlineFavs.any((f) => f.uniqueKey == key);
                                   return OnlineSearchTrackRow(
                                     index: index,
                                     track: t,
@@ -569,9 +621,14 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                                     busy: _busyKeys.contains(key),
                                     status: _rowStatus[key],
                                     progress: _rowProgress[key],
+                                    favorited: isFav,
+                                    favoriteTooltip: isFav
+                                        ? context.tr('取消收藏')
+                                        : context.tr('收藏'),
                                     playTooltip: context.tr('试听'),
                                     downloadTooltip: context.tr('下载'),
                                     onPlay: () => _preview(g),
+                                    onToggleFavorite: () => _toggleFavorite(t),
                                     onDownload: () => _download(t),
                                   );
                                 },

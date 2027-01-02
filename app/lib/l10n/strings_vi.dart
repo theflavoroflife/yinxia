@@ -1552,4 +1552,10 @@ const Map<String, String> kStringsVi = <String, String>{
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'Đã thêm thư mục iCloud Drive, đang chuẩn bị quét',
   '连接 iCloud Drive': 'Kết nối iCloud Drive',
   'YouTube 解析失败：{reason}': 'Không thể phân giải YouTube: {reason}',
+  '已在音乐库中，已为你收藏': 'Đã có trong thư viện — đã thêm vào Yêu thích',
+  '已加入我喜欢的': 'Đã thêm vào Yêu thích',
+  '已取消收藏': 'Đã bỏ khỏi Yêu thích',
+  '优先使用国内在线源省流量': 'Ưu tiên nguồn trực tuyến để tiết kiệm lưu lượng VPN',
+  '播放远程曲目时按「本地/缓存 → 在线搜歌 → QQ 登录 → Google Drive → 群晖」选源': 'Với bài hát từ xa: Nội bộ/Bộ nhớ đệm → Tìm online → Đăng nhập QQ → Google Drive → Synology',
+  '本地': 'Nội bộ',
 };
