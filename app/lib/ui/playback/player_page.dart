@@ -393,6 +393,21 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final titleText = _displayTitle(context, service, track, loadingTrack);
     final subtitle = _displaySubtitle(service, track);
     final qualityBadge = _qualityBadge(track);
+    final streamItem = (track == null &&
+            service.hasStreamQueue &&
+            service.streamIndex >= 0 &&
+            service.streamIndex < service.streamQueue.length)
+        ? service.streamQueue[service.streamIndex]
+        : null;
+    final activeSrc = ref.watch(activePlaybackSourceProvider);
+    final sourceLabel =
+        (track != null && activeSrc != null && activeSrc.trackId == track.id)
+            ? activeSrc.label
+            : _streamSourceLabel(context, streamItem);
+    final metaCenter = [
+      if (qualityBadge != null) qualityBadge,
+      if (sourceLabel != null) sourceLabel,
+    ].join(' · ');
     final playing = service.status == PlayerStatus.playing;
     final shownPositionMs = _scrubMs ?? service.positionMs;
 
@@ -538,7 +553,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                       _copyableTitle(
                                         context,
                                         titleText,
-                                        enabled: service.currentId != null,
+                                        enabled: service.currentId != null ||
+                                            streamItem != null,
                                         style: const TextStyle(
                                           fontSize: 21,
                                           fontWeight: FontWeight.w600,
@@ -564,8 +580,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                if (track != null)
-                                  FavoriteButton(trackId: track.id, size: 26),
+                                if (track != null ||
+                                    _streamAsAggregator(streamItem) != null)
+                                  _favoriteAction(
+                                    context,
+                                    track,
+                                    streamItem,
+                                    size: 26,
+                                  ),
                               ],
                             ),
                           ),
@@ -605,11 +627,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   ),
                                 ),
                                 Expanded(
-                                  child: qualityBadge == null
+                                  child: metaCenter.isEmpty
                                       ? const SizedBox.shrink()
                                       : Center(
                                           child: Text(
-                                            qualityBadge,
+                                            metaCenter,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontSize: 11,
                                               letterSpacing: 0.4,
@@ -912,8 +936,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Widget _favoriteAction(
     BuildContext context,
     Track? track,
-    StreamQueueItem? streamItem,
-  ) {
+    StreamQueueItem? streamItem, {
+    double size = 20,
+  }) {
     if (track != null) {
       final favIds = ref.watch(favoriteIdsProvider).valueOrNull;
       final isFav = favIds?.contains(track.id) ?? false;
@@ -922,7 +947,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         visualDensity: VisualDensity.compact,
         icon: Icon(
           isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-          size: 20,
+          size: size,
           color: isFav
               ? YxColors.of(context).primary
               : YxPlayerAtmosphere.textSecondary,
@@ -945,7 +970,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       visualDensity: VisualDensity.compact,
       icon: Icon(
         isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-        size: 20,
+        size: size,
         color: isFav
             ? YxColors.of(context).primary
             : YxPlayerAtmosphere.textSecondary,
