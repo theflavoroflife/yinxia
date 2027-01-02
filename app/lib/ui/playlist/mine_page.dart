@@ -1,20 +1,15 @@
-// design.md §7.1 落地注「手机端重排」：手机端的「我的」页。照网易云手机端的结构
-// ——顶上一行圆底图标入口，下面直接列歌单，整页一起滚动。
-//   · 入口四个：我喜欢的 / 最近播放 / 下载 / 设置，点了进二级页。路由由壳推
-//     （[onOpenSection]）：内容页自己是壳的内嵌分区，没有 Scaffold。四项和
-//     重排前的落地列表一一对应，没有增减。网页上没有「下载」（下载页不进网页；
-//     设置页网页上是一份小的——design.md §23.4），按 shell/pages.dart 的
-//     kHiddenSections 不出。
-//   · 歌单：「创建的歌单 (N)」标题行，右边的「+」新建；下面每行是封面 + 名字 +
-//     首数（PlaylistTile，和「播放列表」页是同一个），点进详情。
-// 手机上的歌单列表只在这一页：底部 Tab 是 发现 / 音乐库 / 我的（2026-12-10 用户
-// 同意把列同一批歌单的「播放列表」Tab 并进来，§13.1），「播放列表」总览页
-// （playlists_page.dart）只剩桌面侧栏在用。
+// design.md §7.1 落地注「手机端重排」：手机端的「我的」页。
+// 遵循 Apple HIG 的层级与清晰原则（apple-design 审校）：
+//   · 顶部「我喜欢的」主卡片：置顶突出最常用的红心列表，显示实时首数，右侧提供
+//     一键播放（44×44 pt 触控热区）；点卡片其余区域进入二级列表页。
+//   · 中间轻量工具行：最近播放 / 下载 / 设置（三个等权圆底图标，按 kHiddenSections 显隐）。
+//   · 下方歌单列表：「创建的歌单 (N)」+ 右侧「+」新建，下面直接列歌单。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../features/playlist/providers.dart';
+import '../../playback/player_providers.dart';
 import '../common/views.dart';
 import '../shell/pages.dart';
 import '../shell/section.dart';
@@ -33,6 +28,11 @@ class MinePage extends ConsumerWidget {
     void create() => createPlaylistFromUi(context, ref);
     return CustomScrollView(
       slivers: [
+        SliverToBoxAdapter(
+          child: _FavoritesHeroCard(
+            onOpen: () => onOpenSection(YxSection.favorites),
+          ),
+        ),
         SliverToBoxAdapter(child: _EntryRow(onOpen: onOpenSection)),
         // 歌单没加载出来时入口照样在，只有下面这一段换成加载 / 出错。
         ...playlists.when(
@@ -68,8 +68,111 @@ class MinePage extends ConsumerWidget {
   }
 }
 
-/// 入口那一行：一张卡片，四个入口平分宽度。网易云手机端这里是可横向滚动的
-/// 一排（它的入口多）；这里固定四个，不用滚。
+/// 顶部「我喜欢的」主卡片：圆角红底心形方块 + 标题（17pt Headline）+ 实时首数
+/// （13pt Footnote）+ 右侧一键播放按钮（44×44pt 触控热区）。
+class _FavoritesHeroCard extends ConsumerWidget {
+  const _FavoritesHeroCard({required this.onOpen});
+
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = YxColors.of(context);
+    final favorites = ref.watch(favoriteTracksProvider).valueOrNull;
+    final count = favorites?.length;
+    final canPlay = favorites != null && favorites.isNotEmpty;
+
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: colors.primary,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.favorite_rounded,
+                  size: 26,
+                  color: colors.onPrimary,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      sectionTitle(context, YxSection.favorites),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                        height: 22 / 17,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      count == null
+                          ? ''
+                          : context.tr('{count} 首', {'count': count}),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: colors.textSecondary,
+                        height: 18 / 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: context.tr('播放'),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                onPressed: canPlay
+                    ? () => ref
+                        .read(playerServiceProvider)
+                        .playQueue([for (final t in favorites) t.id])
+                    : null,
+                icon: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: canPlay
+                        ? colors.primary.withValues(alpha: 0.12)
+                        : colors.divider.withValues(alpha: 0.4),
+                  ),
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    size: 22,
+                    color: canPlay ? colors.primary : colors.textTertiary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 轻量工具入口行：最近播放 / 下载 / 设置（把视觉重心让给顶部的「我喜欢的」主卡片）。
 class _EntryRow extends StatelessWidget {
   const _EntryRow({required this.onOpen});
 
@@ -77,7 +180,6 @@ class _EntryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = YxColors.of(context);
     Widget entry(IconData icon, Color tint, YxSection section) => Expanded(
           child: _Entry(
             icon: icon,
@@ -87,12 +189,14 @@ class _EntryRow extends StatelessWidget {
           ),
         );
     return Card(
-      margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(
           children: [
-            entry(Icons.favorite, colors.primary, YxSection.favorites),
             entry(Icons.history, YxEntryTints.recent, YxSection.recent),
             // 这个平台上没有的分区不出（网页上没有下载页，design.md §23.4）。
             if (!kHiddenSections.contains(YxSection.downloads))
@@ -106,7 +210,7 @@ class _EntryRow extends StatelessWidget {
   }
 }
 
-/// 一个入口：圆底图标 + 底下的名字，整列都能点。
+/// 一个入口：圆底图标（44×44pt 满足 Apple HIG 触控尺寸）+ 底下的名字，整列都能点。
 class _Entry extends StatelessWidget {
   const _Entry({
     required this.icon,
@@ -120,7 +224,7 @@ class _Entry extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
 
-  static const iconSize = 52.0;
+  static const iconSize = 44.0;
 
   @override
   Widget build(BuildContext context) {
@@ -136,9 +240,9 @@ class _Entry extends StatelessWidget {
             width: iconSize,
             height: iconSize,
             decoration: BoxDecoration(shape: BoxShape.circle, color: tint),
-            child: Icon(icon, size: 26, color: colors.onPrimary),
+            child: Icon(icon, size: 22, color: colors.onPrimary),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
             label,
             maxLines: 1,
