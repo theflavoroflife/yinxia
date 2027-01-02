@@ -46,6 +46,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   int _tab = 0; // 0 = 精选推荐，1 = 开放曲库
   DiscoverChart? _openChart;
   bool _openDaily = false;
+  SourceTrack? _openCollection;
 
   @override
   void dispose() {
@@ -74,6 +75,12 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
       return ChartDetailPage(
         chart: chart,
         onBack: () => setState(() => _openChart = null),
+      );
+    }
+    if (_openCollection case final item?) {
+      return _CollectionPage(
+        item: item,
+        onBack: () => setState(() => _openCollection = null),
       );
     }
 
@@ -147,7 +154,13 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
                 _search.clear();
                 ref.read(discoverQueryProvider.notifier).setTag(tag);
               }),
-          Expanded(child: _Body(query: query)),
+          Expanded(
+            child: _Body(
+              query: query,
+              onOpenCollection: (item) =>
+                  setState(() => _openCollection = item),
+            ),
+          ),
         ],
       ],
     );
@@ -352,9 +365,10 @@ String _discoverTagLabel(BuildContext context, String value, String fallback) =>
 /// 可用、quota → 今日额度用尽）——本地库功能不受影响这话不用说两遍，
 /// 重试按钮够了。
 class _Body extends ConsumerWidget {
-  const _Body({required this.query});
+  const _Body({required this.query, required this.onOpenCollection});
 
   final DiscoverQueryState query;
+  final ValueChanged<SourceTrack> onOpenCollection;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -426,7 +440,7 @@ class _Body extends ConsumerWidget {
         }
         final track = query.items[i];
         return track.isCollection
-            ? _CollectionRow(item: track)
+            ? _CollectionRow(item: track, onOpen: onOpenCollection)
             : _ResultRow(track: track);
       },
     );
@@ -446,9 +460,10 @@ String? _sourceLabel(WidgetRef ref, SourceTrack track) {
 /// 「一组曲目」的结果行（Internet Archive 的 item，[SourceTrack.isCollection]）：
 /// 点开进 [_CollectionPage] 再拉逐首。
 class _CollectionRow extends ConsumerWidget {
-  const _CollectionRow({required this.item});
+  const _CollectionRow({required this.item, required this.onOpen});
 
   final SourceTrack item;
+  final ValueChanged<SourceTrack> onOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -470,9 +485,7 @@ class _CollectionRow extends ConsumerWidget {
             ?.copyWith(color: YxColors.of(context).textSecondary),
       ),
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => _CollectionPage(item: item),
-      )),
+      onTap: () => onOpen(item),
     );
   }
 }
@@ -480,9 +493,10 @@ class _CollectionRow extends ConsumerWidget {
 /// 一个 item 的逐首列表 +「全部下载」。拉清单走 tracksOf（源里有 24h
 /// 缓存，来回点开不重复请求）。
 class _CollectionPage extends ConsumerStatefulWidget {
-  const _CollectionPage({required this.item});
+  const _CollectionPage({required this.item, this.onBack});
 
   final SourceTrack item;
+  final VoidCallback? onBack;
 
   @override
   ConsumerState<_CollectionPage> createState() => _CollectionPageState();
@@ -499,6 +513,8 @@ class _CollectionPageState extends ConsumerState<_CollectionPage> {
     final item = widget.item;
     return Scaffold(
       appBar: AppBar(
+        leading:
+            widget.onBack != null ? BackButton(onPressed: widget.onBack) : null,
         title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (item.pageUrl != null)
