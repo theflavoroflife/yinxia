@@ -29,11 +29,14 @@ class AggregatorClient {
   AggregatorClient({
     required AggHttpGet get,
     required AggHttpPost post,
+    AggHttpPost? proxyPost,
   })  : _get = get,
-        _post = post;
+        _post = post,
+        _proxyPost = proxyPost ?? post;
 
   final AggHttpGet _get;
   final AggHttpPost _post;
+  final AggHttpPost _proxyPost;
 
   static const _desktopUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -103,6 +106,8 @@ class AggregatorClient {
         _safeSearch(() => searchKuwo(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.yinyueku))
         _safeSearch(() => searchYinyueku(kw, limit: limitPerSource)),
+      if (sources.contains(AggregatorSource.youtube))
+        _safeSearch(() => searchYoutube(kw, limit: limitPerSource)),
     ];
     final batches = await Future.wait(futures);
     return [for (final b in batches) ...b];
@@ -931,6 +936,220 @@ class AggregatorClient {
         attempts: 1,
       );
 
+  // —— 6. YouTube Music（免登录 InnerTube API，经全局代理访问） ——
+
+  Future<List<AggregatorTrack>> searchYoutube(String keyword,
+      {int limit = 15}) async {
+    final uri = Uri.parse(
+        'https://music.youtube.com/youtubei/v1/search?prettyPrint=false');
+    final resp = await _proxyPost(
+      uri,
+      const {
+        'Content-Type': 'application/json',
+        'Origin': 'https://music.youtube.com',
+        'Referer': 'https://music.youtube.com/',
+      },
+      jsonEncode({
+        'context': {
+          'client': {
+            'clientName': 'WEB_REMIX',
+            'clientVersion': '1.20240501.01.00',
+            'hl': 'zh-CN',
+            'gl': 'US',
+          },
+        },
+        'query': keyword,
+        // 仅搜歌曲（Songs）。
+        'params': 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D',
+      }),
+    );
+    if (resp.statusCode != 200) return const [];
+    final decoded = jsonDecode(resp.body);
+    final items = <AggregatorTrack>[];
+    final seen = <String>{};
+
+    void walk(dynamic node) {
+      if (items.length >= limit) return;
+      if (node is Map<String, dynamic>) {
+        final r = node['musicResponsiveListItemRenderer'];
+        if (r is Map<String, dynamic>) {
+          final track = _parseYoutubeItem(r);
+          if (track != null && seen.add(track.id)) items.add(track);
+          return;
+        }
+        for (final v in node.values) {
+          walk(v);
+        }
+      } else if (node is List) {
+        for (final e in node) {
+          walk(e);
+        }
+      }
+    }
+
+    walk(decoded);
+    return items;
+  }
+
+  AggregatorTrack? _parseYoutubeItem(Map<String, dynamic> r) {
+    String? videoId;
+    final pItem = r['playlistItemData'];
+    if (pItem is Map<String, dynamic> && pItem['videoId'] is String) {
+      videoId = pItem['videoId'] as String;
+    }
+    videoId ??= ((((r['overlay'] as Map?)?['musicItemThumbnailOverlayRenderer']
+                as Map?)?['content'] as Map?)?['musicPlayButtonRenderer']
+            as Map?)?['playNavigationEndpoint']?['watchEndpoint']?['videoId']
+        as String?;
+    if (videoId == null || videoId.isEmpty) return null;
+
+    final flex = (r['flexColumns'] as List?) ?? const [];
+    String readColText(int idx) {
+      if (idx >= flex.length) return '';
+      final col = flex[idx];
+      final runs =
+          ((((col as Map?)?['musicResponsiveListItemFlexColumnRenderer']
+                  as Map?)?['text'] as Map?)?['runs'] as List?) ??
+              const [];
+      return runs
+          .map((e) =>
+              (e is Map && e['text'] is String) ? e['text'] as String : '')
+          .join()
+          .trim();
+    }
+
+    final title = readColText(0);
+    if (title.isEmpty) return null;
+    final metaLine = readColText(1);
+    final parts = metaLine
+        .split('•')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    var artist = '';
+    var album = '';
+    var durationSec = 0;
+    for (var i = 0; i < parts.length; i++) {
+      final p = parts[i];
+      if (RegExp(r'^\d{1,2}:\d{2}(?::\d{2})?$').hasMatch(p)) {
+        durationSec = _parseDurationText(p);
+      } else if (artist.isEmpty) {
+        artist = p;
+      } else if (album.isEmpty) {
+        album = p;
+      }
+    }
+
+    final thumbs = (((r['thumbnail'] as Map?)?['musicThumbnailRenderer']
+        as Map?)?['thumbnail'] as Map?)?['thumbnails'] as List?;
+    final cover = (thumbs != null && thumbs.isNotEmpty && thumbs.last is Map)
+        ? (thumbs.last['url'] as String? ?? '')
+        : '';
+
+    return AggregatorTrack(
+      source: AggregatorSource.youtube,
+      id: videoId,
+      title: title,
+      artist: artist,
+      album: album,
+      durationSec: durationSec,
+      ext: 'm4a',
+      coverUrl: cover,
+    );
+  }
+
+  static int _parseDurationText(String text) {
+    final segs = text.split(':').map((e) => int.tryParse(e) ?? 0).toList();
+    if (segs.length == 2) return segs[0] * 60 + segs[1];
+    if (segs.length == 3) return segs[0] * 3600 + segs[1] * 60 + segs[2];
+    return 0;
+  }
+
+  /// 通过 InnerTube `/player` 解析直链音频（优先 ANDROID / IOS 的 `audio/mp4` m4a，
+  /// 兼容 Windows / Android / iOS 播放与下载）。
+  Future<AggregatorResolved?> resolveYoutubeUrl(String videoId) async {
+    const clients = <Map<String, Object?>>[
+      {
+        'clientName': 'ANDROID',
+        'clientVersion': '20.10.38',
+        'androidSdkVersion': 30,
+        'osName': 'Android',
+        'osVersion': '11',
+        'hl': 'en',
+        'gl': 'US',
+      },
+      {
+        'clientName': 'IOS',
+        'clientVersion': '20.10.4',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+        'hl': 'en',
+        'gl': 'US',
+      },
+    ];
+    final uri = Uri.parse(
+        'https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
+    for (final client in clients) {
+      try {
+        final resp = await _proxyPost(
+          uri,
+          const {'Content-Type': 'application/json'},
+          jsonEncode({
+            'context': {'client': client},
+            'videoId': videoId,
+            'contentCheckOk': true,
+            'racyCheckOk': true,
+          }),
+        ).timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) continue;
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final status = (data['playabilityStatus'] as Map?)?['status'];
+        if (status != 'OK') continue;
+        final formats =
+            ((data['streamingData'] as Map?)?['adaptiveFormats'] as List?) ??
+                const [];
+        Map<String, dynamic>? bestMp4;
+        int bestMp4Rate = -1;
+        Map<String, dynamic>? bestAny;
+        int bestAnyRate = -1;
+        for (final item in formats) {
+          if (item is! Map<String, dynamic>) continue;
+          final mime = item['mimeType'] as String? ?? '';
+          final url = item['url'] as String? ?? '';
+          if (!mime.startsWith('audio/') || !url.startsWith('https://')) {
+            continue;
+          }
+          final bitrate = (item['bitrate'] as num?)?.toInt() ?? 0;
+          if (mime.startsWith('audio/mp4') && bitrate > bestMp4Rate) {
+            bestMp4 = item;
+            bestMp4Rate = bitrate;
+          }
+          if (bitrate > bestAnyRate) {
+            bestAny = item;
+            bestAnyRate = bitrate;
+          }
+        }
+        final chosen = bestMp4 ?? bestAny;
+        if (chosen != null) {
+          final mime = chosen['mimeType'] as String? ?? '';
+          final ext = mime.startsWith('audio/webm') ? 'webm' : 'm4a';
+          final size = int.tryParse('${chosen['contentLength'] ?? ''}') ?? 0;
+          return AggregatorResolved(
+            url: chosen['url'] as String,
+            ext: ext,
+            sizeBytes: size,
+            via: 'youtube',
+          );
+        }
+      } on Object {
+        // 尝试下一个客户端上下文。
+      }
+    }
+    return null;
+  }
+
   /// 统一解析入口（供「试听播放」和「下载」共用）。
   Future<AggregatorResolved> resolveUrl(AggregatorTrack track) async {
     if (track.directUrl.startsWith('http')) {
@@ -948,6 +1167,7 @@ class AggregatorClient {
       AggregatorSource.kugou => await resolveKugouUrl(track.id),
       AggregatorSource.kuwo => await resolveKuwoUrl(track.id),
       AggregatorSource.yinyueku => await resolveYinyuekuUrl(track),
+      AggregatorSource.youtube => await resolveYoutubeUrl(track.id),
     };
     if (hit == null) {
       throw AggregatorException(

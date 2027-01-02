@@ -1,9 +1,16 @@
 // 网页端占位：网页版不内置 QQ 音乐下载器。
 library;
 
+import '../../core/net/proxy.dart';
 import 'qq_music_client.dart';
 
 class QqMusicHttpTransport {
+  QqMusicHttpTransport();
+
+  factory QqMusicHttpTransport.proxied({
+    required ProxySettings Function() settings,
+  }) =>
+      QqMusicHttpTransport();
   Future<({int statusCode, String body})> post(
     Uri uri,
     Map<String, String> headers,

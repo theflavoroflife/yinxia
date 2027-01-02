@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/providers.dart' show appConfigProvider;
 import '../../core/models/json.dart' show asString;
 import '../library/providers.dart';
 import '../settings/providers.dart' show appInfoProvider;
@@ -11,6 +12,7 @@ import 'aggregator_client.dart';
 import 'aggregator_download_pipeline.dart';
 import 'aggregator_models.dart';
 import 'providers.dart' show downloadSettingsProvider;
+import 'qq_music_http.dart';
 import 'qq_music_providers.dart' show qqMusicHttpTransportProvider;
 
 /// 「在线搜歌」页跨页签切换时保留的会话状态（关键词、音源选择、结果、直链缓存与行状态）。
@@ -31,9 +33,23 @@ class AggregatorSearchSession {
 final aggregatorSearchSessionProvider =
     Provider<AggregatorSearchSession>((ref) => AggregatorSearchSession());
 
+/// YouTube Music 专用 HTTP 传输层：跟随全局「网络代理」设置。
+final youtubeHttpTransportProvider = Provider<QqMusicHttpTransport>((ref) {
+  final transport = QqMusicHttpTransport.proxied(
+    settings: () => ref.read(appConfigProvider).proxySettings,
+  );
+  ref.onDispose(transport.close);
+  return transport;
+});
+
 final aggregatorClientProvider = Provider<AggregatorClient>((ref) {
   final http = ref.watch(qqMusicHttpTransportProvider);
-  return AggregatorClient(get: http.get, post: http.post);
+  final ytHttp = ref.watch(youtubeHttpTransportProvider);
+  return AggregatorClient(
+    get: http.get,
+    post: http.post,
+    proxyPost: ytHttp.post,
+  );
 });
 
 final aggregatorDownloadPipelineProvider =

@@ -106,6 +106,7 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
         AggregatorSource.kugou => context.tr('酷狗'),
         AggregatorSource.kuwo => context.tr('酷我'),
         AggregatorSource.yinyueku => context.tr('音乐库'),
+        AggregatorSource.youtube => 'YouTube',
       };
 
   Future<void> _runSearch() async {

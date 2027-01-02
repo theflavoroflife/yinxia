@@ -4,12 +4,24 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../../core/net/proxy.dart';
+import '../../platform/system_proxy.dart' show readSystemProxy;
 import '../sources/http_factory.dart';
 import 'qq_music_client.dart';
 
 class QqMusicHttpTransport {
   QqMusicHttpTransport({HttpClient? client})
       : _client = client ?? storageHttpClient();
+
+  /// 走全局「网络代理」设置的传输层（供 YouTube Music 等需要代理的海外源使用）。
+  factory QqMusicHttpTransport.proxied({
+    required ProxySettings Function() settings,
+  }) {
+    final rules = ProxyRules(settings: settings, system: readSystemProxy);
+    return QqMusicHttpTransport(
+      client: storageHttpClient(findProxy: rules.findProxy),
+    );
+  }
 
   final HttpClient _client;
   static const _timeout = Duration(seconds: 25);
