@@ -11,12 +11,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../../features/downloads/aggregator_models.dart';
-import '../../../features/downloads/aggregator_providers.dart';
 import '../../../features/library/data/library_repository.dart'
     show TrackFilter;
 import '../../../features/library/providers.dart'
     show libraryRepositoryProvider;
 import '../../../features/playlist/online_favorites.dart';
+import '../../../features/playlist/online_favorites_play.dart';
 import '../../../features/playlist/providers.dart';
 import '../../../playback/player_providers.dart';
 import '../../../playback/player_service.dart'
@@ -95,8 +95,6 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage> {
     List<OnlineFavoriteTrack> onlineItems,
     int startIndex,
   ) async {
-    final client = ref.read(aggregatorClientProvider);
-    final relay = ref.read(streamRelayProvider);
     final player = ref.read(playerServiceProvider);
     final queueItems = [
       for (final fav in onlineItems)
@@ -109,24 +107,7 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage> {
             coverUrl: fav.coverUrl,
             durationMs: fav.durationSec * 1000,
           ),
-          resolveUrl: () async {
-            final resolved = await client.resolveUrl(fav.toAggregatorTrack());
-            if (fav.source == AggregatorSource.youtube) {
-              return relay.wrap(resolved.url, useProxy: true, chunked: true);
-            }
-            if (fav.source == AggregatorSource.bilibili) {
-              return relay.wrap(
-                resolved.url,
-                headers: const {
-                  'Referer': 'https://www.bilibili.com/',
-                  'User-Agent':
-                      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-                },
-              );
-            }
-            return resolved.url;
-          },
+          resolveUrl: onlineFavoriteUrlResolver(ref, fav),
         ),
     ];
     await player.playStreamQueue(queueItems, startIndex: startIndex);
