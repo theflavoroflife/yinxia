@@ -222,18 +222,22 @@ class _AppShellState extends ConsumerState<AppShell> {
       _relaySub = null;
       _relaySub = next?.notices.listen((notice) {
         if (!mounted) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: Text(notice.message),
-          action: notice.canTakeover
-              // 按下去的时候再取一次控制器：提示挂着的那几秒里它可能已经换了。
-              ? SnackBarAction(
-                  label: context.tr('接力'),
-                  onPressed: () => ref
-                      .read(relayControllerProvider)
-                      ?.takeover(notice.deviceId),
-                )
-              : null,
-        ));
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text(notice.message),
+            duration: const Duration(seconds: 5),
+            showCloseIcon: true,
+            action: notice.canTakeover
+                // 按下去的时候再取一次控制器：提示挂着的那几秒里它可能已经换了。
+                ? SnackBarAction(
+                    label: context.tr('接力'),
+                    onPressed: () => ref
+                        .read(relayControllerProvider)
+                        ?.takeover(notice.deviceId),
+                  )
+                : null,
+          ));
       });
     }, fireImmediately: true);
     // §7.6 托盘：图标 + 右键菜单 + 关窗判定。没有原生端（测试、非 Windows）
