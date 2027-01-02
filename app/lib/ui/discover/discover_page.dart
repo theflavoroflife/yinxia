@@ -27,6 +27,7 @@ import '../../platform/android_storage.dart';
 import '../../platform/desktop_host.dart' show desktopHostProvider;
 import '../../platform/yx_platform.dart';
 import '../../playback/player_providers.dart';
+import '../../playback/player_service.dart' show StreamPreviewMeta;
 import '../common/search_focus.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
@@ -579,7 +580,20 @@ class _ResultRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final origin = _sourceLabel(ref, track);
+    void playTrack() => unawaited(
+          ref.read(playerServiceProvider).playStream(
+                track.streamUrl,
+                meta: StreamPreviewMeta(
+                  title: track.title,
+                  artist: track.artist,
+                  album: track.album,
+                  coverUrl: track.coverUrl ?? '',
+                  durationMs: track.durationMs,
+                ),
+              ),
+        );
     return ListTile(
+      onTap: playTrack,
       leading: _Cover(url: track.coverUrl),
       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
@@ -611,8 +625,7 @@ class _ResultRow extends ConsumerWidget {
             tooltip: context.tr('试听'),
             // §6.4 试听：流地址直接交给播放器（playStream 不走队列/历史/
             // 断点——那是本地库的曲才有的待遇）。
-            onPressed: () => unawaited(
-                ref.read(playerServiceProvider).playStream(track.streamUrl)),
+            onPressed: playTrack,
           ),
           track.canDownload
               ? IconButton(
