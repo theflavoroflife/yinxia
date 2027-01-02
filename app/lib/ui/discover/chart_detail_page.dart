@@ -419,10 +419,20 @@ class DailyRecommendPage extends ConsumerWidget {
       ),
       body: FutureBuilder<(List<Track>, Set<String>)>(
         future: () async {
-          final page = await ref.read(libraryRepositoryProvider).queryTracks(
-                filter: const TrackFilter(sourceKind: '!synology'),
-                limit: 2000,
-              );
+          final repo = ref.read(libraryRepositoryProvider);
+          final items = <Track>[];
+          var offset = 0;
+          const pageSize = 500;
+          while (items.length < 2000) {
+            final page = await repo.queryTracks(
+              filter: const TrackFilter(sourceKind: '!synology'),
+              offset: offset,
+              limit: pageSize,
+            );
+            items.addAll(page.items);
+            if (page.items.isEmpty || items.length >= page.total) break;
+            offset += page.items.length;
+          }
           var recentIds = const <String>{};
           try {
             final hist =
@@ -434,11 +444,17 @@ class DailyRecommendPage extends ConsumerWidget {
           } on Object {
             // 历史查询失败不阻塞推荐展示。
           }
-          return (page.items, recentIds);
+          return (items, recentIds);
         }(),
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
+          }
+          if (snap.hasError) {
+            return OnlineSearchEmptyView(
+              icon: Icons.error_outline_rounded,
+              message: '${snap.error}',
+            );
           }
           final (all, recentIds) =
               snap.data ?? (const <Track>[], const <String>{});
