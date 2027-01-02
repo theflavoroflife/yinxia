@@ -16,11 +16,13 @@ class _RelayEntry {
   const _RelayEntry({
     required this.uri,
     required this.useProxy,
+    required this.chunked,
     required this.headers,
   });
 
   final Uri uri;
   final bool useProxy;
+  final bool chunked;
   final Map<String, String> headers;
 }
 
@@ -67,9 +69,12 @@ class StreamRelay {
   }
 
   /// 将远程音频直链包装为 `http://127.0.0.1:<port>/s/<token>`。
+  /// [chunked] 为 true 时按 256 KB 分片向源站发起 Range 请求（YouTube
+  /// `googlevideo.com` 对无 Range 或过大 Range 会直接返回 403）。
   Future<String> wrap(
     String url, {
     bool useProxy = false,
+    bool chunked = false,
     Map<String, String> headers = const {},
   }) async {
     await _ensureStarted();
@@ -82,6 +87,7 @@ class StreamRelay {
     _entries[token] = _RelayEntry(
       uri: Uri.parse(url),
       useProxy: useProxy,
+      chunked: chunked,
       headers: headers,
     );
     return 'http://127.0.0.1:$port/s/$token';
@@ -103,10 +109,14 @@ class StreamRelay {
 
     try {
       final client = _clientFor(entry.useProxy);
+      final range = req.headers.value(HttpHeaders.rangeHeader);
+      if (entry.chunked) {
+        await _serveChunked(req, client, entry, range);
+        return;
+      }
       final upReq =
           await client.getUrl(entry.uri).timeout(const Duration(seconds: 15));
       entry.headers.forEach(upReq.headers.set);
-      final range = req.headers.value(HttpHeaders.rangeHeader);
       if (range != null && range.isNotEmpty) {
         upReq.headers.set(HttpHeaders.rangeHeader, range);
       }
@@ -133,6 +143,93 @@ class StreamRelay {
         // 客户端已断开时忽略。
       }
     }
+  }
+
+  /// 按 256 KB 分片拉取源站音频并连续输出给 libmpv，避开 YouTube 403 限制。
+  Future<void> _serveChunked(
+    HttpRequest req,
+    HttpClient client,
+    _RelayEntry entry,
+    String? rangeHeader,
+  ) async {
+    const chunkSize = 256 * 1024;
+    var reqStart = 0;
+    int? reqEnd;
+    final hasRange = rangeHeader != null && rangeHeader.startsWith('bytes=');
+    if (hasRange) {
+      final parts = rangeHeader.substring(6).split('-');
+      reqStart = int.tryParse(parts[0].trim()) ?? 0;
+      if (parts.length > 1 && parts[1].trim().isNotEmpty) {
+        reqEnd = int.tryParse(parts[1].trim());
+      }
+    }
+
+    var pos = reqStart;
+    var headersSent = false;
+    int? total;
+    var targetEnd = reqEnd;
+    req.response.bufferOutput = false;
+
+    while (true) {
+      final end = targetEnd != null && (pos + chunkSize - 1) > targetEnd
+          ? targetEnd
+          : (pos + chunkSize - 1);
+      final upReq =
+          await client.getUrl(entry.uri).timeout(const Duration(seconds: 15));
+      entry.headers.forEach(upReq.headers.set);
+      upReq.headers.set(HttpHeaders.rangeHeader, 'bytes=$pos-$end');
+      final upRes = await upReq.close().timeout(const Duration(seconds: 20));
+      if (upRes.statusCode != HttpStatus.partialContent &&
+          upRes.statusCode != HttpStatus.ok) {
+        await upRes.drain<void>();
+        if (!headersSent) {
+          req.response.statusCode = upRes.statusCode;
+          await req.response.close();
+        }
+        return;
+      }
+
+      if (!headersSent) {
+        final cr = upRes.headers.value(HttpHeaders.contentRangeHeader);
+        if (cr != null) {
+          final slash = cr.lastIndexOf('/');
+          if (slash >= 0) total = int.tryParse(cr.substring(slash + 1).trim());
+        }
+        if (total != null && (targetEnd == null || targetEnd >= total)) {
+          targetEnd = total - 1;
+        }
+        final ct = upRes.headers.value(HttpHeaders.contentTypeHeader);
+        if (ct != null && ct.isNotEmpty) {
+          req.response.headers.set(HttpHeaders.contentTypeHeader, ct);
+        }
+        req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        if (hasRange && total != null && targetEnd != null) {
+          req.response.statusCode = HttpStatus.partialContent;
+          req.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $reqStart-$targetEnd/$total',
+          );
+          req.response.contentLength = targetEnd - reqStart + 1;
+        } else if (total != null) {
+          req.response.statusCode = HttpStatus.ok;
+          req.response.contentLength = total - reqStart;
+        } else {
+          req.response.statusCode = HttpStatus.ok;
+        }
+        headersSent = true;
+      }
+
+      var received = 0;
+      await for (final chunk in upRes) {
+        req.response.add(chunk);
+        received += chunk.length;
+      }
+      if (received == 0) break;
+      pos += received;
+      if (targetEnd != null && pos > targetEnd) break;
+      if (total != null && pos >= total) break;
+    }
+    await req.response.close();
   }
 
   Future<void> close() async {

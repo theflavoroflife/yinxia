@@ -44,4 +44,58 @@ void main() {
     expect(seenRange, 'bytes=10-19');
     expect(bytes, data.sublist(10, 20));
   });
+
+  test('StreamRelay chunked mode fetches upstream in <=256KB Range slices',
+      () async {
+    final seenRanges = <String?>[];
+    const totalLen = 600 * 1024;
+    final data = List<int>.generate(totalLen, (i) => i & 0xFF);
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => upstream.close(force: true));
+    upstream.listen((req) async {
+      final range = req.headers.value(HttpHeaders.rangeHeader);
+      seenRanges.add(range);
+      if (range == null || range == 'bytes=0-') {
+        req.response.statusCode = HttpStatus.forbidden;
+        await req.response.close();
+        return;
+      }
+      final parts = range.substring(6).split('-');
+      final start = int.parse(parts[0]);
+      final reqEnd = int.parse(parts[1]);
+      final end = reqEnd >= totalLen ? totalLen - 1 : reqEnd;
+      if (end - start + 1 > 256 * 1024) {
+        req.response.statusCode = HttpStatus.forbidden;
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = HttpStatus.partialContent;
+      req.response.headers.set(HttpHeaders.contentTypeHeader, 'audio/mp4');
+      req.response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-$end/$totalLen',
+      );
+      req.response.contentLength = end - start + 1;
+      req.response.add(data.sublist(start, end + 1));
+      await req.response.close();
+    });
+
+    final relay = StreamRelay();
+    addTearDown(relay.close);
+    final localUrl = await relay.wrap(
+      'http://127.0.0.1:${upstream.port}/yt.m4a',
+      chunked: true,
+    );
+
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final req = await client.getUrl(Uri.parse(localUrl));
+    final res = await req.close();
+    final bytes = await res.fold<List<int>>([], (a, b) => a..addAll(b));
+
+    expect(res.statusCode, HttpStatus.ok);
+    expect(bytes.length, totalLen);
+    expect(seenRanges.length, 3); // 256K + 256K + 88K
+    expect(seenRanges.first, 'bytes=0-262143');
+  });
 }

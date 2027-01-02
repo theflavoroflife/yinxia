@@ -9,6 +9,7 @@ class StreamRelay {
   Future<String> wrap(
     String url, {
     bool useProxy = false,
+    bool chunked = false,
     Map<String, String> headers = const {},
   }) async =>
       url;

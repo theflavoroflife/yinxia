@@ -172,7 +172,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
               AggregatorResolved resolved,
             ) {
               if (picked.source == AggregatorSource.youtube) {
-                return relay.wrap(resolved.url, useProxy: true);
+                return relay.wrap(resolved.url, useProxy: true, chunked: true);
               }
               if (picked.source == AggregatorSource.bilibili) {
                 return relay.wrap(
