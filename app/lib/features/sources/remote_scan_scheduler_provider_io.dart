@@ -24,6 +24,7 @@ import 'stream_variant_builder_io.dart' show streamVariantBuilderProvider;
 bool isAutoScannableRemoteRoot(LibraryRoot r) =>
     r.isRemote &&
     r.kind != 'synology' &&
+    r.kind != 'icloud' &&
     r.enabled &&
     r.state == 'ready' &&
     r.accountId != null;

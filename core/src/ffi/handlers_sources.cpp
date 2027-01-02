@@ -160,6 +160,13 @@ Json handleAccountUpsert(CoreContext& ctx, const Json& args) {
         qcId.find('|') != std::string::npos || !identity.starts_with(qcId + "|"))
       throw std::runtime_error("invalid_arg: invalid Synology QuickConnect identity");
     safe = {{"qcId", qcId}, {"useProxy", boolOr(cfg, "useProxy", false)}};
+  } else if (kind == "icloud") {
+    // iOS 专属 iCloud Drive（方案 A2：Security-Scoped Bookmark + 按需缓存）：
+    // identity = 本机书签 ID（UUID），不进跨平台同步（useForSync 强制 false）。
+    if (identity.empty() || identity.find('/') != std::string::npos ||
+        identity.find('|') != std::string::npos)
+      throw std::runtime_error("invalid_arg: invalid iCloud bookmark identity");
+    safe = {{"useProxy", false}};
   } else {
     throw std::runtime_error("invalid_arg: unsupported storage kind");
   }
@@ -180,7 +187,7 @@ Json handleAccountUpsert(CoreContext& ctx, const Json& args) {
   st.bindText(3, name);
   st.bindText(4, identity);
   st.bindText(5, safe.dump());
-  st.bindInt64(6, kind == "synology" ? 0 : boolOr(args, "useForSync", true));
+  st.bindInt64(6, (kind == "synology" || kind == "icloud") ? 0 : boolOr(args, "useForSync", true));
   st.bindInt64(7, CoreContext::nowMs());
   st.step();
   return Json{{"id", st.columnText(0)}};
@@ -230,6 +237,7 @@ Json addRemoteRoot(CoreContext& ctx, const Json& args) {
   const bool valid = kind == "gdrive" ? driveFolder(path, locator) :
       kind == "baidu" ? path == baiduRoot(owner.identity, encodeLocator(locator)) :
       kind == "synology" ? path == "synology://" + owner.config.value("qcId", std::string{}) + "/" + encodeLocator(locator) :
+      kind == "icloud" ? path == "icloud://" + owner.identity + "/" + encodeLocator(locator) :
       kind == "webdav" && path.starts_with("webdav+") && webUrl(path.substr(7)) &&
           path == "webdav+" + owner.config.value("baseUrl", std::string{}) + encodeLocator(locator);
   if (!valid)
@@ -259,7 +267,7 @@ Json addRemoteRoot(CoreContext& ctx, const Json& args) {
   st.bindText(7, locator);
   // 同曲去重按 priority 升序挑（§19.10）：本地 < WebDAV < Google Drive < 百度
   // （非会员限速，能不选它就不选）。
-  st.bindInt64(8, optInt(args, "priority").value_or(kind == "gdrive" ? 30 : kind == "baidu" ? 40 : kind == "synology" ? 25 : 20));
+  st.bindInt64(8, optInt(args, "priority").value_or(kind == "gdrive" ? 30 : kind == "baidu" ? 40 : kind == "synology" ? 25 : kind == "icloud" ? 22 : 20));
   st.bindInt64(9, syncEnabled ? 1 : 0);
   st.bindInt64(10, now);
   st.bindText(11, ctx.deviceId());
@@ -282,6 +290,7 @@ Json handleRootUpdate(CoreContext& ctx, const Json& args) {
         driveFolder(root->path, locator) :
         root->kind == "baidu" ? root->path == baiduRoot(owner.identity, encodeLocator(locator)) :
         root->kind == "synology" ? root->path == "synology://" + owner.config.value("qcId", std::string{}) + "/" + encodeLocator(locator) :
+        root->kind == "icloud" ? root->path == "icloud://" + owner.identity + "/" + encodeLocator(locator) :
         root->kind == "webdav" &&
             root->path == "webdav+" + owner.config.value("baseUrl", std::string{}) + encodeLocator(locator);
     if (!valid)

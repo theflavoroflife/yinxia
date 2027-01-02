@@ -1545,4 +1545,10 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '暂未获取到榜单曲目，请稍后重试': '暫未取得榜單曲目，請稍後重試',
   '精选推荐': '精選推薦',
   '开放曲库': '開放曲庫',
+  'iCloud Drive 仅支持 iPhone / iPad': 'iCloud Drive 僅支援 iPhone / iPad',
+  '未能拉取 iCloud 文件': '未能取得 iCloud 檔案',
+  '出于安全考虑，音匣不会删除 iCloud Drive 中的原文件': '出於安全考量，音匣不會刪除 iCloud Drive 中的原檔案',
+  '未能取得 iCloud 目录授权': '未能取得 iCloud 資料夾授權',
+  '已添加 iCloud Drive 文件夹，正在准备扫描': '已新增 iCloud Drive 資料夾，正在準備掃描',
+  '连接 iCloud Drive': '連接 iCloud Drive',
 };

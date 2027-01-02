@@ -193,7 +193,14 @@ class _SearchBar extends StatelessWidget {
 const _formatWidth = 60.0;
 
 /// 曲目来源统计（按固定展示顺序排列）：本机 → Google Drive → NAS → 群晖 NAS → 百度网盘 → 其他。
-const _sourceOrder = ['local', 'gdrive', 'webdav', 'synology', 'baidu'];
+const _sourceOrder = [
+  'local',
+  'icloud',
+  'gdrive',
+  'webdav',
+  'synology',
+  'baidu'
+];
 
 List<({String kind, int count})> _collectSourceCounts(List<LibraryRoot> roots) {
   final map = <String, int>{};
@@ -242,6 +249,7 @@ class SourceFilterDropdown extends ConsumerWidget {
         'gdrive' => 'Google Drive',
         'webdav' => 'NAS',
         'synology' => context.tr('群晖 NAS'),
+        'icloud' => 'iCloud Drive',
         'baidu' => context.tr('百度网盘'),
         _ => context.tr('远程音乐源'),
       };
@@ -253,6 +261,7 @@ class SourceFilterDropdown extends ConsumerWidget {
         'gdrive' => Icons.cloud_outlined,
         'webdav' => Icons.dns_outlined,
         'synology' => Icons.dns_rounded,
+        'icloud' => Icons.cloud_done_outlined,
         'baidu' => Icons.cloud_queue_outlined,
         _ => Icons.storage_outlined,
       };

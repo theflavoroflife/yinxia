@@ -417,6 +417,45 @@ TEST_CASE("synology account is read-only and validates QuickConnect identity and
                       .dump()) == "invalid_arg");
 }
 
+TEST_CASE("icloud account forces useForSync false and validates bookmark root URI", "[ffi][accounts]") {
+  TempDir dir;
+  Ctx ctx;
+  openCtx(ctx, dir);
+
+  CHECK(errorCode(ctx.ptr, "account.upsert",
+                  upsert("icloud", "bad/id", json::object()).dump()) == "invalid_arg");
+
+  auto req = upsert("icloud", "bm-1234", json::object());
+  req["useForSync"] = true;
+  const auto id = data(ctx.ptr, "account.upsert", req.dump())["id"].get<std::string>();
+  const auto accounts = data(ctx.ptr, "account.list")["accounts"];
+  REQUIRE(accounts.size() == 1);
+  CHECK(accounts[0]["kind"] == "icloud");
+  CHECK(accounts[0]["useForSync"] == false);
+
+  const auto rootId = data(ctx.ptr, "library.addRoot",
+                           json{{"kind", "icloud"},
+                                {"accountId", id},
+                                {"path", "icloud://bm-1234/Music/Fav"},
+                                {"locator", "Music/Fav"},
+                                {"displayName", "Fav"},
+                                {"syncEnabled", false}}
+                               .dump())["rootId"]
+                          .get<std::string>();
+  const auto roots = data(ctx.ptr, "library.roots")["items"];
+  REQUIRE(roots.size() == 1);
+  CHECK(roots[0]["id"] == rootId);
+  CHECK(roots[0]["kind"] == "icloud");
+  CHECK(roots[0]["priority"] == 22);
+
+  CHECK(errorCode(ctx.ptr, "library.addRoot",
+                  json{{"kind", "icloud"},
+                       {"accountId", id},
+                       {"path", "icloud://other/Music"},
+                       {"locator", "Music"}}
+                      .dump()) == "invalid_arg");
+}
+
 TEST_CASE("library.remote.importCatalog does not resurrect a locally deleted gdrive root", "[ffi][accounts]") {
   TempDir dir;
   Ctx ctx;

@@ -27,6 +27,7 @@ import '../../features/library/providers.dart';
 import '../../features/sources/account_repository.dart';
 import '../../features/sources/gdrive_provider.dart';
 import '../../features/sources/google_auth.dart';
+import '../../features/sources/icloud_provider.dart';
 import '../../features/sources/providers.dart';
 import '../../features/sources/remote_scan_scheduler_provider.dart'
     show remoteScanSchedulerProvider;
@@ -98,6 +99,29 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     if (saved == true && mounted) {
       ref.invalidate(storageAccountsProvider);
       _notice(context.tr('群晖 NAS 已连接，可以添加音乐文件夹'));
+    }
+  }
+
+  Future<void> _connectICloud() async {
+    final repo = ref.read(accountRepositoryProvider);
+    try {
+      final picked = await ICloudDriveProvider.pickFolder();
+      if (picked == null || !mounted) return;
+      final added = await repo.addICloudFolder(
+        bookmarkId: picked.id,
+        displayName: picked.name,
+      );
+      if (!mounted) return;
+      ref.invalidate(storageAccountsProvider);
+      ref.invalidate(libraryRootsProvider);
+      _notice(context.tr('已添加 iCloud Drive 文件夹，正在准备扫描'));
+      final roots = await ref.read(libraryRootsProvider.future);
+      final root = roots.where((r) => r.id == added.rootId).firstOrNull;
+      if (root != null && mounted) {
+        await _scan(root);
+      }
+    } on Object catch (e) {
+      if (mounted) _notice('$e');
     }
   }
 
@@ -663,6 +687,12 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                       icon: const Icon(Icons.dns_rounded, size: 18),
                       label: Text(context.tr('连接群晖')),
                     ),
+                    if (ICloudDriveProvider.supported)
+                      OutlinedButton.icon(
+                        onPressed: _connectICloud,
+                        icon: const Icon(Icons.cloud_done_outlined, size: 18),
+                        label: Text(context.tr('连接 iCloud Drive')),
+                      ),
                     OutlinedButton.icon(
                       onPressed: _connect,
                       icon: const Icon(Icons.dns_outlined, size: 18),
@@ -780,6 +810,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final google = account.kind == 'gdrive';
     final baidu = account.kind == 'baidu';
     final synology = account.kind == 'synology';
+    final icloud = account.kind == 'icloud';
     // 百度账号能看的只有应用目录 /apps/<应用名>，当「地址」显示给用户。
     final endpoint = google
         ? account.identity
@@ -787,7 +818,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
             ? '/apps/${account.config['appName']}'
             : synology
                 ? '${account.config['qcId']}'
-                : account.config['baseUrl'] as String? ?? '';
+                : icloud
+                    ? account.displayName
+                    : account.config['baseUrl'] as String? ?? '';
     final enabled = _scanning == null && !_googleBusy && !_baiduBusy;
     return LayoutBuilder(builder: (context, constraints) {
       final add = enabled ? () => _addFolder(account) : null;
@@ -799,7 +832,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                     ? Icons.folder_special_outlined
                     : synology
                         ? Icons.dns_rounded
-                        : Icons.dns_outlined),
+                        : icloud
+                            ? Icons.cloud_done_outlined
+                            : Icons.dns_outlined),
         title: Text(account.displayName,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(
@@ -855,8 +890,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                       : menuContext.tr('走代理')),
                 ),
                 // 「用作同步位置」（design.md §19.14）。群晖 QuickConnect 是只读
-                // 音乐源，不支持作为同步位置。
-                if (!synology)
+                // 音乐源，iCloud 书签仅限本机 iOS，都不支持作为跨平台同步位置。
+                if (!synology && !icloud)
                   PopupMenuItem(
                     value: 'sync',
                     child: Text(account.useForSync
@@ -946,6 +981,7 @@ String _sourceLabel(BuildContext context, String kind) => switch (kind) {
       'gdrive' => 'Google Drive',
       'webdav' => 'WebDAV',
       'synology' => context.tr('群晖 NAS'),
+      'icloud' => 'iCloud Drive',
       'baidu' => context.tr('百度网盘'),
       _ => context.tr('远程音乐源'),
     };

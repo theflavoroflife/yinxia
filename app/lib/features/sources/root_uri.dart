@@ -60,3 +60,12 @@ String synologyRootUri(String qcId, String path) => path.isEmpty
     ? 'synology://$qcId/'
     : Uri(scheme: 'synology', host: qcId, pathSegments: remoteSegments(path))
         .toString();
+
+/// iOS 专属 iCloud Drive 根：`icloud://<bookmarkId>/<相对路径>`（方案 A2）。
+String icloudRootUri(String bookmarkId, String path) => path.isEmpty
+    ? 'icloud://$bookmarkId/'
+    : Uri(
+            scheme: 'icloud',
+            host: bookmarkId,
+            pathSegments: remoteSegments(path))
+        .toString();

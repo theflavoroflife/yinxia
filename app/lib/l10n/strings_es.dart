@@ -1545,4 +1545,10 @@ const Map<String, String> kStringsEs = <String, String>{
   '暂未获取到榜单曲目，请稍后重试': 'Could not load chart tracks, please try again later',
   '精选推荐': 'Featured',
   '开放曲库': 'Open Catalog',
+  'iCloud Drive 仅支持 iPhone / iPad': 'iCloud Drive solo está disponible en iPhone / iPad',
+  '未能拉取 iCloud 文件': 'No se pudo obtener el archivo de iCloud',
+  '出于安全考虑，音匣不会删除 iCloud Drive 中的原文件': 'Por seguridad, Yinxia nunca elimina archivos originales en iCloud Drive',
+  '未能取得 iCloud 目录授权': 'No se pudo obtener permiso para la carpeta de iCloud',
+  '已添加 iCloud Drive 文件夹，正在准备扫描': 'Carpeta de iCloud Drive añadida, preparando el escaneo',
+  '连接 iCloud Drive': 'Conectar iCloud Drive',
 };

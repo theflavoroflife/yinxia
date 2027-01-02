@@ -26,6 +26,7 @@ import 'credential_store.dart';
 import 'gdrive_provider.dart';
 import 'google_auth.dart';
 import 'http_factory.dart';
+import 'icloud_provider.dart';
 import 'root_uri.dart';
 import 'storage_provider.dart';
 import 'synology_provider.dart';
@@ -721,6 +722,10 @@ class AccountRepository {
                 directBase: _synologyDirectBase,
               ));
     }
+    if (account.kind == 'icloud') {
+      return _providers.putIfAbsent(
+          id, () => ICloudDriveProvider(bookmarkId: account.identity));
+    }
     if (account.kind != 'webdav') {
       throw StorageException(StorageErrorCode.unsupported, yxTr('不支持该音乐源'));
     }
@@ -736,6 +741,42 @@ class AccountRepository {
                   fingerprint:
                       account.config['certFingerprint'] as String? ?? ''),
             ));
+  }
+
+  /// 连接 iOS 本地安全作用域书签形式的 iCloud Drive 文件夹（方案 A2），
+  /// 同时把该文件夹登记为音乐库根，无需用户再点一次「添加文件夹」。
+  Future<({String accountId, String rootId, String name})> addICloudFolder({
+    required String bookmarkId,
+    required String displayName,
+  }) async {
+    final cleanId = bookmarkId.trim();
+    if (cleanId.isEmpty) {
+      throw StorageException(
+          StorageErrorCode.protocol, yxTr('未能取得 iCloud 目录授权'));
+    }
+    final cleanName =
+        displayName.trim().isEmpty ? 'iCloud Drive' : displayName.trim();
+    final data = await _core.call(CoreMethods.accountUpsert, {
+      'kind': 'icloud',
+      'identity': cleanId,
+      'displayName': cleanName,
+      'useForSync': false,
+      'config': const {'useProxy': false},
+    });
+    final accountId = data['id'] as String;
+    final rootRes = await _core.call(CoreMethods.libraryAddRoot, {
+      'kind': 'icloud',
+      'accountId': accountId,
+      'path': icloudRootUri(cleanId, ''),
+      'locator': '',
+      'displayName': cleanName,
+      'syncEnabled': false,
+    });
+    return (
+      accountId: accountId,
+      rootId: rootRes['rootId'] as String,
+      name: cleanName,
+    );
   }
 
   Future<String> addFolder(StorageAccount account, String path,
@@ -785,6 +826,18 @@ class AccountRepository {
       });
       return result['rootId'] as String;
     }
+    if (account.kind == 'icloud') {
+      final result = await _core.call(CoreMethods.libraryAddRoot, {
+        'kind': 'icloud',
+        'accountId': account.id,
+        'path': icloudRootUri(account.identity, path),
+        'locator': path,
+        'displayName':
+            path.isEmpty ? account.displayName : path.split('/').last,
+        'syncEnabled': false,
+      });
+      return result['rootId'] as String;
+    }
     final base = webDavBase(account.config['baseUrl'] as String);
     final result = await _core.call(CoreMethods.libraryAddRoot, {
       'kind': account.kind,
@@ -830,6 +883,8 @@ class AccountRepository {
     final account = (await list()).where((a) => a.id == id).firstOrNull;
     if (account != null && account.kind == 'gdrive') {
       await _googlePlay?.revoke(account.identity);
+    } else if (account != null && account.kind == 'icloud') {
+      await ICloudDriveProvider.removeBookmark(account.identity);
     }
     await _credentials.delete(id);
     _providers.remove(id)?.close();
