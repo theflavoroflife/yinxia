@@ -10,9 +10,9 @@ enum AggregatorSource {
   netease(code: 'netease', label: '网易云'),
   kugou(code: 'kugou', label: '酷狗'),
   kuwo(code: 'kuwo', label: '酷我'),
-  yinyueku(code: 'yinyueku', label: '音乐库'),
   bilibili(code: 'bilibili', label: 'B站'),
-  youtube(code: 'youtube', label: 'YouTube');
+  youtube(code: 'youtube', label: 'YouTube'),
+  yinyueku(code: 'yinyueku', label: '音乐库');
 
   const AggregatorSource({required this.code, required this.label});
 

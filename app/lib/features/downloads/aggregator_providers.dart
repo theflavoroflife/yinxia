@@ -23,6 +23,8 @@ class AggregatorSearchSession {
     AggregatorSource.netease,
     AggregatorSource.kugou,
     AggregatorSource.kuwo,
+    AggregatorSource.bilibili,
+    AggregatorSource.youtube,
   };
   List<AggregatorTrack> results = const [];
   final Map<String, AggregatorResolved> resolvedCache = {};

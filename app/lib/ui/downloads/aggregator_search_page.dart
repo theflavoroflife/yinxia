@@ -446,16 +446,36 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                         Builder(
                           builder: (context) {
                             final src = AggregatorSource.values[i];
+                            final selected = _sources.contains(src);
                             return FilterChip(
+                              showCheckmark: false,
                               label: Text(
                                 _sourceLabel(context, src),
-                                style: const TextStyle(fontSize: 12),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: selected
+                                      ? colors.primary
+                                      : colors.textSecondary,
+                                ),
                               ),
+                              shape: const StadiumBorder(),
+                              side: BorderSide(
+                                color: selected
+                                    ? colors.primary.withValues(alpha: 0.48)
+                                    : colors.divider,
+                                width: 0.85,
+                              ),
+                              backgroundColor: colors.card,
+                              selectedColor:
+                                  colors.primary.withValues(alpha: 0.12),
                               labelPadding:
-                                  const EdgeInsets.symmetric(horizontal: 6),
+                                  const EdgeInsets.symmetric(horizontal: 8),
                               padding:
                                   const EdgeInsets.symmetric(horizontal: 4),
-                              selected: _sources.contains(src),
+                              selected: selected,
                               visualDensity: VisualDensity.compact,
                               materialTapTargetSize:
                                   MaterialTapTargetSize.shrinkWrap,

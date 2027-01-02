@@ -89,6 +89,8 @@ class AggregatorClient {
       AggregatorSource.netease,
       AggregatorSource.kugou,
       AggregatorSource.kuwo,
+      AggregatorSource.bilibili,
+      AggregatorSource.youtube,
     },
     int limitPerSource = 15,
   }) async {
