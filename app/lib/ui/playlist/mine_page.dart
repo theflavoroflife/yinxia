@@ -94,9 +94,6 @@ class _EntryRow extends StatelessWidget {
           children: [
             entry(Icons.favorite, colors.primary, YxSection.favorites),
             entry(Icons.history, YxEntryTints.recent, YxSection.recent),
-            if (!kHiddenSections.contains(YxSection.onlineSearch))
-              entry(Icons.manage_search_rounded, colors.primary,
-                  YxSection.onlineSearch),
             // 这个平台上没有的分区不出（网页上没有下载页，design.md §23.4）。
             if (!kHiddenSections.contains(YxSection.downloads))
               entry(Icons.download, YxEntryTints.download, YxSection.downloads),

@@ -113,6 +113,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// Tab 里的页内标签（2026-12-10 起和桌面同一种标签，§7.3 落地注「窄屏的
   /// 音乐库」），宽屏是「音乐库」页内的标签。宽窄共用一个状态。
   YxSection _librarySub = YxSection.songs;
+  YxSection _discoverSub = YxSection.discover;
 
   /// 窄屏内容区自己的 Navigator（§7.1 落地注「手机的二级页」）。根是三个
   /// Tab 的内容页，从内容页推进去的二级页（歌单 / 专辑 / 艺术家详情、「我的」
@@ -628,7 +629,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 另一边。
   Widget _mobileBody() {
     return switch (_mobileTab) {
-      _MobileTab.discover => _titled(YxSection.discover),
+      _MobileTab.discover => _mobileDiscover(),
       _MobileTab.library => Column(
           children: [
             _libraryHeading(),
@@ -638,6 +639,40 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
       _MobileTab.mine => _minePage(),
     };
+  }
+
+  /// 窄屏「发现」Tab：顶部并列「发现音乐 / 在线搜歌」切换页签，样式与
+  /// 「音乐库」的子标签保持完全一致。
+  Widget _mobileDiscover() {
+    if (kHiddenSections.contains(YxSection.onlineSearch)) {
+      return _titled(YxSection.discover);
+    }
+    return Column(
+      children: [
+        Padding(
+          // 与 _libraryTabs 同样留白：8 + 12 = 20，字和页面内容左对齐。
+          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+          child: Row(
+            children: [
+              for (final s in const [
+                YxSection.discover,
+                YxSection.onlineSearch,
+              ])
+                _LocalTab(
+                  label: sectionTitle(context, s),
+                  selected: _discoverSub == s,
+                  height: _mobileTabHeight,
+                  onTap: () {
+                    if (_discoverSub == s) return;
+                    setState(() => _discoverSub = s);
+                  },
+                ),
+            ],
+          ),
+        ),
+        Expanded(child: _page(_discoverSub)),
+      ],
+    );
   }
 
   /// 「音乐库」Tab 的子分区（歌曲 / 专辑 / 艺术家）：页内标签，样子和桌面
