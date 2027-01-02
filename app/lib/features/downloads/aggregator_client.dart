@@ -106,6 +106,8 @@ class AggregatorClient {
         _safeSearch(() => searchKuwo(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.yinyueku))
         _safeSearch(() => searchYinyueku(kw, limit: limitPerSource)),
+      if (sources.contains(AggregatorSource.bilibili))
+        _safeSearch(() => searchBilibili(kw, limit: limitPerSource)),
       if (sources.contains(AggregatorSource.youtube))
         _safeSearch(() => searchYoutube(kw, limit: limitPerSource)),
     ];
@@ -1150,6 +1152,114 @@ class AggregatorClient {
     return null;
   }
 
+  // —— 7. Bilibili（免登录纯音频 DASH m4a，国内直连） ——
+
+  static const _biliHeaders = <String, String>{
+    'User-Agent': _desktopUa,
+    'Referer': 'https://www.bilibili.com/',
+    'Cookie': 'buvid3=11111111-2222-3333-4444-555555555555infoc',
+  };
+
+  Future<List<AggregatorTrack>> searchBilibili(String keyword,
+      {int limit = 15}) async {
+    final uri = Uri.https('api.bilibili.com', '/x/web-interface/search/type', {
+      'search_type': 'video',
+      'keyword': keyword,
+      'page': '1',
+      'page_size': '$limit',
+    });
+    final resp = await _get(uri, _biliHeaders);
+    if (resp.statusCode != 200) return const [];
+    final data = jsonDecode(resp.body);
+    if (data is! Map<String, dynamic> || data['code'] != 0) return const [];
+    final results = ((data['data'] as Map?)?['result'] as List?) ?? const [];
+    final out = <AggregatorTrack>[];
+    for (final item in results) {
+      if (item is! Map<String, dynamic>) continue;
+      final bvid = (item['bvid'] as String? ?? '').trim();
+      if (bvid.isEmpty) continue;
+      final rawTitle = (item['title'] as String? ?? '').trim();
+      final title = rawTitle
+          .replaceAll(RegExp(r'<[^>]+>'), '')
+          .replaceAll('&amp;', '&')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#39;', "'")
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .trim();
+      if (title.isEmpty) continue;
+      final author = (item['author'] as String? ?? '').trim();
+      final durText = (item['duration'] as String? ?? '').trim();
+      var pic = (item['pic'] as String? ?? '').trim();
+      if (pic.startsWith('//')) pic = 'https:$pic';
+      out.add(AggregatorTrack(
+        source: AggregatorSource.bilibili,
+        id: bvid,
+        title: title,
+        artist: author,
+        durationSec: _parseDurationText(durText),
+        ext: 'm4a',
+        coverUrl: pic,
+      ));
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  Future<AggregatorResolved?> resolveBilibiliUrl(String bvid) async {
+    final viewUri =
+        Uri.https('api.bilibili.com', '/x/web-interface/view', {'bvid': bvid});
+    final viewResp = await _tryWithRetry(
+      () => _get(viewUri, _biliHeaders),
+      timeout: _resolveTimeout,
+    );
+    if (viewResp == null || viewResp.statusCode != 200) return null;
+    final viewData = jsonDecode(viewResp.body);
+    if (viewData is! Map<String, dynamic> || viewData['code'] != 0) return null;
+    final cid = (viewData['data'] as Map?)?['cid'];
+    if (cid == null) return null;
+
+    final playUri = Uri.https('api.bilibili.com', '/x/player/playurl', {
+      'bvid': bvid,
+      'cid': '$cid',
+      'fnval': '16',
+      'fourk': '0',
+    });
+    final playResp = await _tryWithRetry(
+      () => _get(playUri, {
+        'User-Agent': _desktopUa,
+        'Referer': 'https://www.bilibili.com/video/$bvid',
+      }),
+      timeout: _resolveTimeout,
+    );
+    if (playResp == null || playResp.statusCode != 200) return null;
+    final playData = jsonDecode(playResp.body);
+    if (playData is! Map<String, dynamic> || playData['code'] != 0) return null;
+    final audios =
+        (((playData['data'] as Map?)?['dash'] as Map?)?['audio'] as List?) ??
+            const [];
+    Map<String, dynamic>? best;
+    var bestRate = -1;
+    for (final a in audios) {
+      if (a is! Map<String, dynamic>) continue;
+      final url = (a['baseUrl'] as String?) ?? (a['base_url'] as String?) ?? '';
+      if (!url.startsWith('http')) continue;
+      final bw = (a['bandwidth'] as num?)?.toInt() ?? 0;
+      if (bw > bestRate) {
+        best = a;
+        bestRate = bw;
+      }
+    }
+    if (best == null) return null;
+    final url =
+        (best['baseUrl'] as String?) ?? (best['base_url'] as String?) ?? '';
+    return AggregatorResolved(
+      url: url,
+      ext: 'm4a',
+      via: 'bilibili',
+    );
+  }
+
   /// 统一解析入口（供「试听播放」和「下载」共用）。
   Future<AggregatorResolved> resolveUrl(AggregatorTrack track) async {
     if (track.directUrl.startsWith('http')) {
@@ -1167,6 +1277,7 @@ class AggregatorClient {
       AggregatorSource.kugou => await resolveKugouUrl(track.id),
       AggregatorSource.kuwo => await resolveKuwoUrl(track.id),
       AggregatorSource.yinyueku => await resolveYinyuekuUrl(track),
+      AggregatorSource.bilibili => await resolveBilibiliUrl(track.id),
       AggregatorSource.youtube => await resolveYoutubeUrl(track.id),
     };
     if (hit == null) {

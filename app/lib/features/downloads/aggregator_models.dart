@@ -11,6 +11,7 @@ enum AggregatorSource {
   kugou(code: 'kugou', label: '酷狗'),
   kuwo(code: 'kuwo', label: '酷我'),
   yinyueku(code: 'yinyueku', label: '音乐库'),
+  bilibili(code: 'bilibili', label: 'B站'),
   youtube(code: 'youtube', label: 'YouTube');
 
   const AggregatorSource({required this.code, required this.label});

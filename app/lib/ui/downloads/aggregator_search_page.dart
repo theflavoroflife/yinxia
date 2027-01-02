@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
 import '../../config/providers.dart';
+import '../../features/downloads/aggregator_grouping.dart';
 import '../../features/downloads/aggregator_models.dart';
 import '../../features/downloads/aggregator_providers.dart';
 import '../../features/downloads/download_destination.dart';
@@ -142,32 +143,45 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
     }
   }
 
-  Future<void> _preview(AggregatorTrack track) async {
+  Future<void> _preview(AggregatorGroup group) async {
+    final track = group.primary;
     final key = track.uniqueKey;
     if (_busyKeys.contains(key)) return;
-    final list = List<AggregatorTrack>.of(_results);
-    final startIdx = list.indexWhere((e) => e.uniqueKey == key);
+    final groups = groupAggregatorTracks(_results);
+    final startIdx = groups.indexWhere((g) => g.primary.uniqueKey == key);
     if (startIdx < 0) return;
 
     final client = ref.read(aggregatorClientProvider);
     final player = ref.read(playerServiceProvider);
     final session = _session;
     final queueItems = [
-      for (final item in list)
+      for (final g in groups)
         StreamQueueItem(
-          id: item.uniqueKey,
+          id: g.primary.uniqueKey,
           meta: StreamPreviewMeta(
-            title: item.title,
-            artist: item.artist,
-            album: item.album,
-            coverUrl: item.coverUrl,
-            durationMs: item.durationSec * 1000,
+            title: g.primary.title,
+            artist: g.primary.artist,
+            album: g.primary.album,
+            coverUrl: g.primary.coverUrl,
+            durationMs: g.primary.durationSec * 1000,
           ),
           resolveUrl: () async {
-            final hit = session.resolvedCache[item.uniqueKey] ??
-                await client.resolveUrl(item);
-            session.resolvedCache[item.uniqueKey] = hit;
-            return hit.url;
+            final cached = session.resolvedCache[g.primary.uniqueKey];
+            if (cached != null) return cached.url;
+            final res = await resolveWithFallback(client, g.tracks);
+            session.resolvedCache[g.primary.uniqueKey] = res.resolved;
+            session.resolvedCache[res.track.uniqueKey] = res.resolved;
+            if (res.switched && mounted) {
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(SnackBar(
+                  content: Text(context.tr('已自动切换至 {source}', {
+                    'source': _sourceLabel(context, res.track.source),
+                  })),
+                  duration: const Duration(milliseconds: 1800),
+                ));
+            }
+            return res.resolved.url;
           },
         ),
     ];
@@ -256,6 +270,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
         AggregatorSource.kugou => context.tr('酷狗'),
         AggregatorSource.kuwo => context.tr('酷我'),
         AggregatorSource.yinyueku => context.tr('音乐库'),
+        AggregatorSource.bilibili => context.tr('B站'),
         AggregatorSource.youtube => 'YouTube',
       };
 
@@ -293,6 +308,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
       }),
     );
 
+    final groups = groupAggregatorTracks(_results);
     return Scaffold(
       appBar: widget.embedded
           ? null
@@ -488,27 +504,32 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                             : ListView.separated(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 8),
-                                itemCount: _results.length,
+                                itemCount: groups.length,
                                 separatorBuilder: (_, __) => Divider(
                                   height: 1,
                                   indent: 78,
                                   color: colors.divider.withValues(alpha: 0.5),
                                 ),
                                 itemBuilder: (context, index) {
-                                  final t = _results[index];
+                                  final g = groups[index];
+                                  final t = g.primary;
                                   final key = t.uniqueKey;
+                                  final primaryLabel =
+                                      _sourceLabel(context, t.source);
+                                  final badge = g.hasAlternates
+                                      ? '$primaryLabel +${g.tracks.length - 1}'
+                                      : primaryLabel;
                                   return OnlineSearchTrackRow(
                                     index: index,
                                     track: t,
-                                    sourceLabel:
-                                        _sourceLabel(context, t.source),
+                                    sourceLabel: badge,
                                     active: key == activeStreamKey,
                                     busy: _busyKeys.contains(key),
                                     status: _rowStatus[key],
                                     progress: _rowProgress[key],
                                     playTooltip: context.tr('试听'),
                                     downloadTooltip: context.tr('下载'),
-                                    onPlay: () => _preview(t),
+                                    onPlay: () => _preview(g),
                                     onDownload: () => _download(t),
                                   );
                                 },

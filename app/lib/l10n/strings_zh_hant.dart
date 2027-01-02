@@ -1528,4 +1528,6 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '点击复制歌名': '點擊複製歌名',
   '已复制「{title}」': '已複製「{title}」',
   '更改保存位置': '更改儲存位置',
+  'B站': 'B站',
+  '已自动切换至 {source}': '已自動切換至 {source}',
 };
