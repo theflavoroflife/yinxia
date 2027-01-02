@@ -223,8 +223,9 @@ class QqWebLoginBridge(private val activity: Activity, messenger: BinaryMessenge
 
     companion object {
         const val CHANNEL = "yinxia/qq_web_login"
-        // 手机 UA 打开 y.qq.com 会跳到没有登录入口的移动宣传页；直开 QQ 官方登录页。
+        // 直开 QQ 音乐官方 OAuth 移动 H5 登录入口（服务端会下发带 h5sig 签名的 style=35 登录页），
+        // 登录完成后自动跳回 y.qq.com 并写入 .qq.com Cookie。
         private const val LOGIN_URL =
-            "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&style=33&target=self&s_url=https%3A%2F%2Fy.qq.com%2F"
+            "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1&state=yinxia&display=mobile"
     }
 }
