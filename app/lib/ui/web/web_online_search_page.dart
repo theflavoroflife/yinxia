@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yinxia/l10n/yx_l10n.dart';
 
+import '../../features/downloads/aggregator_grouping.dart';
 import '../../features/downloads/aggregator_models.dart';
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart'
@@ -137,33 +138,56 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
     }
   }
 
-  Future<void> _preview(AggregatorTrack track) async {
+  Future<void> _preview(AggregatorGroup group) async {
     final api = ref.read(webAggregatorApiProvider);
     if (api == null || !api.isConfigured) return;
+    final track = group.primary;
     final key = track.uniqueKey;
     if (_busyKeys.contains(key)) return;
-    final list = List<AggregatorTrack>.of(_session.results);
-    final startIdx = list.indexWhere((e) => e.uniqueKey == key);
+    final groups = groupAggregatorTracks(_session.results);
+    final startIdx = groups.indexWhere((g) => g.primary.uniqueKey == key);
     if (startIdx < 0) return;
 
     final player = ref.read(playerServiceProvider);
     final session = _session;
     final queueItems = [
-      for (final item in list)
+      for (final g in groups)
         StreamQueueItem(
-          id: item.uniqueKey,
+          id: g.primary.uniqueKey,
           meta: StreamPreviewMeta(
-            title: item.title,
-            artist: item.artist,
-            album: item.album,
-            coverUrl: item.coverUrl,
-            durationMs: item.durationSec * 1000,
+            title: g.primary.title,
+            artist: g.primary.artist,
+            album: g.primary.album,
+            coverUrl: g.primary.coverUrl,
+            durationMs: g.primary.durationSec * 1000,
           ),
           resolveUrl: () async {
-            final hit = session.resolvedCache[item.uniqueKey] ??
-                await api.resolve(item);
-            session.resolvedCache[item.uniqueKey] = hit;
-            return hit.url;
+            final cached = session.resolvedCache[g.primary.uniqueKey];
+            if (cached != null) return cached.url;
+            Object? lastError;
+            for (var i = 0; i < g.tracks.length; i++) {
+              final cand = g.tracks[i];
+              try {
+                final hit = await api.resolve(cand);
+                session.resolvedCache[g.primary.uniqueKey] = hit;
+                session.resolvedCache[cand.uniqueKey] = hit;
+                if (i > 0 && mounted) {
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(SnackBar(
+                      content: Text(context.tr('已自动切换至 {source}', {
+                        'source': _sourceLabel(context, cand.source),
+                      })),
+                      duration: const Duration(milliseconds: 1800),
+                    ));
+                }
+                return hit.url;
+              } on Object catch (e) {
+                lastError = e;
+              }
+            }
+            if (lastError != null) throw lastError;
+            throw StateError('无法解析直链');
           },
         ),
     ];
@@ -213,6 +237,7 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
       }),
     );
 
+    final groups = groupAggregatorTracks(_session.results);
     return Scaffold(
       appBar: widget.embedded ? null : AppBar(title: Text(context.tr('在线搜歌'))),
       body: Align(
@@ -382,25 +407,30 @@ class _WebOnlineSearchPageState extends ConsumerState<WebOnlineSearchPage> {
                             : ListView.separated(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 8),
-                                itemCount: _session.results.length,
+                                itemCount: groups.length,
                                 separatorBuilder: (_, __) => Divider(
                                   height: 1,
                                   indent: 78,
                                   color: colors.divider.withValues(alpha: 0.5),
                                 ),
                                 itemBuilder: (context, index) {
-                                  final t = _session.results[index];
+                                  final g = groups[index];
+                                  final t = g.primary;
                                   final key = t.uniqueKey;
+                                  final primaryLabel =
+                                      _sourceLabel(context, t.source);
+                                  final badge = g.hasAlternates
+                                      ? '$primaryLabel +${g.tracks.length - 1}'
+                                      : primaryLabel;
                                   return OnlineSearchTrackRow(
                                     index: index,
                                     track: t,
-                                    sourceLabel:
-                                        _sourceLabel(context, t.source),
+                                    sourceLabel: badge,
                                     active: key == activeStreamKey,
                                     busy: _busyKeys.contains(key),
                                     status: _session.rowStatus[key],
                                     playTooltip: context.tr('试听'),
-                                    onPlay: () => _preview(t),
+                                    onPlay: () => _preview(g),
                                   );
                                 },
                               ),

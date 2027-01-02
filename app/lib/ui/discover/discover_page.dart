@@ -18,6 +18,7 @@ import 'package:yinxia/l10n/yx_l10n.dart';
 import '../../config/providers.dart';
 import '../../core/models/download.dart';
 import '../../features/discover/data/aggregate_source.dart';
+import '../../features/discover/data/discover_charts.dart';
 import '../../features/discover/data/jamendo_source.dart';
 import '../../features/discover/data/music_source.dart';
 import '../../features/discover/providers.dart';
@@ -29,6 +30,7 @@ import '../../playback/player_providers.dart';
 import '../common/search_focus.dart';
 import '../common/views.dart';
 import '../theme/theme.dart';
+import 'chart_detail_page.dart';
 
 class DiscoverPage extends ConsumerStatefulWidget {
   const DiscoverPage({super.key});
@@ -100,8 +102,135 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
               _search.clear();
               ref.read(discoverQueryProvider.notifier).setTag(tag);
             }),
+        if (query.query.isEmpty && query.tag == null)
+          const _RecommendAndChartsSection(),
         Expanded(child: _Body(query: query)),
       ],
+    );
+  }
+}
+
+/// 「发现音乐」顶部的「每日推荐」入口与 4 个公开中文榜单横向条。
+class _RecommendAndChartsSection extends StatelessWidget {
+  const _RecommendAndChartsSection();
+
+  static const _chartIcons = <String, IconData>{
+    '3778678': Icons.local_fire_department_rounded,
+    '3779629': Icons.new_releases_rounded,
+    '19723756': Icons.trending_up_rounded,
+    '2884035': Icons.auto_awesome_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 76,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _DiscoverFeatureCard(
+                  icon: Icons.favorite_rounded,
+                  title: context.tr('每日推荐'),
+                  subtitle: context.tr('基于你的口味每日换新'),
+                  accent: colors.primary,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DailyRecommendPage(),
+                    ),
+                  ),
+                ),
+                for (final chart in kDiscoverCharts) ...[
+                  const SizedBox(width: 10),
+                  _DiscoverFeatureCard(
+                    icon: _chartIcons[chart.id] ?? Icons.queue_music_rounded,
+                    title: discoverChartTitle(context, chart.id),
+                    subtitle: discoverChartSubtitle(context, chart.id),
+                    accent: colors.textPrimary,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChartDetailPage(chart: chart),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiscoverFeatureCard extends StatelessWidget {
+  const _DiscoverFeatureCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    return SizedBox(
+      width: 156,
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, size: 17, color: accent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
