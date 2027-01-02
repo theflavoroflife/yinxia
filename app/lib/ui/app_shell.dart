@@ -113,7 +113,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// Tab 里的页内标签（2026-12-10 起和桌面同一种标签，§7.3 落地注「窄屏的
   /// 音乐库」），宽屏是「音乐库」页内的标签。宽窄共用一个状态。
   YxSection _librarySub = YxSection.songs;
-  YxSection _discoverSub = YxSection.discover;
+  YxSection _discoverSub = YxSection.onlineSearch;
 
   /// 窄屏内容区自己的 Navigator（§7.1 落地注「手机的二级页」）。根是三个
   /// Tab 的内容页，从内容页推进去的二级页（歌单 / 专辑 / 艺术家详情、「我的」
@@ -655,8 +655,8 @@ class _AppShellState extends ConsumerState<AppShell> {
           child: Row(
             children: [
               for (final s in const [
-                YxSection.discover,
                 YxSection.onlineSearch,
+                YxSection.discover,
               ])
                 _LocalTab(
                   label: sectionTitle(context, s),

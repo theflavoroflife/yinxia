@@ -194,6 +194,10 @@ void main() {
 
       await tester.tap(find.text('发现'));
       await settle(tester);
+      // 「发现」Tab 默认落在「在线搜歌」，点「发现音乐」页签切换到开放曲库。
+      expect(find.text('在线搜歌'), findsOneWidget);
+      await tester.tap(find.text('发现音乐'));
+      await settle(tester);
       expect(find.byType(DiscoverPage), findsOneWidget);
       // 桌面侧栏那页「播放列表」总览（带「新建歌单」按钮）不在手机上。
       expect(find.byType(PlaylistsPage), findsNothing);
