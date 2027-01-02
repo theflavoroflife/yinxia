@@ -17,6 +17,15 @@ import '../../platform/desktop_host.dart'
     show FloatingLyricsOptions, desktopHostProvider;
 import '../../playback/floating_lyrics.dart'
     show floatingLyricsControllerProvider, setFloatingLyricsLocked;
+import '../../features/downloads/aggregator_models.dart';
+import '../../features/library/data/library_repository.dart' show TrackFilter;
+import '../../features/library/providers.dart' show libraryRepositoryProvider;
+import '../../features/playlist/online_favorites.dart';
+import '../../features/playlist/providers.dart'
+    show
+        favoriteIdsProvider,
+        favoriteTracksProvider,
+        playlistRepositoryProvider;
 import '../../playback/player_providers.dart';
 import '../../playback/player_service.dart';
 import '../../playback/smart_playback_router.dart'
@@ -855,6 +864,136 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return fmt;
   }
 
+  String? _streamSourceLabel(BuildContext context, StreamQueueItem? item) {
+    if (item == null) return null;
+    final colon = item.id.indexOf(':');
+    if (colon <= 0) return null;
+    final code = item.id.substring(0, colon);
+    return switch (code) {
+      'qq' => 'QQ',
+      'netease' => context.tr('网易云'),
+      'kugou' => context.tr('酷狗'),
+      'kuwo' => context.tr('酷我'),
+      'bilibili' => context.tr('B站'),
+      'youtube' => 'YouTube',
+      'yinyueku' => context.tr('音乐库'),
+      _ => null,
+    };
+  }
+
+  AggregatorTrack? _streamAsAggregator(StreamQueueItem? item) {
+    if (item == null) return null;
+    final colon = item.id.indexOf(':');
+    if (colon <= 0 || colon + 1 >= item.id.length) return null;
+    final code = item.id.substring(0, colon);
+    final rawId = item.id.substring(colon + 1);
+    final source = switch (code) {
+      'qq' => AggregatorSource.qq,
+      'netease' => AggregatorSource.netease,
+      'kugou' => AggregatorSource.kugou,
+      'kuwo' => AggregatorSource.kuwo,
+      'bilibili' => AggregatorSource.bilibili,
+      'youtube' => AggregatorSource.youtube,
+      'yinyueku' => AggregatorSource.yinyueku,
+      _ => null,
+    };
+    if (source == null) return null;
+    return AggregatorTrack(
+      source: source,
+      id: rawId,
+      title: item.meta.title,
+      artist: item.meta.artist,
+      album: item.meta.album,
+      coverUrl: item.meta.coverUrl,
+      durationSec: item.meta.durationMs > 0 ? item.meta.durationMs ~/ 1000 : 0,
+    );
+  }
+
+  Widget _favoriteAction(
+    BuildContext context,
+    Track? track,
+    StreamQueueItem? streamItem,
+  ) {
+    if (track != null) {
+      final favIds = ref.watch(favoriteIdsProvider).valueOrNull;
+      final isFav = favIds?.contains(track.id) ?? false;
+      return IconButton(
+        tooltip: isFav ? context.tr('取消收藏') : context.tr('收藏'),
+        visualDensity: VisualDensity.compact,
+        icon: Icon(
+          isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          size: 20,
+          color: isFav
+              ? YxColors.of(context).primary
+              : YxPlayerAtmosphere.textSecondary,
+        ),
+        onPressed: () async {
+          await ref
+              .read(playlistRepositoryProvider)
+              .setFavorite(track.id, !isFav);
+          ref.invalidate(favoriteIdsProvider);
+          ref.invalidate(favoriteTracksProvider);
+        },
+      );
+    }
+    final agg = _streamAsAggregator(streamItem);
+    if (agg == null) return const SizedBox.shrink();
+    final onlineFavs = ref.watch(onlineFavoritesProvider);
+    final isFav = onlineFavs.any((f) => f.uniqueKey == agg.uniqueKey);
+    return IconButton(
+      tooltip: isFav ? context.tr('取消收藏') : context.tr('收藏'),
+      visualDensity: VisualDensity.compact,
+      icon: Icon(
+        isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        size: 20,
+        color: isFav
+            ? YxColors.of(context).primary
+            : YxPlayerAtmosphere.textSecondary,
+      ),
+      onPressed: () async {
+        final notifier = ref.read(onlineFavoritesProvider.notifier);
+        if (notifier.containsTrack(agg)) {
+          await notifier.toggle(agg);
+          return;
+        }
+        try {
+          final res = await ref
+              .read(libraryRepositoryProvider)
+              .queryTracks(filter: TrackFilter(search: agg.title), limit: 30);
+          final match = findMatchingLibraryTrack(agg, res.items);
+          if (match != null) {
+            await ref
+                .read(playlistRepositoryProvider)
+                .setFavorite(match.id, true);
+            ref.invalidate(favoriteIdsProvider);
+            ref.invalidate(favoriteTracksProvider);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(SnackBar(
+                  content: Text(context.tr('已在音乐库中，已为你收藏')),
+                  duration: const Duration(milliseconds: 1800),
+                ));
+            }
+            return;
+          }
+        } on Object {
+          // 查库失败退回写入在线收藏。
+        }
+        final added = await notifier.toggle(agg);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(
+              content:
+                  Text(added ? context.tr('已加入我喜欢的') : context.tr('已取消收藏')),
+              duration: const Duration(milliseconds: 1400),
+            ));
+        }
+      },
+    );
+  }
+
   Widget _trackDetails(
     BuildContext context,
     PlayerService service,
@@ -869,12 +1008,24 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final subColor = immersive
         ? YxPlayerAtmosphere.textSecondary
         : YxColors.of(context).textSecondary;
+    final streamItem = (track == null &&
+            service.hasStreamQueue &&
+            service.streamIndex >= 0 &&
+            service.streamIndex < service.streamQueue.length)
+        ? service.streamQueue[service.streamIndex]
+        : null;
+    final activeSrc = ref.watch(activePlaybackSourceProvider);
+    final sourceLabel =
+        (track != null && activeSrc != null && activeSrc.trackId == track.id)
+            ? activeSrc.label
+            : _streamSourceLabel(context, streamItem);
+    final hasFav = track != null || _streamAsAggregator(streamItem) != null;
     return Column(
       children: [
         _copyableTitle(
           context,
           _displayTitle(context, service, track, loadingTrack),
-          enabled: service.currentId != null,
+          enabled: service.currentId != null || streamItem != null,
           style: theme.textTheme.headlineSmall?.copyWith(
             fontSize: immersive ? 24 : null,
             fontWeight: immersive ? FontWeight.w600 : null,
@@ -894,13 +1045,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             style: theme.textTheme.bodyMedium?.copyWith(color: subColor),
           ),
         ],
-        if (qualityBadge != null ||
-            ref.watch(activePlaybackSourceProvider) != null) ...[
+        if (qualityBadge != null || sourceLabel != null || hasFav) ...[
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (qualityBadge != null)
                 Container(
@@ -924,8 +1075,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     ),
                   ),
                 ),
-              if (ref.watch(activePlaybackSourceProvider) case final src?
-                  when track != null && src.trackId == track.id)
+              if (sourceLabel != null)
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -938,7 +1088,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     ),
                   ),
                   child: Text(
-                    src.label,
+                    sourceLabel,
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
@@ -946,6 +1096,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     ),
                   ),
                 ),
+              if (hasFav) _favoriteAction(context, track, streamItem),
             ],
           ),
         ],
