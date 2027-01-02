@@ -192,6 +192,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ),
         const SizedBox(height: 24),
+        // 外观与语言（§8.2 theme + locale）：提到靠前位置，手机端无需翻很久。
+        _SectionTitle(context.tr('外观')),
+        const Card(child: _AppearanceTile()),
+        const SizedBox(height: 24),
         _SectionTitle(context.tr('在线曲源')),
         const _SourceCard(),
         const SizedBox(height: 24),
@@ -243,10 +247,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         // 歌词（design.md §6.2「在线歌词」）：本地没有带时间轴的歌词时去网上找。
         _SectionTitle(context.tr('歌词')),
         const LyricsSettingsCard(),
-        const SizedBox(height: 24),
-        // 外观（§8.2 theme）：深 / 浅 / 跟随系统。
-        _SectionTitle(context.tr('外观')),
-        const Card(child: _AppearanceTile()),
         const SizedBox(height: 24),
         // 备份 / 恢复（FR-6.5）。
         _SectionTitle(context.tr('备份与恢复')),
@@ -1847,16 +1847,63 @@ class _AboutCard extends ConsumerWidget {
 class _AppearanceTile extends ConsumerWidget {
   const _AppearanceTile();
 
+  Future<void> _pickLanguage(
+    BuildContext context,
+    WidgetRef ref,
+    AppLocaleMode current,
+  ) async {
+    final picked = await showModalBottomSheet<AppLocaleMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final colors = YxColors.of(sheetContext);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.65,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.only(bottom: 12),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  child: Text(
+                    sheetContext.tr('语言'),
+                    style: Theme.of(sheetContext).textTheme.titleMedium,
+                  ),
+                ),
+                const Divider(height: 1),
+                for (final m in AppLocaleMode.values)
+                  ListTile(
+                    title: Text(YxL10n.modeLabel(m, sheetContext)),
+                    trailing: m == current
+                        ? Icon(Icons.check_rounded, color: colors.primary)
+                        : null,
+                    onTap: () => Navigator.pop(sheetContext, m),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && picked != current) {
+      await applyLocaleMode(ref, picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
     final localeMode = ref.watch(localeModeProvider);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
+    final colors = YxColors.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 16,
             runSpacing: 8,
@@ -1890,34 +1937,28 @@ class _AppearanceTile extends ConsumerWidget {
               ),
             ],
           ),
-          const Divider(height: 24),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 16,
-            runSpacing: 8,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.language_outlined),
+          title: Text(context.tr('语言')),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(context.tr('语言')),
-              DropdownButton<AppLocaleMode>(
-                value: localeMode,
-                underline: const SizedBox.shrink(),
-                borderRadius: BorderRadius.circular(8),
-                items: [
-                  for (final m in AppLocaleMode.values)
-                    DropdownMenuItem(
-                      value: m,
-                      child: Text(YxL10n.modeLabel(m, context)),
-                    ),
-                ],
-                onChanged: (next) {
-                  if (next != null) {
-                    applyLocaleMode(ref, next);
-                  }
-                },
+              Text(
+                YxL10n.modeLabel(localeMode, context),
+                style: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(color: colors.textSecondary),
               ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, color: colors.textTertiary),
             ],
           ),
-        ],
-      ),
+          onTap: () => _pickLanguage(context, ref, localeMode),
+        ),
+      ],
     );
   }
 }
