@@ -1543,4 +1543,6 @@ const Map<String, String> kStringsJa = <String, String>{
   '根据你的红心收藏与听歌记录生成，每天自动换新': 'Curated daily from your favorites and listening history',
   '曲库里还没有可推荐的歌曲': 'No tracks in your library to recommend yet',
   '暂未获取到榜单曲目，请稍后重试': 'Could not load chart tracks, please try again later',
+  '精选推荐': 'Featured',
+  '开放曲库': 'Open Catalog',
 };

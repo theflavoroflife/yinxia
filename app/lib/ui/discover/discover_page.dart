@@ -42,6 +42,7 @@ class DiscoverPage extends ConsumerStatefulWidget {
 class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   final _search = TextEditingController();
   Timer? _debounce;
+  int _tab = 0; // 0 = 精选推荐，1 = 开放曲库
   DiscoverChart? _openChart;
   bool _openDaily = false;
 
@@ -85,52 +86,124 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
     }
 
     final query = ref.watch(discoverQueryProvider);
+    final colors = YxColors.of(context);
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          // Esc 清空 + 壳的 Ctrl+F 聚焦（ui/common/search_focus.dart），
-          // 同歌曲页的搜索框。
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): () {
-                _search.clear();
-                _onSearchChanged('');
+          padding: const EdgeInsets.fromLTRB(8, 2, 16, 0),
+          child: Row(
+            children: [
+              _DiscoverSubTab(
+                label: context.tr('精选推荐'),
+                selected: _tab == 0,
+                onTap: () => setState(() => _tab = 0),
+              ),
+              _DiscoverSubTab(
+                label: context.tr('开放曲库'),
+                selected: _tab == 1,
+                onTap: () => setState(() => _tab = 1),
+              ),
+            ],
+          ),
+        ),
+        Divider(height: 1, color: colors.divider.withValues(alpha: 0.55)),
+        if (_tab == 0)
+          Expanded(
+            child: _RecommendList(
+              onOpenDaily: () => setState(() => _openDaily = true),
+              onOpenChart: (chart) => setState(() => _openChart = chart),
+            ),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            // Esc 清空 + 壳的 Ctrl+F 聚焦（ui/common/search_focus.dart），
+            // 同歌曲页的搜索框。
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): () {
+                  _search.clear();
+                  _onSearchChanged('');
+                },
               },
-            },
-            child: TextField(
-              controller: _search,
-              focusNode: ref.watch(searchFocusProvider),
-              onChanged: _onSearchChanged,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search, size: 20),
-                hintText: context
-                    .tr('搜索开放曲库（{source}）', {'source': source.displayName}),
+              child: TextField(
+                controller: _search,
+                focusNode: ref.watch(searchFocusProvider),
+                onChanged: _onSearchChanged,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  hintText: context
+                      .tr('搜索开放曲库（{source}）', {'source': source.displayName}),
+                ),
               ),
             ),
           ),
-        ),
-        _TagChips(
-            tag: query.tag,
-            onSelected: (tag) {
-              // 换标签 = 退出搜索：搜索框里的字也清掉，两边别各说各话。
-              _search.clear();
-              ref.read(discoverQueryProvider.notifier).setTag(tag);
-            }),
-        if (query.query.isEmpty && query.tag == null)
-          _RecommendAndChartsSection(
-            onOpenDaily: () => setState(() => _openDaily = true),
-            onOpenChart: (chart) => setState(() => _openChart = chart),
-          ),
-        Expanded(child: _Body(query: query)),
+          _TagChips(
+              tag: query.tag,
+              onSelected: (tag) {
+                // 换标签 = 退出搜索：搜索框里的字也清掉，两边别各说各话。
+                _search.clear();
+                ref.read(discoverQueryProvider.notifier).setTag(tag);
+              }),
+          Expanded(child: _Body(query: query)),
+        ],
       ],
     );
   }
 }
 
-/// 「发现音乐」顶部的「每日推荐」与 4 个公开中文榜单紧凑文字胶囊条（与上方风格标签同一套克制风格）。
-class _RecommendAndChartsSection extends StatelessWidget {
-  const _RecommendAndChartsSection({
+/// 发现页轻页签（与「音乐库」子标签同一套底部短线风格）。
+class _DiscoverSubTab extends StatelessWidget {
+  const _DiscoverSubTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = YxColors.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? colors.textPrimary : colors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 5),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              width: selected ? 20 : 0,
+              height: 2.5,
+              decoration: BoxDecoration(
+                color: colors.primary,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 「精选推荐」极简列表：圆角分组卡片 + 标题/说明 + 右箭头（无大色块、无多余装饰图标）。
+class _RecommendList extends StatelessWidget {
+  const _RecommendList({
     required this.onOpenDaily,
     required this.onOpenChart,
   });
@@ -141,47 +214,72 @@ class _RecommendAndChartsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = YxColors.of(context);
-    Widget chip(String label, VoidCallback onTap, {bool primary = false}) =>
-        ActionChip(
-          label: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
-              color: primary ? colors.primary : colors.textPrimary,
-            ),
-          ),
-          side: BorderSide(
-            color: primary
-                ? colors.primary.withValues(alpha: 0.45)
-                : colors.divider,
-            width: 0.85,
-          ),
-          backgroundColor:
-              primary ? colors.primary.withValues(alpha: 0.1) : colors.card,
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-          onPressed: onTap,
-        );
+    final rows = <(String title, String subtitle, VoidCallback onTap)>[
+      (context.tr('每日推荐'), context.tr('基于你的口味每日换新'), onOpenDaily),
+      for (final chart in kDiscoverCharts)
+        (
+          discoverChartTitle(context, chart.id),
+          discoverChartSubtitle(context, chart.id),
+          () => onOpenChart(chart),
+        ),
+    ];
 
-    return SizedBox(
-      height: 44,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-        scrollDirection: Axis.horizontal,
-        children: [
-          chip(context.tr('每日推荐'), onOpenDaily, primary: true),
-          for (final chart in kDiscoverCharts) ...[
-            const SizedBox(width: 8),
-            chip(
-              discoverChartTitle(context, chart.id),
-              () => onOpenChart(chart),
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      children: [
+        Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 880),
+            child: Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < rows.length; i++) ...[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        indent: 16,
+                        endIndent: 16,
+                        color: colors.divider.withValues(alpha: 0.65),
+                      ),
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 6,
+                      ),
+                      title: Text(
+                        rows[i].$1,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          rows[i].$2,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      trailing: Icon(
+                        Icons.chevron_right_rounded,
+                        color: colors.textTertiary,
+                      ),
+                      onTap: rows[i].$3,
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ],
-        ],
-      ),
+          ),
+        ),
+      ],
     );
   }
 }
