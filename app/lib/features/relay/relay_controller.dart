@@ -174,7 +174,10 @@ class RelayController extends ChangeNotifier {
   /// 别的设备开始播了、而本机没在播：提一句，告诉他可以接力。只在每轮同步之后
   /// 读到新记录的时候提（[RelayController.refresh]）。
   void _announce(List<RelayOffer> offers) {
-    if (_player.status == PlayerStatus.playing) return;
+    if (_player.status == PlayerStatus.playing ||
+        _player.status == PlayerStatus.loading) {
+      return;
+    }
     for (final offer in offers) {
       if (offer.active && _announced.add(offer.deviceId)) {
         _notices.add(RelayNotice(
