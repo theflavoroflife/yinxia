@@ -79,17 +79,19 @@ EditorialPalette discoverChartPalette(String chartId) => switch (chartId) {
         ),
     };
 
-/// 榜单 / 每日推荐封面方块（列表卡片与详情页大头图共用同一套质感）。
+/// 榜单 / 每日推荐封面方块（纯排版编辑风：柔和渐变 + 细高光边 + 干净文字，不堆图标）。
 class EditorialArtwork extends StatelessWidget {
   const EditorialArtwork({
     super.key,
     required this.palette,
     required this.size,
-    this.radius = 14,
+    this.label = '',
+    this.radius = 12,
   });
 
   final EditorialPalette palette;
   final double size;
+  final String label;
   final double radius;
 
   @override
@@ -109,23 +111,16 @@ class EditorialArtwork extends StatelessWidget {
           color: Colors.white.withValues(alpha: 0.14),
           width: 0.75,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: palette.end.withValues(alpha: 0.32),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
       ),
       child: Stack(
         children: [
           Positioned(
-            right: isNumeric ? -4 : -8,
-            bottom: isNumeric ? -10 : -4,
+            right: isNumeric ? -2 : -6,
+            bottom: isNumeric ? -8 : -2,
             child: Text(
               palette.watermark,
               style: TextStyle(
-                fontSize: isNumeric ? size * 0.56 : size * 0.28,
+                fontSize: isNumeric ? size * 0.54 : size * 0.24,
                 fontWeight: FontWeight.w800,
                 letterSpacing: isNumeric ? -2 : 0.8,
                 height: 1,
@@ -133,13 +128,24 @@ class EditorialArtwork extends StatelessWidget {
               ),
             ),
           ),
-          Center(
-            child: Icon(
-              palette.icon,
-              size: size * 0.34,
-              color: Colors.white.withValues(alpha: 0.92),
+          if (label.isNotEmpty)
+            Positioned(
+              left: size * 0.11,
+              top: size * 0.12,
+              right: size * 0.11,
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: size * 0.155,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
+                  height: 1.2,
+                  color: Colors.white.withValues(alpha: 0.96),
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -207,7 +213,12 @@ class _EditorialHeroHeader extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          EditorialArtwork(palette: palette, size: artSize, radius: 14),
+          EditorialArtwork(
+            palette: palette,
+            size: artSize,
+            label: title,
+            radius: 12,
+          ),
           SizedBox(width: wide ? 22 : 16),
           Expanded(
             child: Column(
@@ -270,9 +281,12 @@ class _EditorialHeroHeader extends StatelessWidget {
 
 /// 公开中文榜单详情页：展示榜单曲目并支持一键「播放全部」或点播单曲。
 class ChartDetailPage extends ConsumerStatefulWidget {
-  const ChartDetailPage({super.key, required this.chart});
+  const ChartDetailPage({super.key, required this.chart, this.onBack});
 
   final DiscoverChart chart;
+
+  /// 内嵌在「发现」页内容区时的返回回调（不覆盖侧边栏和底栏）。
+  final VoidCallback? onBack;
 
   @override
   ConsumerState<ChartDetailPage> createState() => _ChartDetailPageState();
@@ -341,6 +355,8 @@ class _ChartDetailPageState extends ConsumerState<ChartDetailPage> {
 
     return Scaffold(
       appBar: AppBar(
+        leading:
+            widget.onBack != null ? BackButton(onPressed: widget.onBack) : null,
         backgroundColor: palette.start.withValues(alpha: 0.24),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
@@ -413,7 +429,10 @@ class _ChartDetailPageState extends ConsumerState<ChartDetailPage> {
 
 /// 纯本地个性化「每日推荐」详情页（默认排除休眠的群晖 NAS 曲目）。
 class DailyRecommendPage extends ConsumerWidget {
-  const DailyRecommendPage({super.key});
+  const DailyRecommendPage({super.key, this.onBack});
+
+  /// 内嵌在「发现」页内容区时的返回回调（不覆盖侧边栏和底栏）。
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -424,6 +443,7 @@ class DailyRecommendPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: onBack != null ? BackButton(onPressed: onBack) : null,
         backgroundColor: palette.start.withValues(alpha: 0.24),
         surfaceTintColor: Colors.transparent,
         elevation: 0,

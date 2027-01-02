@@ -42,6 +42,8 @@ class DiscoverPage extends ConsumerStatefulWidget {
 class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   final _search = TextEditingController();
   Timer? _debounce;
+  DiscoverChart? _openChart;
+  bool _openDaily = false;
 
   @override
   void dispose() {
@@ -60,6 +62,19 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 内嵌展示详情页：保持左侧边栏与底部播放栏始终可见，不盖满整个窗口。
+    if (_openDaily) {
+      return DailyRecommendPage(
+        onBack: () => setState(() => _openDaily = false),
+      );
+    }
+    if (_openChart case final chart?) {
+      return ChartDetailPage(
+        chart: chart,
+        onBack: () => setState(() => _openChart = null),
+      );
+    }
+
     final source = ref.watch(musicSourceProvider);
 
     // 没有可用曲源（Jamendo 没配 clientId、其余都关了）：整块不展示（§6.4
@@ -103,25 +118,34 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
               ref.read(discoverQueryProvider.notifier).setTag(tag);
             }),
         if (query.query.isEmpty && query.tag == null)
-          const _RecommendAndChartsSection(),
+          _RecommendAndChartsSection(
+            onOpenDaily: () => setState(() => _openDaily = true),
+            onOpenChart: (chart) => setState(() => _openChart = chart),
+          ),
         Expanded(child: _Body(query: query)),
       ],
     );
   }
 }
 
-/// 「发现音乐」顶部的「每日推荐」与 4 个公开中文榜单编辑风卡片横排（Apple Music Top Charts 风格）。
+/// 「发现音乐」顶部的「每日推荐」与 4 个公开中文榜单纯文字卡片横排。
 class _RecommendAndChartsSection extends StatelessWidget {
-  const _RecommendAndChartsSection();
+  const _RecommendAndChartsSection({
+    required this.onOpenDaily,
+    required this.onOpenChart,
+  });
+
+  final VoidCallback onOpenDaily;
+  final ValueChanged<DiscoverChart> onOpenChart;
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 600;
-    final artSize = wide ? 142.0 : 124.0;
+    final artSize = wide ? 132.0 : 114.0;
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 6, 0, 10),
       child: SizedBox(
-        height: artSize + 52,
+        height: artSize + 28,
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           scrollDirection: Axis.horizontal,
@@ -131,24 +155,16 @@ class _RecommendAndChartsSection extends StatelessWidget {
               size: artSize,
               title: context.tr('每日推荐'),
               subtitle: context.tr('基于你的口味每日换新'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const DailyRecommendPage(),
-                ),
-              ),
+              onTap: onOpenDaily,
             ),
             for (final chart in kDiscoverCharts) ...[
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
               _EditorialShelfCard(
                 palette: discoverChartPalette(chart.id),
                 size: artSize,
                 title: discoverChartTitle(context, chart.id),
                 subtitle: discoverChartSubtitle(context, chart.id),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ChartDetailPage(chart: chart),
-                  ),
-                ),
+                onTap: () => onOpenChart(chart),
               ),
             ],
           ],
@@ -158,8 +174,7 @@ class _RecommendAndChartsSection extends StatelessWidget {
   }
 }
 
-/// 单个编辑风方封面卡片：上部圆角渐变封面（带柔和水印与右下角播放徽标），
-/// 下部留白排版主标题与副标题，符合 Apple HIG 封面与文字分离的呼吸感。
+/// 单个纯文字编辑风卡片：渐变色块里只放标题和克制水印，下方一行副标题。
 class _EditorialShelfCard extends StatefulWidget {
   const _EditorialShelfCard({
     required this.palette,
@@ -198,57 +213,17 @@ class _EditorialShelfCardState extends State<_EditorialShelfCard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AnimatedScale(
-                scale: _hovered ? 1.03 : 1.0,
-                duration: const Duration(milliseconds: 160),
+                scale: _hovered ? 1.02 : 1.0,
+                duration: const Duration(milliseconds: 140),
                 curve: Curves.easeOutCubic,
-                child: Stack(
-                  children: [
-                    EditorialArtwork(
-                      palette: widget.palette,
-                      size: widget.size,
-                      radius: 14,
-                    ),
-                    Positioned(
-                      right: 8,
-                      bottom: 8,
-                      child: AnimatedOpacity(
-                        opacity: _hovered ? 1.0 : 0.78,
-                        duration: const Duration(milliseconds: 160),
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.black.withValues(alpha: 0.34),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.24),
-                              width: 0.75,
-                            ),
-                          ),
-                          child: const Icon(
-                            Icons.play_arrow_rounded,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                child: EditorialArtwork(
+                  palette: widget.palette,
+                  size: widget.size,
+                  label: widget.title,
+                  radius: 12,
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                widget.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.15,
-                  color: colors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 6),
               Text(
                 widget.subtitle,
                 maxLines: 1,
