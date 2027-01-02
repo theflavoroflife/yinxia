@@ -128,7 +128,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   }
 }
 
-/// 「发现音乐」顶部的「每日推荐」与 4 个公开中文榜单纯文字卡片横排。
+/// 「发现音乐」顶部的「每日推荐」与 4 个公开中文榜单紧凑文字胶囊条（与上方风格标签同一套克制风格）。
 class _RecommendAndChartsSection extends StatelessWidget {
   const _RecommendAndChartsSection({
     required this.onOpenDaily,
@@ -140,102 +140,47 @@ class _RecommendAndChartsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 600;
-    final artSize = wide ? 132.0 : 114.0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 6, 0, 10),
-      child: SizedBox(
-        height: artSize + 28,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          scrollDirection: Axis.horizontal,
-          children: [
-            _EditorialShelfCard(
-              palette: discoverDailyPalette(DateTime.now().day),
-              size: artSize,
-              title: context.tr('每日推荐'),
-              subtitle: context.tr('基于你的口味每日换新'),
-              onTap: onOpenDaily,
-            ),
-            for (final chart in kDiscoverCharts) ...[
-              const SizedBox(width: 12),
-              _EditorialShelfCard(
-                palette: discoverChartPalette(chart.id),
-                size: artSize,
-                title: discoverChartTitle(context, chart.id),
-                subtitle: discoverChartSubtitle(context, chart.id),
-                onTap: () => onOpenChart(chart),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 单个纯文字编辑风卡片：渐变色块里只放标题和克制水印，下方一行副标题。
-class _EditorialShelfCard extends StatefulWidget {
-  const _EditorialShelfCard({
-    required this.palette,
-    required this.size,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final EditorialPalette palette;
-  final double size;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  State<_EditorialShelfCard> createState() => _EditorialShelfCardState();
-}
-
-class _EditorialShelfCardState extends State<_EditorialShelfCard> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
     final colors = YxColors.of(context);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: SizedBox(
-          width: widget.size,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedScale(
-                scale: _hovered ? 1.02 : 1.0,
-                duration: const Duration(milliseconds: 140),
-                curve: Curves.easeOutCubic,
-                child: EditorialArtwork(
-                  palette: widget.palette,
-                  size: widget.size,
-                  label: widget.title,
-                  radius: 12,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                widget.subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: colors.textSecondary,
-                ),
-              ),
-            ],
+    Widget chip(String label, VoidCallback onTap, {bool primary = false}) =>
+        ActionChip(
+          label: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
+              color: primary ? colors.primary : colors.textPrimary,
+            ),
           ),
-        ),
+          side: BorderSide(
+            color: primary
+                ? colors.primary.withValues(alpha: 0.45)
+                : colors.divider,
+            width: 0.85,
+          ),
+          backgroundColor:
+              primary ? colors.primary.withValues(alpha: 0.1) : colors.card,
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+          onPressed: onTap,
+        );
+
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+        scrollDirection: Axis.horizontal,
+        children: [
+          chip(context.tr('每日推荐'), onOpenDaily, primary: true),
+          for (final chart in kDiscoverCharts) ...[
+            const SizedBox(width: 8),
+            chip(
+              discoverChartTitle(context, chart.id),
+              () => onOpenChart(chart),
+            ),
+          ],
+        ],
       ),
     );
   }

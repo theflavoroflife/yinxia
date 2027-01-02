@@ -172,7 +172,7 @@ String discoverChartSubtitle(BuildContext context, String chartId) =>
       _ => context.tr('华语流行热度风向标'),
     };
 
-/// 详情页顶部氛围大头图（PC 与手机自适应尺寸）。
+/// 详情页顶部简洁排版头（与音匣整体克制暗色风格统一，无多余大色块）。
 class _EditorialHeroHeader extends StatelessWidget {
   const _EditorialHeroHeader({
     required this.palette,
@@ -192,34 +192,16 @@ class _EditorialHeroHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = YxColors.of(context);
     final wide = MediaQuery.sizeOf(context).width >= 600;
-    final artSize = wide ? 124.0 : 96.0;
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            palette.start.withValues(alpha: 0.24),
-            Colors.transparent,
-          ],
-        ),
-      ),
+    return Padding(
       padding: EdgeInsets.fromLTRB(
         wide ? 24 : 18,
-        wide ? 20 : 12,
+        wide ? 12 : 8,
         wide ? 24 : 18,
-        wide ? 20 : 16,
+        wide ? 16 : 12,
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          EditorialArtwork(
-            palette: palette,
-            size: artSize,
-            label: title,
-            radius: 12,
-          ),
-          SizedBox(width: wide ? 22 : 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -230,48 +212,35 @@ class _EditorialHeroHeader extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: wide ? 26 : 22,
+                    fontSize: wide ? 24 : 20,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: -0.4,
+                    letterSpacing: -0.3,
                     color: colors.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Text(
-                  subtitle,
-                  maxLines: 2,
+                  '$subtitle · ${context.tr('{count} 首', {'count': count})}',
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13,
-                    height: 1.35,
+                    fontSize: 12.5,
                     color: colors.textSecondary,
                   ),
                 ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 38),
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        shape: const StadiumBorder(),
-                      ),
-                      onPressed: onPlayAll,
-                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                      label: Text(context.tr('播放全部')),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      context.tr('{count} 首', {'count': count}),
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: colors.textTertiary,
-                      ),
-                    ),
-                  ],
-                ),
               ],
             ),
+          ),
+          const SizedBox(width: 14),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: const StadiumBorder(),
+            ),
+            onPressed: onPlayAll,
+            icon: const Icon(Icons.play_arrow_rounded, size: 19),
+            label: Text(context.tr('播放全部')),
           ),
         ],
       ),
@@ -357,7 +326,7 @@ class _ChartDetailPageState extends ConsumerState<ChartDetailPage> {
       appBar: AppBar(
         leading:
             widget.onBack != null ? BackButton(onPressed: widget.onBack) : null,
-        backgroundColor: palette.start.withValues(alpha: 0.24),
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
       ),
@@ -444,7 +413,7 @@ class DailyRecommendPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         leading: onBack != null ? BackButton(onPressed: onBack) : null,
-        backgroundColor: palette.start.withValues(alpha: 0.24),
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
       ),
