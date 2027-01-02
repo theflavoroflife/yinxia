@@ -39,6 +39,9 @@ class StreamRelay {
   HttpClient? _proxiedClient;
   Future<void>? _starting;
 
+  /// 供单测模拟 iOS 系统直接关掉底层监听 socket。
+  HttpServer? get debugActiveServer => _server;
+
   HttpClient _clientFor(bool useProxy) {
     if (useProxy) {
       final rules = ProxyRules(
@@ -50,17 +53,62 @@ class StreamRelay {
     return _directClient ??= storageHttpClient();
   }
 
+  /// 确保本地回环中转正在监听：iOS 切后台/锁屏挂起后系统可能回收监听 socket，
+  /// 且底层未必立即触发 onDone。复用旧端口前做一次本机 TCP 探活，连不上就立即重绑。
   Future<void> _ensureStarted() async {
-    if (_server != null) return;
+    final existing = _server;
+    if (existing != null) {
+      var alive = false;
+      try {
+        alive = await _isAlive(existing.port);
+      } on Object {
+        alive = false;
+      }
+      if (alive) return;
+      await _discardServer(existing);
+    }
     await (_starting ??= () async {
       try {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        server.listen(_handle);
         _server = server;
+        server.listen(
+          (req) => unawaited(_handle(req)),
+          onError: (_) {
+            if (identical(_server, server)) _server = null;
+          },
+          onDone: () {
+            if (identical(_server, server)) _server = null;
+          },
+        );
       } finally {
         _starting = null;
       }
     }());
+  }
+
+  Future<bool> _isAlive(int port) async {
+    Socket? probe;
+    try {
+      probe = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(milliseconds: 250),
+      );
+      return true;
+    } on Object {
+      return false;
+    } finally {
+      probe?.destroy();
+    }
+  }
+
+  Future<void> _discardServer(HttpServer server) async {
+    if (identical(_server, server)) _server = null;
+    try {
+      await server.close(force: true);
+    } on Object {
+      // 已被系统回收的 socket 关闭时忽略异常。
+    }
   }
 
   String _nextToken() {

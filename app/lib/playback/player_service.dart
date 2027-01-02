@@ -521,8 +521,11 @@ class PlayerService extends ChangeNotifier {
         url = await item.resolveUrl();
       } on Object catch (e) {
         if (_stopped || gen != _streamGen || !_isCurrent(token)) return;
-        _notices.add('${item.meta.title}：$e');
-        if (tried + 1 >= len) {
+        if (_failStreak == 0) {
+          _notices.add('${item.meta.title}：$e');
+        }
+        _failStreak++;
+        if (_failStreak >= len || tried + 1 >= len) {
           _status = PlayerStatus.error;
           notifyListeners();
           return;
@@ -998,9 +1001,14 @@ class PlayerService extends ChangeNotifier {
 
   // —— 内部 ——
 
+  /// 用户主动切换/播放动作计数：仅用来作废旧曲目异步标题查询后的错误提示，
+  /// 不受错误自动跳下一首的影响。
+  int _userActionGen = 0;
+
   /// 用户主动换了曲/队列：之前的失败连跳作废，「播完停下」也不再成立。
   void _userAction({bool countAsInteraction = true}) {
     if (countAsInteraction) _markUserInteraction();
+    _userActionGen++;
     _failStreak = 0;
     _authSkipStreak = 0;
     _ended = false;
@@ -1637,6 +1645,19 @@ class PlayerService extends ChangeNotifier {
     _failStreak++;
     notifyListeners();
     if (!_isCurrent(token)) return;
+    if (id == null && _streamQueue.isNotEmpty) {
+      final len = _streamQueue.length;
+      if (_failStreak < len) {
+        final nextIdx = (_streamIndex + 1) % len;
+        await _openStreamIndex(nextIdx, stepForward: true, fadePrevious: false);
+        return;
+      }
+      _positionMs = 0;
+      _durationMs = 0;
+      notifyListeners();
+      if (_backendToken != null) await _runBackend(token, _backend.pause);
+      return;
+    }
     final checkOffline = _isPlayableOffline;
     if (_failStreak >= kFailStreakOfflineFallback && checkOffline != null) {
       // 连续失败 5 首：不再逐首尝试联网，纯本地在当前队列里找下一首可离线播放的曲目。
@@ -1693,7 +1714,11 @@ class PlayerService extends ChangeNotifier {
   void _maybeRecordPlay() {
     if (_status != PlayerStatus.playing || _durationMs <= 0) return;
     final id = _queue.currentId;
-    if (id == null || _recordedId == id) return;
+    if (id == null) {
+      if (_streamQueue.isNotEmpty) _failStreak = 0;
+      return;
+    }
+    if (_recordedId == id) return;
     _recordedId = id;
     _failStreak = 0; // 真播起来了，连败清零。
     unawaited(_recordPlay(id));
@@ -1824,9 +1849,28 @@ class PlayerService extends ChangeNotifier {
       return;
     }
     _status = PlayerStatus.error;
-    notifyListeners();
-    if (!_isCurrent(token)) return;
-    _emitFailureNotice(id, message);
+    final isStream = id == null && _streamQueue.isNotEmpty;
+    if (isStream) {
+      if (_failStreak == 0) {
+        _emitFailureNotice(id, message);
+      }
+      _failStreak++;
+      notifyListeners();
+      if (!_isCurrent(token)) return;
+      if (_failStreak >= _streamQueue.length) {
+        _positionMs = 0;
+        _durationMs = 0;
+        notifyListeners();
+        if (_backendToken != null) {
+          unawaited(_runBackend(token, _backend.pause));
+        }
+        return;
+      }
+    } else {
+      notifyListeners();
+      if (!_isCurrent(token)) return;
+      _emitFailureNotice(id, message);
+    }
     // 先让已排队的这批事件送完，避免它们被下一首当成自己的打开错误。
     unawaited(Future<void>(() async {
       if (_isCurrent(token)) await _advance(auto: false);
@@ -1835,12 +1879,16 @@ class PlayerService extends ChangeNotifier {
 
   /// 发出「无法播放」提示：优先展示歌名而不是内部 UUID，查不到时回退原 id。
   void _emitFailureNotice(String? id, String reason) {
+    final userGen = _userActionGen;
     final resolver = _resolveTitle;
     if (resolver == null || id == null || id.isEmpty) {
       if (!_notices.isClosed) {
         _notices.add(yxTr(
           '无法播放 {target}（{reason}），已跳到下一首',
-          {'target': id ?? yxTr('在线流'), 'reason': reason},
+          {
+            'target': id ?? (_streamMeta?.title ?? yxTr('在线流')),
+            'reason': reason,
+          },
         ));
       }
       return;
@@ -1856,6 +1904,7 @@ class PlayerService extends ChangeNotifier {
       } on Object {
         // 查不到歌名时静默回退到 id，不阻断错误提示。
       }
+      if (_stopped || userGen != _userActionGen) return;
       if (!_notices.isClosed) {
         _notices.add(yxTr(
           '无法播放 {target}（{reason}），已跳到下一首',

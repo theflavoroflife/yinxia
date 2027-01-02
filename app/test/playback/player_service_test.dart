@@ -1627,4 +1627,99 @@ void main() {
       );
     });
   });
+
+  group('在线流队列失败与手动切换打断', () {
+    test('整队直链解析失败时只报第一条提示并停在 error（不刷屏、不死循环）', () async {
+      final items = [
+        StreamQueueItem(
+          id: 's1',
+          meta: const StreamPreviewMeta(title: '坏歌1'),
+          resolveUrl: () async => throw Exception('403'),
+        ),
+        StreamQueueItem(
+          id: 's2',
+          meta: const StreamPreviewMeta(title: '坏歌2'),
+          resolveUrl: () async => throw Exception('403'),
+        ),
+        StreamQueueItem(
+          id: 's3',
+          meta: const StreamPreviewMeta(title: '坏歌3'),
+          resolveUrl: () async => throw Exception('403'),
+        ),
+      ];
+
+      await service.playStreamQueue(items, startIndex: 0);
+      await pumpEventQueue();
+
+      expect(service.status, PlayerStatus.error);
+      expect(notices.length, 1);
+      expect(notices.first, contains('坏歌1'));
+    });
+
+    test('失败解析过程中手动切到可播放歌曲会立刻打断旧流程且不报旧错误', () async {
+      final slowFail = Completer<String>();
+      final badQueue = [
+        StreamQueueItem(
+          id: 'bad1',
+          meta: const StreamPreviewMeta(title: '卡住的坏歌1'),
+          resolveUrl: () => slowFail.future,
+        ),
+        StreamQueueItem(
+          id: 'bad2',
+          meta: const StreamPreviewMeta(title: '卡住的坏歌2'),
+          resolveUrl: () async => throw Exception('should never run'),
+        ),
+      ];
+      final goodQueue = [
+        StreamQueueItem(
+          id: 'good1',
+          meta: const StreamPreviewMeta(title: '好歌1', durationMs: 180000),
+          resolveUrl: () async => 'https://example.com/good1.m4a',
+        ),
+      ];
+
+      final badFuture = service.playStreamQueue(badQueue, startIndex: 0);
+      await pumpEventQueue();
+
+      await service.playStreamQueue(goodQueue, startIndex: 0);
+      slowFail.completeError(Exception('late 403'));
+      await badFuture;
+      await pumpEventQueue();
+
+      expect(service.status, PlayerStatus.playing);
+      expect(service.streamMeta?.title, '好歌1');
+      expect(notices, isEmpty);
+      expect(backend.opened, ['https://example.com/good1.m4a']);
+    });
+
+    test('流队列打开时连续报错最多绕一圈并只发一条提示（repeatAll 下不死循环）', () async {
+      service.setMode(PlayMode.repeatAll);
+      backend.beforeOpen = (_) async {
+        backend.errorOnOpen = 'http 403';
+      };
+      final items = [
+        StreamQueueItem(
+          id: 'e1',
+          meta: const StreamPreviewMeta(title: '坏流1', durationMs: 180000),
+          resolveUrl: () async => 'https://example.com/e1.mp3',
+        ),
+        StreamQueueItem(
+          id: 'e2',
+          meta: const StreamPreviewMeta(title: '坏流2', durationMs: 180000),
+          resolveUrl: () async => 'https://example.com/e2.mp3',
+        ),
+      ];
+
+      await service.playStreamQueue(items, startIndex: 0);
+      await pumpEventQueue();
+
+      expect(service.status, PlayerStatus.error);
+      expect(notices.length, 1);
+      expect(notices.first, contains('坏流1'));
+      expect(backend.opened, [
+        'https://example.com/e1.mp3',
+        'https://example.com/e2.mp3',
+      ]);
+    });
+  });
 }

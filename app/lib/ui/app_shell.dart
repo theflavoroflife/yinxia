@@ -204,7 +204,8 @@ class _AppShellState extends ConsumerState<AppShell> {
       // 事件可能在 shell 拆到一半时才到（dispose 竞态），mounted 先判。
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(message)));
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     });
     _sleepSub = ref.read(sleepTimerProvider).notices.listen((message) {
       if (!mounted) return;
