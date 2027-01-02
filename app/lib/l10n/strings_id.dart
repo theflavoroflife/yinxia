@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsId = <String, String>{
   '未能取得 iCloud 目录授权': 'Gagal mendapatkan izin folder iCloud',
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'Folder iCloud Drive ditambahkan, menyiapkan pemindaian',
   '连接 iCloud Drive': 'Hubungkan iCloud Drive',
+  'YouTube 解析失败：{reason}': 'Gagal mengurai YouTube: {reason}',
 };

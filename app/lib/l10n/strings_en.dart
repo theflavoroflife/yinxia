@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsEn = <String, String>{
   '未能取得 iCloud 目录授权': 'Could not obtain iCloud folder authorization',
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'Added iCloud Drive folder, preparing to scan',
   '连接 iCloud Drive': 'Connect iCloud Drive',
+  'YouTube 解析失败：{reason}': 'YouTube resolve failed: {reason}',
 };

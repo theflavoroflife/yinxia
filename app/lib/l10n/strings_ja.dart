@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsJa = <String, String>{
   '未能取得 iCloud 目录授权': 'iCloud フォルダのアクセス許可を取得できませんでした',
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'iCloud Drive フォルダを追加しました。スキャンを準備しています',
   '连接 iCloud Drive': 'iCloud Drive に接続',
+  'YouTube 解析失败：{reason}': 'YouTube 解析に失敗しました：{reason}',
 };

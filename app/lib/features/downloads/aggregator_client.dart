@@ -1071,87 +1071,144 @@ class AggregatorClient {
 
   /// 通过 InnerTube `/player` 解析直链音频（优先 ANDROID / IOS 的 `audio/mp4` m4a，
   /// 兼容 Windows / Android / iOS 播放与下载）。
+  ///
+  /// 补齐与客户端上下文匹配的 `User-Agent` / `X-YouTube-Client-*` 头，并在
+  /// `www.youtube.com` 失败或被拦时回退到 `music.youtube.com`；全部失败时抛出包含
+  /// 真实原因（如 `LOGIN_REQUIRED`、HTTP 状态码、超时）的 [AggregatorException]。
   Future<AggregatorResolved?> resolveYoutubeUrl(String videoId) async {
-    const clients = <Map<String, Object?>>[
-      {
-        'clientName': 'ANDROID',
-        'clientVersion': '20.10.38',
-        'androidSdkVersion': 30,
-        'osName': 'Android',
-        'osVersion': '11',
-        'hl': 'en',
-        'gl': 'US',
-      },
-      {
-        'clientName': 'IOS',
-        'clientVersion': '20.10.4',
-        'deviceMake': 'Apple',
-        'deviceModel': 'iPhone16,2',
-        'osName': 'iPhone',
-        'osVersion': '18.3.2.22D82',
-        'hl': 'en',
-        'gl': 'US',
-      },
+    const profiles = <({
+      Map<String, Object?> client,
+      Map<String, String> headers,
+    })>[
+      (
+        client: {
+          'clientName': 'ANDROID',
+          'clientVersion': '20.10.38',
+          'androidSdkVersion': 30,
+          'osName': 'Android',
+          'osVersion': '11',
+          'hl': 'en',
+          'gl': 'US',
+        },
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+              'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+          'X-YouTube-Client-Name': '3',
+          'X-YouTube-Client-Version': '20.10.38',
+        },
+      ),
+      (
+        client: {
+          'clientName': 'IOS',
+          'clientVersion': '20.10.4',
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+          'hl': 'en',
+          'gl': 'US',
+        },
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+              'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+          'X-YouTube-Client-Name': '5',
+          'X-YouTube-Client-Version': '20.10.4',
+        },
+      ),
     ];
-    final uri = Uri.parse(
-        'https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
-    for (final client in clients) {
-      try {
-        final resp = await _proxyPost(
-          uri,
-          const {'Content-Type': 'application/json'},
-          jsonEncode({
-            'context': {'client': client},
-            'videoId': videoId,
-            'contentCheckOk': true,
-            'racyCheckOk': true,
-          }),
-        ).timeout(const Duration(seconds: 8));
-        if (resp.statusCode != 200) continue;
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final status = (data['playabilityStatus'] as Map?)?['status'];
-        if (status != 'OK') continue;
-        final formats =
-            ((data['streamingData'] as Map?)?['adaptiveFormats'] as List?) ??
-                const [];
-        Map<String, dynamic>? bestMp4;
-        int bestMp4Rate = -1;
-        Map<String, dynamic>? bestAny;
-        int bestAnyRate = -1;
-        for (final item in formats) {
-          if (item is! Map<String, dynamic>) continue;
-          final mime = item['mimeType'] as String? ?? '';
-          final url = item['url'] as String? ?? '';
-          if (!mime.startsWith('audio/') || !url.startsWith('https://')) {
+    final endpoints = <Uri>[
+      Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
+      Uri.parse(
+          'https://music.youtube.com/youtubei/v1/player?prettyPrint=false'),
+    ];
+    String? lastReason;
+    for (final uri in endpoints) {
+      for (final profile in profiles) {
+        final clientName = profile.client['clientName'];
+        try {
+          final resp = await _proxyPost(
+            uri,
+            profile.headers,
+            jsonEncode({
+              'context': {'client': profile.client},
+              'videoId': videoId,
+              'contentCheckOk': true,
+              'racyCheckOk': true,
+            }),
+          ).timeout(const Duration(seconds: 10));
+          if (resp.statusCode != 200) {
+            lastReason = '${uri.host}/$clientName HTTP ${resp.statusCode}';
             continue;
           }
-          final bitrate = (item['bitrate'] as num?)?.toInt() ?? 0;
-          if (mime.startsWith('audio/mp4') && bitrate > bestMp4Rate) {
-            bestMp4 = item;
-            bestMp4Rate = bitrate;
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          final ps = data['playabilityStatus'] as Map?;
+          final status = ps?['status'];
+          if (status != 'OK') {
+            final reason = (ps?['reason'] as String? ?? '').trim();
+            lastReason = reason.isNotEmpty
+                ? '$status: $reason'
+                : '$status (${uri.host}/$clientName)';
+            continue;
           }
-          if (bitrate > bestAnyRate) {
-            bestAny = item;
-            bestAnyRate = bitrate;
+          final streaming = data['streamingData'] as Map?;
+          final adaptive = (streaming?['adaptiveFormats'] as List?) ?? const [];
+          final progressive = (streaming?['formats'] as List?) ?? const [];
+          final chosen = _pickBestYoutubeAudio(adaptive) ??
+              _pickBestYoutubeAudio(progressive);
+          if (chosen != null) {
+            final mime = chosen['mimeType'] as String? ?? '';
+            final ext = mime.startsWith('audio/webm') ? 'webm' : 'm4a';
+            final size = int.tryParse('${chosen['contentLength'] ?? ''}') ?? 0;
+            return AggregatorResolved(
+              url: chosen['url'] as String,
+              ext: ext,
+              sizeBytes: size,
+              via: 'youtube',
+            );
           }
+          lastReason = 'no playable audio url (${uri.host}/$clientName)';
+        } on Object catch (e) {
+          lastReason = '${uri.host}/$clientName: $e';
         }
-        final chosen = bestMp4 ?? bestAny;
-        if (chosen != null) {
-          final mime = chosen['mimeType'] as String? ?? '';
-          final ext = mime.startsWith('audio/webm') ? 'webm' : 'm4a';
-          final size = int.tryParse('${chosen['contentLength'] ?? ''}') ?? 0;
-          return AggregatorResolved(
-            url: chosen['url'] as String,
-            ext: ext,
-            sizeBytes: size,
-            via: 'youtube',
-          );
-        }
-      } on Object {
-        // 尝试下一个客户端上下文。
       }
     }
+    if (lastReason != null && lastReason.isNotEmpty) {
+      throw AggregatorException(
+        yxTr('YouTube 解析失败：{reason}', {'reason': lastReason}),
+      );
+    }
     return null;
+  }
+
+  static Map<String, dynamic>? _pickBestYoutubeAudio(List<dynamic> formats) {
+    Map<String, dynamic>? bestMp4;
+    int bestMp4Rate = -1;
+    Map<String, dynamic>? bestAny;
+    int bestAnyRate = -1;
+    for (final item in formats) {
+      if (item is! Map<String, dynamic>) continue;
+      final mime = item['mimeType'] as String? ?? '';
+      final url = item['url'] as String? ?? '';
+      if ((!mime.startsWith('audio/') && !mime.startsWith('video/mp4')) ||
+          !url.startsWith('https://')) {
+        continue;
+      }
+      final bitrate = (item['bitrate'] as num?)?.toInt() ?? 0;
+      if (mime.startsWith('audio/mp4') && bitrate > bestMp4Rate) {
+        bestMp4 = item;
+        bestMp4Rate = bitrate;
+      }
+      if (mime.startsWith('audio/') && bitrate > bestAnyRate) {
+        bestAny = item;
+        bestAnyRate = bitrate;
+      } else if (bestAny == null && mime.startsWith('video/mp4')) {
+        bestAny = item;
+        bestAnyRate = bitrate;
+      }
+    }
+    return bestMp4 ?? bestAny;
   }
 
   // —— 7. Bilibili（免登录纯音频 DASH m4a，国内直连） ——

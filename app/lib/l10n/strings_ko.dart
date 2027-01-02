@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsKo = <String, String>{
   '未能取得 iCloud 目录授权': 'iCloud 폴더 권한을 가져오지 못했습니다',
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'iCloud Drive 폴더를 추가했습니다. 스캔을 준비 중입니다',
   '连接 iCloud Drive': 'iCloud Drive 연결',
+  'YouTube 解析失败：{reason}': 'YouTube 분석 실패: {reason}',
 };

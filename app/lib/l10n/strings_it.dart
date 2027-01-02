@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsIt = <String, String>{
   '未能取得 iCloud 目录授权': 'Impossibile ottenere l\'autorizzazione per la cartella iCloud',
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'Cartella iCloud Drive aggiunta, preparazione della scansione',
   '连接 iCloud Drive': 'Connetti iCloud Drive',
+  'YouTube 解析失败：{reason}': 'Risoluzione YouTube non riuscita: {reason}',
 };

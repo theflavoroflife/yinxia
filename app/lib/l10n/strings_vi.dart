@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsVi = <String, String>{
   '未能取得 iCloud 目录授权': 'Không thể lấy quyền truy cập thư mục iCloud',
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'Đã thêm thư mục iCloud Drive, đang chuẩn bị quét',
   '连接 iCloud Drive': 'Kết nối iCloud Drive',
+  'YouTube 解析失败：{reason}': 'Không thể phân giải YouTube: {reason}',
 };

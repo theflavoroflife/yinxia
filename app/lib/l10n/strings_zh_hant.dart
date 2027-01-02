@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsZhHant = <String, String>{
   '未能取得 iCloud 目录授权': '未能取得 iCloud 資料夾授權',
   '已添加 iCloud Drive 文件夹，正在准备扫描': '已新增 iCloud Drive 資料夾，正在準備掃描',
   '连接 iCloud Drive': '連接 iCloud Drive',
+  'YouTube 解析失败：{reason}': 'YouTube 解析失敗：{reason}',
 };

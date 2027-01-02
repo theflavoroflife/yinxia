@@ -1551,4 +1551,5 @@ const Map<String, String> kStringsRu = <String, String>{
   '未能取得 iCloud 目录授权': 'Не удалось получить доступ к папке iCloud',
   '已添加 iCloud Drive 文件夹，正在准备扫描': 'Папка iCloud Drive добавлена, подготовка сканирования',
   '连接 iCloud Drive': 'Подключить iCloud Drive',
+  'YouTube 解析失败：{reason}': 'Ошибка разбора YouTube: {reason}',
 };
