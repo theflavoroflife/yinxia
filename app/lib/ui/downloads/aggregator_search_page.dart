@@ -166,8 +166,30 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
             durationMs: g.primary.durationSec * 1000,
           ),
           resolveUrl: () async {
+            final relay = ref.read(streamRelayProvider);
+            Future<String> toPlayable(
+              AggregatorTrack picked,
+              AggregatorResolved resolved,
+            ) {
+              if (picked.source == AggregatorSource.youtube) {
+                return relay.wrap(resolved.url, useProxy: true);
+              }
+              if (picked.source == AggregatorSource.bilibili) {
+                return relay.wrap(
+                  resolved.url,
+                  headers: const {
+                    'Referer': 'https://www.bilibili.com/',
+                    'User-Agent':
+                        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                            '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                  },
+                );
+              }
+              return Future.value(resolved.url);
+            }
+
             final cached = session.resolvedCache[g.primary.uniqueKey];
-            if (cached != null) return cached.url;
+            if (cached != null) return toPlayable(g.primary, cached);
             final res = await resolveWithFallback(client, g.tracks);
             session.resolvedCache[g.primary.uniqueKey] = res.resolved;
             session.resolvedCache[res.track.uniqueKey] = res.resolved;
@@ -181,7 +203,7 @@ class _AggregatorSearchPageState extends ConsumerState<AggregatorSearchPage> {
                   duration: const Duration(milliseconds: 1800),
                 ));
             }
-            return res.resolved.url;
+            return toPlayable(res.track, res.resolved);
           },
         ),
     ];

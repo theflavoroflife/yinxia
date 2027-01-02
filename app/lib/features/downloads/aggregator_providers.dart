@@ -14,6 +14,7 @@ import 'aggregator_models.dart';
 import 'providers.dart' show downloadSettingsProvider;
 import 'qq_music_http.dart';
 import 'qq_music_providers.dart' show qqMusicHttpTransportProvider;
+import 'stream_relay.dart';
 
 /// 「在线搜歌」页跨页签切换时保留的会话状态（关键词、音源选择、结果、直链缓存与行状态）。
 class AggregatorSearchSession {
@@ -42,6 +43,15 @@ final youtubeHttpTransportProvider = Provider<QqMusicHttpTransport>((ref) {
   );
   ref.onDispose(transport.close);
   return transport;
+});
+
+/// 在线流媒体本地回环中转：让 libmpv 经应用/系统代理播 YouTube，并为 B站补 Referer。
+final streamRelayProvider = Provider<StreamRelay>((ref) {
+  final relay = StreamRelay(
+    proxySettings: () => ref.read(appConfigProvider).proxySettings,
+  );
+  ref.onDispose(relay.close);
+  return relay;
 });
 
 final aggregatorClientProvider = Provider<AggregatorClient>((ref) {
