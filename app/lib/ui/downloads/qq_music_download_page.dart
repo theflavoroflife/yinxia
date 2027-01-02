@@ -176,6 +176,7 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
               )
             : child;
 
+    final narrow = MediaQuery.of(context).size.width < 600;
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: YxShell.topBarHeight,
@@ -185,6 +186,22 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
             : null,
         title: Text(context.tr('搜索下载（QQ 音乐）')),
         actions: [
+          if (narrow)
+            controlsInCaption(
+              IconButton(
+                tooltip: context.tr('保存到：{path}', {
+                  'path': dest.displayLabel(fallbackLocalDir: fallbackDir),
+                }),
+                onPressed: () => _pickDestination(fallbackDir),
+                icon: Icon(
+                  dest.isGoogleDrive
+                      ? Icons.cloud_upload_outlined
+                      : Icons.folder_outlined,
+                  size: 20,
+                  color: colors.primary,
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: controlsInCaption(
@@ -217,56 +234,58 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 存储目标选择条
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                child: Material(
-                  color: colors.fill,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
+              // 宽屏保留纤细的存储目标选择条；窄屏收进顶栏文件夹图标，与「在线搜歌」一致。
+              if (!narrow)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                  child: Material(
+                    color: colors.fill,
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => _pickDestination(fallbackDir),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 9),
-                      child: Row(
-                        children: [
-                          Icon(
-                            dest.isGoogleDrive
-                                ? Icons.cloud_upload_outlined
-                                : Icons.folder_outlined,
-                            size: 18,
-                            color: colors.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              context.tr('保存到：{path}', {
-                                'path': dest.displayLabel(
-                                    fallbackLocalDir: fallbackDir),
-                              }),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                          Text(
-                            context.tr('更改'),
-                            style: TextStyle(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _pickDestination(fallbackDir),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 9),
+                        child: Row(
+                          children: [
+                            Icon(
+                              dest.isGoogleDrive
+                                  ? Icons.cloud_upload_outlined
+                                  : Icons.folder_outlined,
+                              size: 18,
                               color: colors.primary,
-                              fontWeight: FontWeight.w500,
-                              fontSize: 13,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                context.tr('保存到：{path}', {
+                                  'path': dest.displayLabel(
+                                      fallbackLocalDir: fallbackDir),
+                                }),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            Text(
+                              context.tr('更改'),
+                              style: TextStyle(
+                                color: colors.primary,
+                                fontWeight: FontWeight.w500,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
               // 搜索框
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                padding: EdgeInsets.fromLTRB(
+                    narrow ? 16 : 20, narrow ? 10 : 12, narrow ? 16 : 20, 10),
                 child: Row(
                   children: [
                     Expanded(
@@ -292,11 +311,11 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
                           filled: true,
                           fillColor: colors.card,
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(12),
                             borderSide: BorderSide(color: colors.divider),
                           ),
                           enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(12),
                             borderSide: BorderSide(color: colors.divider),
                           ),
                         ),
@@ -305,9 +324,9 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
                     const SizedBox(width: 10),
                     FilledButton(
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size(80, 42),
+                        minimumSize: const Size(76, 42),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                       onPressed: _searching ? null : _runSearch,
@@ -316,29 +335,59 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
                   ],
                 ),
               ),
-              // 音质档位与选项
+              // 音质档位（Apple HIG SegmentedButton，宽松清晰不拥挤）
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final q in QqAudioQuality.values)
-                      ChoiceChip(
-                        label: Text(switch (q) {
-                          QqAudioQuality.flac => context.tr('无损 FLAC'),
-                          QqAudioQuality.mp3320 => context.tr('高品 320k MP3'),
-                          QqAudioQuality.m4a128 => context.tr('标准 128k M4A'),
-                        }),
-                        selected: quality == q,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) async {
-                          config.qqDownloadQuality = q.code;
-                          await config.save();
-                          if (mounted) setState(() {});
-                        },
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 20),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<QqAudioQuality>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                    ),
+                    segments: [
+                      ButtonSegment(
+                        value: QqAudioQuality.flac,
+                        label: Text(
+                          context.tr('无损 FLAC'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
+                      ButtonSegment(
+                        value: QqAudioQuality.mp3320,
+                        label: Text(
+                          context.tr('高品 320k MP3'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: QqAudioQuality.m4a128,
+                        label: Text(
+                          context.tr('标准 128k M4A'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    selected: {quality},
+                    onSelectionChanged: (sel) async {
+                      config.qqDownloadQuality = sel.first.code;
+                      await config.save();
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              // 下载选项（单行横向滚动，保持视觉整洁）
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 20),
+                child: Row(
+                  children: [
                     FilterChip(
                       label: Text(context.tr('自动降级')),
                       selected: config.qqAutoDowngrade,
@@ -349,6 +398,7 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
                         if (mounted) setState(() {});
                       },
                     ),
+                    const SizedBox(width: 8),
                     FilterChip(
                       label: Text(context.tr('歌词')),
                       selected: config.qqDownloadLyrics,
@@ -359,7 +409,8 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
                         if (mounted) setState(() {});
                       },
                     ),
-                    if (YxPlatform.isAndroid || YxPlatform.isIOS)
+                    if (YxPlatform.isAndroid || YxPlatform.isIOS) ...[
+                      const SizedBox(width: 8),
                       FilterChip(
                         label: Text(context.tr('仅 Wi-Fi 上传')),
                         selected: config.qqWifiOnlyUpload,
@@ -370,10 +421,11 @@ class _QqMusicDownloadPageState extends ConsumerState<QqMusicDownloadPage>
                           if (mounted) setState(() {});
                         },
                       ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               TabBar(
                 controller: _tabs,
                 tabs: [

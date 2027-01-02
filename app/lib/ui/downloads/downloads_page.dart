@@ -265,64 +265,92 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     return Column(
       children: [
         if (downloadDir != null && downloadDir.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Row(
-              children: [
-                Icon(Icons.folder_outlined,
-                    size: 16, color: YxColors.of(context).textSecondary),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    // iOS 的容器路径又长又没用（每次重装还变），说它在「文件」里的位置。
-                    context.tr('下载到：{path}', {
-                      'path': YxPlatform.isIOS ? iosMusicInFiles : downloadDir,
-                    }),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.copyWith(color: YxColors.of(context).textSecondary),
-                  ),
-                ),
-                if (YxPlatform.isWindows ||
-                    YxPlatform.isAndroid ||
-                    YxPlatform.isIOS) ...[
-                  TextButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        settings: const RouteSettings(
-                          name: aggregatorCaptionRouteName,
+          Card(
+            margin: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.folder_outlined,
+                          size: 16, color: YxColors.of(context).primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          // iOS 的容器路径又长又没用（每次重装还变），说它在「文件」里的位置。
+                          context.tr('下载到：{path}', {
+                            'path': YxPlatform.isIOS
+                                ? iosMusicInFiles
+                                : downloadDir,
+                          }),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: YxColors.of(context).textSecondary,
+                                  ),
                         ),
-                        builder: (_) => const AggregatorSearchPage(),
                       ),
-                    ),
-                    icon: const Icon(Icons.manage_search_rounded, size: 16),
-                    label: Text(context.tr('在线搜歌')),
+                    ],
                   ),
-                  TextButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        settings: const RouteSettings(
-                          name: qqDownloadCaptionRouteName,
+                  if (YxPlatform.isWindows ||
+                      YxPlatform.isAndroid ||
+                      YxPlatform.isIOS) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              settings: const RouteSettings(
+                                name: aggregatorCaptionRouteName,
+                              ),
+                              builder: (_) => const AggregatorSearchPage(),
+                            ),
+                          ),
+                          icon:
+                              const Icon(Icons.manage_search_rounded, size: 16),
+                          label: Text(context.tr('在线搜歌')),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
                         ),
-                        builder: (_) => const QqMusicDownloadPage(),
-                      ),
+                        FilledButton.tonalIcon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              settings: const RouteSettings(
+                                name: qqDownloadCaptionRouteName,
+                              ),
+                              builder: (_) => const QqMusicDownloadPage(),
+                            ),
+                          ),
+                          icon: const Icon(Icons.search_rounded, size: 16),
+                          label: Text(context.tr('搜索下载')),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                        if (YxPlatform.isWindows)
+                          IconButton(
+                            tooltip: context.tr('QQ 音乐下载器'),
+                            onPressed: () => showQqMusicDownloaderDialog(
+                                context, downloadDir),
+                            icon: const Icon(Icons.open_in_new, size: 16),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
                     ),
-                    icon: const Icon(Icons.search_rounded, size: 16),
-                    label: Text(context.tr('搜索下载')),
-                  ),
+                  ],
                 ],
-                if (YxPlatform.isWindows)
-                  IconButton(
-                    tooltip: context.tr('QQ 音乐下载器'),
-                    onPressed: () =>
-                        showQqMusicDownloaderDialog(context, downloadDir),
-                    icon: const Icon(Icons.open_in_new, size: 16),
-                    visualDensity: VisualDensity.compact,
-                  ),
-              ],
+              ),
             ),
           ),
         const _OfflineCacheSummary(),
@@ -361,28 +389,34 @@ class _OfflineCacheSummary extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final stats = ref.watch(offlineCacheStatsProvider).valueOrNull;
     final maxBytes = ref.watch(appConfigProvider).cacheMaxBytes;
-    return ListTile(
-      dense: true,
-      leading:
-          Icon(Icons.offline_pin_outlined, color: YxColors.of(context).primary),
-      title: Text(context.tr('离线缓存')),
-      subtitle: Text(stats == null
-          ? context.tr('正在读取缓存占用…')
-          : context.tr('{count} 首 · {used} / {max}', {
-              'count': stats.count,
-              'used': _cacheSize(stats.bytes),
-              'max': _cacheSize(maxBytes),
-            })),
-      trailing: TextButton(
-        onPressed: stats == null || stats.count == 0
-            ? null
-            : () async {
-                final cache = await ref.read(offlineCacheProvider.future);
-                await cache.clearUnpinned();
-                ref.invalidate(cachedTrackIdsProvider);
-                ref.invalidate(offlineCacheStatsProvider);
-              },
-        child: Text(context.tr('清除未钉住')),
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: ListTile(
+        dense: true,
+        leading: Icon(Icons.offline_pin_outlined,
+            color: YxColors.of(context).primary),
+        title: Text(context.tr('离线缓存')),
+        subtitle: Text(stats == null
+            ? context.tr('正在读取缓存占用…')
+            : context.tr('{count} 首 · {used} / {max}', {
+                'count': stats.count,
+                'used': _cacheSize(stats.bytes),
+                'max': _cacheSize(maxBytes),
+              })),
+        trailing: TextButton(
+          onPressed: stats == null || stats.count == 0
+              ? null
+              : () async {
+                  final cache = await ref.read(offlineCacheProvider.future);
+                  await cache.clearUnpinned();
+                  ref.invalidate(cachedTrackIdsProvider);
+                  ref.invalidate(offlineCacheStatsProvider);
+                },
+          child: Text(context.tr('清除未钉住')),
+        ),
       ),
     );
   }
