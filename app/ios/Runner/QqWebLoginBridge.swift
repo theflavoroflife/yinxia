@@ -102,7 +102,14 @@ private final class QqLoginViewController: UIViewController, WKNavigationDelegat
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "登录 QQ 音乐"
+    edgesForExtendedLayout = []
     view.backgroundColor = .systemBackground
+    let appearance = UINavigationBarAppearance()
+    appearance.configureWithOpaqueBackground()
+    appearance.backgroundColor = .systemBackground
+    navigationController?.navigationBar.standardAppearance = appearance
+    navigationController?.navigationBar.scrollEdgeAppearance = appearance
+
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       title: "取消", style: .plain, target: self, action: #selector(onCancel)
     )
@@ -111,12 +118,19 @@ private final class QqLoginViewController: UIViewController, WKNavigationDelegat
     )
 
     let config = WKWebViewConfiguration()
-    webView = WKWebView(frame: view.bounds, configuration: config)
-    webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    webView = WKWebView(frame: .zero, configuration: config)
+    webView.translatesAutoresizingMaskIntoConstraints = false
     webView.navigationDelegate = self
     view.addSubview(webView)
+    NSLayoutConstraint.activate([
+      webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+    ])
 
-    if let url = URL(string: "https://y.qq.com/") {
+    // 手机 UA 打开 y.qq.com 会跳到没有登录入口的移动宣传页；直开 QQ 官方登录页。
+    if let url = URL(string: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&style=33&target=self&s_url=https%3A%2F%2Fy.qq.com%2F") {
       webView.load(URLRequest(url: url))
     }
   }

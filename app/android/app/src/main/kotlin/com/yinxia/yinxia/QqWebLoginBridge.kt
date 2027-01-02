@@ -223,6 +223,8 @@ class QqWebLoginBridge(private val activity: Activity, messenger: BinaryMessenge
 
     companion object {
         const val CHANNEL = "yinxia/qq_web_login"
-        private const val LOGIN_URL = "https://y.qq.com/"
+        // 手机 UA 打开 y.qq.com 会跳到没有登录入口的移动宣传页；直开 QQ 官方登录页。
+        private const val LOGIN_URL =
+            "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&style=33&target=self&s_url=https%3A%2F%2Fy.qq.com%2F"
     }
 }
