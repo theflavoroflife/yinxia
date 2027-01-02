@@ -215,7 +215,7 @@ class OnlineSearchTrackRow extends StatelessWidget {
 
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onDoubleTap: busy ? null : onPlay,
+      onTap: busy ? null : onPlay,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: active
